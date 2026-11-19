@@ -1,4 +1,4 @@
-import { nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
+import { KAGGLE_MODEL_ID, nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { probeVideo } from "../media/frames";
 import { imageSizeFor, sizeFor } from "@frameloop/shared";
 import { DelayedError, type Job as BullJob } from "bullmq";
@@ -127,6 +127,8 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
     if (err instanceof DelayedError) throw err;
     const message = (err as Error).message;
     if (err instanceof ProviderQuotaError) {
+      // Modal credit used up: the shot moves to the free Kaggle tier instead of waiting for next month
+      if (await fallBackToKaggle(deps, bull.data.jobId, message)) return;
       await waitForQuota(deps, bull, message, token);
       throw new DelayedError();
     }
@@ -162,4 +164,21 @@ async function shareWithKaggle(deps: Deps, keyframeNodeId: string, bytes: Buffer
   for (const j of jobs) {
     await deps.transfer.put(transferKeys.keyframe(j.id), bytes, "image/png").catch((err: Error) => deps.logger.warn({ jobId: j.id, err: err.message }, "could not share the keyframe with Kaggle"));
   }
+}
+
+/**
+ * Modal is the main free video provider; Kaggle is the fallback when the Modal credit runs out.
+ * The node switches to the Kaggle model and the job is handed to the Kaggle batcher (it picks up
+ * queued Kaggle jobs on its next tick). Returns false when this job cannot fall back.
+ */
+async function fallBackToKaggle(deps: Deps, jobId: string, reason: string): Promise<boolean> {
+  const job = await deps.prisma.job.findUnique({ where: { id: jobId }, include: { node: true } });
+  if (!job || !job.node.modelId.startsWith("modal:") || !deps.registry.has(KAGGLE_MODEL_ID)) return false;
+  await deps.prisma.$transaction([
+    deps.prisma.node.update({ where: { id: job.nodeId }, data: { modelId: KAGGLE_MODEL_ID, provider: "kaggle", status: "queued" } }),
+    deps.prisma.job.update({ where: { id: jobId }, data: { provider: KAGGLE_MODEL_ID, providerJobId: null, status: "queued", error: `fell back to Kaggle: ${reason.slice(0, 200)}` } }),
+  ]);
+  deps.logger.warn({ jobId, reason }, "Modal credit used up: falling back to Kaggle");
+  await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId, status: "queued", message: "Modal credit used up · continuing on the free Kaggle GPU" });
+  return true;
 }
