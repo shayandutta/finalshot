@@ -1,6 +1,6 @@
-import { Quickstart } from "@/components/quickstart/Quickstart";
+import { QuickstartChat } from "@/components/quickstart/chat/QuickstartChat";
 
-export default async function QuickstartPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ProjectQuickstart({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return <Quickstart projectId={id} />;
+  return <QuickstartChat projectId={id} />;
 }

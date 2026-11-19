@@ -3,9 +3,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { GlassRing } from "@/components/landing/GlassRing";
 import { MediaSlot } from "@/components/landing/MediaSlot";
-import { XrayToggle } from "@/components/XrayToggle";
+import { AppShell } from "@/components/shell/AppShell";
 import { api } from "@/lib/api";
 import type { ProjectSummary } from "@/lib/types";
 
@@ -34,19 +33,16 @@ export default function Studio() {
     if (!title.trim()) return;
     try {
       const p = await api.createProject(title.trim());
-      router.push(`/projects/${p.id}/quickstart`);
+      router.push(`/projects/${p.id}`);
     } catch (err) {
       toast.error((err as Error).message);
     }
   };
 
   return (
-    <div className="min-h-screen">
-      <nav className="wrap flex h-20 items-center justify-between" aria-label="Studio">
-        <Link href="/" className="flex items-center gap-2.5 text-[17px] font-medium tracking-tight"><GlassRing size={26} /> frameloop</Link>
-        <XrayToggle />
-      </nav>
-      <main className="wrap pb-32 pt-[clamp(48px,10vh,120px)]">
+    <AppShell stars={false}>
+      <div className="h-full overflow-y-auto">
+      <main className="wrap pb-32 pt-[clamp(72px,10vh,120px)]">
         <p className="label text-text-muted">frameloop · studio</p>
         <h1 className="display t-section mt-4">Your <span className="accent-word">films</span></h1>
 
@@ -86,6 +82,7 @@ export default function Studio() {
           </ul>
         )}
       </main>
-    </div>
+      </div>
+    </AppShell>
   );
 }

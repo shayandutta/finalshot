@@ -118,6 +118,12 @@ body {
 @keyframes bob { 50% { transform: translateY(6px); } }
 @keyframes slowscale { from { transform: scale(1); } to { transform: scale(1.06); } }
 @keyframes caret { 50% { opacity: 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes pop { from { transform: scale(0.8); } to { transform: scale(1); } }
+/* shimmering dotted-noise placeholder for tiles that are generating */
+.shimmer { background: radial-gradient(rgb(255 255 255 / 0.06) 1px, transparent 1px) 0 0 / 6px 6px, linear-gradient(100deg, #0f0f0f 30%, #1a1a1a 50%, #0f0f0f 70%) 0 0 / 300% 100%; animation: shimmer 1.6s linear infinite; }
+@keyframes shimmer { to { background-position: 0 0, -150% 0; } }
+@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; } }
 
 /* Glass panels, 3 depth levels: translucent fill, blur, top-edge highlight, hairline border */
 .glass-1, .glass-2, .glass-3 {
