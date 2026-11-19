@@ -1,0 +1,18 @@
+import "reflect-metadata";
+import { env } from "./env";
+import { NestFactory } from "@nestjs/core";
+import { AppModule } from "./app.module";
+import { logger } from "./logger";
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, { logger: false });
+  app.enableCors({ origin: "http://localhost:3000" });
+  app.enableShutdownHooks();
+  await app.listen(env.API_PORT);
+  logger.info({ port: env.API_PORT }, "api listening");
+}
+
+bootstrap().catch((err) => {
+  logger.error({ err }, "api failed to start");
+  process.exit(1);
+});

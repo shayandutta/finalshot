@@ -1,0 +1,207 @@
+// frameloop data model. See SPEC.md §7.
+// Every table that belongs to a user carries userId (directly or via Project).
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum NodeType {
+  character_sheet
+  location_ref
+  shot_keyframe
+  shot_video
+  final_film
+}
+
+enum NodeStatus {
+  idle
+  stale
+  queued
+  running
+  succeeded
+  failed
+}
+
+enum JobKind {
+  generation
+  continuity
+  assembly
+}
+
+enum JobStatus {
+  queued
+  running
+  succeeded
+  failed
+}
+
+enum OutboxStatus {
+  pending
+  sent
+}
+
+enum CreditEntryType {
+  grant
+  hold
+  capture
+  release
+}
+
+enum ContinuityScore {
+  green
+  amber
+  red
+}
+
+model User {
+  id            String        @id @default(cuid())
+  name          String
+  createdAt     DateTime      @default(now())
+  projects      Project[]
+  creditEntries CreditEntry[]
+}
+
+model Project {
+  id         String   @id @default(cuid())
+  userId     String
+  title      String
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+  nodes      Node[]
+  edges      Edge[]
+  jobs       Job[]
+  llmCalls   LlmCall[]
+
+  @@index([userId])
+}
+
+model Node {
+  id          String     @id @default(cuid())
+  projectId   String
+  type        NodeType
+  params      Json
+  provider    String
+  modelId     String
+  seed        Int
+  status      NodeStatus @default(idle)
+  outputKey   String?
+  outputHash  String?
+  version     Int        @default(1)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  outEdges    Edge[]     @relation("EdgeFrom")
+  inEdges     Edge[]     @relation("EdgeTo")
+  jobs        Job[]
+  continuity  ContinuityResult[]
+
+  @@index([projectId])
+}
+
+model Edge {
+  id         String  @id @default(cuid())
+  projectId  String
+  fromNodeId String
+  toNodeId   String
+  project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  from       Node    @relation("EdgeFrom", fields: [fromNodeId], references: [id], onDelete: Cascade)
+  to         Node    @relation("EdgeTo", fields: [toNodeId], references: [id], onDelete: Cascade)
+
+  @@unique([fromNodeId, toNodeId])
+  @@index([projectId])
+}
+
+model Job {
+  id             String    @id @default(cuid())
+  projectId      String
+  nodeId         String
+  kind           JobKind
+  status         JobStatus @default(queued)
+  provider       String
+  providerJobId  String?
+  attempts       Int       @default(0)
+  costEstimate   Int
+  costActual     Int?
+  error          String?
+  idempotencyKey String    @unique
+  createdAt      DateTime  @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  node           Node      @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  outbox         Outbox[]
+  creditEntries  CreditEntry[]
+  continuity     ContinuityResult[]
+
+  @@index([status, startedAt])
+  @@index([providerJobId])
+}
+
+model Outbox {
+  id        String       @id @default(cuid())
+  jobId     String
+  queue     String
+  payload   Json
+  status    OutboxStatus @default(pending)
+  createdAt DateTime     @default(now())
+  sentAt    DateTime?
+  job       Job          @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+}
+
+// Append-only ledger. Never UPDATE or DELETE rows here.
+model CreditEntry {
+  id             String          @id @default(cuid())
+  userId         String
+  type           CreditEntryType
+  amount         Int
+  jobId          String?
+  idempotencyKey String          @unique
+  createdAt      DateTime        @default(now())
+  user           User            @relation(fields: [userId], references: [id])
+  job            Job?            @relation(fields: [jobId], references: [id])
+
+  @@index([userId])
+  @@index([jobId])
+}
+
+model ContinuityResult {
+  id                String          @id @default(cuid())
+  nodeId            String
+  jobId             String
+  cacheKey          String
+  score             ContinuityScore
+  sameFace          Float
+  outfitMatches     Boolean
+  settingConsistent Boolean
+  reason            String
+  framesKeys        Json
+  createdAt         DateTime        @default(now())
+  node              Node            @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  job               Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([nodeId])
+  @@index([cacheKey])
+}
+
+model LlmCall {
+  id           String   @id @default(cuid())
+  projectId    String?
+  purpose      String
+  model        String
+  inputTokens  Int
+  outputTokens Int
+  costUsd      Float
+  ok           Boolean
+  createdAt    DateTime @default(now())
+  project      Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}

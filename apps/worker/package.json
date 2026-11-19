@@ -1,0 +1,23 @@
+{
+  "name": "@frameloop/worker",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@frameloop/db": "workspace:*",
+    "@frameloop/shared": "workspace:*",
+    "bullmq": "5.61.0",
+    "ioredis": "5.8.2",
+    "pino": "9.14.0",
+    "zod": "4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.25",
+    "tsx": "4.20.6"
+  }
+}

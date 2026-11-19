@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.next/
+*.tsbuildinfo
+coverage/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# generated
+packages/db/generated/
+next-env.d.ts
+
+.DS_Store
+*.log

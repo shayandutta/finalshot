@@ -1,0 +1,24 @@
+{
+  "name": "frameloop",
+  "private": true,
+  "packageManager": "pnpm@10.28.2",
+  "engines": { "node": ">=20.12" },
+  "scripts": {
+    "build:packages": "pnpm -r --filter \"./packages/*\" build",
+    "predev": "pnpm build:packages",
+    "dev": "pnpm -r --parallel --filter \"./apps/*\" dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "db:generate": "prisma generate --schema packages/db/prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema packages/db/prisma/schema.prisma",
+    "db:seed": "pnpm --filter @frameloop/db seed",
+    "db:studio": "prisma studio --schema packages/db/prisma/schema.prisma",
+    "postinstall": "pnpm db:generate"
+  },
+  "devDependencies": {
+    "@prisma/client": "6.19.3",
+    "prisma": "6.19.3",
+    "typescript": "5.9.3"
+  }
+}
