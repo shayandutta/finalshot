@@ -8,6 +8,7 @@ import { Redis } from "ioredis";
 import { handleAssembly } from "./assembly/processor";
 import { createKaggleBatcher } from "./kaggle/batcher";
 import { handleContinuity } from "./continuity/processor";
+import { handleMedia, requeueStuckMedia } from "./media/processMedia";
 import type { Deps } from "./deps";
 import { handleGeneration } from "./generation/processor";
 import { createWorkerLlm } from "./llm";
@@ -58,6 +59,10 @@ async function main() {
   // ffmpeg re-encodes every shot; one film at a time keeps the laptop responsive
   const assembly = new Worker(QUEUES.assembly, (job, token) => handleAssembly(deps, job, token), { connection: redis, concurrency: 1 });
   assembly.on("error", (err) => logger.error({ err }, "assembly worker error"));
+  // CMS uploads: poster / preview / optimized versions with ffmpeg, one at a time
+  const media = new Worker(QUEUES.media, (job) => handleMedia(deps, job), { connection: redis, concurrency: 1 });
+  media.on("error", (err) => logger.error({ err }, "media worker error"));
+  await requeueStuckMedia(deps, queues.media);
 
   // Kaggle video runs (free mode): one batch at a time, polled on a timer, never overlapping ticks
   let stopKaggle = () => {};
@@ -86,7 +91,7 @@ async function main() {
     stopRelay();
     stopSweeper();
     stopKaggle();
-    await Promise.all([generation.close(), continuity.close(), assembly.close()]);
+    await Promise.all([generation.close(), continuity.close(), assembly.close(), media.close()]);
     await Promise.all(Object.values(queues).map((q) => q.close()));
     await Promise.all([deps.prisma.$disconnect(), redis.quit()]);
     process.exit(0);

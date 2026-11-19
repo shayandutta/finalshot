@@ -210,3 +210,131 @@ model LlmCall {
 
   @@index([projectId])
 }
+
+// ---------- CMS + admin auth (SPEC_ADDENDUM_2 §3) ----------
+
+enum AdminRole {
+  ADMIN // everything, including users
+  EDITOR // content + media only
+}
+
+enum MediaKind {
+  image
+  video
+}
+
+enum MediaStatus {
+  uploading // presigned URL handed out, waiting for the browser's PUT
+  processing // ffmpeg is making poster / preview / optimized versions
+  ready
+  failed
+}
+
+enum PublishStatus {
+  draft
+  published
+}
+
+model AdminUser {
+  id                 String     @id @default(cuid())
+  email              String     @unique
+  passwordHash       String // argon2id
+  role               AdminRole  @default(EDITOR)
+  mustChangePassword Boolean    @default(true)
+  active             Boolean    @default(true)
+  createdAt          DateTime   @default(now())
+  sessions           Session[]
+  auditLogs          AuditLog[]
+}
+
+// id = HMAC(SESSION_SECRET, cookie token): a leaked DB row can't be replayed as a cookie
+model Session {
+  id        String    @id
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  ip        String?
+  userAgent String?
+  user      AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model MediaAsset {
+  id           String      @id @default(cuid())
+  kind         MediaKind
+  status       MediaStatus @default(uploading)
+  storageKey   String // the original upload
+  posterKey    String?
+  previewKey   String? // muted low-res loop (video)
+  optimizedKey String? // web-optimized MP4 (video)
+  width        Int?
+  height       Int?
+  durationSec  Float?
+  sizeBytes    Int
+  mimeType     String
+  altText      String      @default("") // required before use on a published page
+  credit       String?
+  error        String?
+  createdBy    String
+  createdAt    DateTime    @default(now())
+
+  @@index([status])
+}
+
+model Page {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  title       String
+  status      PublishStatus @default(draft)
+  publishedAt DateTime?
+  sections    Section[]
+}
+
+model Section {
+  id     String        @id @default(cuid())
+  pageId String
+  type   String // hero | livePipeline | theLoop | howItWorks | showcase | underTheGlass | cta (validated with Zod)
+  order  Int
+  data   Json
+  status PublishStatus @default(draft)
+  page   Page          @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@index([pageId, order])
+}
+
+model ShowcaseFilm {
+  id            String        @id @default(cuid())
+  title         String
+  slug          String        @unique
+  logline       String
+  videoAssetId  String
+  posterAssetId String
+  canvasAssetId String?
+  projectId     String?
+  featured      Boolean       @default(false)
+  order         Int           @default(0)
+  status        PublishStatus @default(draft)
+}
+
+model SiteSettings {
+  id             String  @id @default("site")
+  siteName       String
+  tagline        String
+  ogImageAssetId String?
+  navLinks       Json
+  footer         Json
+}
+
+model AuditLog {
+  id        String     @id @default(cuid())
+  userId    String?
+  action    String // e.g. login, media.upload, user.role
+  entity    String
+  entityId  String?
+  diff      Json
+  createdAt DateTime   @default(now())
+  user      AdminUser? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}

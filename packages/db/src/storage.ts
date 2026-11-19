@@ -1,4 +1,4 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 /**
@@ -9,6 +9,10 @@ export interface Storage {
   put(key: string, body: Buffer, contentType: string): Promise<void>;
   get(key: string): Promise<Buffer>;
   presignedUrl(key: string, expiresInSec?: number): Promise<string>;
+  /** URL the browser can PUT a file to directly (the API never streams big uploads). */
+  presignedPutUrl(key: string, contentType: string, expiresInSec?: number): Promise<string>;
+  head(key: string): Promise<{ size: number; contentType?: string } | null>;
+  remove(key: string): Promise<void>;
 }
 
 export function createStorage(env: { S3_ENDPOINT: string; S3_BUCKET: string; S3_ACCESS_KEY: string; S3_SECRET_KEY: string }): Storage {
@@ -30,6 +34,20 @@ export function createStorage(env: { S3_ENDPOINT: string; S3_BUCKET: string; S3_
     },
     presignedUrl(key, expiresInSec = 3600) {
       return getSignedUrl(client, new GetObjectCommand({ Bucket, Key: key }), { expiresIn: expiresInSec });
+    },
+    presignedPutUrl(key, contentType, expiresInSec = 900) {
+      return getSignedUrl(client, new PutObjectCommand({ Bucket, Key: key, ContentType: contentType }), { expiresIn: expiresInSec });
+    },
+    async head(key) {
+      try {
+        const r = await client.send(new HeadObjectCommand({ Bucket, Key: key }));
+        return { size: Number(r.ContentLength ?? 0), contentType: r.ContentType };
+      } catch {
+        return null;
+      }
+    },
+    async remove(key) {
+      await client.send(new DeleteObjectCommand({ Bucket, Key: key }));
     },
   };
 }

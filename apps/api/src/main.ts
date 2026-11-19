@@ -6,7 +6,8 @@ import { logger } from "./logger";
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { logger: false });
-  app.enableCors({ origin: "http://localhost:3000" });
+  // credentials: the admin area uses an httpOnly session cookie
+  app.enableCors({ origin: env.PUBLIC_SITE_URL, credentials: true });
   app.enableShutdownHooks();
   await app.listen(env.API_PORT);
   logger.info({ port: env.API_PORT }, "api listening");

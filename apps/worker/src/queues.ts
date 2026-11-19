@@ -17,5 +17,6 @@ export function createQueues(connection: Redis): Queues {
     generation: new Queue(QUEUES.generation, { connection }),
     continuity: new Queue(QUEUES.continuity, { connection }),
     assembly: new Queue(QUEUES.assembly, { connection }),
+    media: new Queue(QUEUES.media, { connection }),
   };
 }

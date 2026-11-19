@@ -20,5 +20,5 @@ export type ProgressEvent = z.infer<typeof ProgressEventSchema>;
 export const projectChannel = (projectId: string) => `frameloop:project:${projectId}`;
 
 /** Queue names (SPEC §5.7). The outbox row's `queue` column holds one of these. */
-export const QUEUES = { generation: "generation", continuity: "continuity", assembly: "assembly" } as const;
+export const QUEUES = { generation: "generation", continuity: "continuity", assembly: "assembly", media: "media" } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
