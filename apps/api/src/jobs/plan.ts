@@ -23,7 +23,6 @@ export function planNode(args: {
   parentsWillBeDone?: ReadonlySet<string>;
 }): Plan {
   const { node, hash, parents } = args;
-  if (node.type === "final_film") return { kind: "blocked", reason: "final film assembly arrives in Milestone 8" };
   if (args.activeJobId) return { kind: "active", jobId: args.activeJobId };
   if (node.outputHash === hash && node.status !== "failed") return { kind: "reuse" };
 

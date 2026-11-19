@@ -20,7 +20,7 @@ import { TopBar } from "./TopBar";
 const nodeTypes: NodeTypes = { frame: FrameNode };
 const fail = (err: unknown) => toast.error((err as Error).message);
 
-export function Canvas({ projectId }: { projectId: string }) {
+export function Canvas({ projectId, initialNodeId }: { projectId: string; initialNodeId?: string }) {
   const credits = useCredits();
   const { project, error, messages, refresh } = useProject(projectId, (ev) => {
     if (ev.status === "succeeded" || ev.status === "failed") void credits.refresh();
@@ -28,7 +28,7 @@ export function Canvas({ projectId }: { projectId: string }) {
   });
   const [nodes, setNodes, onNodesChange] = useNodesState<FrameNodeType>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialNodeId ?? null);
   const [fixing, setFixing] = useState(false);
   const closeFix = useCallback(() => setFixing(false), []);
 
@@ -84,7 +84,8 @@ export function Canvas({ projectId }: { projectId: string }) {
 
   const selected = project.nodes.find((n) => n.id === selectedId) ?? null;
   const red = project.nodes.filter((n) => n.type === "shot_video" && n.continuity?.score === "red").length;
-  const pending = project.nodes.filter((n) => ["idle", "stale", "failed"].includes(n.status) && n.type !== "final_film").length;
+  const pending = project.nodes.filter((n) => ["idle", "stale", "failed"].includes(n.status)).length;
+  const film = project.nodes.find((n) => n.type === "final_film");
 
   return (
     <div className="flex h-screen flex-col">
@@ -99,6 +100,11 @@ export function Canvas({ projectId }: { projectId: string }) {
         pendingCount={pending}
         redCount={red}
         onFixDrifted={() => setFixing(true)}
+        canAssemble={!!film && !["queued", "running"].includes(film.status)}
+        onAssemble={() => film && void api.generateNode(film.id).then((r) => {
+          toast[r.reused ? "message" : "success"](r.reused ? "The film is already up to date" : "Assembling the film…");
+          return refresh();
+        }).catch(fail)}
         onRegenerateStale={() => void generateProject("stale")}
         onGenerateAll={() => void generateProject("all")}
       />

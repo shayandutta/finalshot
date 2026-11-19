@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, Coins, FileText, Play, RefreshCw, Wrench } from "lucide-react";
+import { ArrowLeft, BarChart3, Clapperboard, Coins, FileText, Play, RefreshCw, Wrench } from "lucide-react";
 import Link from "next/link";
 import type { StalePreview } from "@frameloop/shared";
 
@@ -14,6 +14,8 @@ export function TopBar(props: {
   pendingCount: number;
   redCount: number;
   onFixDrifted: () => void;
+  canAssemble: boolean;
+  onAssemble: () => void;
   onRegenerateStale: () => void;
   onGenerateAll: () => void;
 }) {
@@ -30,6 +32,12 @@ export function TopBar(props: {
         <Link href={`/projects/${props.projectId}/quickstart`} className={`${btn} text-text-muted hover:bg-surface-2`}>
           <FileText size={14} /> Script
         </Link>
+        <Link href={`/projects/${props.projectId}/film`} className={`${btn} text-text-muted hover:bg-surface-2`}>
+          <Clapperboard size={14} /> Film
+        </Link>
+        <Link href={`/projects/${props.projectId}/report`} className={`${btn} text-text-muted hover:bg-surface-2`}>
+          <BarChart3 size={14} /> Report
+        </Link>
         <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 font-mono text-xs text-text-muted" title="Available credits">
           <Coins size={13} aria-hidden /> {props.credits ?? "—"}
         </span>
@@ -38,6 +46,9 @@ export function TopBar(props: {
         </button>
         <button disabled={n === 0} onClick={props.onRegenerateStale} className={`${btn} border border-warn/50 text-warn hover:bg-warn/10`}>
           <RefreshCw size={14} /> Regenerate stale ({n}, ~{props.stale.estimatedCredits} credits)
+        </button>
+        <button disabled={!props.canAssemble} onClick={props.onAssemble} className={`${btn} border border-border-strong text-text hover:bg-surface-2`}>
+          <Clapperboard size={14} /> Assemble film
         </button>
         <button disabled={props.pendingCount === 0} onClick={props.onGenerateAll} className={`${btn} bg-accent text-accent-fg hover:brightness-110`}>
           <Play size={14} /> Generate all ({props.pendingCount})

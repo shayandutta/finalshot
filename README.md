@@ -16,6 +16,7 @@ From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted
 | 5 | `packages/llm` (Gemini + fixture, repair loop, budget) + Quickstart | done |
 | 6 | Continuity checker (frames, DAG references, cache, verdicts, badges) | done |
 | 7 | Fix drifted shots (planner, cost preview, confirm, max 2 rounds) | done |
+| 8 | Assembly + film player + run report | done |
 
 ## Prerequisites
 
@@ -126,6 +127,15 @@ re-checked; green shots are untouched. Each shot gets at most 2 automatic fixes,
 (editing the keyframe by hand resets the count). API: `POST /projects/:id/fix-drifted` (preview) and
 `?confirm=true` with `Idempotency-Key` + `{ shots: [{ keyframeNodeId, newPrompt }] }`.
 Fixtures: `[fixture:red]` gets fixed to green; `[fixture:stubborn]` stays red to show the round limit.
+
+## Film and run report (Milestone 8)
+
+**Assemble film** (top bar, or Generate on the Final film node) joins the shot videos in shot order: every clip is
+normalised to 832×480, 24fps, H.264 + silent AAC, then concatenated. It costs 1 credit and waits for unfinished shots.
+**Film** opens the player with a shot strip (continuity colour per shot, click to jump, "open on canvas").
+**Report** (`GET /projects/:id/report`) shows every shot's attempts, continuity history, fix rounds and credits, plus
+the north-star metric **regenerations per accepted shot** = (successful video generations − accepted shots) ÷ accepted
+shots, where accepted = current verdict green or amber.
 
 ## How generation works (Milestone 3)
 

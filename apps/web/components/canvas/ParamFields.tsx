@@ -55,6 +55,6 @@ export function ParamFields({ type, params, onChange }: { type: NodeType; params
         </>
       );
     case "final_film":
-      return <p className="text-sm text-text-muted">Joins every connected shot video in order. Assembly arrives in Milestone 8.</p>;
+      return <p className="text-sm text-text-muted">Joins every connected shot video, in shot order, into one film (832×480, 24fps). Generate waits until all shots are done.</p>;
   }
 }

@@ -1,7 +1,7 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
-import { parentsOf, QUEUES, topoOrder, type NodeType } from "@frameloop/shared";
+import { estimateCredits, parentsOf, QUEUES, topoOrder, type NodeType } from "@frameloop/shared";
 import { env } from "../env";
 import { PrismaService } from "../prisma.service";
 import { IN_FLIGHT, planNode } from "./plan";
@@ -38,7 +38,7 @@ export class JobsService {
         const { nodes, edges, hashes } = await projectHashes(tx, node.projectId);
         const fresh = nodes.find((n) => n.id === nodeId)!;
         const parents = edges.filter((e) => e.toNodeId === nodeId).map((e) => nodes.find((n) => n.id === e.fromNodeId)!);
-        const active = await tx.job.findFirst({ where: { nodeId, kind: "generation", status: ACTIVE } });
+        const active = await tx.job.findFirst({ where: { nodeId, kind: { in: ["generation", "assembly"] }, status: ACTIVE } });
 
         const plan = planNode({ node: fresh, hash: hashes.get(nodeId)!, parents, activeJobId: active?.id });
         if (plan.kind === "blocked") throw new UnprocessableEntityException(plan.reason);
@@ -79,8 +79,8 @@ export class JobsService {
   /**
    * Create jobs (in topological order) for every node that `include` selects,
    * inside the caller's transaction (project lock already held). Used by
-   * regenerate-stale and by "fix drifted shots". Final films are skipped
-   * until assembly exists. Job keys are `<key>:<nodeId>`.
+   * regenerate-stale and by "fix drifted shots". A final film in the batch
+   * waits in the worker until its shot videos are done. Job keys are `<key>:<nodeId>`.
    */
   async createJobsIn(tx: Tx, userId: string, projectId: string, key: string, include: (node: Node) => boolean) {
     const { nodes, dagEdges, hashes } = await projectHashes(tx, projectId);
@@ -93,7 +93,7 @@ export class JobsService {
 
     for (const id of topoOrder(nodes.map((n) => n.id), dagEdges)) {
       const node = byId.get(id)!;
-      if (!include(node) || node.type === "final_film") continue;
+      if (!include(node)) continue;
       const parents = (parentIds.get(id) ?? []).map((p) => byId.get(p)!);
       const plan = planNode({ node, hash: hashes.get(id)!, parents, parentsWillBeDone: willBeDone });
       if (plan.kind === "blocked") {
@@ -126,19 +126,28 @@ export class JobsService {
     return { jobId };
   }
 
-  /** job + outbox + hold, inside the caller's transaction. */
+  /**
+   * job + outbox + hold, inside the caller's transaction.
+   * A final film is an ffmpeg assembly job (no provider), on its own queue.
+   */
   private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string) {
-    const adapter = this.registry.get(node.modelId);
     const params = node.params as Record<string, unknown>;
-    const estimate = adapter.estimateCost({
-      nodeType: node.type as NodeType, params, prompt: "", seed: node.seed, width: 832, height: 480, refImages: [],
-      durationSec: typeof params.durationSec === "number" ? params.durationSec : undefined,
-    });
+    const assembly = node.type === "final_film";
+    let provider = "ffmpeg";
+    let estimate = estimateCredits("final_film", params);
+    if (!assembly) {
+      const adapter = this.registry.get(node.modelId);
+      provider = adapter.id;
+      estimate = adapter.estimateCost({
+        nodeType: node.type as NodeType, params, prompt: "", seed: node.seed, width: 832, height: 480, refImages: [],
+        durationSec: typeof params.durationSec === "number" ? params.durationSec : undefined,
+      });
+    }
 
     const job = await tx.job.create({
-      data: { projectId: node.projectId, nodeId: node.id, kind: "generation", provider: adapter.id, costEstimate: estimate, inputHash, idempotencyKey },
+      data: { projectId: node.projectId, nodeId: node.id, kind: assembly ? "assembly" : "generation", provider, costEstimate: estimate, inputHash, idempotencyKey },
     });
-    await tx.outbox.create({ data: { jobId: job.id, queue: QUEUES.generation, payload: { jobId: job.id } } });
+    await tx.outbox.create({ data: { jobId: job.id, queue: assembly ? QUEUES.assembly : QUEUES.generation, payload: { jobId: job.id } } });
     await holdCredits(tx, { userId, jobId: job.id, amount: estimate });
     await tx.node.update({ where: { id: node.id }, data: { status: "queued" } });
     return { jobId: job.id, estimate };

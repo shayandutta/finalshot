@@ -81,7 +81,7 @@ export function Inspector({ node, message, onClose, onSave, onGenerate, onDelete
           <Save size={15} /> Save changes
         </button>
         <div className="flex gap-2">
-          <button disabled={busy || dirty || node.type === "final_film"} onClick={run(onGenerate)} className={`${btn} flex-1 bg-accent text-accent-fg hover:brightness-110`}>
+          <button disabled={busy || dirty} onClick={run(onGenerate)} className={`${btn} flex-1 bg-accent text-accent-fg hover:brightness-110`}>
             <Play size={15} /> Generate
           </button>
           <button disabled={busy} onClick={run(onDelete)} className={`${btn} border border-border text-bad hover:bg-bad/10`} aria-label="Delete node">

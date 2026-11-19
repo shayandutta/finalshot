@@ -1,0 +1,63 @@
+import { PermanentError } from "@frameloop/providers";
+import { DelayedError, type Job as BullJob } from "bullmq";
+import type { Deps } from "../deps";
+import { publish } from "../events";
+import { completeJob, failJob } from "../generation/finalize";
+import { assembleFilm } from "./assemble";
+
+const WAIT_MS = 3_000;
+const MAX_WAIT_MS = 60 * 60_000;
+const IN_FLIGHT = new Set(["queued", "running", "waiting_quota"]);
+
+/**
+ * final_film job: wait for every connected shot video, download them in
+ * order (params.shotOrder first, then any other inputs by creation time),
+ * assemble, then the same completeJob as generation (MinIO + capture credits).
+ */
+export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string }>, token?: string): Promise<void> {
+  const { prisma } = deps;
+  const job = await prisma.job.findUnique({ where: { id: bull.data.jobId }, include: { node: true } });
+  if (!job || job.status === "succeeded" || job.status === "failed") return;
+  const log = deps.logger.child({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId });
+
+  const shots = (await prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } }))
+    .map((e) => e.from)
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  if (shots.length === 0) throw new PermanentError("the final film has no shot videos connected");
+
+  const pending = shots.filter((s) => s.status !== "succeeded");
+  if (pending.length > 0) {
+    const blocked = pending.find((s) => !IN_FLIGHT.has(s.status));
+    if (blocked) throw new PermanentError(`shot video ${blocked.id} is ${blocked.status}; generate it first`);
+    if (Date.now() - job.createdAt.getTime() > MAX_WAIT_MS) throw new PermanentError("waited too long for the shots");
+    await bull.moveToDelayed(Date.now() + WAIT_MS, token);
+    throw new DelayedError();
+  }
+
+  const order = ((job.node.params as { shotOrder?: string[] }).shotOrder ?? []).filter((id) => shots.some((s) => s.id === id));
+  const ordered = [...order.map((id) => shots.find((s) => s.id === id)!), ...shots.filter((s) => !order.includes(s.id))];
+
+  await prisma.job.update({ where: { id: job.id }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
+  await prisma.node.update({ where: { id: job.nodeId }, data: { status: "running" } });
+  await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0 });
+
+  const clips = await Promise.all(ordered.map((s) => deps.storage.get(s.outputKey!)));
+  const film = await assembleFilm(clips);
+  log.info({ shots: ordered.length, bytes: film.length }, "film assembled");
+  await completeJob(deps, job.id, { bytes: film, ext: "mp4", contentType: "video/mp4" });
+}
+
+/** Same retry rules as generation: permanent or last attempt -> failed + credits released. */
+export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }>, token?: string): Promise<void> {
+  try {
+    await processAssembly(deps, bull, token);
+  } catch (err) {
+    if (err instanceof DelayedError) throw err;
+    const last = bull.attemptsMade + 1 >= (bull.opts.attempts ?? 1);
+    if (err instanceof PermanentError || last) {
+      await failJob(deps, bull.data.jobId, (err as Error).message);
+      return;
+    }
+    throw err;
+  }
+}

@@ -4,6 +4,7 @@ import { ProviderRegistry } from "@frameloop/providers";
 import { QUEUES } from "@frameloop/shared";
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
+import { handleAssembly } from "./assembly/processor";
 import { handleContinuity } from "./continuity/processor";
 import type { Deps } from "./deps";
 import { handleGeneration } from "./generation/processor";
@@ -15,7 +16,7 @@ import { startSweeper } from "./sweeper";
 
 /**
  * Worker process: outbox relay -> BullMQ queues -> generation worker,
- * continuity worker, plus the sweeper. The assembly worker arrives in Milestone 8.
+ * continuity and assembly workers, plus the sweeper.
  */
 async function main() {
   const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null }); // BullMQ requires null
@@ -44,6 +45,9 @@ async function main() {
     concurrency: 2,
   });
   continuity.on("error", (err) => logger.error({ err }, "continuity worker error"));
+  // ffmpeg re-encodes every shot; one film at a time keeps the laptop responsive
+  const assembly = new Worker(QUEUES.assembly, (job, token) => handleAssembly(deps, job, token), { connection: redis, concurrency: 1 });
+  assembly.on("error", (err) => logger.error({ err }, "assembly worker error"));
 
   logger.info({ providerMode: env.PROVIDER_MODE }, "worker ready");
 
@@ -51,7 +55,7 @@ async function main() {
     logger.info("worker shutting down");
     stopRelay();
     stopSweeper();
-    await Promise.all([generation.close(), continuity.close()]);
+    await Promise.all([generation.close(), continuity.close(), assembly.close()]);
     await Promise.all(Object.values(queues).map((q) => q.close()));
     await Promise.all([deps.prisma.$disconnect(), redis.quit()]);
     process.exit(0);
