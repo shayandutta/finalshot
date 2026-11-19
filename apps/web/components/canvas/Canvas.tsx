@@ -5,6 +5,7 @@ import {
   useEdgesState, useNodesState, type Connection, type Edge, type NodeTypes,
 } from "@xyflow/react";
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { DEFAULT_PARAMS, LANES } from "@/lib/nodeMeta";
@@ -83,6 +84,7 @@ export function Canvas({ projectId }: { projectId: string }) {
   return (
     <div className="flex h-screen flex-col">
       <TopBar
+        projectId={projectId}
         title={project.title}
         credits={credits.available}
         stale={project.stale}
@@ -93,6 +95,15 @@ export function Canvas({ projectId }: { projectId: string }) {
       <div className="flex min-h-0 flex-1">
         <div className="relative flex-1">
           <AddNodeBar onAdd={(t) => void addNode(t)} />
+          {project.nodes.length === 0 && (
+            <div className="absolute inset-0 z-[6] flex flex-col items-center justify-center gap-4 pointer-events-none">
+              <p className="font-serif text-3xl text-text-muted">An empty stage.</p>
+              <Link href={`/projects/${projectId}/quickstart`} className="pointer-events-auto rounded-card bg-accent px-5 py-2.5 font-medium text-accent-fg hover:brightness-110">
+                Start from a script
+              </Link>
+              <p className="text-sm text-text-faint">or add nodes by hand from the bar above</p>
+            </div>
+          )}
           <div className="pointer-events-none absolute inset-x-0 top-16 z-[5] hidden justify-around text-[11px] uppercase tracking-widest text-text-faint xl:flex">
             {LANES.map((l) => <span key={l}>{l}</span>)}
           </div>

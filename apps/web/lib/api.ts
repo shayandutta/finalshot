@@ -1,4 +1,4 @@
-import type { CreateNodeInput, StalePreview } from "@frameloop/shared";
+import type { CreateNodeInput, ShotList, StalePreview } from "@frameloop/shared";
 import type { ApiNode, ApiProject, ProjectSummary } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL!;
@@ -51,6 +51,10 @@ export const api = {
     request<{ jobIds: string[]; skipped: { nodeId: string; reason: string }[]; estimatedCredits: number }>(
       "POST", `/projects/${id}/regenerate-stale?scope=${scope}`, undefined, idem(),
     ),
+  quickstart: (projectId: string, script: string) =>
+    request<{ shotList: ShotList; repairs: number }>("POST", `/projects/${projectId}/quickstart`, { script, fictional: true }),
+  approveShotList: (projectId: string, shotList: ShotList) =>
+    request<{ nodes: number; edges: number }>("POST", `/projects/${projectId}/quickstart/approve`, { shotList }),
   credits: () => request<{ available: number }>("GET", "/credits"),
   eventsUrl: (projectId: string) => `${API_URL}/projects/${projectId}/events?token=${encodeURIComponent(API_TOKEN)}`,
 };

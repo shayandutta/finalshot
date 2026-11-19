@@ -1,0 +1,120 @@
+import { z } from "zod";
+import { LlmOutputError, type LlmRequest, type LlmTransport } from "./types";
+
+export const MAX_REPAIRS = 2;
+
+/** What gets recorded per model call (-> LlmCall table). */
+export interface LlmCallRecord {
+  projectId?: string;
+  purpose: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  ok: boolean;
+}
+
+export interface LlmHooks {
+  /** Throw (e.g. BudgetExceededError) to stop a call before it is made. */
+  beforeCall?(info: { projectId?: string; purpose: string }): Promise<void>;
+  afterCall?(record: LlmCallRecord): Promise<void>;
+}
+
+export interface StructuredRequest<T> {
+  purpose: string;
+  system: string;
+  prompt: string;
+  images?: LlmRequest["images"];
+  projectId?: string;
+  /** Extra checks after Zod (e.g. references). Errors go into the repair prompt. */
+  check?: (value: T) => string[];
+}
+
+/** USD per million tokens. The Gemini free tier is $0, so the defaults are 0. */
+export interface Pricing {
+  inputPerMTok: number;
+  outputPerMTok: number;
+}
+
+/**
+ * LLM wrapper (SPEC §6.1): ask for JSON only, parse, validate with Zod,
+ * run extra checks; on failure re-prompt WITH the errors, up to 2 repairs.
+ */
+export class LlmClient {
+  constructor(
+    private readonly transport: LlmTransport,
+    private readonly hooks: LlmHooks = {},
+    private readonly pricing: Pricing = { inputPerMTok: 0, outputPerMTok: 0 },
+  ) {}
+
+  get provider(): string {
+    return this.transport.name;
+  }
+
+  async structured<S extends z.ZodType>(schema: S, req: StructuredRequest<z.infer<S>>): Promise<{ value: z.infer<S>; repairs: number }> {
+    const jsonSchema = toGeminiSchema(schema);
+    let prompt = req.prompt;
+    let errors: string[] = [];
+
+    for (let attempt = 0; attempt <= MAX_REPAIRS; attempt++) {
+      await this.hooks.beforeCall?.({ projectId: req.projectId, purpose: req.purpose });
+      const res = await this.transport.complete({ purpose: req.purpose, system: req.system, prompt, images: req.images, jsonSchema, attempt });
+
+      const result = validate(schema as z.ZodType<z.infer<S>>, res.text, req.check);
+      errors = result.errors;
+      await this.hooks.afterCall?.({
+        projectId: req.projectId,
+        purpose: req.purpose,
+        model: res.model,
+        inputTokens: res.inputTokens,
+        outputTokens: res.outputTokens,
+        costUsd: (res.inputTokens * this.pricing.inputPerMTok + res.outputTokens * this.pricing.outputPerMTok) / 1e6,
+        ok: errors.length === 0,
+      });
+      if (errors.length === 0) return { value: result.value as z.infer<S>, repairs: attempt };
+
+      prompt = repairPrompt(req.prompt, res.text, errors);
+    }
+    throw new LlmOutputError(`model output still invalid after ${MAX_REPAIRS} repairs: ${errors.slice(0, 3).join("; ")}`, errors);
+  }
+}
+
+/** Parse + Zod + extra checks. Returns readable errors instead of throwing. */
+export function validate<T>(schema: z.ZodType<T>, text: string, check?: (v: T) => string[]): { value?: T; errors: string[] } {
+  let json: unknown;
+  try {
+    json = JSON.parse(stripFences(text));
+  } catch {
+    return { errors: ["the reply was not valid JSON; return a single JSON object and nothing else"] };
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) {
+    return { errors: parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`) };
+  }
+  return { value: parsed.data, errors: check?.(parsed.data) ?? [] };
+}
+
+/** Same task again, plus what was wrong and the previous reply (SPEC §6.1). */
+function repairPrompt(original: string, previous: string, errors: string[]): string {
+  return [
+    original,
+    "",
+    "Your previous reply was rejected. Problems:",
+    ...errors.slice(0, 20).map((e) => `- ${e}`),
+    "",
+    "Previous reply:",
+    previous.slice(0, 4000),
+    "",
+    "Return the corrected JSON only.",
+  ].join("\n");
+}
+
+function stripFences(text: string): string {
+  return text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+}
+
+/** Zod -> JSON Schema for Gemini's responseJsonSchema (drop the $schema meta key). */
+function toGeminiSchema(schema: z.ZodType): unknown {
+  const { $schema: _ignored, ...rest } = z.toJSONSchema(schema, { unrepresentable: "any" }) as Record<string, unknown>;
+  return rest;
+}

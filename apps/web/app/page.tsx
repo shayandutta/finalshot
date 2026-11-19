@@ -22,7 +22,7 @@ export default function Home() {
     if (!title.trim()) return;
     try {
       const p = await api.createProject(title.trim());
-      router.push(`/projects/${p.id}`);
+      router.push(`/projects/${p.id}/quickstart`);
     } catch (err) {
       toast.error((err as Error).message);
     }

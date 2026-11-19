@@ -13,6 +13,7 @@ From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted
 | 2 | Graph API: projects, nodes, edges, PATCH with stale marking + cost preview | done |
 | 3 | Credits ledger, jobs, outbox, BullMQ, mock adapters, generation worker, sweeper | done |
 | 4 | SSE realtime + React Flow canvas (live status, previews, inspector, generate) | done |
+| 5 | `packages/llm` (Gemini + fixture, repair loop, budget) + Quickstart | done |
 
 ## Prerequisites
 
@@ -35,7 +36,13 @@ Check: `curl localhost:4000/health` → `{"ok":true}`; worker logs `worker ready
 
 ## Try it in the browser (mock mode, free)
 
-1. Open http://localhost:3000, name a film, **New film**.
+**From a script (Quickstart):** name a film → **New film** → paste a script → tick *These characters are fictional* →
+**Break down** → edit the storyboard cards (camera, cast chips, location, duration, order) → **Build canvas** → **Generate all**.
+With `LLM_PROVIDER=fixture` (default) every script returns the same sample shot list, with zero API calls.
+
+**By hand:**
+
+1. Open http://localhost:3000, name a film, **New film**, then **Back to canvas**.
 2. On the canvas, use the top-left bar to add **Character**, **Location**, two **Keyframes**, two **Shot videos**.
 3. Drag from a node's right handle to another node's left handle: character → keyframe, location → keyframe, keyframe → shot video. Invalid links are refused.
 4. Click a node to edit it in the inspector (right). Put `[fail]` in a keyframe action to see a failure + credit refund.
@@ -54,6 +61,7 @@ pnpm --filter @frameloop/shared test   # DAG, stableJson, hash
 pnpm --filter @frameloop/db test       # credits ledger
 pnpm --filter @frameloop/api test      # graph integration test
 pnpm --filter @frameloop/worker test   # outbox relay (SKIP LOCKED)
+pnpm --filter @frameloop/llm test      # structured() repair loop, budget hook, redaction
 
 # end to end, mock mode (start api + worker first: pnpm dev)
 pnpm --filter @frameloop/api e2e:m3
@@ -85,6 +93,18 @@ Also: `DELETE /nodes/:id`, `DELETE /edges/:id`, `GET /projects/:id/events` (SSE,
 `PATCH /nodes/:id` returns `{ node, newlyStale, staleNodeIds, estimatedCredits }`. A node becomes `stale` only if it
 has an output whose hash no longer matches; undoing an edit flips it back to `succeeded` (output reused).
 
+## Using Gemini (free tier) instead of fixtures
+
+1. Create a key in Google AI Studio. Copy the exact model ids you want from AI Studio (don't guess them).
+2. In `.env`: `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, `GEMINI_TEXT_MODEL=...`, `GEMINI_VISION_MODEL=...`
+3. Restart `pnpm dev`. Only send fictional content: the free tier may use prompts to improve Google's products.
+
+Rate limits (429) are retried with exponential backoff + jitter; if the quota is still exhausted the API answers
+`429 { message: "Free daily limit reached, resumes after reset" }`. Every call is logged in the `LlmCall` table;
+a project stops calling the LLM once it reaches `MAX_LLM_SPEND_USD` (free tier = $0, so this only matters with pricing set).
+
+Fixtures live in `fixtures/llm/<purpose>/`. Put `[fixture:invalid-first]` in a script to watch the repair loop fix a broken reply.
+
 ## How generation works (Milestone 3)
 
 1. API: job row + outbox row + credit **hold**, in one transaction → `202 { jobId }`. Same `Idempotency-Key` → same job.
@@ -104,7 +124,7 @@ apps/worker    BullMQ workers
 packages/db    Prisma schema + client, seed, .env loader, credits ledger, project hashes, MinIO storage
 packages/shared  node-type rules, param schemas, cost table, request schemas, stableJson, DAG utils (browser-safe) + content hash ("@frameloop/shared/hash", Node only)
 packages/providers  ProviderAdapter interface, mock image/video adapters, registry
-packages/llm   (Milestone 5)
+packages/llm   LlmClient.structured(): JSON + Zod + repair loop; Gemini and fixture transports; prompts/
 ```
 
 `packages/db` is an addition to the SPEC layout: both api and worker need the same Prisma client, so it lives in one package.

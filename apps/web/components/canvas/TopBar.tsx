@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, Coins, Play, RefreshCw } from "lucide-react";
+import { ArrowLeft, Coins, FileText, Play, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import type { StalePreview } from "@frameloop/shared";
 
@@ -7,6 +7,7 @@ const btn = "inline-flex items-center gap-1.5 rounded-chip px-3 py-1.5 text-sm f
 
 /** Slate-style header: title, credits, and the project-wide actions. */
 export function TopBar(props: {
+  projectId: string;
   title: string;
   credits: number | null;
   stale: StalePreview;
@@ -24,6 +25,9 @@ export function TopBar(props: {
         <h1 className="font-serif text-2xl leading-none">{props.title}</h1>
       </div>
       <div className="flex items-center gap-2">
+        <Link href={`/projects/${props.projectId}/quickstart`} className={`${btn} text-text-muted hover:bg-surface-2`}>
+          <FileText size={14} /> Script
+        </Link>
         <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 font-mono text-xs text-text-muted" title="Available credits">
           <Coins size={13} aria-hidden /> {props.credits ?? "—"}
         </span>

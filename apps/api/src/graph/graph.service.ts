@@ -46,16 +46,7 @@ export class GraphService {
 
   async addNode(userId: string, projectId: string, input: CreateNodeInput) {
     await this.assertProject(userId, projectId);
-    const params = validate(ParamsSchemas[input.type], input.params);
-    return this.db.node.create({
-      data: {
-        projectId,
-        type: input.type,
-        params: params as Prisma.InputJsonValue,
-        seed: input.seed ?? randomSeed(),
-        ...defaultModel(input.type),
-      },
-    });
+    return createNodeIn(this.db, projectId, input.type, input.params, input.seed);
   }
 
   /** Edit params/seed, then mark everything whose hash changed as stale. Returns a cost preview. */
@@ -92,20 +83,7 @@ export class GraphService {
 
     return this.db.$transaction(async (tx) => {
       await lockProject(tx, projectId);
-      const edges = await tx.edge.findMany({ where: { projectId }, include: { from: { select: { type: true } } } });
-
-      const parentTypes = edges.filter((e) => e.toNodeId === to.id).map((e) => e.from.type as NodeType);
-      const typeError = checkEdgeTypes(from.type as NodeType, to.type as NodeType, parentTypes);
-      if (typeError) throw new UnprocessableEntityException(typeError);
-
-      const dagEdges: DagEdge[] = edges.map((e) => ({ from: e.fromNodeId, to: e.toNodeId }));
-      try {
-        addEdge(dagEdges, { from: from.id, to: to.id });
-      } catch (err) {
-        throw new UnprocessableEntityException((err as Error).message);
-      }
-
-      const edge = await tx.edge.create({ data: { projectId, fromNodeId: from.id, toNodeId: to.id } });
+      const edge = await connectIn(tx, projectId, from, to);
       // a new parent changes the child's hash, so its output may now be stale
       const { newlyStale, nodes } = await recomputeStatuses(tx, projectId);
       return { edge, ...stalePreview(nodes, newlyStale) };
@@ -147,4 +125,31 @@ export class GraphService {
     if (!node) throw new NotFoundException(`node ${nodeId} not found`);
     return node;
   }
+}
+
+type Tx = Prisma.TransactionClient;
+
+/** Validate params for the node type and insert the node. Used by the canvas and Quickstart. */
+export function createNodeIn(tx: Tx, projectId: string, type: NodeType, rawParams: unknown, seed?: number) {
+  const params = validate(ParamsSchemas[type], rawParams);
+  return tx.node.create({
+    data: { projectId, type, params: params as Prisma.InputJsonValue, seed: seed ?? randomSeed(), ...defaultModel(type) },
+  });
+}
+
+/** Insert an edge after the type rules (SPEC §5.1) and the cycle check (SPEC §5.2). Caller holds the project lock. */
+export async function connectIn(tx: Tx, projectId: string, from: { id: string; type: string }, to: { id: string; type: string }) {
+  const edges = await tx.edge.findMany({ where: { projectId }, include: { from: { select: { type: true } } } });
+
+  const parentTypes = edges.filter((e) => e.toNodeId === to.id).map((e) => e.from.type as NodeType);
+  const typeError = checkEdgeTypes(from.type as NodeType, to.type as NodeType, parentTypes);
+  if (typeError) throw new UnprocessableEntityException(typeError);
+
+  const dagEdges: DagEdge[] = edges.map((e) => ({ from: e.fromNodeId, to: e.toNodeId }));
+  try {
+    addEdge(dagEdges, { from: from.id, to: to.id });
+  } catch (err) {
+    throw new UnprocessableEntityException((err as Error).message);
+  }
+  return tx.edge.create({ data: { projectId, fromNodeId: from.id, toNodeId: to.id } });
 }
