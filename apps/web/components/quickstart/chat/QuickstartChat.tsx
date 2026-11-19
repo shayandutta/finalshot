@@ -33,10 +33,18 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const reload = useCallback(() => { if (session) api.session(session.id).then(setSession).catch(() => undefined); }, [session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!session) return;
-    const es = new EventSource(api.eventsUrl(session.projectId));
+    let es: EventSource;
     let t: ReturnType<typeof setTimeout> | undefined;
-    es.onmessage = (m) => { const ev = JSON.parse(m.data) as { type?: string }; if (ev.type === "agent.step" || ev.type === "plan.ready") { clearTimeout(t); t = setTimeout(reload, 120); } };
-    return () => { es.close(); clearTimeout(t); };
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
+    const connect = () => {
+      es = new EventSource(api.eventsUrl(session.projectId));
+      es.onmessage = (m) => { const ev = JSON.parse(m.data) as { type?: string }; if (ev.type === "agent.step" || ev.type === "plan.ready") { clearTimeout(t); t = setTimeout(reload, 120); } };
+      es.onopen = () => reload(); // catch up on anything missed while disconnected
+      es.onerror = () => { if (es.readyState === EventSource.CLOSED && !closed) retry = setTimeout(connect, 3000); };
+    };
+    connect();
+    return () => { closed = true; es.close(); clearTimeout(t); clearTimeout(retry); };
   }, [session?.projectId, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // auto-scroll only if the reader is already near the bottom
