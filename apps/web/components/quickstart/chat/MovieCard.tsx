@@ -1,5 +1,5 @@
 "use client";
-import type { RunReport } from "@frameloop/shared";
+import { usd, type RunReport } from "@frameloop/shared";
 import { Check, ChevronDown, Download, Film, Play, RotateCcw, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -8,6 +8,9 @@ import { api } from "@/lib/api";
 import { FLAGS } from "@/lib/flags";
 import type { ApiNode } from "@/lib/types";
 import { useProject } from "@/lib/useProject";
+import { HowItWasMadePanel } from "./HowItWasMadePanel";
+
+const fmt = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
 
 const busy = (n?: ApiNode) => !!n && (n.status === "queued" || n.status === "running" || n.status === "waiting_quota");
 
@@ -36,6 +39,8 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
   const [remaking, setRemaking] = useState(false);
   const [preview, setPreview] = useState<{ id: string; url: string; label: string } | null>(null);
   const [history, setHistory] = useState(false);
+  const [made, setMade] = useState(false);
+  const [duration, setDuration] = useState<number | null>(null);
   const nodes = project?.nodes ?? [];
   const stage = stageOf(nodes);
   useEffect(() => { if (project) api.report(projectId).then(setReport).catch(() => undefined); }, [projectId, stage.label, !!project]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -92,6 +97,7 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
         <div className={`mx-auto max-w-full ${playerWidth}`}>
           {showing ? (
             <video key={showing.id} src={showing.url} controls playsInline preload="metadata" autoPlay={!!preview}
+              onLoadedMetadata={(e) => { if (!preview) setDuration(Math.round(e.currentTarget.duration)); }}
               className="block w-full rounded-[12px] bg-black" style={{ aspectRatio: ratio }} />
           ) : (
             <div className="grid w-full place-items-center rounded-[12px] bg-[#080808] shimmer" style={{ aspectRatio: ratio }}>
@@ -99,7 +105,14 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
             </div>
           )}
           {preview && <button onClick={() => setPreview(null)} className="mt-2 text-[12px] text-[#8A8A8A] hover:text-[#EDEDED]">{preview.label} · back to the film</button>}
+          {filmReady && !preview && (
+            <p className="mt-2 text-center text-[12px] text-[#6A6A6A]">
+              {[duration !== null ? `${duration}s` : null, aspect, report ? (report.totals.usd.total > 0 ? usd(report.totals.usd.total) : "$0") : null, report?.totals.wallSeconds ? fmt(report.totals.wallSeconds) : null].filter(Boolean).join(" · ")}
+              {" · "}<button onClick={() => setMade((m) => !m)} aria-expanded={made} className="underline decoration-[#3A3A3A] underline-offset-4 hover:text-[#BDBDBD]">Show how it was made</button>
+            </p>
+          )}
         </div>
+        {made && <HowItWasMadePanel projectId={projectId} nodes={nodes} report={report} aspect={aspect} />}
 
         {problems.length > 0 && (
           <ul className="mt-4 space-y-1 text-[13px]">
