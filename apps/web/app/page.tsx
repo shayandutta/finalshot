@@ -1,27 +1,22 @@
-import { Closing } from "@/components/landing/Closing";
-import { Hero } from "@/components/landing/Hero";
-import { LivePipeline } from "@/components/landing/LivePipeline";
-import { Nav } from "@/components/landing/Nav";
-import { Rotator } from "@/components/landing/Rotator";
-import { Showcase } from "@/components/landing/Showcase";
-import { Steps } from "@/components/landing/Steps";
-import { ThreeWays } from "@/components/landing/ThreeWays";
-import { Xray } from "@/components/landing/Xray";
+import { SECTION_TYPES, type LandingDoc } from "@frameloop/shared";
+import { LandingView } from "@/components/landing/LandingView";
 import { landing } from "@/content/landing";
 
-/** Public landing page (VISUAL_PASS §3). All copy + media slots come from content/landing.ts (CMS later). */
-export default function Landing() {
-  return (
-    <main className="overflow-x-clip scroll-smooth">
-      <Nav nav={landing.nav} />
-      <Hero hero={landing.hero} />
-      <Rotator rotator={landing.rotator} quote={landing.quote} />
-      <ThreeWays data={landing.threeWays} />
-      <Showcase data={landing.showcase} />
-      <Steps data={landing.steps} />
-      <LivePipeline data={landing.live} />
-      <Xray data={landing.xray} />
-      <Closing data={landing.closing} footer={landing.footer} wordmark={landing.nav.wordmark} />
-    </main>
-  );
+export const revalidate = 30; // published CMS changes show up within 30s
+
+const fallback: LandingDoc = { ...landing, order: [...SECTION_TYPES] };
+
+/** Published CMS content if there is any, otherwise the built-in copy (content/landing.ts). */
+async function load(): Promise<LandingDoc> {
+  try {
+    const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/public/pages/home`, { next: { revalidate: 30 } });
+    if (res.ok) return { ...fallback, ...((await res.json()) as LandingDoc) };
+  } catch {
+    /* API down: show the built-in copy */
+  }
+  return fallback;
+}
+
+export default async function Home() {
+  return <LandingView doc={await load()} />;
 }

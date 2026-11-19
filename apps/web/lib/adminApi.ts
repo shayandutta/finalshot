@@ -1,4 +1,4 @@
-import type { AdminMe, MediaAssetView } from "@frameloop/shared";
+import type { AdminMe, LandingDoc, MediaAssetView } from "@frameloop/shared";
 import { API_URL, ApiError } from "./api";
 
 /** Admin calls use the httpOnly session cookie (credentials: "include"), never the dev token. */
@@ -27,7 +27,34 @@ export const adminApi = {
   createUpload: (f: File) => request<{ id: string; uploadUrl: string; contentType: string }>("POST", "/admin/media/uploads", { filename: f.name, mimeType: f.type, sizeBytes: f.size }),
   completeUpload: (id: string) => request<MediaAssetView>("POST", `/admin/media/${id}/complete`),
   updateMedia: (id: string, body: { altText?: string; credit?: string | null }) => request<MediaAssetView>("PATCH", `/admin/media/${id}`, body),
+  mediaDetail: (id: string) => request<MediaAssetView & { usages: string[] }>("GET", `/admin/media/${id}`),
+  deleteMedia: (id: string) => request<{ ok: true }>("DELETE", `/admin/media/${id}`),
+  page: () => request<PageState>("GET", "/admin/pages/home"),
+  importPage: (landing: unknown) => request<PageState>("POST", "/admin/pages/home/import", { landing }),
+  saveSection: (id: string, data: unknown) => request<PageState>("PUT", `/admin/pages/home/sections/${id}`, { data }),
+  reorder: (ids: string[]) => request<PageState>("PUT", "/admin/pages/home/order", { ids }),
+  publish: () => request<PageState>("POST", "/admin/pages/home/publish"),
+  preview: () => request<LandingDoc>("GET", "/admin/pages/home/preview"),
+  films: () => request<Film[]>("GET", "/admin/showcase"),
+  createFilm: (b: Partial<Film>) => request<Film>("POST", "/admin/showcase", b),
+  updateFilm: (id: string, b: Partial<Film>) => request<Film>("PATCH", `/admin/showcase/${id}`, b),
+  reorderFilms: (ids: string[]) => request<{ ok: true }>("PUT", "/admin/showcase/order", { ids }),
+  deleteFilm: (id: string) => request<{ ok: true }>("DELETE", `/admin/showcase/${id}`),
+  users: () => request<AdminUserRow[]>("GET", "/admin/users"),
+  invite: (email: string, role: string) => request<{ email: string; temporaryPassword: string }>("POST", "/admin/users", { email, role }),
+  updateUser: (id: string, b: { role?: string; active?: boolean }) => request<AdminUserRow>("PATCH", `/admin/users/${id}`, b),
+  audit: () => request<AuditRow[]>("GET", "/admin/audit"),
+  liveProjects: () => request<{ id: string; title: string; showcase: boolean }[]>("GET", "/admin/live/projects"),
+  liveRuns: () => request<{ runId: string; title: string; showcase: boolean; startedAt: string; lastAt: string; events: number; done: boolean }[]>("GET", "/admin/live/runs"),
+  startLive: (projectId: string) => request<{ runId: string; jobIds: string[] }>("POST", "/admin/live/start", { projectId }),
+  deleteRun: (runId: string) => request<{ deleted: number }>("DELETE", `/admin/live/runs/${runId}`),
 };
+
+export interface SectionRow { id: string; type: string; order: number; data: unknown }
+export interface PageState { sections: SectionRow[]; publishedAt: string | null; unpublishedChanges: boolean }
+export interface Film { id: string; title: string; slug: string; logline: string; videoAssetId: string; posterAssetId: string; featured: boolean; status: "draft" | "published"; order: number }
+export interface AdminUserRow { id: string; email: string; role: "ADMIN" | "EDITOR"; active: boolean; mustChangePassword: boolean; createdAt: string }
+export interface AuditRow { id: string; action: string; entity: string; entityId: string | null; diff: unknown; createdAt: string; user: { email: string } | null }
 
 /** PUT straight to MinIO with progress (fetch has no upload progress; XHR does). */
 export function putWithProgress(url: string, file: File, contentType: string, onProgress: (p: number) => void): Promise<void> {

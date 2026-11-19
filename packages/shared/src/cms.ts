@@ -10,7 +10,8 @@ export const MediaSlotSchema = z.object({
   kind: z.enum(["video", "image"]),
   ratio: z.enum(["16/9", "21/9", "1/1", "4/5", "4/3", "3/4"]),
   alt: z.string().min(1), // required, also for placeholders
-  src: z.string().optional(), // filled by the CMS later
+  assetId: z.string().optional(), // a MediaAsset chosen in the admin; resolved to URLs when served
+  src: z.string().optional(), // resolved URL (set by the server, never stored)
   poster: z.string().optional(),
 });
 export type MediaSlotData = z.infer<typeof MediaSlotSchema>;
@@ -41,3 +42,40 @@ export const LandingSchema = z.object({
   footer: z.object({ links: z.array(Link) }),
 });
 export type Landing = z.infer<typeof LandingSchema>;
+
+/** Landing sections the CMS can edit, in their default order. Each one's data is validated by LandingSchema.shape[type]. */
+export const SECTION_TYPES = ["nav", "hero", "rotator", "quote", "threeWays", "showcase", "steps", "live", "xray", "closing", "footer"] as const;
+export type SectionType = (typeof SECTION_TYPES)[number];
+export const isSectionType = (t: string): t is SectionType => (SECTION_TYPES as readonly string[]).includes(t);
+export const sectionSchema = (type: SectionType) => LandingSchema.shape[type];
+
+/** What the landing page renders: every section's data plus the order the editor chose. */
+export type LandingDoc = Landing & { order: SectionType[] };
+
+/** Every media slot inside a section's data (any depth), for publish checks and URL resolving. */
+export function collectSlots(value: unknown, out: MediaSlotData[] = []): MediaSlotData[] {
+  if (Array.isArray(value)) value.forEach((v) => collectSlots(v, out));
+  else if (value && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    if (typeof o.slot === "string" && typeof o.kind === "string" && typeof o.ratio === "string") out.push(o as MediaSlotData);
+    else Object.values(o).forEach((v) => collectSlots(v, out));
+  }
+  return out;
+}
+
+export const SECTION_LABELS: Record<SectionType, string> = {
+  nav: "Navigation", hero: "Hero", rotator: "Word rotator", quote: "Quote split", threeWays: "Three ways in",
+  showcase: "Showcase", steps: "Numbered steps", live: "Live pipeline", xray: "Under the glass", closing: "Closing", footer: "Footer",
+};
+
+export const ShowcaseFilmBody = z.object({
+  title: z.string().min(1).max(120),
+  slug: z.string().min(1).max(80).regex(/^[a-z0-9-]+$/, "lowercase letters, numbers and dashes"),
+  logline: z.string().max(300).default(""),
+  videoAssetId: z.string().min(1),
+  posterAssetId: z.string().min(1),
+  canvasAssetId: z.string().nullable().optional(),
+  projectId: z.string().nullable().optional(),
+  featured: z.boolean().default(false),
+  status: z.enum(["draft", "published"]).default("draft"),
+});
