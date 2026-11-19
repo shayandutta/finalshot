@@ -1,0 +1,34 @@
+import { HttpException, HttpStatus } from "@nestjs/common";
+import type { Prisma } from "@frameloop/db";
+import { usd } from "@frameloop/shared";
+import { env } from "../env";
+
+/**
+ * Hard spend guards (PAID_MODELS.md): per film (FILM_BUDGET_USD) and per day
+ * across all films (DAILY_SPEND_USD). Spend = actual cost of succeeded jobs +
+ * estimates of jobs still in flight. Failed jobs never count.
+ * Runs inside the job-creating transaction, so jobs created earlier in the same
+ * batch already count.
+ */
+export async function assertBudget(tx: Prisma.TransactionClient, projectId: string, addUsd: number): Promise<void> {
+  if (addUsd <= 0) return; // free / mock providers
+  const [row] = await tx.$queryRaw<{ project: number; day: number }[]>`
+    SELECT
+      COALESCE(SUM(CASE WHEN "projectId" = ${projectId} THEN spend END), 0)::float AS project,
+      COALESCE(SUM(CASE WHEN "createdAt" >= date_trunc('day', timezone('utc', now())) THEN spend END), 0)::float AS day
+    FROM (
+      SELECT "projectId", "createdAt",
+        CASE WHEN status = 'succeeded' THEN COALESCE("costUsd", "estimateUsd")
+             WHEN status IN ('queued', 'running', 'waiting_quota') THEN "estimateUsd"
+             ELSE 0 END AS spend
+      FROM "Job"
+    ) j`;
+  const film = (row?.project ?? 0) + addUsd;
+  const day = (row?.day ?? 0) + addUsd;
+  if (film > env.FILM_BUDGET_USD) {
+    throw new HttpException({ code: "budget", message: `This would bring the film to ~${usd(film)}, over its ${usd(env.FILM_BUDGET_USD)} budget (FILM_BUDGET_USD).` }, HttpStatus.PAYMENT_REQUIRED);
+  }
+  if (day > env.DAILY_SPEND_USD) {
+    throw new HttpException({ code: "budget", message: `This would bring today's spend to ~${usd(day)}, over the ${usd(env.DAILY_SPEND_USD)} daily limit (DAILY_SPEND_USD).` }, HttpStatus.PAYMENT_REQUIRED);
+  }
+}

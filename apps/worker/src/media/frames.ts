@@ -14,6 +14,21 @@ export async function probeDuration(file: string): Promise<number> {
   return seconds;
 }
 
+/** Width, height, duration and whether there is an audio track (for costs and assembly). */
+export async function probeVideo(video: Buffer): Promise<{ width: number; height: number; duration: number; audio: boolean }> {
+  const dir = await mkdtemp(join(tmpdir(), "frameloop-probe-"));
+  try {
+    const f = join(dir, "v.mp4");
+    await writeFile(f, video);
+    const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", f]);
+    const j = JSON.parse(stdout) as { streams?: { codec_type?: string; width?: number; height?: number }[]; format?: { duration?: string } };
+    const v = j.streams?.find((s) => s.codec_type === "video");
+    return { width: v?.width ?? 0, height: v?.height ?? 0, duration: Number(j.format?.duration ?? 0), audio: !!j.streams?.some((s) => s.codec_type === "audio") };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * Grab PNG frames at the given fractions of the video (SPEC §6.3: 25% and 75%).
  * Works in a temp folder that is always cleaned up.

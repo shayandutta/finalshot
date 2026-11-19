@@ -15,7 +15,17 @@ const EnvSchema = z.object({
   GEMINI_TEXT_MODEL: z.string().default(""),
   GEMINI_VISION_MODEL: z.string().default(""),
   MAX_LLM_SPEND_USD: z.coerce.number().positive().default(2),
-  PROVIDER_MODE: z.enum(["mock", "free"]).default("mock"),
+  PROVIDER_MODE: z.enum(["mock", "free", "paid"]).default("paid"), // tests force mock
+  FAL_KEY: z.string().default(""),
+  OPENAI_API_KEY: z.string().default(""),
+  OPENAI_IMAGE_MODEL: z.string().default("gpt-image-2"),
+  OPENAI_IMAGE_QUALITY: z.enum(["low", "medium", "high"]).default("medium"),
+  SEEDANCE_DRAFT_MODEL: z.string().default("bytedance/seedance-2.0/fast/image-to-video"),
+  SEEDANCE_FINAL_MODEL: z.string().default("bytedance/seedance-2.0/image-to-video"),
+  FAL_WEBHOOK_URL: z.string().default(""), // off by default: laptops have no public URL, so we poll
+  FILM_BUDGET_USD: z.coerce.number().positive().default(12),
+  DAILY_SPEND_USD: z.coerce.number().positive().default(25),
+
   CF_ACCOUNT_ID: z.string().default(""),
   CF_API_TOKEN: z.string().default(""),
   CF_IMAGE_MODEL: z.string().default("@cf/black-forest-labs/flux-2-klein-4b"),
@@ -27,4 +37,14 @@ const EnvSchema = z.object({
   KAGGLE_SMOKE: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
 });
 
-export const env = EnvSchema.parse(process.env);
+
+/** PROVIDER_MODE=paid needs both keys: fail at startup, not mid-run (PAID_MODELS.md). */
+function requirePaidKeys<T extends { PROVIDER_MODE: string; FAL_KEY: string; OPENAI_API_KEY: string }>(e: T): T {
+  if (e.PROVIDER_MODE !== "paid") return e;
+  for (const k of ["FAL_KEY", "OPENAI_API_KEY"] as const) {
+    if (!e[k]) throw new Error(`set ${k} in .env (PROVIDER_MODE=paid), or set PROVIDER_MODE=mock for local tests`);
+  }
+  return e;
+}
+
+export const env = requirePaidKeys(EnvSchema.parse(process.env));

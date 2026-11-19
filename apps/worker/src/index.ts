@@ -37,6 +37,12 @@ async function main() {
         budget: createNeuronBudget(redis, env.CF_DAILY_NEURON_BUDGET),
       },
       kaggle: kaggleConfigFromEnv(process.env),
+      paid: {
+        fal: { key: env.FAL_KEY, webhookUrl: env.FAL_WEBHOOK_URL || undefined },
+        draftModel: env.SEEDANCE_DRAFT_MODEL,
+        finalModel: env.SEEDANCE_FINAL_MODEL,
+        openai: { apiKey: env.OPENAI_API_KEY, model: env.OPENAI_IMAGE_MODEL, quality: env.OPENAI_IMAGE_QUALITY },
+      },
     }),
     llm: createWorkerLlm(prisma, env, logger),
     logger,

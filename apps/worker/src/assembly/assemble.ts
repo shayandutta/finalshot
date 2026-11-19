@@ -16,7 +16,7 @@ export const FILM = { width: 832, height: 480, fps: 24 } as const;
  *    clips from different models rarely match;
  * 2. concat with the concat demuxer, stream copy (no second re-encode).
  */
-export async function assembleFilm(clips: Buffer[], size: { width: number; height: number } = FILM): Promise<Buffer> {
+export async function assembleFilm(clips: Buffer[], size: { width: number; height: number } = FILM, hasAudio: boolean[] = []): Promise<Buffer> {
   const W = size.width, H = size.height;
   if (clips.length === 0) throw new Error("no shots to assemble");
   const dir = await mkdtemp(join(tmpdir(), "frameloop-film-"));
@@ -28,9 +28,9 @@ export async function assembleFilm(clips: Buffer[], size: { width: number; heigh
       await writeFile(input, clip);
       await ffmpeg([
         "-i", input,
-        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", // silent track so every part has the same streams
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", // silent track for clips without audio, so every part has the same streams
         "-vf", `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${FILM.fps},format=yuv420p`,
-        "-map", "0:v:0", "-map", "1:a:0", "-shortest",
+        "-map", "0:v:0", "-map", hasAudio[i] ? "0:a:0" : "1:a:0", "-shortest", // keep generated audio (Seedance) when present
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
         "-c:a", "aac", "-ar", "48000", "-ac", "2",
         part,

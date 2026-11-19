@@ -18,6 +18,6 @@ export const dbTestConfig = {
   testTimeout: 30_000,
   hookTimeout: 30_000,
   fileParallelism: false,
-  env: { DATABASE_URL: TEST_DATABASE_URL },
+  env: { DATABASE_URL: TEST_DATABASE_URL, PROVIDER_MODE: "mock", LLM_PROVIDER: "fixture" },
   globalSetup: [resolve(root, "packages/db/test/globalSetup.ts")],
 };

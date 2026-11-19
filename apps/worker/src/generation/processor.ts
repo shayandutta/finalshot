@@ -1,4 +1,5 @@
-import { nextUtcReset, PermanentError, ProviderQuotaError } from "@frameloop/providers";
+import { nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
+import { probeVideo } from "../media/frames";
 import { sizeFor } from "@frameloop/shared";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
@@ -55,6 +56,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const refs = await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!)));
     const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
     const input = buildGenInput(job.node, parents, refs, sizeFor(project?.aspect));
+    // the exact request (model + prompt + params), so any shot can be re-run with the same inputs
+    const request = { modelId: job.node.modelId, prompt: input.prompt, width: input.width, height: input.height, durationSec: input.durationSec, refImages: refs.length, ...adapter.describeRequest?.(input) };
+    await prisma.job.update({ where: { id: job.id }, data: { request } });
     ({ providerJobId } = await adapter.submit(input));
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId } });
     log.info({ providerJobId, adapter: adapter.id }, "submitted to provider");
@@ -66,7 +70,14 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
 
   const bytes = await fetchOutput(status.outputUrl);
   const video = adapter.capabilities.kind === "video";
-  await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png" });
+  // actual cost: provider-reported (OpenAI usage) > computed from the real clip (fal) > estimate
+  let costUsd = status.costUsd;
+  if (costUsd === undefined && adapter instanceof SeedanceAdapter) {
+    const p = await probeVideo(bytes);
+    costUsd = SeedanceAdapter.actualUsd(providerJobId, p.width, p.height, p.duration);
+  }
+  costUsd ??= Number(job.estimateUsd);
+  await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png", costUsd });
 }
 
 /**

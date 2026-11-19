@@ -1,7 +1,8 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
-import { estimateCredits, parentsOf, QUEUES, topoOrder, type NodeType } from "@frameloop/shared";
+import { estimateCredits, parentsOf, QUEUES, sizeFor, topoOrder, type NodeType } from "@frameloop/shared";
+import { assertBudget } from "./budget";
 import { env } from "../env";
 import { PrismaService } from "../prisma.service";
 import { IN_FLIGHT, planNode } from "./plan";
@@ -138,17 +139,25 @@ export class JobsService {
     const assembly = node.type === "final_film";
     let provider = "ffmpeg";
     let estimate = estimateCredits("final_film", params);
+    let estimateUsd = 0;
     if (!assembly) {
       const adapter = this.registry.get(node.modelId);
       provider = adapter.id;
-      estimate = adapter.estimateCost({
-        nodeType: node.type as NodeType, params, prompt: "", seed: node.seed, width: 832, height: 480, refImages: [],
+      const project = await tx.project.findUnique({ where: { id: node.projectId }, select: { aspect: true } });
+      const size = sizeFor(project?.aspect);
+      const refCount = await tx.edge.count({ where: { toNodeId: node.id } }); // keyframes: sheets + location as inputs
+      const input = {
+        nodeType: node.type as NodeType, params, prompt: "", seed: node.seed, width: size.width, height: size.height,
+        refImages: Array.from({ length: refCount }, () => Buffer.alloc(0)),
         durationSec: typeof params.durationSec === "number" ? params.durationSec : undefined,
-      });
+      };
+      estimate = adapter.estimateCost(input);
+      estimateUsd = adapter.estimateUsd?.(input) ?? 0;
     }
+    await assertBudget(tx, node.projectId, estimateUsd); // refuses (402) above FILM_BUDGET_USD / DAILY_SPEND_USD
 
     const job = await tx.job.create({
-      data: { projectId: node.projectId, nodeId: node.id, kind: assembly ? "assembly" : "generation", provider, costEstimate: estimate, inputHash, idempotencyKey },
+      data: { projectId: node.projectId, nodeId: node.id, kind: assembly ? "assembly" : "generation", provider, costEstimate: estimate, estimateUsd, inputHash, idempotencyKey },
     });
     await tx.outbox.create({ data: { jobId: job.id, queue: assembly ? QUEUES.assembly : QUEUES.generation, payload: { jobId: job.id } } });
     await holdCredits(tx, { userId, jobId: job.id, amount: estimate });

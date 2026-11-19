@@ -4,6 +4,7 @@ import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
 import { sizeFor } from "@frameloop/shared";
+import { probeVideo } from "../media/frames";
 import { assembleFilm } from "./assemble";
 
 const WAIT_MS = 3_000;
@@ -43,8 +44,12 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0 });
 
   const clips = await Promise.all(ordered.map((s) => deps.storage.get(s.outputKey!)));
+  // film size: the clips' own resolution (paid 480p/720p), else the project's aspect size; keep their audio
+  const probes = await Promise.all(clips.map(probeVideo));
   const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
-  const film = await assembleFilm(clips, sizeFor(project?.aspect));
+  const first = probes[0];
+  const size = first && first.width >= 2 ? { width: first.width - (first.width % 2), height: first.height - (first.height % 2) } : sizeFor(project?.aspect);
+  const film = await assembleFilm(clips, size, probes.map((p) => p.audio));
   log.info({ shots: ordered.length, bytes: film.length }, "film assembled");
   await completeJob(deps, job.id, { bytes: film, ext: "mp4", contentType: "video/mp4" });
 }

@@ -18,7 +18,7 @@ async function lockOpenJob(tx: Tx, jobId: string) {
  * The node's outputHash is the hash it had when the job was created. If the node
  * was edited while the job ran, that no longer matches, so the node is stale.
  */
-export async function completeJob(deps: Deps, jobId: string, output: { bytes: Buffer; ext: string; contentType: string }): Promise<void> {
+export async function completeJob(deps: Deps, jobId: string, output: { bytes: Buffer; ext: string; contentType: string; costUsd?: number }): Promise<void> {
   const job = await deps.prisma.job.findUniqueOrThrow({ where: { id: jobId } });
   const key = outputKey(job.projectId, job.nodeId, job.id, output.ext);
   await deps.storage.put(key, output.bytes, output.contentType);
@@ -30,7 +30,7 @@ export async function completeJob(deps: Deps, jobId: string, output: { bytes: Bu
     await captureCredits(tx, { jobId, amount: open.costEstimate });
     await tx.job.update({
       where: { id: jobId },
-      data: { status: "succeeded", finishedAt: new Date(), costActual: open.costEstimate, outputKey: key, error: null },
+      data: { status: "succeeded", finishedAt: new Date(), costActual: open.costEstimate, outputKey: key, error: null, costUsd: output.costUsd ?? open.estimateUsd },
     });
 
     const { hashes } = await projectHashes(tx, open.projectId);
@@ -60,7 +60,7 @@ export async function failJob(deps: Deps, jobId: string, error: string): Promise
     if (!open) return null;
 
     await releaseCredits(tx, { jobId });
-    await tx.job.update({ where: { id: jobId }, data: { status: "failed", finishedAt: new Date(), error: error.slice(0, 2000) } });
+    await tx.job.update({ where: { id: jobId }, data: { status: "failed", finishedAt: new Date(), error: error.slice(0, 2000), costUsd: 0 } }); // failures never count toward spend
     await tx.node.update({ where: { id: open.nodeId }, data: { status: "failed" } });
     return open;
   });
