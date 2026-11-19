@@ -23,7 +23,7 @@ const EnvSchema = z.object({
   KAGGLE_MAX_SHOTS_PER_RUN: z.coerce.number().int().min(1).max(20).default(8),
   KAGGLE_WEEKLY_GPU_MINUTES_BUDGET: z.coerce.number().positive().default(1500),
   KAGGLE_MAX_CLIP_SECONDS: z.coerce.number().min(1).max(5).default(3),
-  KAGGLE_POLL_SECONDS: z.coerce.number().int().min(5).default(60),
+  KAGGLE_POLL_SECONDS: z.coerce.number().int().min(5).default(20),
   KAGGLE_SMOKE: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
 });
 

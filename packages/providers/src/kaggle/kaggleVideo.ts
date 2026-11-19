@@ -11,6 +11,7 @@ export interface KaggleConfig extends KaggleAuth {
   datasetSlug: string; // user/frameloop-inputs (private)
   kernelSlug: string; // user/frameloop-video
   notebookPath: string; // kaggle/frameloop_video.ipynb
+  weightsKernelSlug?: string; // user/frameloop-weights: cached fp16 weights, attached when its run is complete
 }
 
 /** One shot in manifest.json, exactly what the notebook reads. */
@@ -74,6 +75,7 @@ export class KaggleVideoAdapter implements ProviderAdapter {
     await this.waitForDataset();
 
     await writeFile(join(kernel, "frameloop_video.ipynb"), await readFile(c.notebookPath));
+    const weights = await this.cachedWeights();
     await writeFile(join(kernel, "kernel-metadata.json"), JSON.stringify({
       id: c.kernelSlug,
       title: c.kernelSlug.split("/")[1],
@@ -85,9 +87,20 @@ export class KaggleVideoAdapter implements ProviderAdapter {
       enable_internet: true, // to download the model weights
       dataset_sources: [c.datasetSlug],
       competition_sources: [],
-      kernel_sources: [],
+      kernel_sources: weights ? [weights] : [], // cached weights: skips the 34 GB download
     }, null, 2));
     await kaggle(c, ["kernels", "push", "-p", kernel, "--accelerator", "NvidiaTeslaT4"]);
+  }
+
+  /** The weights notebook's slug if it has finished successfully (its output is the cache), else null. */
+  private async cachedWeights(): Promise<string | null> {
+    const slug = this.config.weightsKernelSlug;
+    if (!slug) return null;
+    try {
+      return parseKernelStatus(await kaggle(this.config, ["kernels", "status", slug], 60_000)) === "complete" ? slug : null;
+    } catch {
+      return null; // not created yet: download from Hugging Face instead
+    }
   }
 
   private async waitForDataset(maxMs = 10 * 60_000): Promise<void> {

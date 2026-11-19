@@ -1,0 +1,13 @@
+{
+  "id": "<KAGGLE_USERNAME>/frameloop-weights",
+  "title": "frameloop-weights",
+  "code_file": "frameloop_weights.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": []
+}

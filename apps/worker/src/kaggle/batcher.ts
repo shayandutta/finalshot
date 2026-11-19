@@ -89,7 +89,7 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
           };
         }),
       );
-      await cfg.adapter.startRun(runId, dir, shots, cfg.smoke ? 12 : 30);
+      await cfg.adapter.startRun(runId, dir, shots, cfg.smoke ? 8 : 30);
     } catch (err) {
       await cfg.budget.release(runId);
       const message = (err as Error).message;
