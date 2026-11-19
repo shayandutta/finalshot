@@ -2,6 +2,9 @@ import { PrismaClient } from "../generated/client";
 
 export * from "../generated/client";
 export { loadEnv } from "./env";
+export * from "./ledger";
+export * from "./graphHashes";
+export * from "./storage";
 
 // The single dev user (SPEC §2). Auth can replace this later.
 export const DEV_USER_ID = "dev-user";

@@ -1,0 +1,16 @@
+import { Module } from "@nestjs/common";
+import { ProviderRegistry } from "@frameloop/providers";
+import { env } from "../env";
+import { CreditsController } from "./credits.controller";
+import { JobsController } from "./jobs.controller";
+import { JobsService } from "./jobs.service";
+
+@Module({
+  controllers: [JobsController, CreditsController],
+  providers: [
+    JobsService,
+    // the API only uses adapters to estimate cost; the worker does the calls
+    { provide: ProviderRegistry, useFactory: () => new ProviderRegistry(env.PROVIDER_MODE) },
+  ],
+})
+export class JobsModule {}

@@ -1,23 +1,11 @@
-import type { Prisma } from "@frameloop/db";
-import { estimateCredits, type DagEdge, type NodeType, type StalePreview } from "@frameloop/shared";
-import { currentHashes, isOutputValid } from "@frameloop/shared/hash";
+import { projectHashes, type Prisma } from "@frameloop/db";
+import { estimateCredits, type NodeType, type StalePreview } from "@frameloop/shared";
+import { isOutputValid } from "@frameloop/shared/hash";
+
+export { lockProject, projectHashes } from "@frameloop/db";
 
 type Tx = Prisma.TransactionClient;
 type NodeRow = Awaited<ReturnType<Tx["node"]["findMany"]>>[number];
-
-/** Current content hash of every node in a project (SPEC §5.3). */
-export async function projectHashes(tx: Tx, projectId: string) {
-  const [nodes, edges] = await Promise.all([
-    tx.node.findMany({ where: { projectId } }),
-    tx.edge.findMany({ where: { projectId } }),
-  ]);
-  const dagEdges: DagEdge[] = edges.map((e) => ({ from: e.fromNodeId, to: e.toNodeId }));
-  const hashes = currentHashes(
-    nodes.map((n) => ({ id: n.id, type: n.type, params: n.params, provider: n.provider, modelId: n.modelId, seed: n.seed })),
-    dagEdges,
-  );
-  return { nodes, hashes };
-}
 
 /**
  * Re-derive stale flags after any graph change (SPEC §5.4):
@@ -58,9 +46,4 @@ export function stalePreview(nodes: Pick<NodeRow, "id" | "type" | "params" | "st
     staleNodeIds: stale.map((n) => n.id),
     estimatedCredits: stale.reduce((sum, n) => sum + estimateCredits(n.type as NodeType, n.params as Record<string, unknown>), 0),
   };
-}
-
-/** Serialize graph edits per project, so two concurrent edge adds cannot form a cycle together. */
-export async function lockProject(tx: Tx, projectId: string): Promise<void> {
-  await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
 }

@@ -9,6 +9,7 @@ const EnvSchema = z.object({
   REDIS_URL: z.string().min(1),
   API_PORT: z.coerce.number().int().positive().default(4000),
   DEV_API_TOKEN: z.string().min(1),
+  PROVIDER_MODE: z.enum(["mock", "free"]).default("mock"),
 });
 
 export const env = EnvSchema.parse(process.env);

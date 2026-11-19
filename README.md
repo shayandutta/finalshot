@@ -1,6 +1,8 @@
 # frameloop
 
-A small AI filmmaking studio with a **verify-and-fix loop**: script → shot list → canvas (DAG) → generate → continuity check → fix drifted shots → final film. See [SPEC.md](SPEC.md).
+A small AI filmmaking studio with a **verify-and-fix loop**: script → shot list → canvas (DAG) → generate → continuity check → fix drifted shots → final film. See [SPEC.md](SPEC.md) and [SPEC_ADDENDUM.md](SPEC_ADDENDUM.md) (free stack + UI; wins on conflict).
+
+From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted shots thanks to the check-and-fix loop**, not better raw video than commercial tools.
 
 ## Status
 
@@ -9,6 +11,7 @@ A small AI filmmaking studio with a **verify-and-fix loop**: script → shot lis
 | 0 | Monorepo, docker-compose, Prisma schema + migration | done |
 | 1 | `packages/shared`: DAG utils, stable JSON, content hash + tests | done |
 | 2 | Graph API: projects, nodes, edges, PATCH with stale marking + cost preview | done |
+| 3 | Credits ledger, jobs, outbox, BullMQ, mock adapters, generation worker, sweeper | done |
 
 ## Prerequisites
 
@@ -36,8 +39,15 @@ Check: `curl localhost:4000/health` → `{"ok":true}`; open http://localhost:300
 ```bash
 pnpm test                              # all packages
 pnpm --filter @frameloop/shared test   # DAG, stableJson, hash
-pnpm --filter @frameloop/api test      # graph integration test (needs docker compose up)
+pnpm --filter @frameloop/db test       # credits ledger
+pnpm --filter @frameloop/api test      # graph integration test
+pnpm --filter @frameloop/worker test   # outbox relay (SKIP LOCKED)
+
+# end to end, mock mode (start api + worker first: pnpm dev)
+pnpm --filter @frameloop/api e2e:m3
 ```
+
+DB tests (needs `docker compose up`) use a separate `frameloop_test` database, migrated automatically.
 
 ## API (so far)
 
@@ -52,8 +62,24 @@ curl -H "$A" -H "$J" -d '{"fromNodeId":"<a>","toNodeId":"<b>"}' localhost:4000/e
 curl -X PATCH -H "$A" -H "$J" -d '{"params":{"description":"blue jacket"}}' localhost:4000/nodes/<nodeId>
 ```
 
+```bash
+curl -X POST -H "$A" -H "Idempotency-Key: $(uuidgen)" localhost:4000/nodes/<nodeId>/generate          # 202 { jobId }
+curl -X POST -H "$A" -H "Idempotency-Key: $(uuidgen)" "localhost:4000/projects/<id>/regenerate-stale"  # ?scope=all also does idle/failed
+curl -H "$A" localhost:4000/credits
+```
+
 `PATCH /nodes/:id` returns `{ node, newlyStale, staleNodeIds, estimatedCredits }`. A node becomes `stale` only if it
 has an output whose hash no longer matches; undoing an edit flips it back to `succeeded` (output reused).
+
+## How generation works (Milestone 3)
+
+1. API: job row + outbox row + credit **hold**, in one transaction → `202 { jobId }`. Same `Idempotency-Key` → same job.
+2. Worker outbox relay moves rows into BullMQ (`FOR UPDATE SKIP LOCKED`, BullMQ jobId = DB job id).
+3. Generation worker waits for parents, submits to the adapter, polls with backoff + jitter, copies the output into MinIO, **captures** credits.
+4. Permanent error, or 3 failed attempts → `failed` + **release** (you never pay for a failure). Sweeper re-polls jobs running > 15 min.
+
+Mock mode (`PROVIDER_MODE=mock`) renders placeholder PNG/MP4s with local ffmpeg (~3s). Put `[fail]` in a prompt to force a failure.
+If your ffmpeg has `drawtext` (freetype), the prompt is written on the image too.
 
 ## Layout
 
@@ -61,9 +87,10 @@ has an output whose hash no longer matches; undoing an edit flips it back to `su
 apps/web       Next.js + React Flow canvas
 apps/api       NestJS HTTP API + SSE + webhooks
 apps/worker    BullMQ workers
-packages/db    Prisma schema, client, seed, .env loader
+packages/db    Prisma schema + client, seed, .env loader, credits ledger, project hashes, MinIO storage
 packages/shared  node-type rules, param schemas, cost table, request schemas, stableJson, DAG utils (browser-safe) + content hash ("@frameloop/shared/hash", Node only)
-packages/providers, llm   (filled in later milestones)
+packages/providers  ProviderAdapter interface, mock image/video adapters, registry
+packages/llm   (Milestone 5)
 ```
 
 `packages/db` is an addition to the SPEC layout: both api and worker need the same Prisma client, so it lives in one package.

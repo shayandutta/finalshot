@@ -24,6 +24,7 @@ enum NodeStatus {
   stale
   queued
   running
+  waiting_quota
   succeeded
   failed
 }
@@ -37,6 +38,7 @@ enum JobKind {
 enum JobStatus {
   queued
   running
+  waiting_quota
   succeeded
   failed
 }
@@ -129,6 +131,8 @@ model Job {
   costEstimate   Int
   costActual     Int?
   error          String?
+  inputHash      String // node recipe hash when the job was created (SPEC 5.3)
+  outputKey      String? // MinIO key of this attempt's output (kept for version history)
   idempotencyKey String    @unique
   createdAt      DateTime  @default(now())
   startedAt      DateTime?

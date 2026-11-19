@@ -10,5 +10,9 @@
   },
   "devDependencies": {
     "@types/node": "20.19.25"
+  },
+  "dependencies": {
+    "@frameloop/shared": "workspace:*",
+    "zod": "4.1.12"
   }
 }

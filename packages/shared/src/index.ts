@@ -4,3 +4,4 @@ export * from "./dag";
 export * from "./nodeTypes";
 export * from "./costs";
 export * from "./api";
+export * from "./events";

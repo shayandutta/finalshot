@@ -1,10 +1,4 @@
 import { defineConfig } from "vitest/config";
+import { dbTestConfig } from "../../packages/db/test/vitest.db";
 
-export default defineConfig({
-  test: {
-    include: ["src/**/*.test.ts"],
-    testTimeout: 20_000,
-    // integration tests share one Postgres; run files one at a time
-    fileParallelism: false,
-  },
-});
+export default defineConfig({ test: dbTestConfig });

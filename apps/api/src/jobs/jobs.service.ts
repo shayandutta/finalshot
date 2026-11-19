@@ -1,0 +1,137 @@
+import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
+import { holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, type Node } from "@frameloop/db";
+import { ProviderRegistry } from "@frameloop/providers";
+import { parentsOf, QUEUES, topoOrder, type NodeType } from "@frameloop/shared";
+import { PrismaService } from "../prisma.service";
+import { IN_FLIGHT, planNode } from "./plan";
+
+type Tx = Prisma.TransactionClient;
+const ACTIVE = { in: [...IN_FLIGHT] };
+
+/**
+ * Creates generation jobs (SPEC §5.7). For each job, in ONE transaction:
+ * job row + outbox row + credit hold. Either all three exist or none do.
+ * The worker's outbox relay picks the outbox row up and enqueues it.
+ */
+@Injectable()
+export class JobsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly registry: ProviderRegistry,
+  ) {}
+
+  /** POST /nodes/:id/generate. Same Idempotency-Key -> same job, never a second one. */
+  async generateNode(userId: string, nodeId: string, key: string) {
+    const node = await this.prisma.db.node.findFirst({ where: { id: nodeId, project: { userId } } });
+    if (!node) throw new NotFoundException(`node ${nodeId} not found`);
+
+    return this.withIdempotency(key, () =>
+      this.prisma.db.$transaction(async (tx) => {
+        await lockProject(tx, node.projectId);
+        // checked after the lock: a concurrent request with the same key has committed by now
+        const replay = await tx.job.findUnique({ where: { idempotencyKey: key } });
+        if (replay) {
+          if (replay.nodeId !== nodeId) throw new ConflictException("Idempotency-Key was already used for another node");
+          return { jobId: replay.id, reused: false };
+        }
+        const { nodes, edges, hashes } = await projectHashes(tx, node.projectId);
+        const fresh = nodes.find((n) => n.id === nodeId)!;
+        const parents = edges.filter((e) => e.toNodeId === nodeId).map((e) => nodes.find((n) => n.id === e.fromNodeId)!);
+        const active = await tx.job.findFirst({ where: { nodeId, status: ACTIVE } });
+
+        const plan = planNode({ node: fresh, hash: hashes.get(nodeId)!, parents, activeJobId: active?.id });
+        if (plan.kind === "blocked") throw new UnprocessableEntityException(plan.reason);
+        if (plan.kind === "active") return { jobId: plan.jobId, reused: false };
+        if (plan.kind === "reuse") {
+          if (fresh.status !== "succeeded") await tx.node.update({ where: { id: nodeId }, data: { status: "succeeded" } });
+          return { jobId: null, reused: true };
+        }
+        const { jobId } = await this.createJob(tx, userId, fresh, hashes.get(nodeId)!, key);
+        return { jobId, reused: false };
+      }),
+    );
+  }
+
+  /**
+   * POST /projects/:id/regenerate-stale. scope "stale" = only stale nodes;
+   * "all" = everything not up to date (idle, stale, failed). Jobs are created in
+   * topological order; children of nodes in this batch wait in the worker until
+   * their parents finish. Each job's key is `<Idempotency-Key>:<nodeId>`.
+   */
+  async generateProject(userId: string, projectId: string, key: string, scope: "stale" | "all") {
+    const project = await this.prisma.db.project.findFirst({ where: { id: projectId, userId } });
+    if (!project) throw new NotFoundException("project not found");
+
+    return this.withIdempotency(key, () =>
+      this.prisma.db.$transaction(async (tx) => {
+        await lockProject(tx, projectId);
+        // checked after the lock: a concurrent request with the same key has committed by now
+        const replay = await tx.job.findMany({ where: { idempotencyKey: { startsWith: `${key}:` } } });
+        if (replay.length > 0) return { jobIds: replay.map((j) => j.id), skipped: [], estimatedCredits: sum(replay) };
+
+        const { nodes, dagEdges, hashes } = await projectHashes(tx, projectId);
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const parentIds = parentsOf(dagEdges);
+        const wanted = new Set(scope === "stale" ? ["stale"] : ["idle", "stale", "failed"]);
+        const willBeDone = new Set<string>();
+        const jobIds: string[] = [];
+        const skipped: { nodeId: string; reason: string }[] = [];
+        let estimatedCredits = 0;
+
+        for (const id of topoOrder(nodes.map((n) => n.id), dagEdges)) {
+          const node = byId.get(id)!;
+          if (!wanted.has(node.status) || node.type === "final_film") continue;
+          const parents = (parentIds.get(id) ?? []).map((p) => byId.get(p)!);
+          const plan = planNode({ node, hash: hashes.get(id)!, parents, parentsWillBeDone: willBeDone });
+          if (plan.kind === "blocked") {
+            skipped.push({ nodeId: id, reason: plan.reason });
+            continue;
+          }
+          if (plan.kind !== "run") continue;
+          const job = await this.createJob(tx, userId, node, hashes.get(id)!, `${key}:${id}`);
+          estimatedCredits += job.estimate;
+          jobIds.push(job.jobId);
+          willBeDone.add(id);
+        }
+        return { jobIds, skipped, estimatedCredits };
+      }),
+    );
+  }
+
+  /** job + outbox + hold, inside the caller's transaction. */
+  private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string) {
+    const adapter = this.registry.get(node.modelId);
+    const params = node.params as Record<string, unknown>;
+    const estimate = adapter.estimateCost({
+      nodeType: node.type as NodeType, params, prompt: "", seed: node.seed, width: 832, height: 480, refImages: [],
+      durationSec: typeof params.durationSec === "number" ? params.durationSec : undefined,
+    });
+
+    const job = await tx.job.create({
+      data: { projectId: node.projectId, nodeId: node.id, kind: "generation", provider: adapter.id, costEstimate: estimate, inputHash, idempotencyKey },
+    });
+    await tx.outbox.create({ data: { jobId: job.id, queue: QUEUES.generation, payload: { jobId: job.id } } });
+    await holdCredits(tx, { userId, jobId: job.id, amount: estimate });
+    await tx.node.update({ where: { id: node.id }, data: { status: "queued" } });
+    return { jobId: job.id, estimate };
+  }
+
+  /**
+   * Maps ledger errors to HTTP 402, and handles the double-click race: two
+   * requests with the same key at the same moment -> the second hits the
+   * unique index (P2002) -> retry once, which now finds the first one's job.
+   */
+  private async withIdempotency<T>(key: string, run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (err) {
+      if (err instanceof InsufficientCreditsError) {
+        throw new HttpException({ message: err.message, available: err.available, needed: err.needed }, HttpStatus.PAYMENT_REQUIRED);
+      }
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") return run();
+      throw err;
+    }
+  }
+}
+
+const sum = (jobs: { costEstimate: number }[]) => jobs.reduce((s, j) => s + j.costEstimate, 0);

@@ -1,0 +1,13 @@
+import type { PrismaClient, Storage } from "@frameloop/db";
+import type { ProviderRegistry } from "@frameloop/providers";
+import type { Redis } from "ioredis";
+import type { Logger } from "pino";
+
+/** Everything the worker's functions need, passed explicitly (easy to fake in tests). */
+export interface Deps {
+  prisma: PrismaClient;
+  redis: Redis;
+  storage: Storage;
+  registry: ProviderRegistry;
+  logger: Logger;
+}

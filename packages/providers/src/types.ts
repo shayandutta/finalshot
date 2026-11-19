@@ -1,0 +1,48 @@
+import { z } from "zod";
+import type { NodeType } from "@frameloop/shared";
+
+/** Everything an image/video model needs for one generation. */
+export interface GenInput {
+  nodeType: NodeType;
+  prompt: string;
+  seed: number;
+  width: number;
+  height: number;
+  durationSec?: number;
+  /** parent outputs used as references (character sheets, location, keyframe) */
+  refImages: Buffer[];
+  params: Record<string, unknown>;
+}
+
+/** Provider responses are external input, so they are validated too (SPEC §13.5). */
+export const ProviderStatusSchema = z.object({
+  state: z.enum(["queued", "running", "succeeded", "failed"]),
+  outputUrl: z.string().optional(),
+  error: z.string().optional(),
+});
+export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
+
+/** SPEC §5.5. The core code only ever talks to this interface. */
+export interface ProviderAdapter {
+  id: string;
+  capabilities: { kind: "image" | "video"; imageRefs: number; maxDurationSec?: number; audio?: boolean };
+  estimateCost(input: GenInput): number;
+  submit(input: GenInput): Promise<{ providerJobId: string }>;
+  getStatus(providerJobId: string): Promise<ProviderStatus>;
+}
+
+/** Worth retrying: timeouts, 5xx, network blips. */
+export class TransientError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TransientError";
+  }
+}
+
+/** Retrying will not help: bad input, content refused, unknown job. */
+export class PermanentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PermanentError";
+  }
+}
