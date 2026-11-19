@@ -13,3 +13,4 @@ export * from "./fal/queue";
 export { SeedanceAdapter } from "./fal/seedance";
 export { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";
 export { ModalVideoAdapter, MODAL_H100_USD_PER_SEC, type ModalOptions, type ModalVideoModel } from "./modal/modalVideo";
+export { CloudflareVideoAdapter, CF_VIDEO, type CfVideoModel, type CfVideoOptions } from "./cloudflare/cfVideo";

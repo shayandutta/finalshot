@@ -1,5 +1,6 @@
 import { CloudflareImageAdapter, type CloudflareOptions } from "./cloudflare/cfImage";
 import { LivingStillAdapter } from "./local/livingStill";
+import { CF_VIDEO, CloudflareVideoAdapter, type CfVideoModel } from "./cloudflare/cfVideo";
 import { ModalVideoAdapter, type ModalOptions } from "./modal/modalVideo";
 
 /** Extra Cloudflare image models (QUICKSTART_MASTERPLAN §5.10 item 6). */
@@ -26,11 +27,17 @@ export class ProviderRegistry {
 
   constructor(
     readonly mode: ProviderMode,
-    opts: { cloudflare?: CloudflareOptions; kaggle?: KaggleConfig; paid?: PaidOptions; modal?: Omit<ModalOptions, "model"> } = {},
+    opts: { cloudflare?: CloudflareOptions; kaggle?: KaggleConfig; paid?: PaidOptions; modal?: Omit<ModalOptions, "model">; cloudflareVideo?: { imageUrl?: (png: Buffer) => Promise<string> } } = {},
   ) {
     this.register(new MockImageAdapter());
     this.register(new MockVideoAdapter());
     this.register(new LivingStillAdapter()); // ambient shots, every mode: local ffmpeg, $0
+    // Budget preset: Cloudflare AI video (per-second billing, same Cloudflare token); selectable, never a default
+    if (opts.cloudflare?.accountId && opts.cloudflare.apiToken) {
+      for (const model of Object.keys(CF_VIDEO) as CfVideoModel[]) {
+        this.register(new CloudflareVideoAdapter({ accountId: opts.cloudflare.accountId, apiToken: opts.cloudflare.apiToken, model, imageUrl: opts.cloudflareVideo?.imageUrl }));
+      }
+    }
     // the user's own Modal account (both bake-off models selectable; the default waits for the bake-off pick)
     if (opts.modal?.url && opts.modal.proxyKey && opts.modal.proxySecret) {
       for (const model of ["ltx2", "wan22"] as const) this.register(new ModalVideoAdapter({ ...opts.modal, model }));

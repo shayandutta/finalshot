@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { env } from "./env";
 import { createPrisma, createStorage, createTransfer, transferConfigured } from "@frameloop/db";
 import { createKaggleBudget, createNeuronBudget, KAGGLE_MODEL_ID, kaggleConfigFromEnv, ProviderRegistry, type KaggleVideoAdapter } from "@frameloop/providers";
@@ -26,6 +27,7 @@ import { startSweeper } from "./sweeper";
 async function main() {
   const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null }); // BullMQ requires null
   const prisma = createPrisma();
+  const transfer = transferConfigured(env) ? createTransfer(env) : undefined;
   const deps: Deps = {
     prisma,
     redis,
@@ -39,6 +41,8 @@ async function main() {
       },
       kaggle: kaggleConfigFromEnv(process.env),
       modal: { url: env.MODAL_VIDEO_URL, proxyKey: env.MODAL_PROXY_KEY, proxySecret: env.MODAL_PROXY_SECRET },
+      // LTX-2.5 on Cloudflare needs an HTTPS link to the keyframe: a short-lived R2 presigned URL
+      cloudflareVideo: { imageUrl: transfer ? async (png) => { const key = `cfv/${randomUUID()}.png`; await transfer.put(key, png, "image/png"); return transfer.getUrl(key, 3600); } : undefined },
       paid: {
         fal: { key: env.FAL_KEY, webhookUrl: env.FAL_WEBHOOK_URL || undefined },
         draftModel: env.SEEDANCE_DRAFT_MODEL,
@@ -48,7 +52,7 @@ async function main() {
     }),
     llm: createWorkerLlm(prisma, env, logger),
     logger,
-    transfer: transferConfigured(env) ? createTransfer(env) : undefined, // R2 for Kaggle: early start + clip-by-clip
+    transfer, // R2 for Kaggle (early start + clip-by-clip) and Cloudflare LTX image links
   };
   await deps.prisma.$queryRaw`SELECT 1`;
   recordEventsWith(prisma);

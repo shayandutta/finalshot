@@ -38,3 +38,22 @@ export const IMAGE_MODELS: ImageModelInfo[] = [
 ];
 
 export const imageModel = (id: string) => IMAGE_MODELS.find((m) => m.id === id);
+
+export interface VideoModelInfo {
+  id: string;
+  provider: "modal" | "kaggle" | "cloudflare" | "fal" | "local";
+  label: string;
+  usdPerSec: number | null; // null = your own credit/quota (Modal: H100 seconds; Kaggle: free GPU hours)
+  licence: { name: string; commercial: boolean | null; note?: string };
+  defaultable: boolean;
+}
+
+/** Video models (Q8). Defaults wait for the Modal bake-off pick; unconfirmed licences never default. */
+export const VIDEO_MODELS: VideoModelInfo[] = [
+  { id: "still:ffmpeg", provider: "local", label: "Living still (ambient shots)", usdPerSec: 0, licence: { name: "ours", commercial: true }, defaultable: true },
+  { id: "kaggle:wan2.2-ti2v-5b", provider: "kaggle", label: "FastWan2.2-TI2V-5B, 3 steps (Kaggle T4 x2)", usdPerSec: null, licence: { name: "Apache-2.0", commercial: true }, defaultable: true },
+  { id: "modal:wan22", provider: "modal", label: "Wan2.2-I2V-A14B + Lightning 4-step (Modal H100)", usdPerSec: null, licence: { name: "Apache-2.0", commercial: true }, defaultable: false },
+  { id: "modal:ltx2", provider: "modal", label: "LTX-2 distilled, with audio (Modal H100)", usdPerSec: null, licence: { name: "LTX-2 Community License (weights); code Apache-2.0", commercial: null, note: "commercial terms unconfirmed: never a default until the licence is checked" }, defaultable: false },
+  { id: "cfv:lightricks/ltx-2-5-fast", provider: "cloudflare", label: "LTX-2.5 fast, 720p, audio (Cloudflare)", usdPerSec: 0.09, licence: { name: "Cloudflare third-party model terms", commercial: true }, defaultable: false },
+  { id: "cfv:bytedance/seedance-2.0", provider: "cloudflare", label: "Seedance 2.0, 480p, audio (Cloudflare)", usdPerSec: 0.07, licence: { name: "Cloudflare third-party model terms", commercial: true }, defaultable: false },
+];

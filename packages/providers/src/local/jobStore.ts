@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderStatus } from "../types";
@@ -27,8 +27,11 @@ export async function createMockJob(prefix = "mock"): Promise<string> {
   return id;
 }
 
+/** Atomic: write a temp file, then rename over the state file (a reader never sees half a file). */
 export async function writeState(id: string, state: MockState): Promise<void> {
-  await writeFile(mockPath(`${id}.json`), JSON.stringify(state));
+  const tmp = mockPath(`${id}.${randomUUID().slice(0, 8)}.tmp`);
+  await writeFile(tmp, JSON.stringify(state));
+  await rename(tmp, mockPath(`${id}.json`));
 }
 
 export async function readState(id: string): Promise<ProviderStatus> {
