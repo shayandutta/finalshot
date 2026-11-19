@@ -1,7 +1,7 @@
 "use client";
 import type { Landing } from "@frameloop/shared";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useState } from "react";
+import { AnimatePresence, motion, useInView, useReducedMotion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
 import { MediaSlot } from "./MediaSlot";
 import { EASE, Reveal } from "./Reveal";
 
@@ -10,26 +10,28 @@ export function Rotator({ rotator, quote }: { rotator: Landing["rotator"]; quote
   const reduce = useReducedMotion();
   const [i, setI] = useState(0);
   const [paused, setPaused] = useState(false);
+  const ref = useRef<HTMLHeadingElement>(null);
+  const inView = useInView(ref, { amount: 0.4 }); // only rotate while visible (no work during page load)
   useEffect(() => {
-    if (reduce || paused) return;
+    if (reduce || paused || !inView) return;
     const t = setInterval(() => setI((n) => (n + 1) % rotator.words.length), 2200);
     return () => clearInterval(t);
-  }, [reduce, paused, rotator.words.length]);
+  }, [reduce, paused, inView, rotator.words.length]);
   const word = rotator.words[i]!;
 
   return (
     <section id="rotator" className="section-pad">
       <div className="wrap">
-        <h2 className="display t-section" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
+        <h2 ref={ref} className="display t-section" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
           {rotator.before}{" "}
           <motion.span layout transition={{ duration: 0.5, ease: EASE }} className="inline-flex overflow-hidden rounded-[0.18em] bg-[#1a1a1a] px-[0.18em] align-baseline">
             <AnimatePresence mode="popLayout" initial={false}>
               <motion.span
                 key={word}
                 className="accent-word block"
-                initial={{ y: "60%", opacity: 0, filter: "blur(8px)" }}
-                animate={{ y: 0, opacity: 1, filter: "blur(0px)" }}
-                exit={{ y: "-60%", opacity: 0, filter: "blur(8px)" }}
+                initial={{ y: "60%", opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: "-60%", opacity: 0 }}
                 transition={{ duration: 0.5, ease: EASE }}
               >
                 {word}

@@ -13,7 +13,8 @@ export function MediaSlot({ media, fill = false, className = "", showLabel = tru
 
   useEffect(() => {
     const v = video.current;
-    if (!v) return;
+    // reduced motion: never autoplay, the poster stays (VISUAL_PASS §4)
+    if (!v || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const io = new IntersectionObserver(([e]) => (e?.isIntersecting ? void v.play().catch(() => undefined) : v.pause()), { threshold: 0.2 });
     io.observe(v);
     return () => io.disconnect();
@@ -29,13 +30,13 @@ export function MediaSlot({ media, fill = false, className = "", showLabel = tru
           <video ref={video} src={media.src} poster={media.poster} muted loop playsInline preload="none" aria-label={media.alt} className="h-full w-full object-cover" />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={media.src} alt={media.alt} loading="lazy" className="h-full w-full object-cover" />
+          <img src={media.src} alt={media.alt} loading="lazy" decoding="async" className="h-full w-full object-cover" />
         )}
       </div>
     );
   }
   return (
-    <div role="img" aria-label={`${media.alt} (placeholder)`} className={`${box} slot-ph overflow-hidden ${className}`} style={style}>
+    <div role="img" aria-label={`${media.alt} (placeholder)`} className={`${box} slot-ph ${fill ? "drift" : ""} overflow-hidden ${className}`} style={style}>
       <div className="pointer-events-none absolute inset-0 rounded-[inherit] border border-[var(--border)]" />
       {showLabel && (
         <span className="label absolute bottom-3 left-3 text-[10px] text-text-muted">

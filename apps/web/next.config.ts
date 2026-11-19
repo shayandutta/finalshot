@@ -7,6 +7,8 @@ const rootEnv = resolve(process.cwd(), "../../.env");
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 const config: NextConfig = {
+  // separate build folder for test/production builds, so they never clash with `next dev` (.next)
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   transpilePackages: ["@frameloop/shared"],
   // keep the dev badge away from bottom-left UI (VISUAL_PASS §3.1)
   devIndicators: { position: "bottom-right" },

@@ -37,7 +37,7 @@ export function QuickstartDiagram({ prompt }: { prompt: string }) {
   const [n, setN] = useState(reduce ? prompt.length : 0);
   useEffect(() => {
     if (reduce) return;
-    const t = setInterval(() => setN((x) => (x >= prompt.length ? x : x + 1)), 45);
+    const t = setInterval(() => setN((x) => { if (x >= prompt.length) clearInterval(t); return Math.min(x + 1, prompt.length); }), 45);
     return () => clearInterval(t);
   }, [prompt, reduce]);
   return (
@@ -65,7 +65,7 @@ export function CheckFixDiagram() {
   const [step, setStep] = useState(reduce ? 7 : 0);
   useEffect(() => {
     if (reduce) return;
-    const t = setInterval(() => setStep((x) => Math.min(x + 1, 7)), 550);
+    const t = setInterval(() => setStep((x) => { if (x >= 6) clearInterval(t); return Math.min(x + 1, 7); }), 550);
     return () => clearInterval(t);
   }, [reduce]);
   const fixed = step >= 7;

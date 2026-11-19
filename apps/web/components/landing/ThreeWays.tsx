@@ -1,6 +1,6 @@
 "use client";
 import type { Landing } from "@frameloop/shared";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useInView, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { CanvasDiagram, CheckFixDiagram, QuickstartDiagram } from "./Diagrams";
 import { Headline } from "./Reveal";
@@ -14,12 +14,14 @@ export function ThreeWays({ data }: { data: Landing["threeWays"] }) {
   const [paused, setPaused] = useState(false);
   const [cycle, setCycle] = useState(0); // restarts the progress bar
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const section = useRef<HTMLElement>(null);
+  const inView = useInView(section, { amount: 0.3 });
 
   useEffect(() => {
-    if (reduce || paused) return;
+    if (reduce || paused || !inView) return;
     const t = setTimeout(() => select((active + 1) % data.tabs.length), ADVANCE_MS);
     return () => clearTimeout(t);
-  }, [active, paused, reduce, cycle, data.tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, paused, reduce, inView, cycle, data.tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function select(i: number, focus = false) {
     setActive(i);
@@ -34,7 +36,7 @@ export function ThreeWays({ data }: { data: Landing["threeWays"] }) {
   const tab = data.tabs[active]!;
 
   return (
-    <section className="section-pad" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
+    <section ref={section} className="section-pad" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
       <div className="wrap">
         <Headline lines={data.headline} className="t-section" />
         <div className="mt-16 grid gap-10 lg:grid-cols-[2fr_3fr]">
@@ -55,11 +57,11 @@ export function ThreeWays({ data }: { data: Landing["threeWays"] }) {
           </div>
           <div role="tabpanel" id={`panel-${tab.id}`} aria-labelledby={`tab-${tab.id}`} tabIndex={0} className="min-w-0">
             <p className="max-w-xl text-[clamp(18px,1.4vw,22px)] text-text-muted"><strong className="font-medium text-[var(--text)]">{tab.lead}</strong> {tab.body}</p>
-            <div key={tab.id} className="mt-10">
+            <div key={tab.id} className="mt-10">{inView && <>
               {tab.id === "canvas" && <CanvasDiagram />}
               {tab.id === "quickstart" && <QuickstartDiagram prompt={data.samplePrompt} />}
               {tab.id === "check" && <CheckFixDiagram />}
-            </div>
+            </>}</div>
           </div>
         </div>
       </div>
