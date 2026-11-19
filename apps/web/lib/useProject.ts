@@ -1,5 +1,5 @@
 "use client";
-import { ProgressEventSchema, type ProgressEvent } from "@frameloop/shared";
+import { connectLive, ProgressEventSchema, type EventSourceCtor, type ProgressEvent } from "@frameloop/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "./api";
@@ -40,19 +40,11 @@ export function useProject(
   }, [refresh]);
 
   useEffect(() => {
-    // EventSource retries by itself on network drops, but gives up for good if the
-    // API answers with an error (e.g. while it restarts); then we reconnect ourselves
-    let source: EventSource;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let closed = false;
-    const connect = () => {
-      source = new EventSource(api.eventsUrl(projectId));
-      source.onerror = () => {
-        if (source.readyState === EventSource.CLOSED && !closed)
-          retry = setTimeout(connect, 3000);
-      };
-      source.onmessage = (msg) => {
-        const parsed = ProgressEventSchema.safeParse(JSON.parse(msg.data));
+    // reconnects after API errors/restarts and refetches on every (re)connect (D10, tested in @frameloop/shared live.test.ts)
+    return connectLive(api.eventsUrl(projectId), {
+      onOpen: () => refreshSoon(),
+      onMessage: (data) => {
+        const parsed = ProgressEventSchema.safeParse(JSON.parse(data));
         if (!parsed.success) return;
         const ev = parsed.data;
         setProject(
@@ -81,16 +73,8 @@ export function useProject(
           );
         if (ev.status !== "running" && ev.status !== "queued") refreshSoon();
         onEventRef.current?.(ev);
-      };
-      // EventSource reconnects by itself; refetch on reconnect to catch missed events
-      source.onopen = () => refreshSoon();
-    };
-    connect();
-    return () => {
-      closed = true;
-      clearTimeout(retry);
-      source.close();
-    };
+      },
+    }, { EventSource: EventSource as unknown as EventSourceCtor });
   }, [projectId, refreshSoon]);
 
   return { project, error, messages, refresh };

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/shell/AppShell";
+import { connectLive, type EventSourceCtor } from "@frameloop/shared";
 import { api, type Session } from "@/lib/api";
 import { AgentStepCard } from "./AgentStepCard";
 import { Composer, type ComposerHandle } from "./Composer";
@@ -33,18 +34,12 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const reload = useCallback(() => { if (session) api.session(session.id).then(setSession).catch(() => undefined); }, [session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!session) return;
-    let es: EventSource;
     let t: ReturnType<typeof setTimeout> | undefined;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let closed = false;
-    const connect = () => {
-      es = new EventSource(api.eventsUrl(session.projectId));
-      es.onmessage = (m) => { const ev = JSON.parse(m.data) as { type?: string }; if (ev.type === "agent.step" || ev.type === "plan.ready") { clearTimeout(t); t = setTimeout(reload, 120); } };
-      es.onopen = () => reload(); // catch up on anything missed while disconnected
-      es.onerror = () => { if (es.readyState === EventSource.CLOSED && !closed) retry = setTimeout(connect, 3000); };
-    };
-    connect();
-    return () => { closed = true; es.close(); clearTimeout(t); clearTimeout(retry); };
+    const stop = connectLive(api.eventsUrl(session.projectId), {
+      onOpen: () => reload(), // catch up on anything missed while disconnected
+      onMessage: (data) => { const ev = JSON.parse(data) as { type?: string }; if (ev.type === "agent.step" || ev.type === "plan.ready") { clearTimeout(t); t = setTimeout(reload, 120); } },
+    }, { EventSource: EventSource as unknown as EventSourceCtor });
+    return () => { stop(); clearTimeout(t); };
   }, [session?.projectId, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // auto-scroll only if the reader is already near the bottom
@@ -79,11 +74,13 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
 
   return (
     <AppShell plan={session?.status === "planning" ? null : session?.plan}>
-      <div className="mx-auto flex h-full max-w-[880px] flex-col px-4 pt-20">
-        <div ref={thread} onScroll={onScroll} className="flex-1 space-y-5 overflow-y-auto pb-6 [scrollbar-width:thin]" aria-live="polite">
+      {/* D8: ONE scroll container (the whole main area), scrollbar hidden; composer pinned below with a fade */}
+      <div className="relative h-full">
+        <div ref={thread} onScroll={onScroll} className="h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="mx-auto max-w-[820px] space-y-5 px-4 pb-48 pt-20" aria-live="polite">
           {loading && <div className="h-24 rounded-xl border border-[#242424] shimmer" />}
           {!loading && !session && (
-            <div className="grid h-full place-items-center text-center">
+            <div className="grid min-h-[60vh] place-items-center text-center">
               <div><p className="font-serif text-5xl">What's your film about?</p><p className="mt-3 text-[#8A8A8A]">Describe a story or one moment. You'll review the plan and the cost before anything is generated.</p></div>
             </div>
           )}
@@ -108,9 +105,12 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
             return <p key={m.id} className="text-[16px] text-[#EDEDED]">{m.text}</p>;
           })}
         </div>
-        {showJump && <button aria-label="Scroll to latest" onClick={() => { nearBottom.current = true; thread.current?.scrollTo({ top: thread.current.scrollHeight, behavior: "smooth" }); setShowJump(false); }} className="absolute bottom-36 left-1/2 grid h-9 w-9 -translate-x-1/2 place-items-center rounded-full bg-white text-black shadow-lg"><ArrowDown size={17} /></button>}
-        <div className="pb-5">
+        </div>
+        {showJump && <button aria-label="Scroll to latest" onClick={() => { nearBottom.current = true; thread.current?.scrollTo({ top: thread.current.scrollHeight, behavior: "smooth" }); setShowJump(false); }} className="absolute bottom-40 left-1/2 z-10 grid h-9 w-9 -translate-x-1/2 place-items-center rounded-full bg-white text-black shadow-lg"><ArrowDown size={17} /></button>}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/90 to-transparent pb-5 pt-16">
+          <div className="pointer-events-auto mx-auto max-w-[820px] px-4">
           <Composer ref={composer} first={!session} disabled={session?.status === "planning" || session?.status === "generating"} aspect={session?.aspect ?? aspect} duration={session?.durationSec ?? duration} onAspect={setAspect} onDuration={setDuration} onSend={send} />
+          </div>
         </div>
       </div>
     </AppShell>

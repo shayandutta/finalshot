@@ -15,12 +15,12 @@ function Tile({ node, aspect, index, message, onOpen }: { node: ApiNode; aspect:
   const failed = node.status === "failed";
   const c = node.continuity;
   return (
-    <div className={`group relative overflow-hidden rounded-lg border ${failed ? "border-[#FF5A5A]" : busy(node) ? "border-[#F5B800]" : "border-[#242424]"}`} style={{ aspectRatio: ratio(aspect) }} title={failed ? message : c?.reason}>
+    <div className={`group relative overflow-hidden rounded-lg border bg-[#050505] ${failed ? "border-[#FF5A5A]" : busy(node) ? "border-[#F5B800]" : "border-[#242424]"}`} style={{ aspectRatio: ratio(aspect) }} title={failed ? message : c?.reason}>
       {node.outputUrl && !failed ? (
         node.type === "shot_video" || node.type === "final_film"
-          ? <video src={node.outputUrl} muted loop playsInline preload="metadata" className="h-full w-full cursor-pointer object-cover" onMouseEnter={(e) => void e.currentTarget.play()} onMouseLeave={(e) => e.currentTarget.pause()} onClick={() => onOpen(node)} />
+          ? <video src={node.outputUrl} muted loop playsInline preload="metadata" className="h-full w-full cursor-pointer object-contain" onMouseEnter={(e) => void e.currentTarget.play()} onMouseLeave={(e) => e.currentTarget.pause()} onClick={() => onOpen(node)} />
           // eslint-disable-next-line @next/next/no-img-element
-          : <img src={node.outputUrl} alt="" className="h-full w-full object-cover" />
+          : <img src={node.outputUrl} alt="" className="h-full w-full object-contain" />
       ) : (
         <div className={`h-full w-full ${busy(node) ? "shimmer" : "bg-[#0F0F0F]"}`} />
       )}

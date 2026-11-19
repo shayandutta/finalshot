@@ -16,12 +16,13 @@ const real = process.env.REAL_JUDGE === "1" && !!process.env.GEMINI_API_KEY;
 const dir = resolve(process.cwd(), "../../evals/judge/bad/paratha");
 
 describe.skipIf(!real)("judge v2 on the Paratha run (real Gemini)", () => {
-  const llm = new LlmClient(
+  const client = () => new LlmClient(
     createTransport({ LLM_PROVIDER: "gemini", GEMINI_API_KEY: process.env.GEMINI_API_KEY!, GEMINI_TEXT_MODEL: process.env.GEMINI_TEXT_MODEL, GEMINI_VISION_MODEL: process.env.GEMINI_VISION_MODEL || "gemini-3.5-flash" } as never),
     budgetHooks({ spentUsd: async () => 0, record: async () => undefined }, Infinity),
   );
 
   it("marks none of the three shots green; shot 2 is not a photograph", async () => {
+    const llm = client(); // built inside the test: a skipped suite must not need the key
     const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as { characters: string[]; location: string; actions: Record<string, string> };
     const sheet = await readFile(join(dir, "sheet.png"));
     const location = await readFile(join(dir, "location.png"));

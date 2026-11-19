@@ -146,9 +146,9 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** The length the user picked, +/- 20% (10s -> 8..12s). */
+/** The length the user picked, +/- 10% (QUICKSTART_MASTERPLAN §4: 10s -> 9..11s). */
 export function targetRange(targetSec: number): { min: number; max: number } {
-  return { min: Math.floor(targetSec * 0.8), max: Math.ceil(targetSec * 1.2) };
+  return { min: Math.floor(targetSec * 0.9), max: Math.ceil(targetSec * 1.1) };
 }
 
 /** Quickstart chat: the shots must add up to (about) the length the user chose. */

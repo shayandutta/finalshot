@@ -54,9 +54,11 @@ describe("locked character appearance", () => {
 });
 
 describe("target length and delivered length", () => {
-  it("holds the plan to the chosen length +/- 20%", () => {
+  it("holds the plan to the chosen length +/- 10%", () => {
     expect(checkTargetLength(base(), 20)).toEqual([]); // 5+4+5+6
-    expect(checkTargetLength(base(), 10)[0]).toMatch(/add up to 20s.*between 8 and 12s/);
+    expect(checkTargetLength(base(), 10)[0]).toMatch(/add up to 20s.*between 9 and 11s/);
+    expect(checkTargetLength(base(), 22)).toEqual([]); // 20 is within 19.8..24.2
+    expect(checkTargetLength(base(), 24)[0]).toMatch(/between 21 and 27s/);
   });
   it("reports what the provider really delivers", () => {
     expect(deliveredSeconds(base(), { mode: "free", maxClipSec: 3, smokeClipSec: null, minClipSec: 0 })).toBe(12);

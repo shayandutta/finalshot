@@ -39,6 +39,7 @@ export function PlanCard({ msg, projectId, aspect, limits, live, status, balance
         <h2 className="font-serif text-[44px] leading-none">{plan.title}</h2>
         <div className="flex flex-wrap gap-1.5">
           {msg.superseded && <span className={chip}>Superseded</span>}
+          {limits?.smokeClipSec && <span className="inline-flex items-center rounded-full border border-[#FF5A5A] bg-[#FF5A5A]/15 px-2.5 py-1 text-[13px] font-semibold tracking-wide text-[#FF5A5A]" title="KAGGLE_SMOKE=true: tiny test clips (17 frames, 8 steps). Set KAGGLE_SMOKE=false in .env for real runs.">TEST MODE</span>}
           <span className={chip}><Clock size={13} aria-hidden /> {total}s</span>
           <span className={chip}><Crop size={13} aria-hidden /> {aspect}</span>
           <span className={chip}><Film size={13} aria-hidden /> {plan.shots.length} shots</span>
