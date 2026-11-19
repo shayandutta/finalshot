@@ -18,12 +18,13 @@ export async function sweepOnce(deps: Deps): Promise<number> {
 
   for (const job of stuck) {
     const log = deps.logger.child({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId });
+    // Kaggle runs take tens of minutes and are tracked by the Kaggle batcher, never by the sweeper
+    if (deps.registry.has(job.node.modelId) && deps.registry.get(job.node.modelId).capabilities.batch) continue;
     if (!job.providerJobId || !deps.registry.has(job.node.modelId)) {
       await failJob(deps, job.id, "stuck job was never submitted to a provider");
       continue;
     }
     const adapter = deps.registry.get(job.node.modelId);
-    if (adapter.capabilities.batch) continue; // Kaggle runs are tracked by the Kaggle batcher
     let status: ProviderStatus;
     try {
       status = ProviderStatusSchema.parse(await adapter.getStatus(job.providerJobId));
