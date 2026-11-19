@@ -17,9 +17,28 @@ Rules:
 - "camera" is one of: wide, medium, close, over_shoulder.
 - "durationSec" is a whole number from 3 to 8. The whole film is at most 60 seconds.
 - "order" numbers the shots 1, 2, 3 ... with no gaps.
+- "logline": one or two sentences that sell the film (no spoilers needed, no hype words).
 - All characters are fictional. Never describe a real person.
 - Reply with JSON only, matching the schema. No markdown, no commentary.`;
 
 export function shotlistPrompt(script: string): string {
   return `Break this script into a shot list.\n\nScript:\n<<<\n${script}\n>>>`;
 }
+
+/** Quickstart chat: plan (or re-plan) with the user's settings, reference notes and the previous plan. */
+export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown }): string {
+  const parts = [
+    `Target length: about ${input.durationSec} seconds in total. Aspect ratio: ${input.aspect}.`,
+    ...(input.references.length ? ["Reference images the user attached (use these looks for the matching characters/locations):", ...input.references.map((r) => `- ${r}`)] : []),
+  ];
+  if (input.previousPlan) {
+    parts.push("", "Current plan (JSON):", JSON.stringify(input.previousPlan), "", `Revise the plan according to this instruction, keeping everything else the same: ${input.text}`);
+  } else {
+    parts.push("", "Break this script or idea into a shot list.", "", "Script:", "<<<", input.text, ">>>");
+  }
+  return parts.join("\n");
+}
+
+export const DESCRIBE_REFERENCE_SYSTEM = `You describe a reference image of a FICTIONAL character or place for a film pre-production tool.
+Reply with JSON only: {"description": "..."}: one sentence, at most 40 words, covering what should stay consistent
+(age range, build, hair, clothing, colours; or for places: setting, architecture, light). Never identify real people.`;

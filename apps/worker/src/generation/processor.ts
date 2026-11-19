@@ -1,4 +1,5 @@
 import { nextUtcReset, PermanentError, ProviderQuotaError } from "@frameloop/providers";
+import { sizeFor } from "@frameloop/shared";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
@@ -52,7 +53,8 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const rank = { character_sheet: 0, location_ref: 1, shot_keyframe: 2 } as Record<string, number>;
     const refNodes = parents.filter((p) => p.outputKey?.endsWith(".png")).sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9));
     const refs = await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!)));
-    const input = buildGenInput(job.node, parents, refs);
+    const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
+    const input = buildGenInput(job.node, parents, refs, sizeFor(project?.aspect));
     ({ providerJobId } = await adapter.submit(input));
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId } });
     log.info({ providerJobId, adapter: adapter.id }, "submitted to provider");

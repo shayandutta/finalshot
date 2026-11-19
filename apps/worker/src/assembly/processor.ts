@@ -3,6 +3,7 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
+import { sizeFor } from "@frameloop/shared";
 import { assembleFilm } from "./assemble";
 
 const WAIT_MS = 3_000;
@@ -42,7 +43,8 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0 });
 
   const clips = await Promise.all(ordered.map((s) => deps.storage.get(s.outputKey!)));
-  const film = await assembleFilm(clips);
+  const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
+  const film = await assembleFilm(clips, sizeFor(project?.aspect));
   log.info({ shots: ordered.length, bytes: film.length }, "film assembled");
   await completeJob(deps, job.id, { bytes: film, ext: "mp4", contentType: "video/mp4" });
 }

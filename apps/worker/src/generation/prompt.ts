@@ -7,8 +7,6 @@ interface NodeLike {
   seed: number;
 }
 
-const WIDTH = 832; // matches the video size (SPEC_ADDENDUM A4)
-const HEIGHT = 480;
 
 const p = (n: NodeLike) => n.params as Record<string, string | number | undefined>;
 
@@ -41,14 +39,15 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
   }
 }
 
-export function buildGenInput(node: NodeLike, parents: NodeLike[], refImages: Buffer[]): GenInput {
+/** size comes from the project's aspect ratio (16:9 832x480, 9:16 480x832, 1:1 640x640). */
+export function buildGenInput(node: NodeLike, parents: NodeLike[], refImages: Buffer[], size: { width: number; height: number } = { width: 832, height: 480 }): GenInput {
   const params = node.params as Record<string, unknown>;
   return {
     nodeType: node.type as NodeType,
     prompt: buildPrompt(node, parents),
     seed: node.seed,
-    width: WIDTH,
-    height: HEIGHT,
+    width: size.width,
+    height: size.height,
     durationSec: typeof params.durationSec === "number" ? params.durationSec : undefined,
     refImages,
     params,

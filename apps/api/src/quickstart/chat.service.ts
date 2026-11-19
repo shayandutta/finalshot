@@ -1,0 +1,246 @@
+import { ConflictException, Injectable, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
+import type { Prisma } from "@frameloop/db";
+import { agentPlanPrompt, DESCRIBE_REFERENCE_SYSTEM, SHOTLIST_SYSTEM } from "@frameloop/llm";
+import {
+  AGENT_STEPS, checkShotList, estimatePlanCredits, projectChannel, ShotListSchema,
+  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState,
+} from "@frameloop/shared";
+import { randomUUID } from "node:crypto";
+import { Redis } from "ioredis";
+import { z } from "zod";
+import { env } from "../env";
+import { JobsService } from "../jobs/jobs.service";
+import { LlmService } from "../llm/llm.service";
+import { PipelineService } from "../pipeline/pipeline.service";
+import { PrismaService } from "../prisma.service";
+import { StorageService } from "../storage.service";
+import { QuickstartService } from "./quickstart.service";
+
+const now = () => new Date().toISOString();
+const msgId = () => randomUUID().slice(0, 12);
+const words = (t: string) => t.trim().split(/\s+/).length;
+
+/**
+ * Chat-style Quickstart (QUICKSTART_CHAT §6). Planning runs in the background and
+ * reports each real step as an agent.step event on the project's SSE stream; the
+ * whole thread is stored on the session so a reload rebuilds it.
+ */
+@Injectable()
+export class QuickstartChatService implements OnModuleDestroy {
+  private readonly redis = new Redis(env.REDIS_URL, { lazyConnect: true });
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly llm: LlmService,
+    private readonly quickstart: QuickstartService,
+    private readonly jobs: JobsService,
+    private readonly storage: StorageService,
+    @Optional() private readonly pipeline?: PipelineService,
+  ) {}
+
+  async onModuleDestroy() {
+    await this.redis.quit().catch(() => undefined);
+  }
+
+  /** First message: new project + session, planning starts in the background. */
+  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[] }) {
+    const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect } });
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })) };
+    const session = await this.prisma.db.quickstartSession.create({
+      data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
+    });
+    void this.plan(session.id, body.text, body.attachmentIds);
+    return this.get(userId, session.id);
+  }
+
+  /** Follow-up: re-plan from the previous plan + the instruction. */
+  async message(userId: string, sessionId: string, body: { text: string; attachmentIds?: string[] }) {
+    const s = await this.own(userId, sessionId);
+    if (s.status === "planning") throw new ConflictException("still planning; wait for the current plan");
+    if (s.status === "generating") throw new ConflictException("this film is already generating; open the canvas to change it");
+    const messages = s.messages as unknown as ChatMessage[];
+    messages.push({ id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: (body.attachmentIds ?? []).map((id) => ({ id })) });
+    await this.save(sessionId, { messages, status: "planning" });
+    void this.plan(sessionId, body.text, body.attachmentIds ?? []);
+    return this.get(userId, sessionId);
+  }
+
+  async get(userId: string, sessionId: string) {
+    const s = await this.own(userId, sessionId);
+    const messages = s.messages as unknown as ChatMessage[];
+    // attachments: short-lived URLs for thumbnails
+    const ids = messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? []);
+    const assets = ids.length ? await this.prisma.db.userAsset.findMany({ where: { id: { in: ids }, userId } }) : [];
+    for (const m of messages) {
+      for (const a of m.attachments ?? []) {
+        const asset = assets.find((x) => x.id === a.id);
+        if (asset) a.url = await this.storage.storage.presignedUrl(asset.storageKey, 3600);
+      }
+    }
+    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages };
+  }
+
+  async latest(userId: string, projectId: string) {
+    const s = await this.prisma.db.quickstartSession.findFirst({ where: { projectId, project: { userId } }, orderBy: { createdAt: "desc" } });
+    if (!s) throw new NotFoundException("no Quickstart session for this project");
+    return this.get(userId, s.id);
+  }
+
+  /** Inline shot edits on the plan card: validate, re-estimate, store. */
+  async editPlan(userId: string, sessionId: string, plan: unknown) {
+    const s = await this.own(userId, sessionId);
+    if (s.status !== "ready") throw new ConflictException("the plan can only be edited before approval");
+    const parsed = ShotListSchema.parse(plan);
+    const problems = checkShotList(parsed);
+    if (problems.length) throw new UnprocessableEntityException({ message: problems[0], errors: problems });
+    const messages = s.messages as unknown as ChatMessage[];
+    const card = [...messages].reverse().find((m) => m.kind === "plan" && !m.superseded);
+    if (card) { card.plan = parsed; card.estimate = estimatePlanCredits(parsed); }
+    await this.save(sessionId, { messages, plan: parsed });
+    return this.get(userId, sessionId);
+  }
+
+  /** Approve: build the graph (same path as the canvas), then generate everything. */
+  async approve(userId: string, sessionId: string) {
+    const s = await this.own(userId, sessionId);
+    if (s.status !== "ready" || !s.plan) throw new ConflictException("nothing to approve yet");
+    const plan = ShotListSchema.parse(s.plan);
+    await this.quickstart.approve(userId, s.projectId, plan);
+    const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, "all");
+    const messages = s.messages as unknown as ChatMessage[];
+    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Generating your film." }, { id: msgId(), role: "assistant", kind: "progress", ts: now() });
+    await this.save(sessionId, { messages, status: "generating" });
+    return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length };
+  }
+
+  // ---------- planning ----------
+
+  private async plan(sessionId: string, text: string, attachmentIds: string[]) {
+    const s = await this.prisma.db.quickstartSession.findUniqueOrThrow({ where: { id: sessionId } });
+    const projectId = s.projectId;
+    const messages = s.messages as unknown as ChatMessage[];
+    const previous = s.plan ? ShotListSchema.parse(s.plan) : undefined;
+    const steps: StepState[] = AGENT_STEPS.map((x) => ({ id: x.id, status: "pending" }));
+    const card: ChatMessage = { id: msgId(), role: "assistant", kind: "steps", ts: now(), steps };
+    messages.push(card);
+    await this.save(sessionId, { messages, status: "planning" });
+    if (this.pipeline && !previous) {
+      await this.pipeline.startRun(projectId);
+      await this.pipeline.record(projectId, "script", "succeeded", `${words(text)} words`);
+    }
+
+    const step = async <T>(id: AgentStepId, fn: () => Promise<{ value: T; note?: string }>): Promise<T> => {
+      const st = steps.find((x) => x.id === id)!;
+      st.status = "active";
+      st.startedAt = now();
+      await this.persistStep(sessionId, projectId, messages, st);
+      try {
+        const r = await fn();
+        st.status = "done";
+        st.endedAt = now();
+        if (r.note) st.note = r.note;
+        await this.persistStep(sessionId, projectId, messages, st);
+        return r.value;
+      } catch (err) {
+        st.status = "error";
+        st.endedAt = now();
+        st.note = (err as Error).message.slice(0, 200);
+        await this.persistStep(sessionId, projectId, messages, st);
+        throw err;
+      }
+    };
+
+    try {
+      await step("read", async () => ({ value: null, note: `${words(text)} words` }));
+      const references = await step("understand", async () => {
+        const notes = await this.describeReferences(projectId, attachmentIds);
+        return { value: notes, note: previous ? "revising the current plan" : notes.length ? `${notes.length} reference image(s)` : undefined };
+      });
+      const { value: planned, repairs } = await step("plan", async () => {
+        const r = await this.llm.client.structured(ShotListSchema, {
+          purpose: "shotlist",
+          system: SHOTLIST_SYSTEM,
+          prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references, previousPlan: previous }),
+          projectId,
+          check: checkShotList,
+        });
+        return { value: r, note: `${r.value.characters.length} characters · ${r.value.locations.length} locations · ${r.value.shots.length} shots` };
+      });
+      await step("check", async () => {
+        const problems = checkShotList(planned);
+        if (problems.length) throw new Error(problems[0]);
+        return { value: null, note: repairs ? `Fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : "schema and references valid" };
+      });
+      const estimate = await step("estimate", async () => {
+        const credits = estimatePlanCredits(planned);
+        return { value: credits, note: `~${credits} credits` };
+      });
+      await step("save", async () => {
+        for (const m of messages) if (m.kind === "plan") m.superseded = true;
+        messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: previous ? "Here's the revised plan. Check the estimate and approve to generate." : "Your film is ready to review. Check the estimate and approve to generate." });
+        messages.push({ id: msgId(), role: "assistant", kind: "plan", ts: now(), plan: planned, estimate });
+        await this.prisma.db.project.update({ where: { id: projectId }, data: { title: planned.title } });
+        return { value: null };
+      });
+      const secs = Math.max(1, Math.round((Date.parse(steps.at(-1)!.endedAt!) - Date.parse(steps[0]!.startedAt!)) / 1000));
+      card.summary = `Planned in ${secs}s · ${planned.shots.length} shots`;
+      await this.save(sessionId, { messages, plan: planned, status: "ready" });
+      await this.pipeline?.record(projectId, "shotlist", "succeeded", `${planned.shots.length} shots`);
+    } catch (err) {
+      const reason = (err as Error).message;
+      messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: `I couldn't finish the plan: ${reason}. Try rephrasing, or send it again.` });
+      await this.save(sessionId, { messages, status: previous ? "ready" : "failed" });
+    }
+    await this.emit({ type: "plan.ready", projectId, sessionId });
+  }
+
+  /** Vision model turns each attached reference photo into a short look description (stored on the asset). */
+  private async describeReferences(projectId: string, ids: string[]): Promise<string[]> {
+    if (!ids.length) return [];
+    const assets = await this.prisma.db.userAsset.findMany({ where: { id: { in: ids }, status: "ready" } });
+    const notes: string[] = [];
+    for (const a of assets) {
+      if (!a.description) {
+        const { value } = await this.llm.client.structured(z.object({ description: z.string().min(3).max(400) }), {
+          purpose: "reference",
+          system: DESCRIBE_REFERENCE_SYSTEM,
+          prompt: "Describe this reference image.",
+          images: [{ mimeType: a.mimeType, data: await this.storage.storage.get(a.storageKey) }],
+          projectId,
+        });
+        a.description = value.description;
+        await this.prisma.db.userAsset.update({ where: { id: a.id }, data: { description: value.description } });
+      }
+      notes.push(a.description);
+    }
+    return notes;
+  }
+
+  private async persistStep(sessionId: string, projectId: string, messages: ChatMessage[], st: StepState) {
+    await this.save(sessionId, { messages });
+    const def = AGENT_STEPS.find((x) => x.id === st.id)!;
+    await this.emit({ type: "agent.step", projectId, sessionId, phase: def.phase, step: st.id, status: st.status === "error" ? "error" : st.status === "done" ? "done" : "active", startedAt: st.startedAt!, endedAt: st.endedAt, note: st.note });
+  }
+
+  private save(sessionId: string, data: { messages?: ChatMessage[]; plan?: ShotList; status?: string }) {
+    return this.prisma.db.quickstartSession.update({
+      where: { id: sessionId },
+      data: {
+        ...(data.messages ? { messages: data.messages as unknown as Prisma.InputJsonValue } : {}),
+        ...(data.plan ? { plan: data.plan as unknown as Prisma.InputJsonValue } : {}),
+        ...(data.status ? { status: data.status } : {}),
+      },
+    });
+  }
+
+  private async emit(event: AgentEvent) {
+    if (this.redis.status === "wait") await this.redis.connect();
+    await this.redis.publish(projectChannel(event.projectId), JSON.stringify(event));
+  }
+
+  private async own(userId: string, sessionId: string) {
+    const s = await this.prisma.db.quickstartSession.findFirst({ where: { id: sessionId, project: { userId } } });
+    if (!s) throw new NotFoundException("session not found");
+    return s;
+  }
+}

@@ -1,0 +1,82 @@
+import { z } from "zod";
+import { CREDIT_COSTS } from "./costs";
+import type { ShotList } from "./shotList";
+
+/** Film aspect ratios -> generation size (images, video clips and the assembled film). */
+export const ASPECTS = {
+  "16:9": { width: 832, height: 480 },
+  "9:16": { width: 480, height: 832 },
+  "1:1": { width: 640, height: 640 },
+} as const;
+export type Aspect = keyof typeof ASPECTS;
+export const sizeFor = (aspect: string | null | undefined) => ASPECTS[(aspect ?? "16:9") as Aspect] ?? ASPECTS["16:9"];
+
+export const DURATIONS = [10, 20, 30] as const;
+
+/** The agent's planning steps, in order (QUICKSTART_CHAT §3). */
+export const AGENT_STEPS = [
+  { id: "read", label: "Reading your script", phase: "Understanding request" },
+  { id: "understand", label: "Understanding the request", phase: "Understanding request" },
+  { id: "plan", label: "Planning the storyboard", phase: "Planning the film" },
+  { id: "check", label: "Checking the plan", phase: "Planning the film" },
+  { id: "estimate", label: "Estimating cost", phase: "Planning the film" },
+  { id: "save", label: "Saving the plan", phase: "Planning the film" },
+] as const;
+export type AgentStepId = (typeof AGENT_STEPS)[number]["id"];
+
+export interface StepState {
+  id: AgentStepId;
+  status: "pending" | "active" | "done" | "error";
+  startedAt?: string;
+  endedAt?: string;
+  note?: string;
+}
+
+/** Messages in a Quickstart thread (stored on the session, so a reload restores everything). */
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  kind: "text" | "steps" | "plan" | "progress";
+  ts: string;
+  text?: string;
+  attachments?: { id: string; url?: string }[];
+  steps?: StepState[];
+  summary?: string; // "Planned in 11s · 4 shots"
+  plan?: ShotList;
+  estimate?: number;
+  superseded?: boolean;
+}
+
+export const AgentStepEventSchema = z.object({
+  type: z.literal("agent.step"),
+  projectId: z.string(),
+  sessionId: z.string(),
+  phase: z.string(),
+  step: z.string(),
+  status: z.enum(["active", "done", "error"]),
+  startedAt: z.string(),
+  endedAt: z.string().optional(),
+  note: z.string().optional(),
+});
+export const PlanReadyEventSchema = z.object({ type: z.literal("plan.ready"), projectId: z.string(), sessionId: z.string() });
+export const AgentEventSchema = z.discriminatedUnion("type", [AgentStepEventSchema, PlanReadyEventSchema]);
+export type AgentEvent = z.infer<typeof AgentEventSchema>;
+
+export const SessionCreateBody = z.object({
+  text: z.string().min(3).max(8000),
+  aspect: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
+  durationSec: z.union([z.literal(10), z.literal(20), z.literal(30)]).default(20),
+  attachmentIds: z.array(z.string()).max(4).default([]),
+  fictional: z.literal(true, { error: "confirm that these characters are fictional" }),
+});
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true }).partial({ fictional: true });
+
+/** Credits the plan will cost once generated (same table the jobs use). */
+export function estimatePlanCredits(plan: ShotList): number {
+  return (
+    plan.characters.length * CREDIT_COSTS.character_sheet +
+    plan.locations.length * CREDIT_COSTS.location_ref +
+    plan.shots.reduce((s, x) => s + CREDIT_COSTS.shot_keyframe + CREDIT_COSTS.shot_video_per_sec * x.durationSec, 0) +
+    CREDIT_COSTS.final_film
+  );
+}

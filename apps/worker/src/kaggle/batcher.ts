@@ -1,4 +1,5 @@
 import { followLogs, KAGGLE_MODEL_ID, framesFor, type KaggleBudget, type KaggleVideoAdapter, type ManifestShot } from "@frameloop/providers";
+import { sizeFor } from "@frameloop/shared";
 import { randomUUID } from "node:crypto";
 import { access, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -97,6 +98,7 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
     const runId = `run-${randomUUID().slice(0, 8)}`;
     if (!(await cfg.budget.acquire(runId))) return; // another worker owns the account's run
     const dir = join(cfg.runsDir, runId);
+    const size = sizeFor((await deps.prisma.project.findUnique({ where: { id: batch[0]!.job.projectId }, select: { aspect: true } }))?.aspect);
     try {
       const shots = await Promise.all(
         batch.map(async ({ job, keyframe }): Promise<ManifestShot & { image: Buffer }> => {
@@ -108,8 +110,8 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
             image: await deps.storage.get(keyframe.outputKey!),
             prompt: `${params.motionPrompt}. ${action}`.slice(0, 800),
             seed: job.node.seed,
-            width: 832,
-            height: 480,
+            width: size.width,
+            height: size.height,
             numFrames: cfg.smoke ? 17 : framesFor(Math.min(params.durationSec, cfg.maxClipSeconds), FPS),
             fps: FPS,
           };

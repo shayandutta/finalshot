@@ -20,6 +20,7 @@ export const ShotSchema = z.object({
 
 export const ShotListSchema = z.object({
   title: z.string().min(1).max(200),
+  logline: z.string().max(500).optional(), // one or two sentences for the plan card
   characters: z.array(Entity).min(1).max(4),
   locations: z.array(Entity).min(1).max(3),
   shots: z.array(ShotSchema).min(3).max(10),

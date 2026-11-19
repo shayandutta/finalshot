@@ -74,6 +74,7 @@ model Project {
   userId      String
   title       String
   showcase    Boolean  @default(false) // only showcase projects stream publicly (SPEC_ADDENDUM_2 §4)
+  aspect      String   @default("16:9") // 16:9 | 9:16 | 1:1: sets image/video/film sizes
   activeRunId String? // the run new pipeline events belong to
   createdAt   DateTime @default(now())
   user       User     @relation(fields: [userId], references: [id])
@@ -82,6 +83,7 @@ model Project {
   jobs       Job[]
   llmCalls   LlmCall[]
   pipelineEvents PipelineEvent[]
+  quickstartSessions QuickstartSession[]
 
   @@index([userId])
 }
@@ -356,4 +358,34 @@ model PipelineEvent {
 
   @@index([projectId, runId, ts])
   @@index([runId, ts])
+}
+
+// One chat-style Quickstart conversation: the thread, the current plan, its settings (QUICKSTART_CHAT §6)
+model QuickstartSession {
+  id          String   @id @default(cuid())
+  projectId   String
+  messages    Json     // ChatMessage[]: user lines, step cards, plan cards, progress card
+  plan        Json?    // the current (latest, not superseded) ShotList
+  aspect      String   @default("16:9")
+  durationSec Int      @default(20)
+  status      String   @default("planning") // planning | ready | generating | failed
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
+
+// Reference images a user attaches in Quickstart (fictional subjects only)
+model UserAsset {
+  id          String   @id @default(cuid())
+  userId      String
+  storageKey  String
+  mimeType    String
+  sizeBytes   Int
+  status      String   @default("uploading") // uploading | ready
+  description String   @default("") // filled by the vision model during planning
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
