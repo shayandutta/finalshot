@@ -1,72 +1,82 @@
-"use client";
-import { Film, Plus } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { toast } from "sonner";
-import { api } from "@/lib/api";
-import type { ProjectSummary } from "@/lib/types";
+import { GlassLoop } from "@/components/landing/GlassLoop";
+import { landing } from "@/lib/landing";
 
-/** Studio home: project list + new project. Posters and Quickstart arrive later. */
-export default function Home() {
-  const router = useRouter();
-  const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
-  const [title, setTitle] = useState("");
+const section = "mx-auto max-w-6xl px-6 py-24";
+const kicker = "font-mono text-xs uppercase tracking-[0.25em] text-accent";
 
-  useEffect(() => {
-    api.listProjects().then(setProjects).catch((err) => toast.error((err as Error).message));
-  }, []);
-
-  const create = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    try {
-      const p = await api.createProject(title.trim());
-      router.push(`/projects/${p.id}/quickstart`);
-    } catch (err) {
-      toast.error((err as Error).message);
-    }
-  };
-
+/** Public landing page (SPEC_ADDENDUM_2 §5). Static for now; content in lib/landing.ts, CMS later. */
+export default function Landing() {
+  const { hero, loop, howItWorks, underTheGlass, cta } = landing;
   return (
-    <main className="mx-auto max-w-5xl px-8 py-14">
-      <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent">frameloop · studio</p>
-      <h1 className="mt-3 text-5xl font-semibold tracking-tight">Your <em className="font-serif font-normal">films</em></h1>
+    <main className="overflow-x-hidden">
+      <nav className="glass-2 sticky top-0 z-30 flex h-14 items-center justify-between border-x-0 border-t-0 px-6">
+        <span className="flex items-center gap-2 font-semibold tracking-tight"><GlassLoop className="h-6 w-10" /> frameloop</span>
+        <Link href="/studio" className="rounded-chip px-3 py-1.5 text-sm text-text-muted hover:text-text">Studio</Link>
+      </nav>
 
-      <form onSubmit={create} className="mt-10 flex gap-2">
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Name a new film…"
-          aria-label="New film title"
-          className="flex-1 glass-2 rounded-card px-4 py-3 text-text placeholder:text-text-faint focus:border-accent focus:outline-none"
-        />
-        <button className="inline-flex items-center gap-2 rounded-card bg-accent px-5 font-medium text-accent-fg hover:brightness-110">
-          <Plus size={16} /> New film
-        </button>
-      </form>
+      <header className="relative flex min-h-[86vh] items-center">
+        <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60%_50%_at_70%_40%,rgb(142_197_255/0.18),transparent),radial-gradient(40%_40%_at_20%_80%,rgb(214_243_255/0.10),transparent)]" />
+        <GlassLoop className="pointer-events-none absolute right-[-6%] top-1/2 -z-10 w-[60vw] max-w-3xl -translate-y-1/2 opacity-70 motion-safe:animate-[pulse_8s_ease-in-out_infinite]" />
+        <div className={`${section} relative`}>
+          <p className={kicker}>{hero.kicker}</p>
+          <h1 className="mt-5 max-w-4xl text-6xl font-semibold leading-[0.95] tracking-[-0.04em] sm:text-8xl">
+            {hero.headline[0]} <em className="font-serif font-normal tracking-normal">{hero.headline[1]}</em>
+          </h1>
+          <p className="mt-8 max-w-xl text-lg text-text-muted">{hero.sub}</p>
+          <div className="mt-10 flex flex-wrap gap-3">
+            <Link href={hero.primary.href} className="prism rounded-card bg-accent px-6 py-3 font-medium text-accent-fg hover:brightness-105">{hero.primary.label}</Link>
+            <a href={hero.secondary.href} className="glass-2 prism rounded-card px-6 py-3 font-medium text-text">{hero.secondary.label}</a>
+          </div>
+        </div>
+      </header>
 
-      {projects === null && <div className="mt-10 grid grid-cols-3 gap-4">{[0, 1, 2].map((i) => <div key={i} className="h-36 animate-pulse rounded-card bg-surface-1" />)}</div>}
+      <section id="loop" className={section} aria-labelledby="loop-title">
+        <h2 id="loop-title" className="text-4xl font-semibold tracking-tight">{loop.title}</h2>
+        <div className="mt-10 grid gap-4 md:grid-cols-3">
+          {loop.panes.map((p, i) => (
+            <article key={p.step} className={`glass-${(i % 3) + 1} prism rounded-card p-6`}>
+              <p className="font-mono text-xs text-text-faint">0{i + 1}</p>
+              <h3 className="mt-2 font-serif text-3xl italic">{p.step}</h3>
+              <p className="mt-3 text-text-muted">{p.body}</p>
+            </article>
+          ))}
+        </div>
+      </section>
 
-      {projects?.length === 0 && (
-        <p className="mt-16 text-center font-serif text-3xl text-text-muted">Your first film starts with a sentence.</p>
-      )}
-
-      {projects && projects.length > 0 && (
-        <ul className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {projects.map((p) => (
-            <li key={p.id}>
-              <Link href={`/projects/${p.id}`} className="group block glass-1 prism rounded-card p-5 transition-transform hover:-translate-y-1">
-                <div className="flex aspect-[832/480] items-center justify-center rounded-chip bg-surface-2 text-text-faint">
-                  <Film size={28} strokeWidth={1.25} aria-hidden />
-                </div>
-                <h2 className="mt-4 truncate font-serif text-2xl group-hover:text-accent">{p.title}</h2>
-                <p className="mt-1 font-mono text-xs text-text-faint">{new Date(p.createdAt).toLocaleString()}</p>
-              </Link>
+      <section className={section} aria-labelledby="how-title">
+        <h2 id="how-title" className="text-4xl font-semibold tracking-tight">{howItWorks.title}</h2>
+        <ol className="mt-10 flex snap-x gap-4 overflow-x-auto pb-4">
+          {howItWorks.slides.map((s, i) => (
+            <li key={s.label} className="glass-1 prism w-72 shrink-0 snap-start rounded-card p-6">
+              <div className="flex items-center gap-2 font-mono text-xs text-accent">{s.label}{i < howItWorks.slides.length - 1 && <span aria-hidden className="text-text-faint">→</span>}</div>
+              <p className="mt-3 text-text-muted">{s.body}</p>
             </li>
           ))}
-        </ul>
-      )}
+        </ol>
+      </section>
+
+      <section className={section} aria-labelledby="glass-title">
+        <div className="glass-1 rounded-card p-8">
+          <h2 id="glass-title" className="text-3xl font-semibold tracking-tight">{underTheGlass.title}</h2>
+          <p className="mt-2 max-w-2xl text-text-muted">{underTheGlass.body} Press <kbd className="rounded border border-border px-1.5 font-mono text-xs">X</kbd> for X-ray.</p>
+          <div className="mt-8 grid gap-3 md:grid-cols-4">
+            {underTheGlass.parts.map((p, i) => (
+              <div key={p.name} className="glass-2 rounded-chip p-4">
+                <p className="font-mono text-sm text-text">{p.name}{i < underTheGlass.parts.length - 1 && <span aria-hidden className="ml-2 text-text-faint">→</span>}</p>
+                <p className="mt-1 text-xs text-text-muted">{p.note}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className={`${section} text-center`}>
+        <p className="text-5xl font-semibold tracking-tight">{cta.line.split(" ").slice(0, -1).join(" ")} <em className="font-serif font-normal">{cta.line.split(" ").at(-1)}</em></p>
+        <Link href={cta.button.href} className="prism mt-8 inline-block rounded-card bg-accent px-6 py-3 font-medium text-accent-fg">{cta.button.label}</Link>
+      </section>
+
+      <footer className="border-t border-border px-6 py-8 text-center text-xs text-text-faint">frameloop · open models on free tiers · every shot checked</footer>
     </main>
   );
 }

@@ -24,7 +24,7 @@ export function TopBar(props: {
   return (
     <header className="glass-2 relative z-20 flex h-14 shrink-0 items-center justify-between border-x-0 border-t-0 px-4">
       <div className="flex items-center gap-3">
-        <Link href="/" className="rounded-chip p-1.5 text-text-muted hover:bg-surface-2" aria-label="Back to studio">
+        <Link href="/studio" className="rounded-chip p-1.5 text-text-muted hover:bg-surface-2" aria-label="Back to studio">
           <ArrowLeft size={16} />
         </Link>
         <h1 className="font-serif text-2xl leading-none">{props.title}</h1>
