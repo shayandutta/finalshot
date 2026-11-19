@@ -12,7 +12,8 @@
     "eval:continuity": "tsx src/evals/continuity.ts",
     "eval:samples": "tsx src/evals/makeSamples.ts",
     "compare": "tsx src/evals/compare.ts",
-    "bakeoff:style": "tsx src/evals/bakeoff.ts"
+    "bakeoff:style": "tsx src/evals/bakeoff.ts",
+    "bakeoff:video": "tsx src/evals/bakeoffVideo.ts"
   },
   "dependencies": {
     "@frameloop/db": "workspace:*",

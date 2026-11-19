@@ -1,0 +1,197 @@
+"""
+frameloop video on Modal (QUICKSTART_MASTERPLAN Q8 step 2).
+
+Two image-to-video models on an H100, weights cached in a Modal Volume, one authenticated web
+endpoint for the worker (submit -> call id; poll result). Containers stay warm 5 minutes after
+the last clip (a film's clips land in that window) and then scale to zero.
+
+  a) ltx2   Lightricks LTX-2 + distilled LoRA (8 steps, CFG 1), with audio
+            licence: code Apache-2.0; weights "LTX-2 Community License" (commercial terms unconfirmed)
+  b) wan22  Wan2.2-I2V-A14B + Wan2.2-Lightning 4-step LoRA (high/low noise), Apache-2.0
+
+Deploy:   modal deploy modal/frameloop_video.py            (pnpm modal:deploy)
+Prefetch: modal run modal/frameloop_video.py::prefetch     (downloads weights on a cheap CPU box)
+"""
+import base64
+import io
+import os
+import tempfile
+import time
+
+import modal
+
+app = modal.App("frameloop-video")
+weights = modal.Volume.from_name("frameloop-weights", create_if_missing=True)
+H100_USD_PER_SEC = 0.001097  # modal.com/pricing, 2026-11-20
+
+image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .apt_install("ffmpeg", "git")
+    .pip_install(
+        "torch==2.6.0", "transformers>=4.51", "accelerate>=1.4", "sentencepiece", "ftfy", "peft>=0.15",
+        "imageio[ffmpeg]", "av", "huggingface_hub[hf_transfer]", "fastapi[standard]", "pillow",
+        # LTX-2 and Wan2.2 pipelines need a recent diffusers; pin to a commit after the bake-off
+        "diffusers @ git+https://github.com/huggingface/diffusers@main",
+    )
+    .env({"HF_HOME": "/weights/hf", "HF_HUB_ENABLE_HF_TRANSFER": "1"})
+)
+
+LTX_REPO = "Lightricks/LTX-2"
+WAN_REPO = "Wan-AI/Wan2.2-I2V-A14B-Diffusers"
+LIGHTNING_REPO = "lightx2v/Wan2.2-Lightning"
+LIGHTNING_DIR = "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1"
+
+
+@app.function(image=image, volumes={"/weights": weights}, timeout=3 * 3600, cpu=4, memory=16384)
+def prefetch(which: str = "all"):
+    """Download weights into the volume on a CPU container (no H100 time spent waiting on downloads)."""
+    from huggingface_hub import snapshot_download
+
+    if which in ("all", "ltx2"):
+        snapshot_download(LTX_REPO, allow_patterns=["*.json", "*.txt", "*.model", "tokenizer/*", "text_encoder/*", "transformer/*",
+                                                   "vae/*", "audio_vae/*", "vocoder/*", "connectors/*", "scheduler/*",
+                                                   "ltx-2-19b-distilled-lora-384.safetensors"])
+    if which in ("all", "wan22"):
+        snapshot_download(WAN_REPO)
+        snapshot_download(LIGHTNING_REPO, allow_patterns=[f"{LIGHTNING_DIR}/*.safetensors"])
+    weights.commit()
+
+
+def _image(b64: str, width: int, height: int):
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
+    # cover-crop to the target aspect, then resize
+    tw, th = width, height
+    scale = max(tw / img.width, th / img.height)
+    img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+    left, top = (img.width - tw) // 2, (img.height - th) // 2
+    return img.crop((left, top, left + tw, top + th))
+
+
+@app.cls(image=image, gpu="H100", volumes={"/weights": weights}, timeout=1800, scaledown_window=300)
+class Ltx2:
+    @modal.enter()
+    def load(self):
+        import torch
+        from diffusers import DiffusionPipeline
+
+        t0 = time.time()
+        self.pipe = DiffusionPipeline.from_pretrained(LTX_REPO, torch_dtype=torch.bfloat16).to("cuda")
+        self.pipe.load_lora_weights(LTX_REPO, weight_name="ltx-2-19b-distilled-lora-384.safetensors", adapter_name="distilled")
+        self.pipe.set_adapters(["distilled"], adapter_weights=[1.0])
+        if hasattr(self.pipe, "vae") and hasattr(self.pipe.vae, "enable_tiling"):
+            self.pipe.vae.enable_tiling()
+        self.load_seconds = time.time() - t0
+
+    @modal.method()
+    def generate(self, image_b64: str, prompt: str, seconds: float, width: int, height: int, seed: int) -> dict:
+        import torch
+
+        t0 = time.time()
+        w, h = width // 32 * 32, height // 32 * 32  # LTX-2: multiples of 32
+        frames = int(round(seconds * 24 / 8)) * 8 + 1  # 8k + 1 frames at 24 fps
+        out = self.pipe(image=_image(image_b64, w, h), prompt=prompt, width=w, height=h, num_frames=frames, frame_rate=24.0,
+                        num_inference_steps=8, guidance_scale=1.0, generator=torch.Generator("cuda").manual_seed(seed))
+        video = out.frames[0]
+        audio = getattr(out, "audio", None)
+        mp4 = _encode(video, 24, audio, getattr(getattr(self.pipe, "vocoder", None), "config", None))
+        return {"video_b64": base64.b64encode(mp4).decode(), "gen_seconds": time.time() - t0, "load_seconds": self.load_seconds,
+                "model": "ltx2-distilled", "audio": audio is not None}
+
+
+@app.cls(image=image, gpu="H100", volumes={"/weights": weights}, timeout=1800, scaledown_window=300)
+class Wan22:
+    @modal.enter()
+    def load(self):
+        import torch
+        from diffusers import WanImageToVideoPipeline
+
+        t0 = time.time()
+        self.pipe = WanImageToVideoPipeline.from_pretrained(WAN_REPO, torch_dtype=torch.bfloat16).to("cuda")
+        # Lightning 4-step LoRA: one for the high-noise expert (transformer), one for the low-noise expert (transformer_2)
+        self.pipe.load_lora_weights(LIGHTNING_REPO, weight_name=f"{LIGHTNING_DIR}/high_noise_model.safetensors", adapter_name="lightning")
+        self.pipe.load_lora_weights(LIGHTNING_REPO, weight_name=f"{LIGHTNING_DIR}/low_noise_model.safetensors", adapter_name="lightning_2",
+                                    load_into_transformer_2=True)
+        self.pipe.set_adapters(["lightning", "lightning_2"], adapter_weights=[1.0, 1.0])
+        self.load_seconds = time.time() - t0
+
+    @modal.method()
+    def generate(self, image_b64: str, prompt: str, seconds: float, width: int, height: int, seed: int) -> dict:
+        import torch
+
+        t0 = time.time()
+        w, h = width // 16 * 16, height // 16 * 16
+        frames = int(round(seconds * 16 / 4)) * 4 + 1  # Wan2.2 A14B: 16 fps, 4k + 1 frames
+        out = self.pipe(image=_image(image_b64, w, h), prompt=prompt, width=w, height=h, num_frames=frames,
+                        num_inference_steps=4, guidance_scale=1.0, guidance_scale_2=1.0,
+                        generator=torch.Generator("cuda").manual_seed(seed))
+        mp4 = _encode(out.frames[0], 16, None, None)
+        return {"video_b64": base64.b64encode(mp4).decode(), "gen_seconds": time.time() - t0, "load_seconds": self.load_seconds,
+                "model": "wan22-lightning", "audio": False}
+
+
+def _encode(frames, fps: int, audio, vocoder_config) -> bytes:
+    """Frames (+ optional audio) -> H.264/AAC mp4 bytes."""
+    from diffusers.utils import export_to_video
+
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "out.mp4")
+        if audio is not None:
+            try:
+                from diffusers.pipelines.ltx2.export_utils import encode_video
+
+                rate = getattr(vocoder_config, "output_sampling_rate", 24000) if vocoder_config else 24000
+                encode_video(frames, fps=fps, audio=audio[0].float().cpu(), audio_sample_rate=rate, output_path=path)
+            except Exception:
+                export_to_video(frames, path, fps=fps)
+        else:
+            export_to_video(frames, path, fps=fps)
+        with open(path, "rb") as f:
+            return f.read()
+
+
+MODELS = {"ltx2": Ltx2, "wan22": Wan22}
+
+
+@app.function(image=image, timeout=600)
+@modal.asgi_app(requires_proxy_auth=True)
+def api():
+    """POST /submit -> {call_id}; GET /result/{call_id} -> running | succeeded (+mp4) | failed. Proxy-auth protected."""
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+
+    web = FastAPI()
+
+    class Job(BaseModel):
+        model: str
+        image_b64: str
+        prompt: str
+        seconds: float = 5
+        width: int = 1280
+        height: int = 720
+        seed: int = 0
+
+    @web.post("/submit")
+    def submit(job: Job):
+        cls = MODELS.get(job.model)
+        if not cls:
+            raise HTTPException(400, f"unknown model {job.model}")
+        call = cls().generate.spawn(job.image_b64, job.prompt, job.seconds, job.width, job.height, job.seed)
+        return {"call_id": call.object_id, "submitted_at": time.time()}
+
+    @web.get("/result/{call_id}")
+    def result(call_id: str):
+        call = modal.FunctionCall.from_id(call_id)
+        try:
+            out = call.get(timeout=0)
+        except TimeoutError:
+            return {"state": "running"}
+        except Exception as e:  # noqa: BLE001
+            return {"state": "failed", "error": str(e)[:500]}
+        # Modal $: the H100 time this clip used (load counted once per warm container, reported separately)
+        out["usd_gen"] = round(out["gen_seconds"] * H100_USD_PER_SEC, 4)
+        out["usd_load"] = round(out["load_seconds"] * H100_USD_PER_SEC, 4)
+        return {"state": "succeeded", **out}
+
+    return web

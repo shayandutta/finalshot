@@ -1,0 +1,77 @@
+import { writeFile } from "node:fs/promises";
+import { createMockJob, mockPath } from "../local/jobStore";
+import { PermanentError, ProviderQuotaError, TransientError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
+
+export type ModalVideoModel = "ltx2" | "wan22";
+
+export interface ModalOptions {
+  url: string; // the deployed endpoint, e.g. https://<workspace>--frameloop-video-api.modal.run
+  proxyKey: string;
+  proxySecret: string;
+  model: ModalVideoModel;
+  fetchFn?: typeof fetch;
+}
+
+/** H100 on Modal (modal.com/pricing, 2026-11-20). */
+export const MODAL_H100_USD_PER_SEC = 0.001097;
+/** Rough generation seconds per output second, until the bake-off measures them. */
+const GEN_SEC_PER_CLIP_SEC: Record<ModalVideoModel, number> = { ltx2: 8, wan22: 14 };
+
+/**
+ * Image-to-video on the user's own Modal account (modal/frameloop_video.py). The keyframe goes in
+ * the request, the mp4 comes back in the response: no public storage needed. Proxy-auth headers
+ * protect the endpoint. Out of Modal credit -> ProviderQuotaError (the caller falls back to Kaggle).
+ */
+export class ModalVideoAdapter implements ProviderAdapter {
+  readonly id: string;
+  readonly capabilities = { kind: "video" as const, imageRefs: 1, maxDurationSec: 10, audio: true, pollMs: [5000, 5000, 10000] };
+
+  constructor(private readonly opts: ModalOptions) {
+    if (!opts.url || !opts.proxyKey || !opts.proxySecret) throw new Error("set MODAL_VIDEO_URL, MODAL_PROXY_KEY and MODAL_PROXY_SECRET in .env");
+    this.id = `modal:${opts.model}`;
+  }
+
+  estimateCost(): number {
+    return 0; // the user's own Modal credit, not ours
+  }
+  estimateUsd(input: GenInput): number {
+    return Math.round((input.durationSec ?? 5) * GEN_SEC_PER_CLIP_SEC[this.opts.model] * MODAL_H100_USD_PER_SEC * 10_000) / 10_000;
+  }
+  describeRequest(input: GenInput) {
+    return { model: this.opts.model, prompt: input.prompt, seconds: input.durationSec ?? 5, width: input.width, height: input.height, seed: input.seed };
+  }
+
+  private async call(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+    const res = await (this.opts.fetchFn ?? fetch)(`${this.opts.url.replace(/\/$/, "")}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", "Modal-Key": this.opts.proxyKey, "Modal-Secret": this.opts.proxySecret, ...init.headers },
+    });
+    const text = await res.text();
+    if (res.status === 402 || /insufficient|out of credit|billing|spend limit/i.test(text)) throw new ProviderQuotaError(`Modal credit used up: ${text.slice(0, 200)}`);
+    if (res.status === 429) throw new ProviderQuotaError("Modal rate limit");
+    if (res.status >= 500) throw new TransientError(`Modal ${res.status}: ${text.slice(0, 200)}`);
+    if (!res.ok) throw new PermanentError(`Modal ${res.status}: ${text.slice(0, 200)}`);
+    return JSON.parse(text) as Record<string, unknown>;
+  }
+
+  async submit(input: GenInput): Promise<{ providerJobId: string }> {
+    const keyframe = input.refImages[0];
+    if (!keyframe) throw new PermanentError("image-to-video needs the keyframe");
+    const r = await this.call("/submit", { method: "POST", body: JSON.stringify({ ...this.describeRequest(input), image_b64: keyframe.toString("base64") }) });
+    return { providerJobId: String(r.call_id) };
+  }
+
+  async getStatus(providerJobId: string): Promise<ProviderStatus> {
+    const r = await this.call(`/result/${encodeURIComponent(providerJobId)}`);
+    if (r.state === "running") return { state: "running" };
+    if (r.state === "failed") {
+      const error = String(r.error ?? "Modal job failed");
+      if (/insufficient|credit|billing|spend limit/i.test(error)) throw new ProviderQuotaError(`Modal credit used up: ${error}`);
+      return { state: "failed", error };
+    }
+    const id = await createMockJob("modal");
+    const file = mockPath(`${id}.mp4`);
+    await writeFile(file, Buffer.from(String(r.video_b64), "base64"));
+    return { state: "succeeded", outputUrl: `file://${file}`, costUsd: Number(r.usd_gen ?? 0) };
+  }
+}

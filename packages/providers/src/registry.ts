@@ -1,5 +1,6 @@
 import { CloudflareImageAdapter, type CloudflareOptions } from "./cloudflare/cfImage";
 import { LivingStillAdapter } from "./local/livingStill";
+import { ModalVideoAdapter, type ModalOptions } from "./modal/modalVideo";
 
 /** Extra Cloudflare image models (QUICKSTART_MASTERPLAN §5.10 item 6). */
 export const CF_EXTRA_MODELS = ["@cf/black-forest-labs/flux-2-klein-9b", "@cf/black-forest-labs/flux-2-dev"];
@@ -25,11 +26,15 @@ export class ProviderRegistry {
 
   constructor(
     readonly mode: ProviderMode,
-    opts: { cloudflare?: CloudflareOptions; kaggle?: KaggleConfig; paid?: PaidOptions } = {},
+    opts: { cloudflare?: CloudflareOptions; kaggle?: KaggleConfig; paid?: PaidOptions; modal?: Omit<ModalOptions, "model"> } = {},
   ) {
     this.register(new MockImageAdapter());
     this.register(new MockVideoAdapter());
     this.register(new LivingStillAdapter()); // ambient shots, every mode: local ffmpeg, $0
+    // the user's own Modal account (both bake-off models selectable; the default waits for the bake-off pick)
+    if (opts.modal?.url && opts.modal.proxyKey && opts.modal.proxySecret) {
+      for (const model of ["ltx2", "wan22"] as const) this.register(new ModalVideoAdapter({ ...opts.modal, model }));
+    }
     if (mode === "free" && opts.cloudflare) {
       this.register(new CloudflareImageAdapter(opts.cloudflare));
       // higher-quality Free options: selectable (bake-off, Settings), never defaults (non-commercial licences)

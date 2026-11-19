@@ -21,7 +21,10 @@
     "eval:continuity": "pnpm --filter @frameloop/worker eval:continuity",
     "eval:samples": "pnpm --filter @frameloop/worker eval:samples",
     "compare": "pnpm --filter @frameloop/worker compare",
-    "bakeoff:style": "pnpm --filter @frameloop/worker bakeoff:style --"
+    "bakeoff:style": "pnpm --filter @frameloop/worker bakeoff:style --",
+    "modal:deploy": "node scripts/modal.mjs deploy",
+    "modal:prefetch": "node scripts/modal.mjs prefetch",
+    "bakeoff:video": "pnpm --filter @frameloop/worker bakeoff:video --"
   },
   "devDependencies": {
     "@prisma/client": "6.19.3",

@@ -25,6 +25,15 @@ const EnvSchema = z.object({
   OPENAI_IMAGE_QUALITY: z.enum(["low", "medium", "high"]).default("medium"),
   SEEDANCE_DRAFT_MODEL: z.string().default("bytedance/seedance-2.0/fast/image-to-video"),
   SEEDANCE_FINAL_MODEL: z.string().default("bytedance/seedance-2.0/image-to-video"),
+  // Modal (user's own account): deployed video endpoint + proxy-auth token (modal/frameloop_video.py)
+  MODAL_VIDEO_URL: z.string().default(""),
+  MODAL_PROXY_KEY: z.string().default(""),
+  MODAL_PROXY_SECRET: z.string().default(""),
+  // R2: temporary transfer storage for Kaggle (private bucket, presigned URLs, objects deleted after 1 day)
+  R2_ACCOUNT_ID: z.string().default(""),
+  R2_ACCESS_KEY_ID: z.string().default(""),
+  R2_SECRET_ACCESS_KEY: z.string().default(""),
+  R2_BUCKET: z.string().default("frameloop-transfer"),
   FAL_WEBHOOK_URL: z.string().default(""), // off by default: laptops have no public URL, so we poll
   FILM_BUDGET_USD: z.coerce.number().positive().default(12),
   DAILY_SPEND_USD: z.coerce.number().positive().default(25),

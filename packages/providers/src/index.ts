@@ -12,3 +12,4 @@ export * from "./kaggle/paths";
 export * from "./fal/queue";
 export { SeedanceAdapter } from "./fal/seedance";
 export { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";
+export { ModalVideoAdapter, MODAL_H100_USD_PER_SEC, type ModalOptions, type ModalVideoModel } from "./modal/modalVideo";

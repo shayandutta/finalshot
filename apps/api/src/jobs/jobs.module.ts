@@ -17,6 +17,7 @@ import { JobsService } from "./jobs.service";
         new ProviderRegistry(env.PROVIDER_MODE, {
           cloudflare: { accountId: env.CF_ACCOUNT_ID, apiToken: env.CF_API_TOKEN, model: env.CF_IMAGE_MODEL },
           kaggle: kaggleConfigFromEnv(process.env), // the API only estimates; the worker runs Kaggle
+          modal: { url: env.MODAL_VIDEO_URL, proxyKey: env.MODAL_PROXY_KEY, proxySecret: env.MODAL_PROXY_SECRET },
           paid: {
             fal: { key: env.FAL_KEY, webhookUrl: env.FAL_WEBHOOK_URL || undefined },
             draftModel: env.SEEDANCE_DRAFT_MODEL,

@@ -38,6 +38,7 @@ async function main() {
         budget: createNeuronBudget(redis, env.CF_DAILY_NEURON_BUDGET),
       },
       kaggle: kaggleConfigFromEnv(process.env),
+      modal: { url: env.MODAL_VIDEO_URL, proxyKey: env.MODAL_PROXY_KEY, proxySecret: env.MODAL_PROXY_SECRET },
       paid: {
         fal: { key: env.FAL_KEY, webhookUrl: env.FAL_WEBHOOK_URL || undefined },
         draftModel: env.SEEDANCE_DRAFT_MODEL,

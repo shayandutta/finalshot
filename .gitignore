@@ -26,3 +26,4 @@ evals/continuity/
 evals/compare/
 .next-accept/
 out/
+.venv-modal/
