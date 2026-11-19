@@ -9,38 +9,64 @@ const ffmpeg = (args: string[]) => run("ffmpeg", ["-hide_banner", "-loglevel", "
 
 export const FILM = { width: 832, height: 480, fps: 24 } as const;
 
+async function probe(file: string): Promise<{ duration: number; audio: boolean }> {
+  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type:format=duration", "-of", "json", file]);
+  const j = JSON.parse(stdout) as { streams?: { codec_type?: string }[]; format?: { duration?: string } };
+  return { duration: Number(j.format?.duration ?? 0), audio: !!j.streams?.some((s) => s.codec_type === "audio") };
+}
+
 /**
- * Join shot clips into one film (SPEC §6.5).
- * 1. normalise every clip to the same size, frame rate, codec and audio layout
- *    (letterboxed to 832x480, 24fps, H.264 yuv420p, silent stereo AAC), because
- *    clips from different models rarely match;
- * 2. concat with the concat demuxer, stream copy (no second re-encode).
+ * Join shot clips into one film (SPEC §6.5, QUICKSTART_MASTERPLAN §5.8).
+ * ONE ffmpeg pass with the concat filter (not the concat demuxer + stream copy,
+ * which left audio/video timestamp gaps on short clips: the Paratha film came
+ * out at 48000/1001 fps with a wrong duration). Every clip is:
+ * - scaled + padded to the film size, constant 24 fps, yuv420p,
+ * - cut to a whole number of frames (round(duration * 24)),
+ * - given audio of exactly that length (its own, padded/trimmed, or silence).
+ * Output: H.264 + AAC, constant 24 fps, +faststart. Duration = sum of clips.
  */
 export async function assembleFilm(clips: Buffer[], size: { width: number; height: number } = FILM, hasAudio: boolean[] = []): Promise<Buffer> {
-  const W = size.width, H = size.height;
+  const W = size.width, H = size.height, FPS = FILM.fps;
   if (clips.length === 0) throw new Error("no shots to assemble");
   const dir = await mkdtemp(join(tmpdir(), "frameloop-film-"));
   try {
-    const parts: string[] = [];
+    const inputs: string[] = [];
+    const filters: string[] = [];
+    const pairs: string[] = [];
+    let n = 0; // ffmpeg input index
     for (const [i, clip] of clips.entries()) {
-      const input = join(dir, `in${i}.mp4`);
-      const part = join(dir, `part${i}.mp4`);
-      await writeFile(input, clip);
-      await ffmpeg([
-        "-i", input,
-        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", // silent track for clips without audio, so every part has the same streams
-        "-vf", `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${FILM.fps},format=yuv420p`,
-        "-map", "0:v:0", "-map", hasAudio[i] ? "0:a:0" : "1:a:0", "-shortest", // keep generated audio (Seedance) when present
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-        "-c:a", "aac", "-ar", "48000", "-ac", "2",
-        part,
-      ]);
-      parts.push(part);
+      const file = join(dir, `in${i}.mp4`);
+      await writeFile(file, clip);
+      const info = await probe(file);
+      const frames = Math.max(1, Math.round(info.duration * FPS));
+      const seconds = (frames / FPS).toFixed(6);
+      const v = n++;
+      inputs.push("-i", file);
+      // tpad clones the last frame if the source is a few frames short; trim makes the count exact
+      filters.push(
+        `[${v}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${FPS},format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${frames},setpts=PTS-STARTPTS[v${i}]`,
+      );
+      if (hasAudio[i] ?? info.audio) {
+        filters.push(`[${v}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=end=${seconds},asetpts=PTS-STARTPTS[a${i}]`);
+      } else {
+        const a = n++;
+        inputs.push("-f", "lavfi", "-t", seconds, "-i", "anullsrc=r=48000:cl=stereo");
+        filters.push(`[${a}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=end=${seconds},asetpts=PTS-STARTPTS[a${i}]`);
+      }
+      pairs.push(`[v${i}][a${i}]`);
     }
-    const list = join(dir, "list.txt");
-    await writeFile(list, parts.map((p) => `file '${p}'`).join("\n"));
+    filters.push(`${pairs.join("")}concat=n=${clips.length}:v=1:a=1[v][a]`);
     const out = join(dir, "film.mp4");
-    await ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-movflags", "+faststart", out]);
+    await ffmpeg([
+      ...inputs,
+      "-filter_complex", filters.join(";"),
+      "-map", "[v]", "-map", "[a]",
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", String(FPS), "-fps_mode", "cfr",
+      "-video_track_timescale", String(FPS * 1000),
+      "-c:a", "aac", "-ar", "48000", "-ac", "2",
+      "-movflags", "+faststart",
+      out,
+    ]);
     return await readFile(out);
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -42,8 +43,15 @@ export async function extractFrames(video: Buffer, fractions: number[]): Promise
     const frames: Buffer[] = [];
     for (const [i, f] of fractions.entries()) {
       const out = join(dir, `f${i}.png`);
-      // -ss before -i seeks fast; one frame out
-      await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-ss", (duration * f).toFixed(3), "-i", input, "-frames:v", "1", out]);
+      // -ss before -i seeks fast; one frame out. Near the end of a short clip the seek can land
+      // past the last frame (no output), so step back until a frame comes out.
+      let at = duration * f;
+      for (let tries = 0; ; tries++) {
+        await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-ss", Math.max(0, at).toFixed(3), "-i", input, "-frames:v", "1", out]);
+        if (existsSync(out)) break;
+        if (tries >= 5 || at <= 0) throw new Error(`no frame at ${(duration * f).toFixed(2)}s of a ${duration.toFixed(2)}s video`);
+        at -= Math.max(0.05, duration * 0.05);
+      }
       frames.push(await readFile(out));
     }
     return frames;

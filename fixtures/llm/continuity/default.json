@@ -1,4 +1,12 @@
-{ "frames": [
-  { "sameFace": 9, "outfitMatches": true, "settingConsistent": true, "reason": "consistent" },
-  { "sameFace": 8.5, "outfitMatches": true, "settingConsistent": true, "reason": "consistent" }
-] }
+{
+  "medium": "photograph",
+  "mediumConsistent": true,
+  "identity": 9,
+  "outfit": 9,
+  "setting": 9,
+  "style": 8,
+  "realism": 8,
+  "anatomy": 8,
+  "artifacts": 9,
+  "reason": "consistent"
+}

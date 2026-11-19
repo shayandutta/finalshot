@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
-import { judgeShot } from "../continuity/judge";
+import { JUDGE_FRAMES, judgeShot } from "../continuity/judge";
 import { extractFrames } from "../media/frames";
 import { avg, EVALS, evalLlm, loadShotFolder, pct, saveResults } from "./common";
 
@@ -20,7 +20,7 @@ async function main() {
     for (const name of cases) {
       const f = await loadShotFolder(join(root, name));
       if (f.clips.length === 0) { console.warn(`skip ${label}/${name}: no .mp4`); continue; }
-      const frames = await extractFrames(await readFile(f.clips[0]!), [0.25, 0.75]);
+      const frames = await extractFrames(await readFile(f.clips[0]!), JUDGE_FRAMES);
       const v = await judgeShot(llm, { frames, sheets: f.sheets, location: f.location, characters: f.meta.characters ?? f.sheets.map(() => ""), locationText: f.meta.location, action: f.meta.action ?? "" });
       rows.push({ label, case: name, score: v.score, sameFace: v.sameFace, reason: v.reason });
       console.log(`${label.padEnd(8)} ${name.padEnd(24)} → ${v.score.padEnd(6)} face ${v.sameFace.toFixed(1)}  ${v.reason}`);

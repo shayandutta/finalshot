@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import { judgeShot } from "../continuity/judge";
+import { JUDGE_FRAMES, judgeShot } from "../continuity/judge";
 import { extractFrames } from "../media/frames";
 import { avg, evalLlm, flag, loadShotFolder, pct, saveResults } from "./common";
 
@@ -15,7 +15,7 @@ async function judgeSet(dir: string, llm: ReturnType<typeof evalLlm>["llm"]) {
   if (f.clips.length === 0) throw new Error(`${dir}: no .mp4 clips`);
   const shots = [];
   for (const clip of f.clips) {
-    const frames = await extractFrames(await readFile(clip), [0.25, 0.75]);
+    const frames = await extractFrames(await readFile(clip), JUDGE_FRAMES);
     const v = await judgeShot(llm, { frames, sheets: f.sheets, location: f.location, characters: f.meta.characters ?? f.sheets.map(() => ""), locationText: f.meta.location, action: f.meta.action ?? "" });
     shots.push({ clip: basename(clip), ...v });
     console.log(`  ${basename(dir)}/${basename(clip).padEnd(24)} → ${v.score.padEnd(6)} face ${v.sameFace.toFixed(1)}  ${v.reason}`);

@@ -1,0 +1,16 @@
+{
+  "label": "bad",
+  "why": {
+    "shot1": ["outfit: dark shorts, while shot 3 has khaki trousers", "realism: flat one-colour amber light"],
+    "shot2": ["medium: anime face (big glossy eyes, line-art shading)", "acting: holds a whole paratha to his mouth"],
+    "shot3": ["outfit: khaki trousers, while shot 1 has dark shorts", "artifacts: brightness pulses"]
+  },
+  "characters": ["Leo: Age 30, slim build, gentle face, short messy brown hair, wearing wire-rimmed spectacles and a plain grey t-shirt."],
+  "location": "Bedroom: A small cozy apartment bedroom with warm lamp lighting, a neat bed with white sheets, and wooden walls.",
+  "actions": {
+    "shot1": "Leo sits on his bed and looks down at a freshly cooked golden paratha on a small plate.",
+    "shot2": "Leo tears off a piece of the paratha and takes a bite with a satisfied smile.",
+    "shot3": "Leo takes another piece, enjoying the meal in the quiet bedroom."
+  },
+  "source": "the 'The Paratha' run, 2026-11-19 (free tier: Cloudflare flux-2-klein-4b + Kaggle Wan 2.2 smoke mode). The old judge marked all three green 9/10/9."
+}

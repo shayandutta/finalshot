@@ -2,22 +2,28 @@ import { CONTINUITY_SYSTEM, continuityPrompt, type LlmClient } from "@frameloop/
 import { checkContinuityReply, ContinuityReplySchema, scoreShot, type ShotVerdict } from "@frameloop/shared";
 
 export interface JudgeInput {
-  frames: Buffer[]; // two frames of the shot (25% and 75%)
+  frames: Buffer[]; // four frames of the shot (JUDGE_FRAMES)
   sheets: Buffer[]; // character sheet image(s)
   location?: Buffer;
   characters: string[]; // character descriptions, same order as sheets
   locationText?: string;
   action: string;
+  otherShots?: Buffer[]; // keyframes of other shots in the same film (max 2): outfit/look must match across shots
   projectId?: string; // for LLM budget + logging; evals leave it empty
 }
 
+/** Frames sampled per shot: start, one third, two thirds, end. */
+export const JUDGE_FRAMES = [0.02, 0.33, 0.66, 0.98];
+
 /**
- * The continuity judge (SPEC §6.3), shared by the worker and the evals:
- * one vision call per shot, all images in a fixed order the prompt explains,
- * per-frame verdicts -> one green / amber / red score.
+ * The continuity judge v2 (QUICKSTART_MASTERPLAN D6), shared by the worker and the evals:
+ * one vision call per shot, all images in a fixed order the prompt explains
+ * (references, keyframes of OTHER shots of the same film, then this shot's frames),
+ * one strict verdict (medium + 0-10 per criterion) -> green / amber / red.
  */
 export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<ShotVerdict> {
-  const images = [...input.sheets, ...(input.location ? [input.location] : []), ...input.frames];
+  const others = (input.otherShots ?? []).slice(0, 2);
+  const images = [...input.sheets, ...(input.location ? [input.location] : []), ...others, ...input.frames];
   const { value } = await llm.structured(ContinuityReplySchema, {
     purpose: "continuity",
     system: CONTINUITY_SYSTEM,
@@ -25,10 +31,12 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
       characters: input.characters.map((description) => ({ description })),
       location: input.location ? { description: input.locationText ?? "" } : undefined,
       action: input.action,
+      frames: input.frames.length,
+      otherShots: others.length,
     }),
     images: images.map((data) => ({ mimeType: "image/png", data })),
     projectId: input.projectId,
     check: checkContinuityReply,
   });
-  return scoreShot(value.frames);
+  return scoreShot(value, { photographic: true }); // Q4 adds the look lock; photographic is the default
 }

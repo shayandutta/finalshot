@@ -1,4 +1,12 @@
-{ "frames": [
-  { "sameFace": 8, "outfitMatches": true, "settingConsistent": true, "reason": "consistent" },
-  { "sameFace": 7, "outfitMatches": false, "settingConsistent": true, "reason": "jacket turns from yellow to orange" }
-] }
+{
+  "medium": "photograph",
+  "mediumConsistent": true,
+  "identity": 8,
+  "outfit": 6,
+  "setting": 9,
+  "style": 8,
+  "realism": 8,
+  "anatomy": 8,
+  "artifacts": 8,
+  "reason": "jacket turns from yellow to orange"
+}

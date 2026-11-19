@@ -1,4 +1,12 @@
-{ "frames": [
-  { "sameFace": 5, "outfitMatches": false, "settingConsistent": true, "reason": "different face shape, hair now long" },
-  { "sameFace": 4, "outfitMatches": false, "settingConsistent": true, "reason": "different person, raincoat missing" }
-] }
+{
+  "medium": "photograph",
+  "mediumConsistent": true,
+  "identity": 4,
+  "outfit": 3,
+  "setting": 8,
+  "style": 7,
+  "realism": 7,
+  "anatomy": 8,
+  "artifacts": 8,
+  "reason": "different face, raincoat missing"
+}

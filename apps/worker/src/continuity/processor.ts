@@ -5,16 +5,15 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { extractFrames } from "../media/frames";
-import { judgeShot } from "./judge";
+import { JUDGE_FRAMES, judgeShot } from "./judge";
 import { loadReferences } from "./references";
 
 /** How long to wait before retrying when the free LLM quota is used up. */
 export const QUOTA_RETRY_MS = 30 * 60_000;
-const FRACTIONS = [0.25, 0.75];
 
 /**
  * Continuity checker (SPEC §6.3):
- * 1. 2 frames (25%, 75%) -> MinIO
+ * 1. 4 frames (start, 1/3, 2/3, end) -> MinIO
  * 2. references from the DAG (character sheets, location)
  * 3. cache key = sha256(frames + references + prompt version); hit -> reuse verdict, no LLM call
  * 4. one vision call per shot -> per-frame verdicts -> green / amber / red
@@ -29,7 +28,7 @@ export async function processContinuity(deps: Deps, jobId: string): Promise<Shot
 
   await prisma.job.update({ where: { id: jobId }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
 
-  const frames = await extractFrames(await storage.get(job.node.outputKey), FRACTIONS);
+  const frames = await extractFrames(await storage.get(job.node.outputKey), JUDGE_FRAMES);
   const framesKeys = await Promise.all(
     frames.map(async (bytes, i) => {
       const key = `projects/${job.projectId}/nodes/${job.nodeId}/continuity/${jobId}-f${i + 1}.png`;
@@ -43,13 +42,22 @@ export async function processContinuity(deps: Deps, jobId: string): Promise<Shot
   const missing = refNodes.find((n) => !n.outputKey);
   if (missing) throw new Error(`reference ${missing.type} ${missing.id} has no image yet`);
   const refImages = await Promise.all(refNodes.map((n) => storage.get(n.outputKey!)));
+  // continuity ACROSS shots: the keyframes of up to 2 other shots of this film (the first ones, then the nearest)
+  const siblings = await prisma.node.findMany({
+    where: { projectId: job.projectId, type: "shot_keyframe", outputKey: { not: null }, id: { not: refs.keyframe.id } },
+    orderBy: { createdAt: "asc" }, take: 2, select: { outputKey: true },
+  });
+  const otherShots = await Promise.all(siblings.map((n) => storage.get(n.outputKey!)));
 
-  const cacheKey = sha256(Buffer.concat([...frames, ...refImages, Buffer.from(CONTINUITY_PROMPT_VERSION)]));
+  const cacheKey = sha256(Buffer.concat([...frames, ...refImages, ...otherShots, Buffer.from(CONTINUITY_PROMPT_VERSION)]));
   const cached = await prisma.continuityResult.findFirst({ where: { cacheKey }, orderBy: { createdAt: "desc" } });
 
   let verdict: ShotVerdict;
   if (cached) {
-    verdict = { score: cached.score, sameFace: cached.sameFace, outfitMatches: cached.outfitMatches, settingConsistent: cached.settingConsistent, reason: cached.reason };
+    verdict = {
+      score: cached.score, sameFace: cached.sameFace, outfitMatches: cached.outfitMatches, settingConsistent: cached.settingConsistent, reason: cached.reason,
+      medium: (cached.medium ?? "photograph") as ShotVerdict["medium"], criteria: cached.criteria as unknown as ShotVerdict["criteria"],
+    };
     log.info({ cacheKey }, "continuity cache hit, no LLM call");
   } else {
     const p = (n: { params: unknown }) => n.params as Record<string, string>;
@@ -60,12 +68,13 @@ export async function processContinuity(deps: Deps, jobId: string): Promise<Shot
       characters: refs.characters.map((c) => p(c).description ?? ""),
       locationText: refs.location ? p(refs.location).description : undefined,
       action: p(refs.keyframe).action ?? "",
+      otherShots,
       projectId: job.projectId,
     });
   }
 
   await prisma.$transaction([
-    prisma.continuityResult.create({ data: { nodeId: job.nodeId, jobId, cacheKey, framesKeys, ...verdict } }),
+    prisma.continuityResult.create({ data: { nodeId: job.nodeId, jobId, cacheKey, framesKeys, ...verdict, judgeVersion: CONTINUITY_PROMPT_VERSION } }),
     prisma.job.update({ where: { id: jobId }, data: { status: "succeeded", finishedAt: new Date(), costActual: 0, error: null } }),
   ]);
   log.info({ score: verdict.score, sameFace: verdict.sameFace, cached: Boolean(cached) }, "continuity checked");

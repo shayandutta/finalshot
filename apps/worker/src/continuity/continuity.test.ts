@@ -86,14 +86,17 @@ afterAll(async () => {
 });
 
 describe("continuity checker", () => {
-  it("a mock video gets a green badge, stored with its two frames", async () => {
+  it("a mock video gets a green badge, stored with its four frames, criteria and judge version", async () => {
     const s = await shot("she looks over the edge", "testsrc=s=320x240:d=2");
     const { jobId, verdict } = await check(s);
     expect(verdict?.score).toBe("green");
     expect(await llmCalls(s.projectId)).toBe(1);
 
     const result = await prisma.continuityResult.findFirstOrThrow({ where: { jobId } });
-    expect(result.framesKeys).toHaveLength(2);
+    expect(result.framesKeys).toHaveLength(4);
+    expect(result.judgeVersion).toBe("continuity-v2");
+    expect(result.medium).toBe("photograph");
+    expect(result.criteria).toMatchObject({ identity: 9, outfit: 9 });
     expect((await prisma.job.findUniqueOrThrow({ where: { id: jobId } })).status).toBe("succeeded");
   });
 
@@ -106,10 +109,10 @@ describe("continuity checker", () => {
     expect(await prisma.continuityResult.count({ where: { nodeId: s.videoId } })).toBe(2);
   });
 
-  it("a drifted shot comes back red with the worst frame's reason", async () => {
+  it("a drifted shot comes back red, naming the worst criterion", async () => {
     const s = await shot("he turns [fixture:red]", "smptebars=s=320x240:d=2");
     const { verdict } = await check(s);
-    expect(verdict).toMatchObject({ score: "red", sameFace: 4.5, outfitMatches: false });
-    expect(verdict?.reason).toContain("different person");
+    expect(verdict).toMatchObject({ score: "red", sameFace: 4, outfitMatches: false });
+    expect(verdict?.reason).toBe("outfit 3/10 · different face, raincoat missing");
   });
 });

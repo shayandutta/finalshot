@@ -198,6 +198,9 @@ model ContinuityResult {
   outfitMatches     Boolean
   settingConsistent Boolean
   reason            String
+  medium            String? // judge v2: what the frames look like (photograph, anime, ...)
+  criteria          Json? // judge v2: 0-10 per criterion (identity, outfit, setting, style, realism, anatomy, artifacts)
+  judgeVersion      String? // CONTINUITY_PROMPT_VERSION that produced this verdict
   framesKeys        Json
   createdAt         DateTime        @default(now())
   node              Node            @relation(fields: [nodeId], references: [id], onDelete: Cascade)
