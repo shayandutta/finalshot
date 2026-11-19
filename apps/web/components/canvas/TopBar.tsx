@@ -1,6 +1,7 @@
 "use client";
 import { ArrowLeft, BarChart3, Clapperboard, Coins, FileText, Play, RefreshCw, Wrench } from "lucide-react";
 import Link from "next/link";
+import { QuotaChips } from "../QuotaChips";
 import type { StalePreview } from "@frameloop/shared";
 
 const btn = "inline-flex items-center gap-1.5 rounded-chip px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-40";
@@ -21,7 +22,7 @@ export function TopBar(props: {
 }) {
   const n = props.stale.staleNodeIds.length;
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface-1 px-4">
+    <header className="glass-2 relative z-20 flex h-14 shrink-0 items-center justify-between border-x-0 border-t-0 px-4">
       <div className="flex items-center gap-3">
         <Link href="/" className="rounded-chip p-1.5 text-text-muted hover:bg-surface-2" aria-label="Back to studio">
           <ArrowLeft size={16} />
@@ -38,6 +39,7 @@ export function TopBar(props: {
         <Link href={`/projects/${props.projectId}/report`} className={`${btn} text-text-muted hover:bg-surface-2`}>
           <BarChart3 size={14} /> Report
         </Link>
+        <QuotaChips />
         <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 font-mono text-xs text-text-muted" title="Available credits">
           <Coins size={13} aria-hidden /> {props.credits ?? "—"}
         </span>

@@ -29,7 +29,7 @@ function FrameNodeView({ data, selected }: NodeProps<FrameNodeType>) {
   return (
     <div
       style={{ width: NODE_WIDTH }}
-      className={`relative overflow-hidden rounded-card border bg-surface-1 transition-opacity duration-200 ${outline} ${dimmed ? "opacity-30" : ""}`}
+      className={`relative overflow-hidden glass-1 prism rounded-card border transition-[opacity,transform] hover:-translate-y-0.5 duration-200 ${outline} ${dimmed ? "opacity-30" : ""}`}
     >
       {takesInputs && <Handle type="target" position={Position.Left} className="!h-3 !w-3" />}
 

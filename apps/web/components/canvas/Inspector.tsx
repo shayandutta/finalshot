@@ -33,7 +33,7 @@ export function Inspector({ node, message, onClose, onSave, onGenerate, onDelete
   };
 
   return (
-    <aside className="flex h-full w-[360px] shrink-0 flex-col border-l border-border bg-surface-1">
+    <aside className="glass-2 flex h-full w-[360px] shrink-0 flex-col border-y-0 border-r-0">
       <header className="flex items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2">
           <meta.icon size={16} className="text-text-muted" aria-hidden />

@@ -31,7 +31,7 @@ export default function Home() {
   return (
     <main className="mx-auto max-w-5xl px-8 py-14">
       <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent">frameloop · studio</p>
-      <h1 className="mt-3 font-serif text-5xl">Your films</h1>
+      <h1 className="mt-3 text-5xl font-semibold tracking-tight">Your <em className="font-serif font-normal">films</em></h1>
 
       <form onSubmit={create} className="mt-10 flex gap-2">
         <input
@@ -39,7 +39,7 @@ export default function Home() {
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Name a new film…"
           aria-label="New film title"
-          className="flex-1 rounded-card border border-border bg-surface-1 px-4 py-3 text-text placeholder:text-text-faint focus:border-accent focus:outline-none"
+          className="flex-1 glass-2 rounded-card px-4 py-3 text-text placeholder:text-text-faint focus:border-accent focus:outline-none"
         />
         <button className="inline-flex items-center gap-2 rounded-card bg-accent px-5 font-medium text-accent-fg hover:brightness-110">
           <Plus size={16} /> New film
@@ -56,7 +56,7 @@ export default function Home() {
         <ul className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {projects.map((p) => (
             <li key={p.id}>
-              <Link href={`/projects/${p.id}`} className="group block rounded-card border border-border bg-surface-1 p-5 transition-colors hover:border-accent">
+              <Link href={`/projects/${p.id}`} className="group block glass-1 prism rounded-card p-5 transition-transform hover:-translate-y-1">
                 <div className="flex aspect-[832/480] items-center justify-center rounded-chip bg-surface-2 text-text-faint">
                   <Film size={28} strokeWidth={1.25} aria-hidden />
                 </div>

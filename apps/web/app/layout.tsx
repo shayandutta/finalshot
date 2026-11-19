@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import { Toaster } from "sonner";
+import { XrayToggle } from "@/components/XrayToggle";
 import "@xyflow/react/dist/style.css";
 import "./globals.css";
 
@@ -18,7 +19,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${sans.variable} ${mono.variable} ${serif.variable}`}>
       <body className="min-h-screen bg-bg font-sans text-text antialiased">
         {children}
-        <Toaster theme="dark" position="bottom-right" toastOptions={{ className: "!bg-surface-2 !border-border !text-text" }} />
+        <XrayToggle />
+        <Toaster theme="dark" position="bottom-right" toastOptions={{ className: "glass-3 !bg-surface-3 !border-border !text-text" }} />
       </body>
     </html>
   );

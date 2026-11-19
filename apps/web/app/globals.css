@@ -5,42 +5,51 @@
  * never raw hex. Dark is the default; [data-theme="light"] is "daylight".
  */
 :root {
-  --bg: #14110f;
-  --surface-1: #1b1815;
-  --surface-2: #231f1b;
-  --surface-3: #2e2924;
-  --border: #36302a;
-  --border-strong: #4d453d;
-  --text: #f2ede7;
-  --text-muted: #b8aea3;
-  --text-faint: #8f857b;
-  --accent: #f0a24b; /* tungsten amber */
-  --accent-fg: #1c1206;
-  --ok: #5fc48d;
-  --warn: #e6c04f;
-  --bad: #f0786b;
-  --info: #7fadeb;
-  --radius: 12px;
-  --radius-sm: 8px;
+  /* Glass (SPEC_ADDENDUM_2 §2): panes of glass floating over a near-black stage. */
+  --bg: #07080a;
+  --surface-1: rgb(255 255 255 / 0.045); /* glass-1 */
+  --surface-2: rgb(255 255 255 / 0.07);  /* glass-2 */
+  --surface-3: rgb(255 255 255 / 0.10);  /* glass-3 */
+  --glass-blur-1: 16px;
+  --glass-blur-2: 20px;
+  --glass-blur-3: 24px;
+  --glass-highlight: rgb(255 255 255 / 0.18);
+  --glass-border: rgb(255 255 255 / 0.08);
+  --border: rgb(255 255 255 / 0.08);
+  --border-strong: rgb(255 255 255 / 0.16);
+  --text: #f3f6f8;
+  --text-muted: #b4bec7;
+  --text-faint: #8a959f;
+  --accent: #d6f3ff; /* prism ice */
+  --accent-fg: #061018;
+  --live: #ff5a5a;
+  --ok: #5fd39a;
+  --warn: #f0c65a;
+  --bad: #ff7d72;
+  --info: #8ec5ff;
+  --radius: 16px;
+  --radius-sm: 10px;
   color-scheme: dark;
 }
 
 [data-theme="light"] {
-  --bg: #f6f2ec;
-  --surface-1: #fffdf9;
-  --surface-2: #f0ebe3;
-  --surface-3: #e6dfd5;
-  --border: #ddd4c8;
-  --border-strong: #c3b8aa;
-  --text: #1d1915;
-  --text-muted: #5c544b;
-  --text-faint: #6f665c;
-  --accent: #b5620f;
-  --accent-fg: #fffaf3;
-  --ok: #1f7a4a;
-  --warn: #8a6a00;
+  --bg: #eef2f5;
+  --surface-1: rgb(255 255 255 / 0.55);
+  --surface-2: rgb(255 255 255 / 0.70);
+  --surface-3: rgb(255 255 255 / 0.85);
+  --glass-highlight: rgb(255 255 255 / 0.9);
+  --glass-border: rgb(10 20 30 / 0.10);
+  --border: rgb(10 20 30 / 0.10);
+  --border-strong: rgb(10 20 30 / 0.20);
+  --text: #0b1218;
+  --text-muted: #3d4a55;
+  --text-faint: #56636e;
+  --accent: #0b5e86;
+  --accent-fg: #ffffff;
+  --ok: #17784a;
+  --warn: #7f5d00;
   --bad: #b3372b;
-  --info: #2f62a8;
+  --info: #1f5fa8;
   color-scheme: light;
 }
 
@@ -68,9 +77,46 @@
 }
 
 body {
-  background: var(--bg);
   color: var(--text);
+  /* soft light pools behind the glass, so panels have something to refract */
+  background:
+    radial-gradient(1200px 600px at 10% -10%, rgb(120 200 255 / 0.10), transparent 60%),
+    radial-gradient(900px 500px at 110% 10%, rgb(255 255 255 / 0.06), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
 }
+
+/* Glass panels, 3 depth levels: translucent fill, blur, top-edge highlight, hairline border */
+.glass-1, .glass-2, .glass-3 {
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+  -webkit-backdrop-filter: blur(var(--glass-blur-1)) saturate(140%);
+  backdrop-filter: blur(var(--glass-blur-1)) saturate(140%);
+}
+.glass-1 { background: var(--surface-1); }
+.glass-2 { background: var(--surface-2); backdrop-filter: blur(var(--glass-blur-2)) saturate(140%); -webkit-backdrop-filter: blur(var(--glass-blur-2)) saturate(140%); }
+.glass-3 { background: var(--surface-3); backdrop-filter: blur(var(--glass-blur-3)) saturate(140%); -webkit-backdrop-filter: blur(var(--glass-blur-3)) saturate(140%); }
+/* refraction accent: a 1px red/cyan offset, only on hover/focus of key elements */
+.prism:hover, .prism:focus-visible { box-shadow: inset 0 1px 0 var(--glass-highlight), -1px 0 0 rgb(255 80 80 / 0.35), 1px 0 0 rgb(80 220 255 / 0.35); }
+
+/* Fallback: no backdrop-filter, or the user prefers less transparency -> solid tinted panels */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-1, .glass-2, .glass-3 { background: #14181d; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-1, .glass-2, .glass-3 { background: #14181d; backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+/* X-ray (key X): glass turns clear and outlines the machine underneath */
+[data-xray="on"] .glass-1, [data-xray="on"] .glass-2, [data-xray="on"] .glass-3 {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: rgb(214 243 255 / 0.35);
+  transition: background 250ms ease, border-color 250ms ease;
+}
+@keyframes live-pulse { 50% { opacity: 0.35; } }
+.live-dot { animation: live-pulse 1.6s ease-in-out infinite; }
 
 :focus-visible {
   outline: 2px solid var(--accent);
@@ -105,6 +151,6 @@ body {
 .sweep { animation: sweep 1.4s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .sweep { animation: none; }
+  .sweep, .live-dot { animation: none; }
   * { transition: none !important; }
 }

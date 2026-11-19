@@ -14,7 +14,7 @@ export function CastList({ title, kind, items, onChange }: { title: string; kind
       <h3 className="mb-2 text-xs font-medium uppercase tracking-widest text-text-faint">{title}</h3>
       <div className="grid gap-2 sm:grid-cols-2">
         {items.map((it, i) => (
-          <div key={it.id} className="space-y-1.5 rounded-card border border-border bg-surface-1 p-3">
+          <div key={it.id} className="space-y-1.5 glass-1 rounded-card p-3">
             <div className="flex items-center gap-2">
               <Icon size={14} className="shrink-0 text-text-muted" aria-hidden />
               <input aria-label={`${kind} name`} className={input} value={it.name} onChange={(e) => update(i, { name: e.target.value })} />

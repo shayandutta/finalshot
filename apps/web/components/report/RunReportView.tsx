@@ -9,7 +9,7 @@ const SCORE = { green: "text-ok", amber: "text-warn", red: "text-bad" } as const
 
 function Card({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="rounded-card border border-border bg-surface-1 p-4">
+    <div className="glass-1 rounded-card p-4">
       <p className="text-xs uppercase tracking-widest text-text-faint">{label}</p>
       <p className="mt-2 font-mono text-2xl text-text">{value}</p>
       {hint && <p className="mt-1 text-xs text-text-muted">{hint}</p>}

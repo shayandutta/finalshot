@@ -8,7 +8,7 @@ const ORDER: NodeType[] = ["character_sheet", "location_ref", "shot_keyframe", "
 /** Floating toolbar to add nodes by hand. */
 export function AddNodeBar({ onAdd }: { onAdd: (type: NodeType) => void }) {
   return (
-    <div className="absolute left-4 top-4 z-10 flex gap-1 rounded-card border border-border bg-surface-1/95 p-1 backdrop-blur">
+    <div className="absolute left-4 top-4 z-10 flex gap-1 glass-3 rounded-card p-1">
       {ORDER.map((type) => {
         const meta = NODE_META[type];
         return (

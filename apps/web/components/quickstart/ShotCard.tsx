@@ -22,7 +22,7 @@ export function ShotCard({ shot, index, count, list, onChange, onMove, onRemove 
     onChange({ characterIds: shot.characterIds.includes(id) ? shot.characterIds.filter((c) => c !== id) : [...shot.characterIds, id] });
 
   return (
-    <article className="rounded-card border border-border bg-surface-1 p-4">
+    <article className="glass-1 prism rounded-card p-4">
       <header className="mb-3 flex items-center justify-between">
         <span className="font-mono text-xs tracking-wider text-accent">SH {String(shot.order).padStart(2, "0")}</span>
         <div className="flex items-center gap-1 text-text-muted">

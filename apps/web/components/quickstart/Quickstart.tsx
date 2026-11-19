@@ -66,7 +66,7 @@ export function Quickstart({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="flex h-14 items-center gap-3 border-b border-border bg-surface-1 px-4">
+      <header className="glass-2 flex h-14 items-center gap-3 border-x-0 border-t-0 px-4">
         <Link href={`/projects/${projectId}`} className="rounded-chip p-1.5 text-text-muted hover:bg-surface-2" aria-label="Back to canvas"><ArrowLeft size={16} /></Link>
         <h1 className="font-serif text-2xl">Script to shots</h1>
       </header>
@@ -125,7 +125,7 @@ export function Quickstart({ projectId }: { projectId: string }) {
       </div>
 
       {list && (
-        <footer className="sticky bottom-0 flex items-center justify-between gap-4 border-t border-border bg-surface-1/95 px-6 py-3 backdrop-blur">
+        <footer className="sticky bottom-0 flex items-center justify-between gap-4 glass-3 border-x-0 border-b-0 px-6 py-3">
           <p className={`text-sm ${problems.length ? "text-bad" : "text-text-muted"}`}>
             {problems.length ? problems[0] : `${list.shots.length} shots · ${total}s · nothing is generated until you press Generate`}
           </p>
