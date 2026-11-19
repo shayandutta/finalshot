@@ -33,7 +33,7 @@ export function shotlistPrompt(script: string): string {
 /** Quickstart chat: plan (or re-plan) with the user's settings, reference notes and the previous plan. */
 export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown }): string {
   const parts = [
-    `Target length: about ${input.durationSec} seconds in total. Aspect ratio: ${input.aspect}.`,
+    `Target length: about ${input.durationSec} seconds in total: the shots' durationSec values must add up to between ${Math.floor(input.durationSec * 0.8)} and ${Math.ceil(input.durationSec * 1.2)} seconds. Aspect ratio: ${input.aspect}.`,
     ...(input.references.length ? ["Reference images the user attached (use these looks for the matching characters/locations):", ...input.references.map((r) => `- ${r}`)] : []),
   ];
   if (input.previousPlan) {

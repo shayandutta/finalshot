@@ -1,4 +1,4 @@
-import type { ChatMessage, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
+import type { ChatMessage, OutputLimits, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
 import type { ApiNode, ApiProject, ProjectSummary } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL!;
@@ -81,4 +81,4 @@ export const api = {
   eventsUrl: (projectId: string) => `${API_URL}/projects/${projectId}/events?token=${encodeURIComponent(API_TOKEN)}`,
 };
 
-export interface Session { id: string; projectId: string; status: "planning" | "ready" | "generating" | "failed"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[] }
+export interface Session { id: string; projectId: string; status: "planning" | "ready" | "generating" | "failed"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits }

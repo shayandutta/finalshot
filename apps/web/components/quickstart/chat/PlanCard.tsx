@@ -1,5 +1,6 @@
 "use client";
-import { appearanceText, checkShotList, estimatePlanCredits, ShotListSchema, type ChatMessage, type ShotList } from "@frameloop/shared";
+import { appearanceText, checkShotList, deliveredSeconds, estimatePlanCredits, ShotListSchema, type ChatMessage, type OutputLimits, type ShotList } from "@frameloop/shared";
+import { TriangleAlert } from "lucide-react";
 import { Clock, Crop, Film, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -8,8 +9,8 @@ import { ShotCard } from "../ShotCard";
 type Shot = ShotList["shots"][number];
 
 /** Review before spending: title, chips, logline, expandable/editable shot list, Approve & generate. */
-export function PlanCard({ msg, projectId, aspect, live, status, balance, onSave, onApprove }: {
-  msg: ChatMessage; projectId: string; aspect: string; live: boolean; status: string; balance: number | null;
+export function PlanCard({ msg, projectId, aspect, limits, live, status, balance, onSave, onApprove }: {
+  msg: ChatMessage; projectId: string; aspect: string; limits?: OutputLimits; live: boolean; status: string; balance: number | null;
   onSave: (plan: ShotList) => Promise<void>; onApprove: () => Promise<void>;
 }) {
   const plan = msg.plan!;
@@ -20,6 +21,12 @@ export function PlanCard({ msg, projectId, aspect, live, status, balance, onSave
   useEffect(() => setDraft(plan), [plan]);
   const estimate = edit ? estimatePlanCredits(draft) : msg.estimate ?? estimatePlanCredits(plan);
   const total = plan.shots.reduce((s, x) => s + x.durationSec, 0);
+  // never let the plan promise more than the video provider will deliver
+  const real = limits ? deliveredSeconds(plan, limits) : total;
+  const shortBy = total - real >= 1;
+  const why = limits?.smokeClipSec
+    ? `Kaggle smoke-test mode is on (KAGGLE_SMOKE=true): every clip is ~${limits.smokeClipSec.toFixed(1)}s.`
+    : limits?.maxClipSec ? `Free Kaggle mode caps each clip at ${limits.maxClipSec}s.` : "";
   const tooLow = balance !== null && balance < estimate;
   const parsed = ShotListSchema.safeParse(draft);
   const problems = parsed.success ? checkShotList(parsed.data) : parsed.error.issues.map((i) => i.message);
@@ -38,6 +45,12 @@ export function PlanCard({ msg, projectId, aspect, live, status, balance, onSave
         </div>
       </div>
       {plan.logline && <p className="mt-4 line-clamp-3 text-[18px] text-[#BDBDBD]">{plan.logline}</p>}
+      {shortBy && (
+        <p role="note" className="mt-4 flex items-start gap-2 rounded-lg border border-[#F5A524]/40 bg-[#F5A524]/10 px-3 py-2 text-[14px] text-[#F5C46B]">
+          <TriangleAlert size={15} className="mt-0.5 shrink-0" aria-hidden />
+          <span>Planned {total}s, but the film will be about {real}s. {why} Use paid mode (PROVIDER_MODE=paid) for full-length clips.</span>
+        </p>
+      )}
 
       <button onClick={() => setOpen((o) => !o)} aria-expanded={open || edit} className="mt-5 text-sm text-[#8A8A8A] hover:text-[#EDEDED]">{open || edit ? "Hide shot list" : "Shot list"} ▾</button>
       {(open || edit) && !edit && (

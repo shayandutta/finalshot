@@ -98,7 +98,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
               </div>
             );
             if (m.kind === "steps") return <AgentStepCard key={m.id} msg={m} />;
-            if (m.kind === "plan") return <PlanCard key={m.id} msg={m} projectId={session.projectId} aspect={session.aspect} live={m.id === latestPlan} status={session.status} balance={balance}
+            if (m.kind === "plan") return <PlanCard key={m.id} msg={m} projectId={session.projectId} aspect={session.aspect} limits={session.limits} live={m.id === latestPlan} status={session.status} balance={balance}
               onSave={async (plan) => { try { setSession(await api.editPlan(session.id, plan)); toast.success("Plan updated"); } catch (e) { toast.error((e as Error).message); } }}
               onApprove={async () => {
                 try { const s = await api.approveSession(session.id); setSession(s); toast.success(`${s.jobs} jobs queued`); }

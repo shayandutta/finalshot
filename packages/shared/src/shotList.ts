@@ -146,6 +146,27 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** The length the user picked, +/- 20% (10s -> 8..12s). */
+export function targetRange(targetSec: number): { min: number; max: number } {
+  return { min: Math.floor(targetSec * 0.8), max: Math.ceil(targetSec * 1.2) };
+}
+
+/** Quickstart chat: the shots must add up to (about) the length the user chose. */
+export function checkTargetLength(list: ShotList, targetSec: number): string[] {
+  const total = list.shots.reduce((s, x) => s + x.durationSec, 0);
+  const { min, max } = targetRange(targetSec);
+  if (total >= min && total <= max) return [];
+  return [`the shots add up to ${total}s but the user asked for about ${targetSec}s; change shot durations (3-8s each) or the number of shots so the total is between ${min} and ${max}s`];
+}
+
+/** What the video provider will really deliver per clip (free Kaggle caps clips; Seedance needs 4-15s). */
+export interface OutputLimits { mode: "mock" | "free" | "paid"; maxClipSec: number | null; smokeClipSec: number | null; minClipSec: number }
+
+export function deliveredSeconds(list: Pick<ShotList, "shots">, limits: OutputLimits): number {
+  const clip = (d: number) => limits.smokeClipSec ?? Math.max(limits.minClipSec, limits.maxClipSec ? Math.min(d, limits.maxClipSec) : d);
+  return Math.round(list.shots.reduce((s, x) => s + clip(x.durationSec), 0) * 10) / 10;
+}
+
 /** HTTP bodies for Quickstart. The checkbox is required (SPEC_ADDENDUM A6). */
 export const QuickstartBody = z.object({
   script: z.string().min(20, "write at least a couple of sentences").max(8000),

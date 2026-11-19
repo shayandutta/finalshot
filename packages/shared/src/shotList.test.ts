@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appearanceText, characterDescription, checkShotList, ShotListSchema, type ShotList } from "./shotList";
+import { appearanceText, characterDescription, checkShotList, checkTargetLength, deliveredSeconds, ShotListSchema, type ShotList } from "./shotList";
 
 const base = (): ShotList =>
   ShotListSchema.parse(JSON.parse(readFileSync(join(__dirname, "../../../fixtures/llm/shotlist/default.json"), "utf8")));
@@ -50,5 +50,17 @@ describe("locked character appearance", () => {
   it("puts the appearance into the character sheet description", () => {
     const c = base().characters[0]!;
     expect(characterDescription(c)).toContain(`Outfit: ${c.appearance.outfit}`);
+  });
+});
+
+describe("target length and delivered length", () => {
+  it("holds the plan to the chosen length +/- 20%", () => {
+    expect(checkTargetLength(base(), 20)).toEqual([]); // 5+4+5+6
+    expect(checkTargetLength(base(), 10)[0]).toMatch(/add up to 20s.*between 8 and 12s/);
+  });
+  it("reports what the provider really delivers", () => {
+    expect(deliveredSeconds(base(), { mode: "free", maxClipSec: 3, smokeClipSec: null, minClipSec: 0 })).toBe(12);
+    expect(deliveredSeconds(base(), { mode: "free", maxClipSec: 3, smokeClipSec: 17 / 24, minClipSec: 0 })).toBe(2.8);
+    expect(deliveredSeconds(base(), { mode: "paid", maxClipSec: null, smokeClipSec: null, minClipSec: 4 })).toBe(20);
   });
 });

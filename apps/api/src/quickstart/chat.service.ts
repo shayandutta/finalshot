@@ -2,7 +2,7 @@ import { ConflictException, Injectable, NotFoundException, OnModuleDestroy, Opti
 import type { Prisma } from "@frameloop/db";
 import { agentPlanPrompt, DESCRIBE_REFERENCE_SYSTEM, SHOTLIST_SYSTEM } from "@frameloop/llm";
 import {
-  AGENT_STEPS, checkShotList, estimatePlanCredits, projectChannel, ShotListSchema,
+  AGENT_STEPS, checkShotList, checkTargetLength, type OutputLimits, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState,
 } from "@frameloop/shared";
 import { randomUUID } from "node:crypto";
@@ -77,7 +77,7 @@ export class QuickstartChatService implements OnModuleDestroy {
         if (asset) a.url = await this.storage.storage.presignedUrl(asset.storageKey, 3600);
       }
     }
-    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages };
+    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits() };
   }
 
   async latest(userId: string, projectId: string) {
@@ -165,12 +165,12 @@ export class QuickstartChatService implements OnModuleDestroy {
           system: SHOTLIST_SYSTEM,
           prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references, previousPlan: previous }),
           projectId,
-          check: checkShotList,
+          check: (l) => [...checkShotList(l), ...lengthCheck(l, s.durationSec)],
         });
         return { value: r, note: `${r.value.characters.length} characters · ${r.value.locations.length} locations · ${r.value.shots.length} shots` };
       });
       await step("check", async () => {
-        const problems = checkShotList(planned);
+        const problems = [...checkShotList(planned), ...lengthCheck(planned, s.durationSec)];
         if (problems.length) throw new Error(problems[0]);
         return { value: null, note: repairs ? `Fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : "schema and references valid" };
       });
@@ -246,4 +246,20 @@ export class QuickstartChatService implements OnModuleDestroy {
     if (!s) throw new NotFoundException("session not found");
     return s;
   }
+}
+
+/** What the configured video provider really delivers, so the plan card can say so up front. */
+export function outputLimits(): OutputLimits {
+  const free = env.PROVIDER_MODE === "free";
+  return {
+    mode: env.PROVIDER_MODE,
+    maxClipSec: free ? env.KAGGLE_MAX_CLIP_SECONDS : null,
+    smokeClipSec: free && env.KAGGLE_SMOKE ? 17 / 24 : null, // smoke test: 17 frames at 24fps
+    minClipSec: env.PROVIDER_MODE === "paid" ? 4 : 0, // Seedance clips are 4-15s
+  };
+}
+
+/** Replayed fixtures (LLM_PROVIDER=fixture) are fixed 20s plans, so only real LLM plans are held to the chosen length. */
+function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: number): string[] {
+  return env.LLM_PROVIDER === "fixture" ? [] : checkTargetLength(list, target);
 }
