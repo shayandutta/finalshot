@@ -1,0 +1,14 @@
+{
+  "medium": "photograph",
+  "mediumConsistent": true,
+  "people": 3,
+  "samePersonRepeated": true,
+  "identity": 9,
+  "outfit": 9,
+  "setting": 9,
+  "style": 8,
+  "realism": 8,
+  "anatomy": 8,
+  "artifacts": 8,
+  "reason": "three copies of the same man stand side by side"
+}

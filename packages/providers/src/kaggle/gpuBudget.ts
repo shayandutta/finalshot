@@ -4,6 +4,7 @@ export interface RedisLockLike extends RedisLike {
   set(key: string, value: string, px: "PX", ms: number, nx: "NX"): Promise<unknown>;
   incrbyfloat(key: string, by: number): Promise<unknown>;
   expire(key: string, seconds: number): Promise<unknown>;
+  pttl(key: string): Promise<number>;
 }
 
 /** ISO week, e.g. 2026-W47 (Kaggle's GPU quota is weekly). */
@@ -22,6 +23,8 @@ const RELEASE = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call
  * The lock has a long expiry (13h, > Kaggle's 12h limit) so a crashed worker
  * cannot block runs forever, and is released only by its owner.
  */
+const LOCK_TTL_MS = 13 * 3_600_000;
+
 export function createKaggleBudget(redis: RedisLockLike, weeklyMinutes: number, prefix = "frameloop:kaggle") {
   const minutesKey = () => `${prefix}:gpu-minutes:${isoWeek()}`;
   const lockKey = `${prefix}:run-lock`;
@@ -35,13 +38,22 @@ export function createKaggleBudget(redis: RedisLockLike, weeklyMinutes: number, 
       await redis.expire(minutesKey(), 15 * 86_400);
     },
     async acquire(owner: string): Promise<boolean> {
-      return (await redis.set(lockKey, owner, "PX", 13 * 3_600_000, "NX")) === "OK";
+      return (await redis.set(lockKey, owner, "PX", LOCK_TTL_MS, "NX")) === "OK";
     },
     async release(owner: string): Promise<void> {
       await redis.eval(RELEASE, 1, lockKey, owner);
     },
     async holder(): Promise<string | null> {
       return redis.get(lockKey);
+    },
+    /** How long ago the current lock was taken (null = no lock). */
+    async lockAgeMs(): Promise<number | null> {
+      const ttl = await redis.pttl(lockKey);
+      return ttl < 0 ? null : LOCK_TTL_MS - ttl;
+    },
+    /** Remove a lock whose owner died before its run started (no run state was ever written). */
+    async releaseOrphan(owner: string): Promise<void> {
+      await redis.eval(RELEASE, 1, lockKey, owner);
     },
   };
 }

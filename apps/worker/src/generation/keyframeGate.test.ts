@@ -1,0 +1,116 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { createPrisma, createStorage, loadEnv } from "@frameloop/db";
+import { FixtureTransport, LlmClient } from "@frameloop/llm";
+import { ProviderRegistry } from "@frameloop/providers";
+import { keyframeGateProblems, scoreShot } from "@frameloop/shared";
+import type { Job as BullJob } from "bullmq";
+import { Redis } from "ioredis";
+import pino from "pino";
+import type { Deps } from "../deps";
+import { handleGeneration } from "./processor";
+import { buildPrompt } from "./prompt";
+
+/**
+ * HOTFIX ("The Ascent": keyframes copied the front/side/back sheet, three copies of one man):
+ * every keyframe is checked before it can feed a video. Real mock image provider + MinIO +
+ * test DB; the judge is the fixture LLM (three-copies / anime / default replies).
+ */
+loadEnv();
+process.env.KEYFRAME_GATE = "1";
+const run = promisify(execFile);
+const prisma = createPrisma();
+const redis = new Redis(process.env.REDIS_URL!);
+const userId = `gate-test-${randomUUID()}`;
+const llm = new LlmClient(new FixtureTransport(join(process.cwd(), "../../fixtures/llm")), { afterCall: async (c) => void (await prisma.llmCall.create({ data: c })) });
+const deps: Deps = { prisma, redis, storage: createStorage(process.env as never), registry: new ProviderRegistry("mock"), llm, logger: pino({ level: "silent" }) };
+
+const png = async (src: string) => (await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", src, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"], { encoding: "buffer" })).stdout as Buffer;
+
+/** 1 character + location (generated) -> keyframe (job queued) -> video. */
+async function shot(action: string) {
+  const p = await prisma.project.create({ data: { userId, title: "gate" } });
+  const ready = async (type: "character_sheet" | "location_ref", description: string) => {
+    const n = await prisma.node.create({ data: { projectId: p.id, type, params: { description }, provider: "mock", modelId: "mock:image", seed: 1, status: "succeeded", outputHash: "h" } });
+    const key = `projects/${p.id}/nodes/${n.id}/ref.png`;
+    await deps.storage.put(key, await png("color=c=gray:s=320x240"), "image/png");
+    return prisma.node.update({ where: { id: n.id }, data: { outputKey: key } });
+  };
+  const char = await ready("character_sheet", "The Man: grey jacket");
+  const loc = await ready("location_ref", "a green field");
+  const kf = await prisma.node.create({ data: { projectId: p.id, type: "shot_keyframe", params: { action, camera: "wide" }, provider: "mock", modelId: "mock:image", seed: 5, status: "queued" } });
+  const vid = await prisma.node.create({ data: { projectId: p.id, type: "shot_video", params: { motionPrompt: "he looks up", durationSec: 3 }, provider: "mock", modelId: "mock:video", seed: 6, status: "queued" } });
+  await prisma.edge.createMany({ data: [
+    { projectId: p.id, fromNodeId: char.id, toNodeId: kf.id }, { projectId: p.id, fromNodeId: loc.id, toNodeId: kf.id }, { projectId: p.id, fromNodeId: kf.id, toNodeId: vid.id },
+  ] });
+  const job = (nodeId: string) => prisma.job.create({ data: { projectId: p.id, nodeId, kind: "generation", provider: "mock", costEstimate: 1, inputHash: "h", idempotencyKey: randomUUID() } });
+  return { kf, vid, kfJob: await job(kf.id), vidJob: await job(vid.id) };
+}
+
+const bull = (jobId: string) => ({ data: { jobId }, attemptsMade: 0, opts: { attempts: 3 }, moveToDelayed: async () => undefined } as unknown as BullJob<{ jobId: string }>);
+
+beforeAll(async () => { await prisma.user.create({ data: { id: userId, name: "gate test" } }); });
+afterAll(async () => {
+  await prisma.project.deleteMany({ where: { userId } });
+  await prisma.user.delete({ where: { id: userId } });
+  await Promise.all([prisma.$disconnect(), redis.quit()]);
+});
+
+describe("keyframe gate", () => {
+  it("a keyframe with 3 copies of the same person is rejected (after one retry) and never reaches video", async () => {
+    const s = await shot("[fixture:three-copies] The man stands in the field looking up");
+    await handleGeneration(deps, bull(s.kfJob.id));
+    const job = await prisma.job.findUniqueOrThrow({ where: { id: s.kfJob.id } });
+    expect(job.status).toBe("failed");
+    expect(job.error).toBe("Keyframe rejected after 2 tries: the same person appears 3 times (copied the reference layout)");
+    const gate = (job.request as { gate: { ok: boolean; people: number }[]; gateRetry?: boolean });
+    expect(gate.gate.map((g) => [g.ok, g.people])).toEqual([[false, 3], [false, 3]]); // regenerated once
+    expect(gate.gateRetry).toBe(true);
+    expect((await prisma.node.findUniqueOrThrow({ where: { id: s.kf.id } })).status).toBe("failed");
+
+    // its video job refuses to run: the keyframe is not generated
+    await handleGeneration(deps, bull(s.vidJob.id));
+    const vid = await prisma.job.findUniqueOrThrow({ where: { id: s.vidJob.id } });
+    expect(vid.status).toBe("failed");
+    expect(vid.providerJobId).toBeNull(); // never submitted to a video provider
+  });
+
+  it("a non-photograph keyframe is rejected", async () => {
+    const s = await shot("[fixture:anime] The man smiles");
+    await handleGeneration(deps, bull(s.kfJob.id));
+    expect((await prisma.job.findUniqueOrThrow({ where: { id: s.kfJob.id } })).error).toMatch(/looks like anime, not a photograph/);
+  });
+
+  it("a good keyframe (one photographic person, as planned) passes on the first try", async () => {
+    const s = await shot("The man stands in the field looking up");
+    await handleGeneration(deps, bull(s.kfJob.id));
+    const job = await prisma.job.findUniqueOrThrow({ where: { id: s.kfJob.id } });
+    expect(job.status).toBe("succeeded");
+    expect((job.request as { gate: { ok: boolean }[] }).gate).toEqual([expect.objectContaining({ ok: true, people: 1 })]);
+  });
+});
+
+describe("keyframeGateProblems", () => {
+  const v = (over: object = {}) => scoreShot({ medium: "photograph", mediumConsistent: true, people: 1, samePersonRepeated: false, identity: 9, outfit: 9, setting: 9, style: 9, realism: 9, anatomy: 9, artifacts: 9, reason: "ok", ...over });
+  it("counts people against the plan", () => {
+    expect(keyframeGateProblems(v(), 1)).toEqual([]);
+    expect(keyframeGateProblems(v({ people: 2 }), 1)).toEqual(["2 people in frame, 1 planned"]);
+    expect(keyframeGateProblems(v({ people: 2 }), 2)).toEqual([]);
+    expect(keyframeGateProblems(v({ people: 0 }), 1)).toEqual(["0 people in frame, 1 planned"]);
+  });
+  it("red for other reasons also blocks", () => {
+    expect(keyframeGateProblems(v({ outfit: 3, reason: "wrong jacket" }), 1)).toEqual(["outfit 3/10 · wrong jacket"]);
+  });
+});
+
+describe("character reference prompt", () => {
+  it("asks for ONE front-facing full-body photo, never a multi-view sheet", () => {
+    const p = buildPrompt({ type: "character_sheet", params: { description: "The Man: grey jacket" }, seed: 1 }, []);
+    expect(p).toMatch(/^Full-body photograph of one person/);
+    expect(p).toMatch(/head to shoes/);
+    expect(p).not.toMatch(/sheet|side and back|views,/i);
+  });
+});

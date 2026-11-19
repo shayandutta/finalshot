@@ -22,6 +22,8 @@ const score = z.number().min(0).max(10);
 export const ContinuityReplySchema = z.object({
   medium: z.enum(MEDIUMS),
   mediumConsistent: z.boolean(), // false if any frame is drawn in a different medium/style than the others
+  people: z.number().int().min(0).max(20), // human figures in the busiest frame; every visible copy counts
+  samePersonRepeated: z.boolean(), // the same person appears more than once in one frame (copied front/side/back layout)
   identity: score,
   outfit: score,
   setting: score,
@@ -53,6 +55,22 @@ export interface ShotVerdict {
   reason: string;
   medium: Medium;
   criteria: Criteria;
+  people: number;
+  samePersonRepeated: boolean;
+}
+
+/**
+ * Keyframe gate (HOTFIX): a keyframe goes to video only if it is a photograph, shows exactly
+ * the people planned for the shot (no copies of one person) and the judge does not call it red.
+ * Returns the problems; empty = pass.
+ */
+export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: { photographic?: boolean } = {}): string[] {
+  const problems: string[] = [];
+  if ((opts.photographic ?? true) && v.medium !== "photograph") problems.push(`looks like ${v.medium.replace("_", " ")}, not a photograph`);
+  if (v.samePersonRepeated) problems.push(`the same person appears ${v.people > 1 ? `${v.people} times` : "more than once"} (copied the reference layout)`);
+  else if (v.people !== plannedPeople) problems.push(`${v.people} ${v.people === 1 ? "person" : "people"} in frame, ${plannedPeople} planned`);
+  if (v.score === "red" && problems.length === 0) problems.push(v.reason);
+  return problems;
 }
 
 const LABEL: Record<Criterion, string> = {
@@ -89,5 +107,7 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
     reason: reason.slice(0, 200),
     medium: reply.medium,
     criteria,
+    people: reply.people,
+    samePersonRepeated: reply.samePersonRepeated,
   };
 }

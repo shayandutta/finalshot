@@ -65,4 +65,12 @@ describe("target length and delivered length", () => {
     expect(deliveredSeconds(base(), { mode: "free", maxClipSec: 3, smokeClipSec: 17 / 24, minClipSec: 0 })).toBe(2.8);
     expect(deliveredSeconds(base(), { mode: "paid", maxClipSec: null, smokeClipSec: null, minClipSec: 4 })).toBe(20);
   });
+
+  it("free tier: 20s chosen, 4 shots capped at 3s -> the plan card can say ~12s before approve", () => {
+    const four = { shots: [5, 5, 5, 5].map((d, i) => ({ ...base().shots[0]!, id: `s${i}`, order: i + 1, durationSec: d })) };
+    const free = { mode: "free" as const, maxClipSec: 3, smokeClipSec: null, minClipSec: 0 };
+    expect(deliveredSeconds(four, free)).toBe(12); // PlanCard: "Planned 20s, but the film will be about 12s"
+    expect(20 - deliveredSeconds(four, free)).toBeGreaterThanOrEqual(1); // shortBy -> the warning shows
+  });
 });
+

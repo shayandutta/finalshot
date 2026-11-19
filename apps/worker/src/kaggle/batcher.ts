@@ -27,6 +27,7 @@ interface RunStateRecord {
 const FPS = 24;
 const MAX_RUN_MS = 12.5 * 3_600_000; // Kaggle stops sessions after 12h
 const MAX_START_ATTEMPTS = 3;
+export const ORPHAN_LOCK_MS = 10 * 60_000;
 
 /**
  * Drives Kaggle video runs (SPEC_ADDENDUM A5). Called on a timer:
@@ -79,6 +80,20 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
     }
     const projectId = ready[0]?.job.projectId;
     return ready.filter((r) => r.job.projectId === projectId).slice(0, cfg.maxShots);
+  }
+
+  /**
+   * A worker that died while starting a run (e.g. restarted by a code reload) leaves the
+   * "one run at a time" lock behind with no run state, and every later run would wait 13h.
+   * Starting a run takes a few minutes at most, so a lock older than ORPHAN_LOCK_MS with no
+   * run state is an orphan: release it.
+   */
+  async function releaseOrphanLock(): Promise<void> {
+    const holder = await cfg.budget.holder();
+    const age = await cfg.budget.lockAgeMs();
+    if (!holder || age === null || age < ORPHAN_LOCK_MS) return;
+    await cfg.budget.releaseOrphan(holder);
+    log.warn({ runId: holder, ageMin: Math.round(age / 60_000) }, "released an orphaned Kaggle lock (its worker died before the run started)");
   }
 
   async function maybeStart(): Promise<void> {
@@ -178,8 +193,9 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
   return {
     async tick(): Promise<void> {
       const state = await getState();
-      if (state) await poll(state);
-      else await maybeStart();
+      if (state) return poll(state);
+      await releaseOrphanLock();
+      await maybeStart();
     },
     getState,
   };

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createPrisma, createStorage, enqueueContinuityJob, loadEnv } from "@frameloop/db";
-import { FixtureTransport, GeminiTransport, LlmClient } from "@frameloop/llm";
+import { CONTINUITY_PROMPT_VERSION, FixtureTransport, GeminiTransport, LlmClient } from "@frameloop/llm";
 import type { Job as BullJob } from "bullmq";
 import { ProviderRegistry } from "@frameloop/providers";
 import { Redis } from "ioredis";
@@ -95,7 +95,7 @@ describe("continuity checker", () => {
 
     const result = await prisma.continuityResult.findFirstOrThrow({ where: { jobId } });
     expect(result.framesKeys).toHaveLength(4);
-    expect(result.judgeVersion).toBe("continuity-v2");
+    expect(result.judgeVersion).toBe(CONTINUITY_PROMPT_VERSION);
     expect(result.medium).toBe("photograph");
     expect(result.criteria).toMatchObject({ identity: 9, outfit: 9 });
     expect((await prisma.job.findUniqueOrThrow({ where: { id: jobId } })).status).toBe("succeeded");

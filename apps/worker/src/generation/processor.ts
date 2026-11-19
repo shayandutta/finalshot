@@ -7,6 +7,7 @@ import { publish } from "../events";
 import { completeJob, failJob } from "./finalize";
 import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
+import { gateKeyframe, keyframeGateOn } from "./keyframeGate";
 
 const PARENT_WAIT_MS = 2_000;
 // generous: a parent may sit in waiting_quota until the next daily reset
@@ -47,28 +48,53 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   await prisma.node.update({ where: { id: job.nodeId }, data: { status: "running" } });
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0 });
 
-  // On a retry the provider job may already exist: poll it again instead of paying twice.
-  let providerJobId = job.providerJobId;
-  if (!providerJobId) {
-    // reference images: character sheets first, then location, then keyframe (adapters may cap the count)
-    const rank = { character_sheet: 0, location_ref: 1, shot_keyframe: 2 } as Record<string, number>;
-    const refNodes = parents.filter((p) => p.outputKey?.endsWith(".png")).sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9));
-    const refs = await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!)));
-    const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
-    const input = buildGenInput(job.node, parents, refs, sizeFor(project?.aspect));
-    // the exact request (model + prompt + params), so any shot can be re-run with the same inputs
-    const request = { modelId: job.node.modelId, prompt: input.prompt, width: input.width, height: input.height, durationSec: input.durationSec, refImages: refs.length, ...adapter.describeRequest?.(input) };
+  // reference images: character references first, then location, then keyframe (adapters may cap the count)
+  const rank = { character_sheet: 0, location_ref: 1, shot_keyframe: 2 } as Record<string, number>;
+  const refNodes = parents.filter((p) => p.outputKey?.endsWith(".png")).sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9));
+  const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
+  const buildInput = async () => buildGenInput(job.node, parents, await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!))), sizeFor(project?.aspect));
+
+  /** submit (with the exact request stored) -> poll -> download. */
+  const generate = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {
+    const request = { modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...adapter.describeRequest?.(input), ...extra };
     await prisma.job.update({ where: { id: job.id }, data: { request } });
-    ({ providerJobId } = await adapter.submit(input));
-    await prisma.job.update({ where: { id: job.id }, data: { providerJobId } });
-    log.info({ providerJobId, adapter: adapter.id }, "submitted to provider");
+    const { providerJobId: id } = await adapter.submit(input);
+    await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });
+    log.info({ providerJobId: id, adapter: adapter.id }, "submitted to provider");
+    return fetchFinished(id);
+  };
+  const fetchFinished = async (id: string) => {
+    const status = await pollUntilDone(adapter, id);
+    if (status.state === "failed") throw new PermanentError(status.error ?? "provider reported failure");
+    if (!status.outputUrl) throw new PermanentError("provider succeeded without an output URL");
+    return { id, status, bytes: await fetchOutput(status.outputUrl) };
+  };
+
+  // On a retry the provider job may already exist: poll it again instead of paying twice.
+  let out = job.providerJobId ? await fetchFinished(job.providerJobId) : await generate(await buildInput());
+
+  // HOTFIX keyframe gate: no keyframe goes to video unless it is a photograph with exactly the
+  // planned people (no copies of one person) and not red. Fails -> regenerate once with another
+  // seed; fails again -> this shot stops here (its video job fails: never sent to Kaggle).
+  if (job.node.type === "shot_keyframe" && keyframeGateOn(deps)) {
+    let gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId });
+    const tries = [gate];
+    if (!gate.ok) {
+      log.warn({ problems: gate.problems, verdict: gate.verdict }, "keyframe rejected, regenerating once");
+      await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Keyframe check: ${gate.problems[0]}. Trying again.` });
+      const base = await buildInput();
+      const people = gate.planned === 1 ? "Exactly one person" : `Exactly ${gate.planned} different people`;
+      const retry = { ...base, seed: (base.seed + 7919) % 2_147_483_647, prompt: `${base.prompt} ${people} in the frame, each shown once; one single photograph, not several views.` };
+      out = await generate(retry, { gateRetry: true });
+      gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId });
+      tries.push(gate);
+    }
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...((await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as object), gate: tries.map((t) => ({ ok: t.ok, problems: t.problems, ...t.verdict })) } } });
+    if (!gate.ok) throw new PermanentError(`Keyframe rejected after 2 tries: ${gate.problems.join("; ")}`);
   }
 
-  const status = await pollUntilDone(adapter, providerJobId);
-  if (status.state === "failed") throw new PermanentError(status.error ?? "provider reported failure");
-  if (!status.outputUrl) throw new PermanentError("provider succeeded without an output URL");
-
-  const bytes = await fetchOutput(status.outputUrl);
+  const { status, bytes } = out;
+  const providerJobId = out.id;
   const video = adapter.capabilities.kind === "video";
   // actual cost: provider-reported (OpenAI usage) > computed from the real clip (fal) > estimate
   let costUsd = status.costUsd;

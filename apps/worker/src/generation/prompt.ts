@@ -19,7 +19,16 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
   const params = p(node);
   switch (node.type as NodeType) {
     case "character_sheet":
-      return `Character reference sheet, front, side and back views, plain background. ${params.description}. ${params.style ?? ""}`.trim();
+      // ONE front-facing full-body photo. Never a front/side/back sheet: image models copy the
+      // layout of reference images, so a 3-view sheet put 3 copies of the man into keyframes.
+      return [
+        "Full-body photograph of one person standing alone, facing the camera, centred,",
+        "the whole body visible from head to shoes, arms relaxed at the sides,",
+        "plain light-grey studio backdrop, soft even light, natural skin texture.",
+        "Exactly one person, shown once. No text, no labels, no other views or poses.",
+        `${params.description}`,
+        `${params.style ?? ""}`,
+      ].join(" ").trim();
     case "location_ref":
       return `Establishing shot, no people. ${params.description}`;
     case "shot_keyframe": {

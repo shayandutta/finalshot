@@ -1,0 +1,14 @@
+{
+  "medium": "anime",
+  "mediumConsistent": true,
+  "people": 1,
+  "samePersonRepeated": false,
+  "identity": 8,
+  "outfit": 8,
+  "setting": 8,
+  "style": 8,
+  "realism": 3,
+  "anatomy": 7,
+  "artifacts": 7,
+  "reason": "anime face"
+}

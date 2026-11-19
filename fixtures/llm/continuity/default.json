@@ -1,6 +1,8 @@
 {
   "medium": "photograph",
   "mediumConsistent": true,
+  "people": 1,
+  "samePersonRepeated": false,
   "identity": 9,
   "outfit": 9,
   "setting": 9,

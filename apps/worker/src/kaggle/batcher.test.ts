@@ -145,4 +145,21 @@ describe("Kaggle batcher", () => {
     expect(job!.providerJobId).toBeNull();
     await prisma.job.update({ where: { id: job!.id }, data: { status: "failed" } }); // keep later tests clean
   });
+
+  it("a lock left by a worker that died while starting a run is released; a fresh one is not", async () => {
+    const budget = createKaggleBudget(redis, 1500, prefix);
+    // fresh lock (another worker is starting a run right now): keep it
+    await redis.set(`${prefix}:run-lock`, "run-starting", "PX", 13 * 3_600_000);
+    const ids = await project(1);
+    await batcher("ok").tick();
+    expect(await budget.holder()).toBe("run-starting");
+    expect((await jobs(ids))[0]!.providerJobId).toBeNull(); // waited
+    // the same lock 11 minutes later with no run state: orphan -> released, the shot starts
+    await redis.set(`${prefix}:run-lock`, "run-dead", "PX", 13 * 3_600_000 - 11 * 60_000);
+    await batcher("ok").tick();
+    const [job] = await jobs(ids);
+    expect(job!.status).toBe("running");
+    expect(job!.providerJobId).not.toContain("run-dead");
+  });
 });
+
