@@ -1,3 +1,6 @@
 // Browser-safe exports. Node-only hashing lives in "@frameloop/shared/hash".
 export * from "./stableJson";
 export * from "./dag";
+export * from "./nodeTypes";
+export * from "./costs";
+export * from "./api";

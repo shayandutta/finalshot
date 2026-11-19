@@ -5,8 +5,14 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./hash": { "types": "./dist/hash.d.ts", "default": "./dist/hash.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./hash": {
+      "types": "./dist/hash.d.ts",
+      "default": "./dist/hash.js"
+    }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -16,5 +22,8 @@
   "devDependencies": {
     "@types/node": "20.19.25",
     "vitest": "3.2.4"
+  },
+  "dependencies": {
+    "zod": "4.1.12"
   }
 }

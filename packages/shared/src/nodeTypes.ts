@@ -1,0 +1,78 @@
+import { z } from "zod";
+
+/** The five node types and their params (SPEC §5.1). */
+export const NODE_TYPES = ["character_sheet", "location_ref", "shot_keyframe", "shot_video", "final_film"] as const;
+export const NodeTypeSchema = z.enum(NODE_TYPES);
+export type NodeType = z.infer<typeof NodeTypeSchema>;
+
+export const CAMERAS = ["wide", "medium", "close", "over_shoulder"] as const;
+
+export const ParamsSchemas = {
+  character_sheet: z.object({
+    description: z.string().min(1).max(2000),
+    style: z.string().max(500).default(""),
+  }),
+  location_ref: z.object({
+    description: z.string().min(1).max(2000),
+  }),
+  shot_keyframe: z.object({
+    action: z.string().min(1).max(2000),
+    camera: z.enum(CAMERAS),
+  }),
+  shot_video: z.object({
+    motionPrompt: z.string().min(1).max(2000),
+    durationSec: z.number().int().min(1).max(10),
+  }),
+  final_film: z.object({
+    // ordered shot_video node ids; empty means "use edge order"
+    shotOrder: z.array(z.string()).default([]),
+  }),
+} satisfies Record<NodeType, z.ZodType>;
+
+export type NodeParams<T extends NodeType> = z.infer<(typeof ParamsSchemas)[T]>;
+
+/** Validate params for a node type. Throws ZodError on bad input. */
+export function parseParams(type: NodeType, params: unknown): Record<string, unknown> {
+  return ParamsSchemas[type].parse(params) as Record<string, unknown>;
+}
+
+/**
+ * Allowed edges: child type -> which parent types it accepts, and how many.
+ * min is checked before generating; max is checked when adding an edge.
+ */
+export const INPUT_RULES: Record<NodeType, { from: NodeType; min: number; max: number }[]> = {
+  character_sheet: [],
+  location_ref: [],
+  shot_keyframe: [
+    { from: "character_sheet", min: 1, max: Infinity },
+    { from: "location_ref", min: 0, max: 1 },
+  ],
+  shot_video: [{ from: "shot_keyframe", min: 1, max: 1 }],
+  final_film: [{ from: "shot_video", min: 1, max: Infinity }],
+};
+
+/**
+ * Can an edge fromType -> toType be added, given the child's current parent types?
+ * Returns an error message, or null when the edge is allowed.
+ */
+export function checkEdgeTypes(fromType: NodeType, toType: NodeType, existingParentTypes: NodeType[]): string | null {
+  const rule = INPUT_RULES[toType].find((r) => r.from === fromType);
+  if (!rule) {
+    const allowed = INPUT_RULES[toType].map((r) => r.from);
+    return allowed.length === 0
+      ? `${toType} takes no inputs`
+      : `${toType} only accepts inputs from ${allowed.join(", ")}, not ${fromType}`;
+  }
+  const count = existingParentTypes.filter((t) => t === fromType).length;
+  if (count + 1 > rule.max) return `${toType} accepts at most ${rule.max} ${fromType} input(s)`;
+  return null;
+}
+
+/** Before generating: does the node have the minimum inputs? Returns an error or null. */
+export function checkRequiredInputs(type: NodeType, parentTypes: NodeType[]): string | null {
+  for (const rule of INPUT_RULES[type]) {
+    const count = parentTypes.filter((t) => t === rule.from).length;
+    if (count < rule.min) return `${type} needs at least ${rule.min} ${rule.from} input(s)`;
+  }
+  return null;
+}
