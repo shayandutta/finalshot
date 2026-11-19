@@ -140,7 +140,6 @@ model Job {
   project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   node           Node      @relation(fields: [nodeId], references: [id], onDelete: Cascade)
   outbox         Outbox[]
-  creditEntries  CreditEntry[]
   continuity     ContinuityResult[]
 
   @@index([status, startedAt])
@@ -161,6 +160,8 @@ model Outbox {
 }
 
 // Append-only ledger. Never UPDATE or DELETE rows here.
+// jobId is a plain column, not a foreign key: ledger history must survive
+// deleting a node/project (a cascading FK would null it and break balances).
 model CreditEntry {
   id             String          @id @default(cuid())
   userId         String
@@ -170,7 +171,6 @@ model CreditEntry {
   idempotencyKey String          @unique
   createdAt      DateTime        @default(now())
   user           User            @relation(fields: [userId], references: [id])
-  job            Job?            @relation(fields: [jobId], references: [id])
 
   @@index([userId])
   @@index([jobId])

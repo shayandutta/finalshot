@@ -12,6 +12,7 @@ From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted
 | 1 | `packages/shared`: DAG utils, stable JSON, content hash + tests | done |
 | 2 | Graph API: projects, nodes, edges, PATCH with stale marking + cost preview | done |
 | 3 | Credits ledger, jobs, outbox, BullMQ, mock adapters, generation worker, sweeper | done |
+| 4 | SSE realtime + React Flow canvas (live status, previews, inspector, generate) | done |
 
 ## Prerequisites
 
@@ -30,7 +31,18 @@ pnpm db:seed                  # dev user + 1000 credits
 pnpm dev                      # builds packages, then starts web :3000, api :4000, worker
 ```
 
-Check: `curl localhost:4000/health` → `{"ok":true}`; open http://localhost:3000; worker logs `worker ready`.
+Check: `curl localhost:4000/health` → `{"ok":true}`; worker logs `worker ready`.
+
+## Try it in the browser (mock mode, free)
+
+1. Open http://localhost:3000, name a film, **New film**.
+2. On the canvas, use the top-left bar to add **Character**, **Location**, two **Keyframes**, two **Shot videos**.
+3. Drag from a node's right handle to another node's left handle: character → keyframe, location → keyframe, keyframe → shot video. Invalid links are refused.
+4. Click a node to edit it in the inspector (right). Put `[fail]` in a keyframe action to see a failure + credit refund.
+5. **Generate all**: watch statuses go queued → running → done live, with previews (hover a video to play it).
+6. Edit the character and **Save**: its downstream nodes turn dashed amber (stale). **Regenerate stale** redoes only those.
+
+Select a node or edge and press Backspace to delete it. Media files are also visible in MinIO at http://localhost:9001 (minioadmin / minioadmin).
 
 > Postgres is mapped to **5433** on the host so it does not clash with a local Postgres on 5432.
 
@@ -68,6 +80,8 @@ curl -X POST -H "$A" -H "Idempotency-Key: $(uuidgen)" "localhost:4000/projects/<
 curl -H "$A" localhost:4000/credits
 ```
 
+Also: `DELETE /nodes/:id`, `DELETE /edges/:id`, `GET /projects/:id/events` (SSE, `?token=`), `GET /media/<key>` (302 to MinIO).
+
 `PATCH /nodes/:id` returns `{ node, newlyStale, staleNodeIds, estimatedCredits }`. A node becomes `stale` only if it
 has an output whose hash no longer matches; undoing an edit flips it back to `succeeded` (output reused).
 
@@ -84,7 +98,7 @@ If your ffmpeg has `drawtext` (freetype), the prompt is written on the image too
 ## Layout
 
 ```
-apps/web       Next.js + React Flow canvas
+apps/web       Next.js + React Flow canvas (Darkroom tokens in app/globals.css)
 apps/api       NestJS HTTP API + SSE + webhooks
 apps/worker    BullMQ workers
 packages/db    Prisma schema + client, seed, .env loader, credits ledger, project hashes, MinIO storage

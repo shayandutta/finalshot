@@ -1,0 +1,39 @@
+"use client";
+import { ArrowLeft, Coins, Play, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import type { StalePreview } from "@frameloop/shared";
+
+const btn = "inline-flex items-center gap-1.5 rounded-chip px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-40";
+
+/** Slate-style header: title, credits, and the project-wide actions. */
+export function TopBar(props: {
+  title: string;
+  credits: number | null;
+  stale: StalePreview;
+  pendingCount: number;
+  onRegenerateStale: () => void;
+  onGenerateAll: () => void;
+}) {
+  const n = props.stale.staleNodeIds.length;
+  return (
+    <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface-1 px-4">
+      <div className="flex items-center gap-3">
+        <Link href="/" className="rounded-chip p-1.5 text-text-muted hover:bg-surface-2" aria-label="Back to studio">
+          <ArrowLeft size={16} />
+        </Link>
+        <h1 className="font-serif text-2xl leading-none">{props.title}</h1>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 font-mono text-xs text-text-muted" title="Available credits">
+          <Coins size={13} aria-hidden /> {props.credits ?? "—"}
+        </span>
+        <button disabled={n === 0} onClick={props.onRegenerateStale} className={`${btn} border border-warn/50 text-warn hover:bg-warn/10`}>
+          <RefreshCw size={14} /> Regenerate stale ({n}, ~{props.stale.estimatedCredits} credits)
+        </button>
+        <button disabled={props.pendingCount === 0} onClick={props.onGenerateAll} className={`${btn} bg-accent text-accent-fg hover:brightness-110`}>
+          <Play size={14} /> Generate all ({props.pendingCount})
+        </button>
+      </div>
+    </header>
+  );
+}

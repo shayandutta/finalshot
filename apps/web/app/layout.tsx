@@ -1,5 +1,12 @@
 import type { Metadata } from "next";
+import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
+import { Toaster } from "sonner";
+import "@xyflow/react/dist/style.css";
 import "./globals.css";
+
+const sans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
+const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
+const serif = Instrument_Serif({ subsets: ["latin"], weight: "400", variable: "--font-instrument-serif" });
 
 export const metadata: Metadata = {
   title: "frameloop",
@@ -8,8 +15,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body className="min-h-screen bg-neutral-950 text-neutral-100 antialiased">{children}</body>
+    <html lang="en" className={`${sans.variable} ${mono.variable} ${serif.variable}`}>
+      <body className="min-h-screen bg-bg font-sans text-text antialiased">
+        {children}
+        <Toaster theme="dark" position="bottom-right" toastOptions={{ className: "!bg-surface-2 !border-border !text-text" }} />
+      </body>
     </html>
   );
 }

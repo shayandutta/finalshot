@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import type { Prisma } from "@frameloop/db";
 import {
   addEdge,
@@ -109,6 +109,31 @@ export class GraphService {
       // a new parent changes the child's hash, so its output may now be stale
       const { newlyStale, nodes } = await recomputeStatuses(tx, projectId);
       return { edge, ...stalePreview(nodes, newlyStale) };
+    });
+  }
+
+  /** Delete a node (its edges go with it). Children lose an input, so they may go stale. */
+  async deleteNode(userId: string, nodeId: string) {
+    const node = await this.findOwnedNode(userId, nodeId);
+    return this.db.$transaction(async (tx) => {
+      await lockProject(tx, node.projectId);
+      // an in-flight job holds credits; deleting under it would leak the hold
+      const active = await tx.job.findFirst({ where: { nodeId, status: { in: ["queued", "running", "waiting_quota"] } } });
+      if (active) throw new ConflictException("this node is generating; wait for it to finish");
+      await tx.node.delete({ where: { id: nodeId } });
+      const { newlyStale, nodes } = await recomputeStatuses(tx, node.projectId);
+      return stalePreview(nodes, newlyStale);
+    });
+  }
+
+  async deleteEdge(userId: string, edgeId: string) {
+    const edge = await this.db.edge.findFirst({ where: { id: edgeId, project: { userId } } });
+    if (!edge) throw new NotFoundException("edge not found");
+    return this.db.$transaction(async (tx) => {
+      await lockProject(tx, edge.projectId);
+      await tx.edge.delete({ where: { id: edgeId } });
+      const { newlyStale, nodes } = await recomputeStatuses(tx, edge.projectId);
+      return stalePreview(nodes, newlyStale);
     });
   }
 

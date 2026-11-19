@@ -1,1 +1,110 @@
 @import "tailwindcss";
+
+/*
+ * Darkroom design tokens (SPEC_ADDENDUM B3). Components use these only,
+ * never raw hex. Dark is the default; [data-theme="light"] is "daylight".
+ */
+:root {
+  --bg: #14110f;
+  --surface-1: #1b1815;
+  --surface-2: #231f1b;
+  --surface-3: #2e2924;
+  --border: #36302a;
+  --border-strong: #4d453d;
+  --text: #f2ede7;
+  --text-muted: #b8aea3;
+  --text-faint: #8f857b;
+  --accent: #f0a24b; /* tungsten amber */
+  --accent-fg: #1c1206;
+  --ok: #5fc48d;
+  --warn: #e6c04f;
+  --bad: #f0786b;
+  --info: #7fadeb;
+  --radius: 12px;
+  --radius-sm: 8px;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: #f6f2ec;
+  --surface-1: #fffdf9;
+  --surface-2: #f0ebe3;
+  --surface-3: #e6dfd5;
+  --border: #ddd4c8;
+  --border-strong: #c3b8aa;
+  --text: #1d1915;
+  --text-muted: #5c544b;
+  --text-faint: #6f665c;
+  --accent: #b5620f;
+  --accent-fg: #fffaf3;
+  --ok: #1f7a4a;
+  --warn: #8a6a00;
+  --bad: #b3372b;
+  --info: #2f62a8;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-text-faint: var(--text-faint);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-info: var(--info);
+  --radius-card: var(--radius);
+  --radius-chip: var(--radius-sm);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --font-serif: var(--font-instrument-serif);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* React Flow, themed with the same tokens */
+.react-flow {
+  --xy-background-color: var(--bg);
+  --xy-background-pattern-color: var(--border);
+  --xy-edge-stroke: var(--border-strong);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-minimap-background-color: var(--surface-1);
+  --xy-minimap-mask-background-color: rgb(0 0 0 / 0.45);
+  --xy-controls-button-background-color: var(--surface-2);
+  --xy-controls-button-background-color-hover: var(--surface-3);
+  --xy-controls-button-color: var(--text-muted);
+  --xy-controls-button-border-color: var(--border);
+  --xy-handle-background-color: var(--surface-3);
+  --xy-handle-border-color: var(--border-strong);
+  --xy-node-boxshadow-selected: none;
+}
+.react-flow__edge.dimmed path { opacity: 0.15; }
+.react-flow__edge.live path { stroke: var(--accent); }
+
+/* thin tungsten line sweeping along a running node's bottom edge (B5) */
+@keyframes sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+.sweep { animation: sweep 1.4s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sweep { animation: none; }
+  * { transition: none !important; }
+}

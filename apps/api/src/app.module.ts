@@ -5,9 +5,10 @@ import { GraphModule } from "./graph/graph.module";
 import { HealthController } from "./health.controller";
 import { JobsModule } from "./jobs/jobs.module";
 import { PrismaModule } from "./prisma.module";
+import { RealtimeModule } from "./realtime/realtime.module";
 
 @Module({
-  imports: [PrismaModule, GraphModule, JobsModule],
+  imports: [PrismaModule, GraphModule, JobsModule, RealtimeModule],
   controllers: [HealthController],
   // every route needs the API token unless marked @Public()
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
