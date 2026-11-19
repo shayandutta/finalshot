@@ -3,6 +3,7 @@ import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
 import { characterDescription, checkShotList, ShotListSchema, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
+import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
 import { PipelineService } from "../pipeline/pipeline.service";
 import { PrismaService } from "../prisma.service";
@@ -95,7 +96,8 @@ async function buildGraph(tx: Prisma.TransactionClient, projectId: string, list:
     for (const cid of shot.characterIds) await connectIn(tx, projectId, chars.get(cid)!, kf);
     if (shot.locationId) await connectIn(tx, projectId, locs.get(shot.locationId)!, kf);
 
-    const video = await createNodeIn(tx, projectId, "shot_video", { motionPrompt: shot.action, durationSec: shot.durationSec }, undefined, shot.id);
+    const video = await createNodeIn(tx, projectId, "shot_video", videoParams(shot), undefined, shot.id);
+    if (shot.motion === "ambient") await tx.node.update({ where: { id: video.id }, data: { modelId: LIVING_STILL, provider: "still" } });
     await connectIn(tx, projectId, kf, video);
     videos.push(video);
   }
@@ -108,6 +110,20 @@ async function buildGraph(tx: Prisma.TransactionClient, projectId: string, list:
 }
 
 type Tx = Prisma.TransactionClient;
+
+/** Ambient shots are rendered by the living-still renderer instead of a video model. */
+const LIVING_STILL = "still:ffmpeg";
+const videoParams = (shot: ShotList["shots"][number]) => ({ motionPrompt: shot.action, durationSec: shot.durationSec, ...(shot.motion === "ambient" ? { motion: "ambient" as const } : {}) });
+
+/** Follow-up: update a shot video's params and (live <-> ambient) its renderer; unchanged = same hash. */
+async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number]) {
+  const next: Record<string, unknown> = { ...(node.params as Record<string, unknown>), motionPrompt: shot.action, durationSec: shot.durationSec };
+  if (shot.motion === "ambient") next.motion = "ambient"; else delete next.motion;
+  if (JSON.stringify(next) !== JSON.stringify(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
+  const live = defaultModel("shot_video");
+  const want = shot.motion === "ambient" ? { modelId: LIVING_STILL, provider: "still" } : node.modelId === LIVING_STILL ? live : null;
+  if (want && want.modelId !== node.modelId) await tx.node.update({ where: { id: node.id }, data: want });
+}
 type NodeRow = Awaited<ReturnType<Tx["node"]["findMany"]>>[number];
 
 /** Update params only when they really changed (same params -> same hash -> output reused). */
@@ -161,13 +177,14 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     let kf: { id: string; type: string }, video: { id: string; type: string };
     if (old?.keyframe) {
       await setParams(tx, old.keyframe, { action: shot.action, camera: shot.camera });
-      await setParams(tx, old.video, { motionPrompt: shot.action, durationSec: shot.durationSec });
+      await setVideo(tx, old.video, shot);
       if (old.video.planKey !== shot.id) await tx.node.updateMany({ where: { id: { in: [old.video.id, old.keyframe.id] } }, data: { planKey: shot.id } });
       kf = old.keyframe; video = old.video;
     } else {
       if (old) await remove([old.video.id]);
       kf = await createNodeIn(tx, projectId, "shot_keyframe", { action: shot.action, camera: shot.camera }, undefined, shot.id);
-      video = await createNodeIn(tx, projectId, "shot_video", { motionPrompt: shot.action, durationSec: shot.durationSec }, undefined, shot.id);
+      video = await createNodeIn(tx, projectId, "shot_video", videoParams(shot), undefined, shot.id);
+      if (shot.motion === "ambient") await tx.node.update({ where: { id: video.id }, data: { modelId: LIVING_STILL, provider: "still" } });
       await connectIn(tx, projectId, kf, video);
     }
     // the keyframe's inputs: exactly this shot's characters + place

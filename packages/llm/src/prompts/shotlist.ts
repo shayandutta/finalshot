@@ -2,7 +2,7 @@
  * Quickstart prompt (SPEC §6.2). Changing the text? Bump PROMPT_VERSION.
  * The system prompt never changes between calls, so it is cache friendly.
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v4";
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v5";
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -25,6 +25,11 @@ Rules:
 - Describe real places and real light, never a style: no words like cozy, cute, whimsical,
   vibrant, storybook, anime, cartoon or illustration.
 - "camera" is one of: wide, medium, close, over_shoulder.
+- "motion": "live" when the shot needs real movement to work (walking, running, eating, handing
+  something over, turning, falling); "ambient" when a nearly still image tells it (establishing a
+  place, a mood, a reaction, someone sitting or thinking). Use "ambient" wherever it is enough:
+  ambient shots are made in seconds, live ones take minutes. A live shot describes ONE simple,
+  physically clear motion.
 - "durationSec" is a whole number from 3 to 8. The whole film is at most 60 seconds.
 - "order" numbers the shots 1, 2, 3 ... with no gaps.
 - "logline": one or two sentences that sell the film (no spoilers needed, no hype words).

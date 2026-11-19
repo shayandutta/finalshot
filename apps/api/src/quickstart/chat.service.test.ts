@@ -156,6 +156,20 @@ describe("Quickstart session (Q2)", () => {
     await prisma.userAsset.delete({ where: { id: asset.id } });
   });
 
+  it("ambient shots go to the living-still renderer; switching a shot to live brings the video model back", async () => {
+    const s = await planned();
+    const plan = structuredClone(s.plan!) as NonNullable<typeof s.plan> & { shots: { order: number; motion?: string }[] };
+    plan.shots.find((x) => x.order === 1)!.motion = "ambient";
+    await prisma.quickstartSession.update({ where: { id: s.id }, data: { plan: plan as never } });
+    await chat.approve(user, s.id);
+    const videos = await prisma.node.findMany({ where: { projectId: s.projectId, type: "shot_video" }, orderBy: { createdAt: "asc" } });
+    expect(videos[0]!.modelId).toBe("still:ffmpeg");
+    expect((videos[0]!.params as { motion?: string }).motion).toBe("ambient");
+    expect(videos.slice(1).every((v) => v.modelId !== "still:ffmpeg")).toBe(true);
+    const job = await prisma.job.findFirstOrThrow({ where: { nodeId: videos[0]!.id } });
+    expect(Number(job.estimateUsd)).toBe(0);
+  });
+
   it("film file names", () => {
     expect(filmFileName("The Ascent")).toBe("The Ascent.mp4");
     expect(filmFileName('A/B: "quotes"?')).toBe("AB quotes.mp4");

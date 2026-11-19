@@ -117,7 +117,7 @@ export class GraphService {
       let switched = 0;
       for (const n of nodes) {
         const want = defaultModel(n.type as NodeType);
-        if (n.modelId === want.modelId) continue;
+        if (n.modelId === want.modelId || n.modelId === "still:ffmpeg") continue; // living stills stay living stills
         await tx.node.update({ where: { id: n.id }, data: want });
         switched++;
       }

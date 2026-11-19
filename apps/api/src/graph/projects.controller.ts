@@ -59,6 +59,7 @@ export class ProjectsController {
       project.nodes.map(async (n) => ({
         ...n,
         outputUrl: n.outputKey ? await this.storage.storage.presignedUrl(n.outputKey, 3600) : null,
+        previewUrl: n.previewKey ? await this.storage.storage.presignedUrl(n.previewKey, 3600) : null,
         ...continuity.get(n.id),
       })),
     );

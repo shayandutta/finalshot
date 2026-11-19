@@ -1,4 +1,5 @@
 import { CloudflareImageAdapter, type CloudflareOptions } from "./cloudflare/cfImage";
+import { LivingStillAdapter } from "./local/livingStill";
 
 /** Extra Cloudflare image models (QUICKSTART_MASTERPLAN §5.10 item 6). */
 export const CF_EXTRA_MODELS = ["@cf/black-forest-labs/flux-2-klein-9b", "@cf/black-forest-labs/flux-2-dev"];
@@ -28,6 +29,7 @@ export class ProviderRegistry {
   ) {
     this.register(new MockImageAdapter());
     this.register(new MockVideoAdapter());
+    this.register(new LivingStillAdapter()); // ambient shots, every mode: local ffmpeg, $0
     if (mode === "free" && opts.cloudflare) {
       this.register(new CloudflareImageAdapter(opts.cloudflare));
       // higher-quality Free options: selectable (bake-off, Settings), never defaults (non-commercial licences)

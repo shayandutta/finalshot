@@ -41,6 +41,9 @@ export const ShotSchema = z.object({
   action: z.string().min(1).max(600),
   camera: z.enum(CAMERAS),
   durationSec: z.number().int().min(3).max(8),
+  // live = real action (walking, eating, handing over) -> video model; ambient = mood, establishing,
+  // reaction, stillness -> a living still made in seconds for $0 (QUICKSTART_MASTERPLAN §5.5-5.6)
+  motion: z.enum(["live", "ambient"]).default("live"),
 });
 
 export const ShotListSchema = z.object({

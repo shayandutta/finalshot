@@ -2,6 +2,7 @@ export * from "./types";
 export * from "./registry";
 export { MockImageAdapter } from "./mock/mockImage";
 export { MockVideoAdapter } from "./mock/mockVideo";
+export { LivingStillAdapter, renderLivingStill, ambienceFor, type Ambience, type LivingStillOptions } from "./local/livingStill";
 export { CloudflareImageAdapter, CF_MAX_REFS, type CloudflareOptions } from "./cloudflare/cfImage";
 export * from "./cloudflare/neurons";
 export * from "./kaggle/kaggleVideo";

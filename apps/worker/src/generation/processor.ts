@@ -8,6 +8,7 @@ import { completeJob, failJob } from "./finalize";
 import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
 import { gateKeyframe, keyframeGateOn } from "./keyframeGate";
+import { renderPreviews } from "./preview";
 
 const PARENT_WAIT_MS = 2_000;
 // generous: a parent may sit in waiting_quota until the next daily reset
@@ -107,6 +108,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   }
   costUsd ??= Number(job.estimateUsd);
   await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png", costUsd });
+  if (job.node.type === "shot_keyframe") await renderPreviews(deps, job.nodeId, bytes); // watch the film as stills right away
 }
 
 /**

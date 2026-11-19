@@ -14,6 +14,8 @@ export interface ApiNode {
   modelId: string;
   outputKey: string | null;
   outputUrl: string | null;
+  /** shot video: living-still preview while the real clip renders */
+  previewUrl?: string | null;
   createdAt: string;
   continuity?: ContinuityView | null;
   /** status of a queued/running continuity check, if any */

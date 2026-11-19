@@ -13,6 +13,7 @@ import pino from "pino";
 import type { Deps } from "../deps";
 import { handleGeneration } from "./processor";
 import { buildPrompt } from "./prompt";
+import { probeVideo } from "../media/frames";
 
 /**
  * HOTFIX ("The Ascent": keyframes copied the front/side/back sheet, three copies of one man):
@@ -90,7 +91,23 @@ describe("keyframe gate", () => {
     const job = await prisma.job.findUniqueOrThrow({ where: { id: s.kfJob.id } });
     expect(job.status).toBe("succeeded");
     expect((job.request as { gate: { ok: boolean }[] }).gate).toEqual([expect.objectContaining({ ok: true, people: 1 })]);
+    // the shot it feeds now has a living-still preview to watch while its real clip renders
+    expect((await prisma.node.findUniqueOrThrow({ where: { id: s.vid.id } })).previewKey).toMatch(/preview\.mp4$/);
   });
+
+  it("an ambient shot is rendered as a living still (local ffmpeg, with sound, \$0)", async () => {
+    const s = await shot("The man stands in the field looking up");
+    await handleGeneration(deps, bull(s.kfJob.id));
+    await prisma.node.update({ where: { id: s.kf.id }, data: { status: "succeeded" } }); // hand-made graph: hashes are fake
+    await prisma.node.update({ where: { id: s.vid.id }, data: { modelId: "still:ffmpeg", provider: "still", params: { motionPrompt: "wind moves the grass", durationSec: 3, motion: "ambient" } } });
+    await handleGeneration(deps, bull(s.vidJob.id));
+    const job = await prisma.job.findUniqueOrThrow({ where: { id: s.vidJob.id } });
+    expect(job.status).toBe("succeeded");
+    expect(Number(job.costUsd ?? 0)).toBe(0);
+    const info = await probeVideo(await deps.storage.get(job.outputKey!));
+    expect(info.audio).toBe(true);
+    expect(Math.abs(info.duration - 3)).toBeLessThan(0.1);
+  }, 60_000);
 });
 
 describe("keyframeGateProblems", () => {

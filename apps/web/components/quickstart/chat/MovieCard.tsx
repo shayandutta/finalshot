@@ -65,6 +65,9 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
   const playerWidth = portrait ? "w-[260px]" : square ? "w-[360px]" : "w-full";
   const showing = preview ?? (filmReady ? { id: film!.id, url: film!.outputUrl!, label: "" } : null);
   const clips = videos.filter((v) => v.status === "succeeded" && v.outputUrl); // only clips that exist: no placeholder tiles
+  // until the film is assembled: the shots in order, real clip where it exists, else its living-still preview
+  const sequence = videos.map((v) => (v.status === "succeeded" && v.outputUrl ? { url: v.outputUrl, real: true } : v.previewUrl ? { url: v.previewUrl, real: false } : null));
+  const playable = sequence.every(Boolean) ? (sequence as { url: string; real: boolean }[]) : [];
   const takes = report?.filmTakes ?? [];
 
   const download = async () => {
@@ -99,6 +102,8 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
             <video key={showing.id} src={showing.url} controls playsInline preload="metadata" autoPlay={!!preview}
               onLoadedMetadata={(e) => { if (!preview) setDuration(Math.round(e.currentTarget.duration)); }}
               className="block w-full rounded-[12px] bg-black" style={{ aspectRatio: ratio }} />
+          ) : playable.length > 0 ? (
+            <SequencePlayer items={playable} ratio={ratio} />
           ) : (
             <div className="grid w-full place-items-center rounded-[12px] bg-[#080808] shimmer" style={{ aspectRatio: ratio }}>
               <span className="px-4 text-center text-[12px] text-[#6A6A6A]">{stage.label}</span>
@@ -187,5 +192,21 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
         </div>
       </div>
     </section>
+  );
+}
+
+/** Plays the shots back to back (and loops), labelled while some are still living-still previews. */
+function SequencePlayer({ items, ratio }: { items: { url: string; real: boolean }[]; ratio: string }) {
+  const [i, setI] = useState(0);
+  const cur = items[Math.min(i, items.length - 1)]!;
+  const stills = items.filter((x) => !x.real).length;
+  return (
+    <div className="relative">
+      <video key={`${i}-${cur.url}`} src={cur.url} autoPlay muted playsInline onEnded={() => setI((n) => (n + 1) % items.length)}
+        className="block w-full rounded-[12px] bg-black" style={{ aspectRatio: ratio }} />
+      <span className="absolute left-2.5 top-2.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] text-[#CFCFCF]">
+        Preview · shot {i + 1}/{items.length}{stills ? ` · ${stills} still${stills > 1 ? "s" : ""} until the clips land` : ""}
+      </span>
+    </div>
   );
 }

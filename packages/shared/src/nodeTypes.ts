@@ -22,6 +22,7 @@ export const ParamsSchemas = {
   shot_video: z.object({
     motionPrompt: z.string().min(1).max(2000),
     durationSec: z.number().int().min(1).max(10),
+    motion: z.enum(["live", "ambient"]).optional(), // ambient -> living still (still:ffmpeg)
   }),
   final_film: z.object({
     // ordered shot_video node ids; empty means "use edge order"
