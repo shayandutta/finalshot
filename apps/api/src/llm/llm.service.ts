@@ -1,5 +1,5 @@
 import { HttpException, HttpStatus, Injectable, UnprocessableEntityException } from "@nestjs/common";
-import { BudgetExceededError, budgetHooks, createTransport, LlmClient, LlmOutputError, QuotaExceededError } from "@frameloop/llm";
+import { BudgetExceededError, budgetHooks, createTransport, LlmClient, LlmOutputError, QuotaExceededError, type LlmErrorEvent } from "@frameloop/llm";
 import { env } from "../env";
 import { logger } from "../logger";
 import { PrismaService } from "../prisma.service";
@@ -23,7 +23,9 @@ export class LlmService {
       },
       env.MAX_LLM_SPEND_USD,
     );
-    this.client = new LlmClient(createTransport(env), hooks);
+    // every failed call, retries included, with the provider's full error text (key redacted)
+    const onError = (e: LlmErrorEvent) => (e.final ? logger.error(e, "llm call failed") : logger.warn(e, "llm call failed, retrying"));
+    this.client = new LlmClient(createTransport(env, { onError }), hooks);
   }
 }
 
