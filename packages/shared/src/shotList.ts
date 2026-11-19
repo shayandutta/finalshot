@@ -46,6 +46,8 @@ export const ShotSchema = z.object({
 export const ShotListSchema = z.object({
   title: z.string().min(1).max(200),
   logline: z.string().max(500).optional(), // one or two sentences for the plan card
+  // real, identifiable people the idea asks to show (we only make films with fictional people)
+  realPeople: z.array(z.string().min(1).max(80)).max(10).default([]),
   characters: z.array(Character).min(1).max(4),
   locations: z.array(Entity).min(1).max(3),
   shots: z.array(ShotSchema).min(3).max(10),

@@ -47,8 +47,16 @@ export class QuickstartChatService implements OnModuleDestroy {
     await this.redis.quit().catch(() => undefined);
   }
 
+  /** Photos with a face can only be used once the user confirmed it is them or they have permission. */
+  private async assertConsent(userId: string, ids: string[]) {
+    if (!ids.length) return;
+    const blocked = await this.prisma.db.userAsset.count({ where: { id: { in: ids }, userId, hasFace: true, consentAt: null } });
+    if (blocked) throw new UnprocessableEntityException("confirm that the photo with a face is you, or that you have this person's permission");
+  }
+
   /** First message: new project + session, planning starts in the background. */
   async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[] }) {
+    await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect } });
     const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })) };
     const session = await this.prisma.db.quickstartSession.create({
@@ -61,6 +69,7 @@ export class QuickstartChatService implements OnModuleDestroy {
   /** Follow-up: re-plan from the previous plan + the instruction. */
   async message(userId: string, sessionId: string, body: { text: string; attachmentIds?: string[] }) {
     const s = await this.own(userId, sessionId);
+    await this.assertConsent(userId, body.attachmentIds ?? []);
     if (s.status === "planning") throw new ConflictException("still planning; wait for the current plan");
     if (s.status === "generating") throw new ConflictException("this film is generating; wait for it to finish");
     const messages = s.messages as unknown as ChatMessage[];
@@ -121,6 +130,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     // plans made before locked appearances existed: ask for a re-plan instead of failing with a schema dump
     if (!parsed.success) throw new UnprocessableEntityException("this plan is from an older version; send any change (e.g. \"keep it as is\") to re-plan it");
     const plan = parsed.data;
+    if (plan.realPeople.length) throw new UnprocessableEntityException(`We only make films with fictional people (${plan.realPeople.join(", ")}). Ask me to make them fictional first.`);
     if (await this.hasGenerated(s.projectId)) {
       // follow-up plan on a film that was already generated: update the graph, regenerate only what is stale or new
       await this.prisma.db.$transaction(async (tx) => {

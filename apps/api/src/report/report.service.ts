@@ -94,6 +94,15 @@ export class ReportService {
       title: project.title,
       film: film ? { nodeId: film.id, status: film.status, url: film.outputKey ? await this.storage.storage.presignedUrl(film.outputKey, 3600) : null } : null,
       shots,
+      filmTakes: await Promise.all(
+        jobs.filter((j) => j.kind === "assembly" && j.status === "succeeded" && j.outputKey).reverse().map(async (j) => ({
+          jobId: j.id,
+          url: await this.storage.storage.presignedUrl(j.outputKey!, 3600),
+          createdAt: j.createdAt.toISOString(),
+          seconds: j.startedAt && j.finishedAt ? Math.round((j.finishedAt.getTime() - j.startedAt.getTime()) / 1000) : null,
+          judgeWeaker: shots.some((s) => s.current?.weaker),
+        })),
+      ),
       totals: {
         shots: shots.length,
         wallSeconds: (() => {

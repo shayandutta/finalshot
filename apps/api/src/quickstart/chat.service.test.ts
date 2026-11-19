@@ -140,6 +140,22 @@ describe("Quickstart session (Q2)", () => {
     expect(order).toHaveLength(plan.shots.length);
   });
 
+  it("a plan that names real people cannot be approved until they are made fictional", async () => {
+    const s = await planned();
+    expect(s.plan!.realPeople).toEqual([]); // the planner returns [] for fictional ideas
+    await prisma.quickstartSession.update({ where: { id: s.id }, data: { plan: { ...(s.plan as object), realPeople: ["A Famous Actor"] } as never } });
+    await expect(chat.approve(user, s.id)).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("a photo with a face can only be used after the user confirms permission", async () => {
+    const asset = await prisma.userAsset.create({ data: { userId: user, storageKey: "x", mimeType: "image/png", sizeBytes: 1, status: "ready", hasFace: true } });
+    await expect(chat.create(user, { text: "a walk on the beach", aspect: "16:9", durationSec: 10, attachmentIds: [asset.id] })).rejects.toMatchObject({ status: 422 });
+    await prisma.userAsset.update({ where: { id: asset.id }, data: { consentAt: new Date() } });
+    const ok = await chat.create(user, { text: "a walk on the beach", aspect: "16:9", durationSec: 10, attachmentIds: [asset.id] });
+    projects.push(ok.projectId);
+    await prisma.userAsset.delete({ where: { id: asset.id } });
+  });
+
   it("film file names", () => {
     expect(filmFileName("The Ascent")).toBe("The Ascent.mp4");
     expect(filmFileName('A/B: "quotes"?')).toBe("AB quotes.mp4");

@@ -44,24 +44,24 @@ export function AgentStepCard({ msg }: { msg: ChatMessage }) {
     );
   }
   return (
-    <section className="w-full max-w-[520px] rounded-2xl border border-[#242424] bg-[#0E0E0E] px-5 py-4 motion-safe:animate-[rise_250ms_ease-out]" aria-label="Movie planning">
-      <header className="mb-3.5 flex items-center justify-between">
-        <span className="text-[16px] font-medium">Movie planning</span>
-        <span className="font-mono text-[14px] text-[#8A8A8A]" aria-label={`${elapsed} seconds`}>{elapsed}s</span>
+    <section className="w-full max-w-[384px] rounded-[6px] border border-[#1F1F1F] bg-[#0C0C0C] px-4 py-3.5 motion-safe:animate-[rise_250ms_ease-out]" aria-label="Movie planning">
+      <header className="mb-3 flex items-center justify-between">
+        <span className="text-[15px]">Movie planning</span>
+        <span className="text-[14px] text-[#8A8A8A]" aria-label={`${elapsed} seconds`}>{elapsed}s</span>
       </header>
-      <ol className="space-y-2.5">
+      <ol className="space-y-2">
         {ROWS.map((row) => {
           const st = rowStatus(steps, row.ids);
           const note = steps.filter((s) => (row.ids as readonly string[]).includes(s.id) && s.note && s.status !== "pending").at(-1)?.note;
           return (
-            <li key={row.label} className="flex items-start gap-3 text-[15px]">
+            <li key={row.label} className="flex items-start gap-3 text-[14px]">
               <span className="mt-[3px] grid h-4 w-4 shrink-0 place-items-center" aria-hidden>
-                {st === "done" && <Check size={15} className="text-[#8A8A8A] motion-safe:animate-[pop_200ms_ease-out]" />}
+                {st === "done" && <Check size={14} className="text-[#BDBDBD] motion-safe:animate-[pop_200ms_ease-out]" />}
                 {st === "active" && <span className="h-3.5 w-3.5 rounded-full border-2 border-[#EDEDED]/25 border-t-[#EDEDED] motion-safe:animate-spin" />}
                 {st === "error" && <X size={15} className="text-[#FF5A5A]" />}
                 {st === "pending" && <span className="h-1.5 w-1.5 rounded-full bg-[#3A3A3A]" />}
               </span>
-              <span className={st === "active" ? "text-[#EDEDED]" : st === "pending" ? "text-[#4A4A4A]" : st === "error" ? "text-[#FF5A5A]" : "text-[#8A8A8A]"}>
+              <span className={st === "active" ? "text-[#EDEDED]" : st === "pending" ? "text-[#4A4A4A]" : st === "error" ? "text-[#FF5A5A]" : "text-[#CFCFCF]"}>
                 {row.label}
                 {note && (st === "error" || failed) && <span className="block text-[13px]">{note}</span>}
               </span>

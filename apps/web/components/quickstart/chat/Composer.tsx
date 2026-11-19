@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, ArrowUp, Check, ChevronDown, Crop, Paperclip, Plus, Timer, X } from "lucide-react";
+import { ArrowRight, ArrowUp, ChevronDown, Crop, Paperclip, Plus, Timer, X } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -33,7 +33,7 @@ export const Composer = forwardRef<ComposerHandle, {
 }>(function Composer({ hero, disabled, aspect, duration, lockSettings, onAspect, onDuration, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
-  const [fictional, setFictional] = useState(false);
+  const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [menu, setMenu] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -49,25 +49,52 @@ export const Composer = forwardRef<ComposerHandle, {
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
   }, [menu]);
-  const canSend = text.trim().length >= 3 && !disabled && !sending && (!hero || fictional);
+  const canSend = text.trim().length >= 3 && !disabled && !sending && !askFace;
 
   const send = async () => {
     if (!canSend) return;
     setSending(true);
     try {
-      await onSend(text.trim(), files.map((f) => f.id), fictional);
+      await onSend(text.trim(), files.map((f) => f.id), true);
       setText(""); setFiles([]);
       if (area.current) area.current.style.height = "auto";
     } finally { setSending(false); }
   };
   const attach = async (list: FileList | null) => {
     for (const f of Array.from(list ?? [])) {
-      try { const a = await api.uploadReference(f); setFiles((x) => [...x, a]); } catch (e) { toast.error((e as Error).message); }
+      try {
+        const a = await api.uploadReference(f);
+        setFiles((x) => [...x, a]);
+        if (a.hasFace) setAskFace(a); // one-time question for this photo
+      } catch (e) { toast.error((e as Error).message); }
     }
+  };
+
+  const answerFace = async (yes: boolean) => {
+    const a = askFace!;
+    setAskFace(null);
+    try {
+      if (yes) await api.consentAsset(a.id);
+      else { setFiles((x) => x.filter((y) => y.id !== a.id)); await api.deleteAsset(a.id); }
+    } catch (e) { toast.error((e as Error).message); }
   };
 
   return (
     <div className="relative">
+      {askFace && (
+        <div role="alertdialog" aria-modal="true" aria-labelledby="face-q" className="fixed inset-0 z-[90] grid place-items-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-[380px] rounded-[10px] border border-[#242424] bg-[#0E0E0E] p-5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={askFace.url} alt="" className="mx-auto h-28 w-28 rounded-[8px] object-cover" />
+            <p id="face-q" className="mt-4 text-center text-[16px] font-medium">Is this you, or do you have this person&apos;s permission?</p>
+            <p className="mt-1.5 text-center text-[13px] text-[#8A8A8A]">We only use photos of real people with their consent.</p>
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button autoFocus onClick={() => void answerFace(false)} className="h-10 rounded-[6px] border border-[#2A2A2A] text-[14px] hover:bg-[#161616]">No, remove it</button>
+              <button onClick={() => void answerFace(true)} className="h-10 rounded-[6px] bg-[#EDEDED] text-[14px] font-medium text-black hover:bg-white">Yes, continue</button>
+            </div>
+          </div>
+        </div>
+      )}
       {menu && (
         <div role="menu" className="absolute bottom-full left-0 z-20 mb-3 w-[420px] max-w-full rounded-2xl border border-[#2A2A2A] bg-[#141414] p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
           <button role="menuitem" onClick={() => { setMenu(false); fileInput.current?.click(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-[#1E1E1E]">
@@ -97,22 +124,13 @@ export const Composer = forwardRef<ComposerHandle, {
           <button type="button" aria-label="Attach" aria-haspopup="menu" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu((m) => !m); }}
             className="grid h-9 w-9 place-items-center rounded-full bg-[#1A1A1A] text-[#EDEDED] hover:bg-[#262626]"><Plus size={17} /></button>
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
-          {hero && (
-            <label className="ml-1 flex cursor-pointer select-none items-center gap-2 text-[12px] text-[#6A6A6A] hover:text-[#9A9A9A]">
-              <input type="checkbox" checked={fictional} onChange={(e) => setFictional(e.target.checked)} className="peer sr-only" />
-              <span aria-hidden className="grid h-[15px] w-[15px] place-items-center rounded-[4px] border border-[#3A3A3A] bg-[#151515] transition-colors peer-checked:border-[#8A8A8A] peer-checked:bg-[#2A2A2A] peer-focus-visible:ring-1 peer-focus-visible:ring-[#8A8A8A]">
-                {fictional && <Check size={11} strokeWidth={3} className="text-[#EDEDED]" />}
-              </span>
-              These characters are fictional
-            </label>
-          )}
           <div className="ml-auto flex items-center gap-2">
             <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
               options={["16:9", "9:16", "1:1"].map((a) => ({ value: a, label: a }))} />
             <Pill icon={<Timer size={14} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
               options={[10, 20, 30].map((d) => ({ value: String(d), label: `${d}s` }))} />
             {hero ? (
-              <button onClick={() => void send()} disabled={!canSend} title={!fictional ? "Tick 'These characters are fictional' first" : undefined}
+              <button onClick={() => void send()} disabled={!canSend}
                 className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[14px] font-medium transition-colors ${canSend ? "bg-[#EDEDED] text-black hover:bg-white" : "bg-[#222] text-[#5A5A5A]"}`}>
                 Plan my video <ArrowRight size={15} aria-hidden />
               </button>

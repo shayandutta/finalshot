@@ -396,6 +396,8 @@ model UserAsset {
   sizeBytes   Int
   status      String   @default("uploading") // uploading | ready
   description String   @default("") // filled by the vision model during planning
+  hasFace     Boolean? // a person's face is visible (checked on upload)
+  consentAt   DateTime? // the user confirmed: it is them, or they have the person's permission
   createdAt   DateTime @default(now())
 
   @@index([userId, createdAt])

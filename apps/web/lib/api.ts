@@ -76,8 +76,10 @@ export const api = {
     const up = await request<{ id: string; uploadUrl: string; contentType: string }>("POST", "/assets/uploads", { filename: file.name, mimeType: file.type, sizeBytes: file.size });
     const put = await fetch(up.uploadUrl, { method: "PUT", headers: { "Content-Type": up.contentType }, body: file });
     if (!put.ok) throw new ApiError(`upload failed (${put.status})`, put.status);
-    return request<{ id: string; url: string }>("POST", `/assets/${up.id}/complete`);
+    return request<{ id: string; url: string; hasFace: boolean }>("POST", `/assets/${up.id}/complete`);
   },
+  consentAsset: (id: string) => request<{ id: string; consent: true }>("PATCH", `/assets/${id}/consent`),
+  deleteAsset: (id: string) => request<{ id: string; removed: boolean }>("DELETE", `/assets/${id}`),
   assets: () => request<{ id: string; description: string; url: string; createdAt: string }[]>("GET", "/assets"),
   creditEntries: () => request<{ available: number; entries: { id: string; type: string; amount: number; createdAt: string; jobId: string | null }[] }>("GET", "/credits"),
   credits: () => request<{ available: number }>("GET", "/credits"),

@@ -43,6 +43,7 @@ export interface RunReport {
   projectId: string;
   title: string;
   film: { nodeId: string; status: string; url: string | null } | null;
+  filmTakes: { jobId: string; url: string; createdAt: string; seconds: number | null; judgeWeaker: boolean }[]; // every finished film, newest first
   shots: ReportShot[];
   totals: {
     shots: number;

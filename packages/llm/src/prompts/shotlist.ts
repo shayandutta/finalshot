@@ -2,7 +2,7 @@
  * Quickstart prompt (SPEC §6.2). Changing the text? Bump PROMPT_VERSION.
  * The system prompt never changes between calls, so it is cache friendly.
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v3";
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v4";
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -29,6 +29,9 @@ Rules:
 - "order" numbers the shots 1, 2, 3 ... with no gaps.
 - "logline": one or two sentences that sell the film (no spoilers needed, no hype words).
 - All characters are fictional. Never describe a real person.
+- "realPeople": if the idea names or clearly points to a real, identifiable person (a celebrity,
+  politician, athlete, public figure or any named real individual), list their names here and plan
+  the film anyway with a fictional stand-in; otherwise [].
 - Reply with JSON only, matching the schema. No markdown, no commentary.`;
 
 export function shotlistPrompt(script: string): string {
@@ -48,6 +51,10 @@ export function agentPlanPrompt(input: { text: string; durationSec: number; aspe
   }
   return parts.join("\n");
 }
+
+export const FACE_CHECK_SYSTEM = `You look at one image a user attached as a film reference.
+Reply with JSON only: {"hasFace": true|false}. hasFace = true if a real-looking human face is visible
+(a photo of a person, even partly). Drawings, statues and faceless figures are false.`;
 
 export const DESCRIBE_REFERENCE_SYSTEM = `You describe a reference image of a FICTIONAL character or place for a film pre-production tool.
 Reply with JSON only: {"description": "..."}: one sentence, at most 40 words, covering what should stay consistent

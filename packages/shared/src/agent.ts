@@ -77,7 +77,9 @@ export const SessionCreateBody = z.object({
   aspect: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
   durationSec: z.union([z.literal(10), z.literal(20), z.literal(30)]).default(20),
   attachmentIds: z.array(z.string()).max(4).default([]),
-  fictional: z.literal(true, { error: "confirm that these characters are fictional" }),
+  // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face
+  // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
+  fictional: z.literal(true).optional(),
 });
 export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true }).partial({ fictional: true });
 

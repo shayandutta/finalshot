@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Put } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put } from "@nestjs/common";
+import { FACE_CHECK_SYSTEM } from "@frameloop/llm";
+import { LlmService } from "../llm/llm.service";
 import { checkUpload, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
 import { z } from "zod";
 import { UserId } from "../common/user-id.decorator";
@@ -43,7 +45,7 @@ export class QuickstartChatController {
 /** Reference images attached in Quickstart (images only, fictional subjects). Presigned upload like the CMS. */
 @Controller("assets")
 export class UserAssetsController {
-  constructor(private readonly prisma: PrismaService, private readonly storage: StorageService) {}
+  constructor(private readonly prisma: PrismaService, private readonly storage: StorageService, private readonly llm: LlmService) {}
 
   @Post("uploads")
   async upload(@UserId() userId: string, @Body() body: unknown) {
@@ -62,8 +64,39 @@ export class UserAssetsController {
     if (!a) throw new BadRequestException("asset not found");
     const head = await this.storage.storage.head(a.storageKey);
     if (!head || head.size > 15 * 1024 * 1024) throw new BadRequestException("upload missing or too large");
-    await this.prisma.db.userAsset.update({ where: { id }, data: { status: "ready", sizeBytes: head.size } });
-    return { id, url: await this.storage.storage.presignedUrl(a.storageKey, 3600) };
+    // a photo with a face needs the user's confirmation (it is them / they have permission) before use
+    let hasFace = false;
+    try {
+      const { value } = await this.llm.client.structured(z.object({ hasFace: z.boolean() }), {
+        purpose: "face_check", system: FACE_CHECK_SYSTEM, prompt: "Is a human face visible?",
+        images: [{ mimeType: a.mimeType, data: await this.storage.storage.get(a.storageKey) }],
+      });
+      hasFace = value.hasFace;
+    } catch {
+      hasFace = true; // could not check: ask rather than assume
+    }
+    await this.prisma.db.userAsset.update({ where: { id }, data: { status: "ready", sizeBytes: head.size, hasFace } });
+    return { id, url: await this.storage.storage.presignedUrl(a.storageKey, 3600), hasFace };
+  }
+
+  /** "Is this you, or do you have this person's permission?" -> yes. */
+  @Patch(":id/consent")
+  async consent(@UserId() userId: string, @Param("id") id: string) {
+    const a = await this.prisma.db.userAsset.findFirst({ where: { id, userId } });
+    if (!a) throw new BadRequestException("asset not found");
+    await this.prisma.db.userAsset.update({ where: { id }, data: { consentAt: new Date() } });
+    return { id, consent: true };
+  }
+
+  /** -> no: the image is removed (storage + row). */
+  @Delete(":id")
+  @HttpCode(200)
+  async remove(@UserId() userId: string, @Param("id") id: string) {
+    const a = await this.prisma.db.userAsset.findFirst({ where: { id, userId } });
+    if (!a) return { id, removed: false };
+    await this.storage.storage.remove(a.storageKey).catch(() => undefined);
+    await this.prisma.db.userAsset.delete({ where: { id } });
+    return { id, removed: true };
   }
 
   @Get()

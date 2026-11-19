@@ -162,7 +162,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
               </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-[820px] space-y-6 px-4 pb-52 pt-2" aria-live="polite">
+            <div className="mx-auto max-w-[850px] space-y-5 px-4 pb-52 pt-4" aria-live="polite">
               {loading && <div className="h-24 rounded-2xl border border-[#242424] shimmer" />}
               {session?.messages.map((m) => {
                 if (m.role === "user") return (
@@ -171,12 +171,13 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                       // eslint-disable-next-line @next/next/no-img-element
                       <img key={a.id} src={a.url} alt="reference" className="h-16 w-16 rounded-lg object-cover" />
                     ))}</div>}
-                    <p className="max-w-[80%] rounded-[22px] bg-[#1C1C1C] px-5 py-3 text-[16px]">{m.text}</p>
+                    <p className="max-w-[80%] rounded-full bg-[#1A1A1A] px-5 py-2.5 text-[15px]">{m.text}</p>
                   </div>
                 );
                 if (m.kind === "steps") return <AgentStepCard key={m.id} msg={m} />;
                 if (m.kind === "plan") return <PlanCard key={m.id} msg={m} aspect={session.aspect} limits={session.limits} estimate={m.id === latestPlan ? session.estimate : null} live={m.id === latestPlan} status={session.status} balance={balance}
                   onSave={async (plan) => { try { setSession(await api.editPlan(session.id, plan)); toast.success("Plan updated"); } catch (e) { toast.error((e as Error).message); } }}
+                  onMakeFictional={async (names) => { try { setSession(await api.sendMessage(session.id, `Replace ${names.join(", ")} with fictional people who look clearly different; keep everything else the same.`, [])); } catch (e) { toast.error((e as Error).message); } }}
                   onApprove={async () => {
                     try { const s = await api.approveSession(session.id); setSession(s); }
                     catch (e) { toast.error((e as Error).message); }
@@ -184,7 +185,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 if (m.kind === "progress") return m.id === lastProgress
                   ? <MovieCard key={m.id} projectId={session.projectId} sessionId={session.id} title={session.plan?.title ?? ""} aspect={session.aspect} onRemade={reload} />
                   : null;
-                return <p key={m.id} className="text-[16px] text-[#EDEDED]">{m.text}</p>;
+                return <p key={m.id} className="text-[15px] text-[#EDEDED]">{m.text}</p>;
               })}
             </div>
           )}
