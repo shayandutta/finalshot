@@ -1,4 +1,4 @@
-import type { CreateNodeInput, ShotList, StalePreview } from "@frameloop/shared";
+import type { CreateNodeInput, FixPreview, ShotList, StalePreview } from "@frameloop/shared";
 import type { ApiNode, ApiProject, ProjectSummary } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL!;
@@ -56,6 +56,9 @@ export const api = {
     request<{ shotList: ShotList; repairs: number }>("POST", `/projects/${projectId}/quickstart`, { script, fictional: true }),
   approveShotList: (projectId: string, shotList: ShotList) =>
     request<{ nodes: number; edges: number }>("POST", `/projects/${projectId}/quickstart/approve`, { shotList }),
+  fixPreview: (projectId: string) => request<FixPreview>("POST", `/projects/${projectId}/fix-drifted`),
+  fixConfirm: (projectId: string, shots: { keyframeNodeId: string; newPrompt: string }[]) =>
+    request<{ jobIds: string[]; estimatedCredits: number }>("POST", `/projects/${projectId}/fix-drifted?confirm=true`, { shots }, idem()),
   credits: () => request<{ available: number }>("GET", "/credits"),
   eventsUrl: (projectId: string) => `${API_URL}/projects/${projectId}/events?token=${encodeURIComponent(API_TOKEN)}`,
 };

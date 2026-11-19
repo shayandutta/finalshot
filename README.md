@@ -15,6 +15,7 @@ From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted
 | 4 | SSE realtime + React Flow canvas (live status, previews, inspector, generate) | done |
 | 5 | `packages/llm` (Gemini + fixture, repair loop, budget) + Quickstart | done |
 | 6 | Continuity checker (frames, DAG references, cache, verdicts, badges) | done |
+| 7 | Fix drifted shots (planner, cost preview, confirm, max 2 rounds) | done |
 
 ## Prerequisites
 
@@ -116,6 +117,15 @@ or **red**; hover it for the reason. The inspector shows the judged frames and a
 Identical frames + references + prompt version hit the cache: no new LLM call. In fixture mode every shot is green;
 put `[fixture:red]` or `[fixture:amber]` in a keyframe's action to simulate drift.
 If the free Gemini quota runs out, the check waits (`waiting_quota`) and retries 30 minutes later.
+
+## Fix drifted shots (Milestone 7)
+
+**Fix drifted shots (N)** in the top bar: the planner rewrites the keyframe prompt of every red shot, and a dialog shows
+old → new prompt, why, and the credit cost. **Regenerate** applies it: only those keyframes + videos regenerate and get
+re-checked; green shots are untouched. Each shot gets at most 2 automatic fixes, then it shows **needs manual edit**
+(editing the keyframe by hand resets the count). API: `POST /projects/:id/fix-drifted` (preview) and
+`?confirm=true` with `Idempotency-Key` + `{ shots: [{ keyframeNodeId, newPrompt }] }`.
+Fixtures: `[fixture:red]` gets fixed to green; `[fixture:stubborn]` stays red to show the round limit.
 
 ## How generation works (Milestone 3)
 

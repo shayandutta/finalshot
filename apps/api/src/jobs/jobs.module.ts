@@ -12,5 +12,6 @@ import { JobsService } from "./jobs.service";
     // the API only uses adapters to estimate cost; the worker does the calls
     { provide: ProviderRegistry, useFactory: () => new ProviderRegistry(env.PROVIDER_MODE) },
   ],
+  exports: [JobsService],
 })
 export class JobsModule {}

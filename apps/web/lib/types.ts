@@ -10,6 +10,7 @@ export interface ApiNode {
   seed: number;
   status: NodeStatus;
   version: number;
+  fixRounds: number;
   outputKey: string | null;
   outputUrl: string | null;
   createdAt: string;

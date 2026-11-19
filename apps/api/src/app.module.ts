@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
 import { AuthGuard } from "./common/auth.guard";
+import { FixModule } from "./fix/fix.module";
 import { GraphModule } from "./graph/graph.module";
 import { HealthController } from "./health.controller";
 import { JobsModule } from "./jobs/jobs.module";
@@ -9,7 +10,7 @@ import { QuickstartModule } from "./quickstart/quickstart.module";
 import { RealtimeModule } from "./realtime/realtime.module";
 
 @Module({
-  imports: [PrismaModule, GraphModule, JobsModule, RealtimeModule, QuickstartModule],
+  imports: [PrismaModule, GraphModule, JobsModule, RealtimeModule, QuickstartModule, FixModule],
   controllers: [HealthController],
   // every route needs the API token unless marked @Public()
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

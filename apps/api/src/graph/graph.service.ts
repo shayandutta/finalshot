@@ -55,19 +55,7 @@ export class GraphService {
 
     return this.db.$transaction(async (tx) => {
       await lockProject(tx, node.projectId);
-      // re-read under the lock so a concurrent edit is not overwritten
-      const current = await tx.node.findUniqueOrThrow({ where: { id: nodeId } });
-      const merged = { ...(current.params as Record<string, unknown>), ...input.params };
-      const params = validate(ParamsSchemas[current.type as NodeType], merged);
-
-      const updated = await tx.node.update({
-        where: { id: nodeId },
-        data: {
-          params: params as Prisma.InputJsonValue,
-          seed: input.seed ?? current.seed,
-          version: { increment: 1 },
-        },
-      });
+      const updated = await updateNodeIn(tx, nodeId, input, "reset");
       const { newlyStale, nodes } = await recomputeStatuses(tx, node.projectId);
       const fresh = nodes.find((n) => n.id === nodeId) ?? updated;
       return { node: fresh, ...stalePreview(nodes, newlyStale) };
@@ -152,4 +140,25 @@ export async function connectIn(tx: Tx, projectId: string, from: { id: string; t
     throw new UnprocessableEntityException((err as Error).message);
   }
   return tx.edge.create({ data: { projectId, fromNodeId: from.id, toNodeId: to.id } });
+}
+
+/**
+ * Merge + validate + save new params/seed (caller holds the project lock).
+ * A manual edit resets the shot's automatic fix rounds; "fix drifted" counts one.
+ * The caller runs recomputeStatuses afterwards.
+ */
+export async function updateNodeIn(tx: Tx, nodeId: string, input: PatchNodeInput, fixRounds: "reset" | "increment") {
+  // re-read under the lock so a concurrent edit is not overwritten
+  const current = await tx.node.findUniqueOrThrow({ where: { id: nodeId } });
+  const merged = { ...(current.params as Record<string, unknown>), ...input.params };
+  const params = validate(ParamsSchemas[current.type as NodeType], merged);
+  return tx.node.update({
+    where: { id: nodeId },
+    data: {
+      params: params as Prisma.InputJsonValue,
+      seed: input.seed ?? current.seed,
+      version: { increment: 1 },
+      fixRounds: fixRounds === "reset" ? 0 : { increment: 1 },
+    },
+  });
 }

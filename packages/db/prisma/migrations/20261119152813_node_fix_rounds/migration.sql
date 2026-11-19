@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "Node" ADD COLUMN     "fixRounds" INTEGER NOT NULL DEFAULT 0;

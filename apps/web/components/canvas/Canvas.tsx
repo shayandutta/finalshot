@@ -13,6 +13,7 @@ import { useCredits, useProject } from "@/lib/useProject";
 import { AddNodeBar } from "./AddNodeBar";
 import { FrameNode, type FrameNodeType } from "./FrameNode";
 import { toFlow } from "./graphView";
+import { FixDriftedDialog } from "./FixDriftedDialog";
 import { Inspector } from "./Inspector";
 import { TopBar } from "./TopBar";
 
@@ -28,6 +29,8 @@ export function Canvas({ projectId }: { projectId: string }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<FrameNodeType>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [fixing, setFixing] = useState(false);
+  const closeFix = useCallback(() => setFixing(false), []);
 
   // project (live) + selection -> React Flow state
   useEffect(() => {
@@ -80,16 +83,22 @@ export function Canvas({ projectId }: { projectId: string }) {
   if (!project) return <div className="h-screen animate-pulse bg-surface-1" aria-label="Loading project" />;
 
   const selected = project.nodes.find((n) => n.id === selectedId) ?? null;
+  const red = project.nodes.filter((n) => n.type === "shot_video" && n.continuity?.score === "red").length;
   const pending = project.nodes.filter((n) => ["idle", "stale", "failed"].includes(n.status) && n.type !== "final_film").length;
 
   return (
     <div className="flex h-screen flex-col">
+      {fixing && (
+        <FixDriftedDialog projectId={projectId} onClose={closeFix} onDone={async () => { await refresh(); await credits.refresh(); }} />
+      )}
       <TopBar
         projectId={projectId}
         title={project.title}
         credits={credits.available}
         stale={project.stale}
         pendingCount={pending}
+        redCount={red}
+        onFixDrifted={() => setFixing(true)}
         onRegenerateStale={() => void generateProject("stale")}
         onGenerateAll={() => void generateProject("all")}
       />

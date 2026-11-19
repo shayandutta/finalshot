@@ -1,4 +1,4 @@
-import { downstream, type DagEdge } from "@frameloop/shared";
+import { downstream, MAX_FIX_ROUNDS, type DagEdge } from "@frameloop/shared";
 import type { Edge } from "@xyflow/react";
 import { autoLayout } from "@/lib/layout";
 import type { ApiProject } from "@/lib/types";
@@ -22,6 +22,11 @@ export function toFlow(project: ApiProject, prev: FrameNodeType[], selectedId: s
   const layout = autoLayout(project.nodes);
   const prevById = new Map(prev.map((n) => [n.id, n]));
 
+  // a red shot whose keyframe used up its automatic fixes needs a human
+  const byId = new Map(project.nodes.map((n) => [n.id, n]));
+  const needsManual = (videoId: string) =>
+    project.edges.some((e) => e.toNodeId === videoId && byId.get(e.fromNodeId)?.type === "shot_keyframe" && byId.get(e.fromNodeId)!.fixRounds >= MAX_FIX_ROUNDS);
+
   const nodes: FrameNodeType[] = project.nodes.map((node) => {
     const old = prevById.get(node.id);
     return {
@@ -30,7 +35,7 @@ export function toFlow(project: ApiProject, prev: FrameNodeType[], selectedId: s
       position: old?.position ?? layout.get(node.id)!,
       measured: old?.measured,
       selected: node.id === selectedId,
-      data: { node, dimmed: path !== null && !path.has(node.id) },
+      data: { node, dimmed: path !== null && !path.has(node.id), needsManual: node.continuity?.score === "red" && needsManual(node.id) },
     };
   });
 

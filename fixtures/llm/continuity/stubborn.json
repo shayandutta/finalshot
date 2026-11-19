@@ -1,0 +1,4 @@
+{ "frames": [
+  { "sameFace": 4, "outfitMatches": false, "settingConsistent": true, "reason": "beard missing, coat is now red" },
+  { "sameFace": 5, "outfitMatches": false, "settingConsistent": true, "reason": "different face, cap missing" }
+] }

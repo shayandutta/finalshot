@@ -8,7 +8,7 @@ import type { ApiNode } from "@/lib/types";
 import { ContinuityBadge } from "../ContinuityBadge";
 import { StatusChip } from "../StatusChip";
 
-export type FrameNodeData = { node: ApiNode; dimmed: boolean };
+export type FrameNodeData = { node: ApiNode; dimmed: boolean; needsManual?: boolean };
 export type FrameNodeType = Node<FrameNodeData, "frame">;
 
 /**
@@ -17,7 +17,7 @@ export type FrameNodeType = Node<FrameNodeData, "frame">;
  * dashed amber outline when stale, tungsten sweep line while running.
  */
 function FrameNodeView({ data, selected }: NodeProps<FrameNodeType>) {
-  const { node, dimmed } = data;
+  const { node, dimmed, needsManual } = data;
   const meta = NODE_META[node.type];
   const video = useRef<HTMLVideoElement>(null);
   const takesInputs = INPUT_RULES[node.type].length > 0;
@@ -52,8 +52,13 @@ function FrameNodeView({ data, selected }: NodeProps<FrameNodeType>) {
           />
         )}
         {node.type === "shot_video" && (
-          <div className="absolute left-2 top-2">
+          <div className="absolute left-2 top-2 flex flex-col items-start gap-1">
             <ContinuityBadge node={node} />
+            {needsManual && (
+              <span className="rounded-full border border-bad/50 bg-surface-1/90 px-2 py-0.5 text-[11px] font-medium text-bad" title="Two automatic fixes did not help. Edit the keyframe by hand.">
+                needs manual edit
+              </span>
+            )}
           </div>
         )}
         {!node.outputUrl && (

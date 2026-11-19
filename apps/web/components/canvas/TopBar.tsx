@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, Coins, FileText, Play, RefreshCw } from "lucide-react";
+import { ArrowLeft, Coins, FileText, Play, RefreshCw, Wrench } from "lucide-react";
 import Link from "next/link";
 import type { StalePreview } from "@frameloop/shared";
 
@@ -12,6 +12,8 @@ export function TopBar(props: {
   credits: number | null;
   stale: StalePreview;
   pendingCount: number;
+  redCount: number;
+  onFixDrifted: () => void;
   onRegenerateStale: () => void;
   onGenerateAll: () => void;
 }) {
@@ -31,6 +33,9 @@ export function TopBar(props: {
         <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 font-mono text-xs text-text-muted" title="Available credits">
           <Coins size={13} aria-hidden /> {props.credits ?? "—"}
         </span>
+        <button disabled={props.redCount === 0} onClick={props.onFixDrifted} className={`${btn} border border-bad/50 text-bad hover:bg-bad/10`}>
+          <Wrench size={14} /> Fix drifted shots ({props.redCount})
+        </button>
         <button disabled={n === 0} onClick={props.onRegenerateStale} className={`${btn} border border-warn/50 text-warn hover:bg-warn/10`}>
           <RefreshCw size={14} /> Regenerate stale ({n}, ~{props.stale.estimatedCredits} credits)
         </button>
