@@ -167,6 +167,15 @@ export function deliveredSeconds(list: Pick<ShotList, "shots">, limits: OutputLi
   return Math.round(list.shots.reduce((s, x) => s + clip(x.durationSec), 0) * 10) / 10;
 }
 
+/** Plan card numbers: estimated $ (0 on free tiers) and minutes, from our own past runs when we have them. */
+export interface PlanEstimate { usd: number; free: boolean; minutes: number; basis: "history" | "default"; runs: number }
+
+/** "The Ascent" -> "The Ascent.mp4"; strips characters file systems reject. */
+export function filmFileName(title: string): string {
+  const clean = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
+  return `${clean || "film"}.mp4`;
+}
+
 /** HTTP bodies for Quickstart. The checkbox is required (SPEC_ADDENDUM A6). */
 export const QuickstartBody = z.object({
   script: z.string().min(20, "write at least a couple of sentences").max(8000),

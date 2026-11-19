@@ -46,6 +46,7 @@ export class ReportService {
           model: j.provider,
           estimateUsd: Number(j.estimateUsd),
           costUsd: j.costUsd === null ? null : Number(j.costUsd),
+          gate: (j.request as { gate?: ReportAttempt["gate"] } | null)?.gate,
           createdAt: j.createdAt.toISOString(),
           seconds: j.startedAt && j.finishedAt ? Math.round((j.finishedAt.getTime() - j.startedAt.getTime()) / 100) / 10 : null,
         }));
@@ -94,6 +95,11 @@ export class ReportService {
       shots,
       totals: {
         shots: shots.length,
+        wallSeconds: (() => {
+          const filmJob = [...jobs].reverse().find((j) => j.kind === "assembly" && j.status === "succeeded" && j.finishedAt);
+          const first = jobs[0];
+          return filmJob && first ? Math.round((filmJob.finishedAt!.getTime() - first.createdAt.getTime()) / 1000) : null;
+        })(),
         acceptedShots: accepted,
         videoGenerations,
         regenerationsPerAcceptedShot: accepted ? Math.round(((videoGenerations - accepted) / accepted) * 100) / 100 : null,
@@ -123,6 +129,11 @@ export class ReportService {
             byTier[tier] = round4((byTier[tier] ?? 0) + Number(j.costUsd));
           }
           return { total: round4(byStage.references + byStage.keyframes + byStage.videos + llmUsd), byStage, byTier };
+        })(),
+        judge: (() => {
+          const model = [...llm].filter((c) => c.purpose === "continuity").sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]?.model ?? null;
+          const weaker = !!model && /lite/.test(model);
+          return { model, weaker, note: weaker ? "flash-lite judge: outfit checks weaker" : null };
         })(),
         llm: {
           calls: llm.length,

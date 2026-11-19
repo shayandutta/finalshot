@@ -2,10 +2,13 @@ import { ConflictException, Injectable, NotFoundException, OnModuleDestroy, Opti
 import type { Prisma } from "@frameloop/db";
 import { agentPlanPrompt, DESCRIBE_REFERENCE_SYSTEM, SHOTLIST_SYSTEM } from "@frameloop/llm";
 import {
-  AGENT_STEPS, checkShotList, checkTargetLength, type OutputLimits, estimatePlanCredits, projectChannel, ShotListSchema,
+  AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState,
 } from "@frameloop/shared";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
+import { lockProject } from "@frameloop/db";
+import { recomputeStatuses } from "../graph/stale";
+import { planEstimate } from "./estimate";
 import { Redis } from "ioredis";
 import { z } from "zod";
 import { env } from "../env";
@@ -57,7 +60,7 @@ export class QuickstartChatService implements OnModuleDestroy {
   async message(userId: string, sessionId: string, body: { text: string; attachmentIds?: string[] }) {
     const s = await this.own(userId, sessionId);
     if (s.status === "planning") throw new ConflictException("still planning; wait for the current plan");
-    if (s.status === "generating") throw new ConflictException("this film is already generating; open the canvas to change it");
+    if (s.status === "generating") throw new ConflictException("this film is generating; wait for it to finish");
     const messages = s.messages as unknown as ChatMessage[];
     messages.push({ id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: (body.attachmentIds ?? []).map((id) => ({ id })) });
     await this.save(sessionId, { messages, status: "planning" });
@@ -66,7 +69,11 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   async get(userId: string, sessionId: string) {
-    const s = await this.own(userId, sessionId);
+    let s = await this.own(userId, sessionId);
+    // generating -> done once nothing is queued or running any more (follow-ups and Remake are allowed again)
+    if (s.status === "generating" && (await this.prisma.db.job.count({ where: { projectId: s.projectId, status: { in: ["queued", "running", "waiting_quota"] } } })) === 0) {
+      s = await this.prisma.db.quickstartSession.update({ where: { id: s.id }, data: { status: "done" } });
+    }
     const messages = s.messages as unknown as ChatMessage[];
     // attachments: short-lived URLs for thumbnails
     const ids = messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? []);
@@ -77,7 +84,9 @@ export class QuickstartChatService implements OnModuleDestroy {
         if (asset) a.url = await this.storage.storage.presignedUrl(asset.storageKey, 3600);
       }
     }
-    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits() };
+    const plan = s.plan ? ShotListSchema.safeParse(s.plan) : null;
+    const estimate = plan?.success ? await planEstimate(this.prisma.db, plan.data, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL) : null;
+    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits(), estimate };
   }
 
   async latest(userId: string, projectId: string) {
@@ -111,9 +120,65 @@ export class QuickstartChatService implements OnModuleDestroy {
     await this.quickstart.approve(userId, s.projectId, plan);
     const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, "all");
     const messages = s.messages as unknown as ChatMessage[];
-    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Generating your film." }, { id: msgId(), role: "assistant", kind: "progress", ts: now() });
+    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Generating your movie." }, { id: msgId(), role: "assistant", kind: "progress", ts: now() });
     await this.save(sessionId, { messages, status: "generating" });
     return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length };
+  }
+
+  /**
+   * Remake: new video takes from the SAME approved plan and images. Every shot video gets a new
+   * seed (so new takes); references and keyframes that already passed are reused as they are
+   * (same content hash -> never regenerated). Then the film is assembled again.
+   */
+  async remake(userId: string, sessionId: string) {
+    const s = await this.own(userId, sessionId);
+    if (s.status !== "done" && s.status !== "generating") throw new ConflictException("approve the plan first");
+    if ((await this.prisma.db.job.count({ where: { projectId: s.projectId, status: { in: ["queued", "running", "waiting_quota"] } } })) > 0) {
+      throw new ConflictException("still generating; Remake when this take is finished");
+    }
+    const result = await this.prisma.db.$transaction(async (tx) => {
+      await lockProject(tx, s.projectId);
+      const videos = await tx.node.findMany({ where: { projectId: s.projectId, type: "shot_video" } });
+      for (const v of videos) await tx.node.update({ where: { id: v.id }, data: { seed: randomInt(1, 2_147_483_647) } });
+      await recomputeStatuses(tx, s.projectId);
+      const ids = new Set([...videos.map((v) => v.id), ...(await tx.node.findMany({ where: { projectId: s.projectId, type: "final_film" }, select: { id: true } })).map((n) => n.id)]);
+      return this.jobs.createJobsIn(tx, userId, s.projectId, `remake-${sessionId}-${randomUUID().slice(0, 6)}`, (n) => ids.has(n.id) && n.status !== "succeeded");
+    });
+    const messages = s.messages as unknown as ChatMessage[];
+    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Making new takes from the same plan and images." });
+    await this.save(sessionId, { messages, status: "generating" });
+    return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length, skipped: result.skipped.length };
+  }
+
+  /** The final film as a download named after the film ("The Ascent.mp4"). */
+  async download(userId: string, projectId: string) {
+    const project = await this.prisma.db.project.findFirst({ where: { id: projectId, userId } });
+    if (!project) throw new NotFoundException("project not found");
+    // the last finished film, also while a Remake is rendering new takes
+    const film = await this.prisma.db.node.findFirst({ where: { projectId, type: "final_film", outputKey: { not: null } } });
+    if (!film?.outputKey) throw new NotFoundException("the film is not ready yet");
+    const filename = filmFileName(project.title);
+    return { url: await this.storage.storage.presignedUrl(film.outputKey, 600, { downloadName: filename }), filename };
+  }
+
+  /** Empty-state hero: published showcase films, then this user's own finished films (never placeholders). */
+  async hero(userId: string) {
+    const out: { title: string; url: string; poster?: string; aspect: string; projectId?: string }[] = [];
+    const showcase = await this.prisma.db.showcaseFilm.findMany({ where: { status: "published" }, orderBy: [{ featured: "desc" }, { order: "asc" }], take: 5 });
+    if (showcase.length) {
+      const media = await this.prisma.db.mediaAsset.findMany({ where: { id: { in: showcase.flatMap((f) => [f.videoAssetId, f.posterAssetId]) } } });
+      for (const f of showcase) {
+        const v = media.find((m) => m.id === f.videoAssetId), p = media.find((m) => m.id === f.posterAssetId);
+        const vk = v?.optimizedKey ?? v?.storageKey;
+        if (vk) out.push({ title: f.title, url: await this.storage.storage.presignedUrl(vk, 3600), poster: p ? await this.storage.storage.presignedUrl(p.posterKey ?? p.storageKey, 3600) : undefined, aspect: "16:9" });
+      }
+    }
+    const mine = await this.prisma.db.node.findMany({
+      where: { type: "final_film", status: "succeeded", outputKey: { not: null }, project: { userId } },
+      orderBy: { updatedAt: "desc" }, take: 5 - out.length, include: { project: { select: { title: true, aspect: true } } },
+    });
+    for (const n of mine) out.push({ title: n.project.title, url: await this.storage.storage.presignedUrl(n.outputKey!, 3600), aspect: n.project.aspect, projectId: n.projectId });
+    return out;
   }
 
   // ---------- planning ----------
@@ -180,7 +245,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       });
       await step("save", async () => {
         for (const m of messages) if (m.kind === "plan") m.superseded = true;
-        messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: previous ? "Here's the revised plan. Check the estimate and approve to generate." : "Your film is ready to review. Check the estimate and approve to generate." });
+        messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: previous ? "Here's the revised plan. Check the estimate and approve to generate." : "Your video is ready to review. Check the estimate and approve to generate." });
         messages.push({ id: msgId(), role: "assistant", kind: "plan", ts: now(), plan: planned, estimate });
         await this.prisma.db.project.update({ where: { id: projectId }, data: { title: planned.title } });
         return { value: null };

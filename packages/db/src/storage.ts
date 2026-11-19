@@ -8,7 +8,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 export interface Storage {
   put(key: string, body: Buffer, contentType: string): Promise<void>;
   get(key: string): Promise<Buffer>;
-  presignedUrl(key: string, expiresInSec?: number): Promise<string>;
+  presignedUrl(key: string, expiresInSec?: number, opts?: { downloadName?: string }): Promise<string>;
   /** URL the browser can PUT a file to directly (the API never streams big uploads). */
   presignedPutUrl(key: string, contentType: string, expiresInSec?: number): Promise<string>;
   head(key: string): Promise<{ size: number; contentType?: string } | null>;
@@ -32,8 +32,10 @@ export function createStorage(env: { S3_ENDPOINT: string; S3_BUCKET: string; S3_
       const res = await client.send(new GetObjectCommand({ Bucket, Key: key }));
       return Buffer.from(await res.Body!.transformToByteArray());
     },
-    presignedUrl(key, expiresInSec = 3600) {
-      return getSignedUrl(client, new GetObjectCommand({ Bucket, Key: key }), { expiresIn: expiresInSec });
+    presignedUrl(key, expiresInSec = 3600, opts = {}) {
+      // downloadName: the browser saves the file under this name instead of the storage key
+      const disposition = opts.downloadName ? `attachment; filename="${opts.downloadName.replace(/["\\\r\n]/g, "")}"` : undefined;
+      return getSignedUrl(client, new GetObjectCommand({ Bucket, Key: key, ResponseContentDisposition: disposition }), { expiresIn: expiresInSec });
     },
     presignedPutUrl(key, contentType, expiresInSec = 900) {
       return getSignedUrl(client, new PutObjectCommand({ Bucket, Key: key, ContentType: contentType }), { expiresIn: expiresInSec });

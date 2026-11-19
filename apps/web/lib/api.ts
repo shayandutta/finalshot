@@ -1,4 +1,4 @@
-import type { ChatMessage, OutputLimits, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
+import type { ChatMessage, OutputLimits, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
 import type { ApiNode, ApiProject, ProjectSummary } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL!;
@@ -69,6 +69,9 @@ export const api = {
   sendMessage: (id: string, text: string, attachmentIds: string[]) => request<Session>("POST", `/quickstart/sessions/${id}/messages`, { text, attachmentIds }),
   editPlan: (id: string, plan: ShotList) => request<Session>("PUT", `/quickstart/sessions/${id}/plan`, { plan }),
   approveSession: (id: string) => request<Session & { jobs: number }>("POST", `/quickstart/sessions/${id}/approve`),
+  remake: (id: string) => request<Session & { jobs: number; skipped: number }>("POST", `/quickstart/sessions/${id}/remake`, undefined, idem()),
+  filmDownload: (projectId: string) => request<{ url: string; filename: string }>("GET", `/projects/${projectId}/film/download`),
+  hero: () => request<HeroFilm[]>("GET", "/quickstart/hero"),
   uploadReference: async (file: File) => {
     const up = await request<{ id: string; uploadUrl: string; contentType: string }>("POST", "/assets/uploads", { filename: file.name, mimeType: file.type, sizeBytes: file.size });
     const put = await fetch(up.uploadUrl, { method: "PUT", headers: { "Content-Type": up.contentType }, body: file });
@@ -81,4 +84,5 @@ export const api = {
   eventsUrl: (projectId: string) => `${API_URL}/projects/${projectId}/events?token=${encodeURIComponent(API_TOKEN)}`,
 };
 
-export interface Session { id: string; projectId: string; status: "planning" | "ready" | "generating" | "failed"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits }
+export interface Session { id: string; projectId: string; status: "planning" | "ready" | "generating" | "done" | "failed"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits; estimate?: PlanEstimate | null }
+export interface HeroFilm { title: string; url: string; poster?: string; aspect: string; projectId?: string }

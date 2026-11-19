@@ -1,0 +1,105 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { createPrisma, DEV_USER_ID, loadEnv, projectHashes } from "@frameloop/db";
+import { FixtureTransport, LlmClient } from "@frameloop/llm";
+import { ProviderRegistry } from "@frameloop/providers";
+import { filmFileName } from "@frameloop/shared";
+import type { PrismaService } from "../prisma.service";
+import type { LlmService } from "../llm/llm.service";
+import { JobsService } from "../jobs/jobs.service";
+import { StorageService } from "../storage.service";
+import { QuickstartChatService } from "./chat.service";
+import { QuickstartService } from "./quickstart.service";
+import { planUsd } from "./estimate";
+
+/** Q2: plan estimate, generating -> done, Remake (new video takes only), Download named after the film. */
+loadEnv();
+const prisma = createPrisma();
+const db = { db: prisma } as PrismaService;
+const llm = { client: new LlmClient(new FixtureTransport(join(process.cwd(), "../../fixtures/llm"))) } as LlmService;
+const storage = new StorageService();
+const chat = new QuickstartChatService(db, llm, new QuickstartService(db, llm), new JobsService(db, new ProviderRegistry("mock")), storage);
+const user = DEV_USER_ID;
+const projects: string[] = [];
+
+async function planned() {
+  const s = await chat.create(user, { text: "A keeper and a stranger relight an old lighthouse.", aspect: "16:9", durationSec: 20, attachmentIds: [] });
+  projects.push(s.projectId);
+  for (let i = 0; i < 100; i++) {
+    const now = await chat.get(user, s.id);
+    if (now.status !== "planning") return now;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("planning did not finish");
+}
+
+/** Pretend the worker finished everything: outputs match the current hashes, jobs succeeded, a film file exists. */
+async function finishAll(projectId: string) {
+  await prisma.$transaction(async (tx) => {
+    const { nodes, hashes } = await projectHashes(tx, projectId);
+    for (const n of nodes) await tx.node.update({ where: { id: n.id }, data: { status: "succeeded", outputHash: hashes.get(n.id)!, outputKey: `projects/${projectId}/nodes/${n.id}/out.${n.type === "shot_video" || n.type === "final_film" ? "mp4" : "png"}` } });
+    await tx.job.updateMany({ where: { projectId, status: { in: ["queued", "running"] } }, data: { status: "succeeded", finishedAt: new Date() } });
+  });
+  const film = await prisma.node.findFirstOrThrow({ where: { projectId, type: "final_film" } });
+  await storage.storage.put(film.outputKey!, Buffer.from("mp4"), "video/mp4");
+}
+
+beforeAll(async () => {
+  await prisma.user.upsert({ where: { id: user }, update: {}, create: { id: user, name: "Dev User" } });
+  await prisma.creditEntry.upsert({ where: { idempotencyKey: "test-grant-chat" }, update: {}, create: { userId: user, type: "grant", amount: 10_000, idempotencyKey: "test-grant-chat" } });
+});
+afterAll(async () => {
+  await prisma.project.deleteMany({ where: { id: { in: projects } } });
+  await prisma.$disconnect();
+});
+
+describe("Quickstart session (Q2)", () => {
+  it("a ready plan carries a price and time estimate (free tier: $0, default minutes without history)", async () => {
+    const s = await planned();
+    expect(s.status).toBe("ready");
+    expect(s.estimate).toMatchObject({ usd: 0, free: true });
+    expect(s.estimate!.minutes).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Remake makes new video takes from the same plan and images, then Download is named after the film", async () => {
+    const s = await planned();
+    await chat.approve(user, s.id);
+    await expect(chat.remake(user, s.id)).rejects.toMatchObject({ status: 409 }); // still generating
+
+    await finishAll(s.projectId);
+    expect((await chat.get(user, s.id)).status).toBe("done"); // generating -> done once nothing is in flight
+
+    const before = await prisma.node.findMany({ where: { projectId: s.projectId }, orderBy: { id: "asc" } });
+    const jobsBefore = await prisma.job.count({ where: { projectId: s.projectId } });
+    const r = await chat.remake(user, s.id);
+    expect(r.status).toBe("generating");
+
+    const newJobs = await prisma.job.findMany({ where: { projectId: s.projectId }, orderBy: { createdAt: "asc" }, skip: jobsBefore, include: { node: true } });
+    const videos = before.filter((n) => n.type === "shot_video").length;
+    expect(newJobs.map((j) => j.node.type).sort()).toEqual([...Array(videos).fill("shot_video"), "final_film"].sort()); // no image jobs: nothing re-planned or redrawn
+    const after = await prisma.node.findMany({ where: { projectId: s.projectId }, orderBy: { id: "asc" } });
+    for (const [i, n] of after.entries()) {
+      if (n.type === "shot_video") expect(n.seed).not.toBe(before[i]!.seed); // new takes
+      else if (n.type !== "final_film") expect([n.seed, n.status, n.outputHash]).toEqual([before[i]!.seed, "succeeded", before[i]!.outputHash]); // images reused
+    }
+
+    const { url, filename } = await chat.download(user, s.projectId);
+    const title = (await prisma.project.findUniqueOrThrow({ where: { id: s.projectId } })).title;
+    expect(filename).toBe(filmFileName(title));
+    expect(decodeURIComponent(url)).toContain(`attachment; filename="${filename}"`);
+  });
+
+  it("film file names", () => {
+    expect(filmFileName("The Ascent")).toBe("The Ascent.mp4");
+    expect(filmFileName('A/B: "quotes"?')).toBe("AB quotes.mp4");
+    expect(filmFileName("   ")).toBe("film.mp4");
+  });
+
+  it("paid estimate: gpt-image-2 references + keyframes + Seedance Fast 480p per shot", () => {
+    const plan = { title: "t", characters: [{ id: "c1" }], locations: [{ id: "l1" }], shots: [{ characterIds: ["c1"], locationId: "l1", durationSec: 5 }] } as never;
+    expect(planUsd(plan, "16:9", null)).toBe(0);
+    const usd = planUsd(plan, "16:9", { draftModel: "bytedance/seedance-2.0/fast/image-to-video" });
+    expect(usd).toBeGreaterThan(0.5); // ~$0.24 images + ~$0.53 clip
+    expect(usd).toBeLessThan(1.2);
+  });
+});

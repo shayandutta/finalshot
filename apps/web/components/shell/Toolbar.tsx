@@ -3,13 +3,15 @@ import { BookOpen, Plus, Zap } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { TutorialsModal } from "./TutorialsModal";
 
-const btn = "inline-flex h-10 items-center gap-2 rounded-lg border border-[#2A2A2A] bg-[#0F0F0F] px-3.5 text-[15px] text-[#EDEDED] hover:bg-[#161616]";
+const btn = "inline-flex h-11 items-center gap-2 rounded-xl border border-[#242424] bg-[#0A0A0A]/80 px-4 text-[15px] text-[#EDEDED] backdrop-blur hover:bg-[#141414]";
 
-/** Top-right toolbar: live credits pill (flashes when the balance changes), tutorials, + New. */
+/** Top row of the main area (never overlaps content): live credits (green), Explore tutorials, + New. */
 export function Toolbar() {
   const [credits, setCredits] = useState<number | null>(null);
   const [flash, setFlash] = useState(false);
+  const [tutorials, setTutorials] = useState(false);
   const prev = useRef<number | null>(null);
   useEffect(() => {
     const load = () => api.credits().then((c) => {
@@ -22,12 +24,13 @@ export function Toolbar() {
     return () => clearInterval(t);
   }, []);
   return (
-    <div className="absolute right-4 top-4 z-30 flex items-center gap-2">
-      <span className={`${btn} font-mono text-[#3DDC84] transition-colors ${flash ? "bg-[#3DDC84]/15" : ""}`} title="Available credits" aria-live="polite">
-        <Zap size={15} aria-hidden /> {credits ?? "—"}
+    <header className="relative z-30 flex h-[76px] shrink-0 items-center justify-end gap-2.5 px-5">
+      <span className={`${btn} font-mono text-[14px] text-[#3DDC84] transition-colors ${flash ? "bg-[#3DDC84]/15" : ""}`} title="Available credits" aria-live="polite">
+        <Zap size={15} className="fill-[#3DDC84]" aria-hidden /> {credits ?? "—"}
       </span>
-      <Link href="/help#tutorials" className={btn}><BookOpen size={15} aria-hidden /> Explore tutorials</Link>
-      <Link href="/quickstart" className={btn}><Plus size={15} aria-hidden /> New</Link>
-    </div>
+      <button onClick={() => setTutorials(true)} className={btn}><BookOpen size={16} aria-hidden /> Explore tutorials</button>
+      <Link href="/quickstart" className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#EDEDED] px-4 text-[15px] font-medium text-black hover:bg-white"><Plus size={16} aria-hidden /> New</Link>
+      {tutorials && <TutorialsModal onClose={() => setTutorials(false)} />}
+    </header>
   );
 }

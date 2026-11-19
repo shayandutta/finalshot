@@ -7,7 +7,8 @@ interface Star { x: number; y: number; r: number; a: number; vx: number; vy: num
 /**
  * Slow starfield + faint constellation. While a plan exists, the constellation
  * IS the film's graph: characters/locations -> shots -> film, appearing one by
- * one. Canvas 2D, <= 60fps, paused on a hidden tab, static with reduced motion.
+ * one. The pointer pulls a faint web of lines to the stars around it.
+ * Canvas 2D, <= 60fps, paused on a hidden tab, static with reduced motion.
  */
 export function Starfield({ plan }: { plan?: ShotList | null }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -30,6 +31,18 @@ export function Starfield({ plan }: { plan?: ShotList | null }) {
     };
     resize();
     window.addEventListener("resize", resize);
+    // pointer web: target follows the mouse, the drawn point eases toward it
+    const mouse = { x: -1e4, y: -1e4, tx: -1e4, ty: -1e4, on: 0 };
+    const move = (e: PointerEvent) => {
+      const r = canvas.getBoundingClientRect();
+      const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      mouse.tx = e.clientX - r.left; mouse.ty = e.clientY - r.top;
+      if (inside && mouse.on === 0) { mouse.x = mouse.tx; mouse.y = mouse.ty; }
+      mouse.on = inside ? 1 : 0;
+    };
+    const leave = () => { mouse.on = 0; };
+    window.addEventListener("pointermove", move);
+    document.addEventListener("pointerleave", leave);
 
     const graph = () => {
       const p = planRef.current;
@@ -49,6 +62,27 @@ export function Starfield({ plan }: { plan?: ShotList | null }) {
         if (!reduce) { s.x = (s.x + s.vx * 16 + w) % w; s.y = (s.y + s.vy * 16 + h) % h; }
         ctx.fillStyle = `rgba(255,255,255,${s.a})`;
         ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+      }
+      if (!reduce && mouse.on) {
+        mouse.x += (mouse.tx - mouse.x) * 0.18; mouse.y += (mouse.ty - mouse.y) * 0.18;
+        const R = 190;
+        const near = stars.map((s) => ({ s, d: Math.hypot(s.x - mouse.x, s.y - mouse.y) })).filter((n) => n.d < R).sort((a, b) => a.d - b.d).slice(0, 9);
+        ctx.lineWidth = 0.7;
+        for (const { s, d } of near) {
+          const k = 1 - d / R;
+          ctx.strokeStyle = `rgba(255,255,255,${0.42 * k})`;
+          ctx.beginPath(); ctx.moveTo(mouse.x, mouse.y); ctx.lineTo(s.x, s.y); ctx.stroke();
+          ctx.fillStyle = `rgba(255,255,255,${Math.min(1, s.a + 0.6 * k)})`;
+          ctx.beginPath(); ctx.arc(s.x, s.y, s.r + 1.1 * k, 0, Math.PI * 2); ctx.fill();
+        }
+        // a few short links between the nearest stars, so it reads as a constellation, not a fan
+        for (let i = 0; i < near.length - 1; i += 2) {
+          const a = near[i]!.s, b = near[i + 1]!.s;
+          ctx.strokeStyle = "rgba(255,255,255,0.12)";
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        }
+        ctx.fillStyle = "rgba(255,255,255,0.7)";
+        ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 1.6, 0, Math.PI * 2); ctx.fill();
       }
       const g = graph();
       ctx.lineWidth = 0.6;
@@ -81,7 +115,7 @@ export function Starfield({ plan }: { plan?: ShotList | null }) {
       draw(t);
     };
     if (reduce) draw(performance.now()); else raf = requestAnimationFrame(loop);
-    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", resize); };
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", resize); window.removeEventListener("pointermove", move); document.removeEventListener("pointerleave", leave); };
   }, []);
 
   return <canvas ref={ref} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" />;

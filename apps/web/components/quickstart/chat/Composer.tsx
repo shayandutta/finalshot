@@ -1,24 +1,55 @@
 "use client";
-import { ArrowUp, Crop, Plus, Timer, X } from "lucide-react";
-import { forwardRef, useImperativeHandle, useRef, useState } from "react";
+import { ArrowRight, ArrowUp, ChevronDown, Crop, Paperclip, Plus, Timer, X } from "lucide-react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 
-export interface ComposerHandle { focus: () => void }
+export interface ComposerHandle { focus: () => void; fill: (text: string) => void }
 
-/** Bottom composer: auto-growing textarea, attach reference image, aspect + duration, send. */
+/** A select that looks like a pill (native select underneath: keyboard + screen readers just work). */
+function Pill({ icon, label, value, options, disabled, onChange }: {
+  icon: React.ReactNode; label: string; value: string; options: { value: string; label: string }[]; disabled?: boolean; onChange: (v: string) => void;
+}) {
+  return (
+    <label className={`relative inline-flex h-11 items-center gap-2 rounded-full bg-[#1C1C1C] pl-3.5 pr-9 text-[14px] text-[#CFCFCF] ${disabled ? "opacity-60" : "hover:bg-[#232323]"}`}>
+      {icon}
+      <span aria-hidden>{options.find((o) => o.value === value)?.label ?? value}</span>
+      <ChevronDown size={14} className="pointer-events-none absolute right-3 text-[#8A8A8A]" aria-hidden />
+      <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default">
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </label>
+  );
+}
+
+/**
+ * Composer. `hero` = the big start-screen box ("Plan my video"); otherwise the thread box
+ * ("Type your message..." + round send). "+" opens the attach menu (upload a reference image).
+ */
 export const Composer = forwardRef<ComposerHandle, {
-  first: boolean; disabled: boolean; aspect: string; duration: number;
+  hero: boolean; disabled: boolean; aspect: string; duration: number; lockSettings?: boolean;
   onAspect: (a: string) => void; onDuration: (d: number) => void;
   onSend: (text: string, attachmentIds: string[], fictional: boolean) => Promise<void>;
-}>(function Composer({ first, disabled, aspect, duration, onAspect, onDuration, onSend }, ref) {
+}>(function Composer({ hero, disabled, aspect, duration, lockSettings, onAspect, onDuration, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
   const [fictional, setFictional] = useState(false);
   const [sending, setSending] = useState(false);
+  const [menu, setMenu] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
-  useImperativeHandle(ref, () => ({ focus: () => area.current?.focus() }));
-  const canSend = text.trim().length >= 3 && !disabled && !sending && (!first || fictional);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const grow = (el: HTMLTextAreaElement) => { el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 8 * 26)}px`; };
+  useImperativeHandle(ref, () => ({
+    focus: () => area.current?.focus(),
+    fill: (t) => { setText(t); requestAnimationFrame(() => { if (area.current) { grow(area.current); area.current.focus(); } }); },
+  }));
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(false);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [menu]);
+  const canSend = text.trim().length >= 3 && !disabled && !sending && (!hero || fictional);
 
   const send = async () => {
     if (!canSend) return;
@@ -34,37 +65,58 @@ export const Composer = forwardRef<ComposerHandle, {
       try { const a = await api.uploadReference(f); setFiles((x) => [...x, a]); } catch (e) { toast.error((e as Error).message); }
     }
   };
-  const select = "h-9 rounded-lg border border-[#2A2A2A] bg-[#0F0F0F] px-2 text-[14px] text-[#EDEDED]";
 
   return (
-    <div className="rounded-[20px] border border-[#2A2A2A] bg-[#0F0F0F] p-3">
-      {files.length > 0 && (
-        <div className="mb-2 flex gap-2">{files.map((f) => (
-          <div key={f.id} className="relative">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={f.url} alt="reference" className="h-14 w-14 rounded-lg object-cover" />
-            <button aria-label="Remove reference" onClick={() => setFiles((x) => x.filter((y) => y.id !== f.id))} className="absolute -right-1 -top-1 rounded-full bg-black p-0.5"><X size={12} /></button>
-          </div>
-        ))}</div>
+    <div className="relative">
+      {menu && (
+        <div role="menu" className="absolute bottom-full left-0 z-20 mb-3 w-[420px] max-w-full rounded-2xl border border-[#2A2A2A] bg-[#141414] p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <button role="menuitem" onClick={() => { setMenu(false); fileInput.current?.click(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-[#1E1E1E]">
+            <Paperclip size={18} className="text-[#BDBDBD]" aria-hidden />
+            <span className="text-[16px] text-[#EDEDED]">Upload</span><span className="text-[15px] text-[#8A8A8A]">A reference image from your device</span>
+          </button>
+        </div>
       )}
-      <textarea
-        ref={area} rows={1} value={text} aria-label="Describe your film"
-        placeholder={first ? "Describe your film…" : "Ask for changes… (e.g. make it night, add a second character)"}
-        onChange={(e) => { setText(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 6 * 26)}px`; }}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
-        className="w-full resize-none bg-transparent px-2 py-1.5 text-[16px] leading-[26px] text-[#EDEDED] placeholder:text-[#666] focus:outline-none"
-      />
-      <div className="mt-2 flex items-center gap-2">
-        <label className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg border border-[#2A2A2A] text-[#8A8A8A] hover:text-[#EDEDED]" title="Attach a reference image (fictional characters or places only)">
-          <Plus size={16} aria-hidden /><span className="sr-only">Attach reference image</span>
-          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => void attach(e.target.files)} />
-        </label>
-        {first && <label className="flex items-center gap-1.5 text-[13px] text-[#8A8A8A]"><input type="checkbox" checked={fictional} onChange={(e) => setFictional(e.target.checked)} /> These characters are fictional</label>}
-        <div className="ml-auto flex items-center gap-2">
-          <label className="flex items-center gap-1 text-[#8A8A8A]"><Crop size={14} aria-hidden /><select aria-label="Aspect ratio" disabled={!first} value={aspect} onChange={(e) => onAspect(e.target.value)} className={select}>{["16:9", "9:16", "1:1"].map((a) => <option key={a}>{a}</option>)}</select></label>
-          <label className="flex items-center gap-1 text-[#8A8A8A]"><Timer size={14} aria-hidden /><select aria-label="Duration" disabled={!first} value={duration} onChange={(e) => onDuration(Number(e.target.value))} className={select}>{[10, 20, 30].map((d) => <option key={d} value={d}>{d}s</option>)}</select></label>
-          <button onClick={() => void send()} disabled={!canSend} aria-label="Send" title={first && !fictional ? "Tick 'These characters are fictional' first" : undefined}
-            className={`grid h-9 w-9 place-items-center rounded-full ${canSend ? "bg-white text-black" : "bg-[#2A2A2A] text-[#666]"}`}><ArrowUp size={17} /></button>
+      <div className={`border border-[#262626] bg-[#111111]/95 ${hero ? "rounded-[28px] px-5 pb-4 pt-5" : "rounded-[24px] px-4 pb-3 pt-3.5"}`}>
+        {files.length > 0 && (
+          <div className="mb-3 flex gap-2">{files.map((f) => (
+            <div key={f.id} className="relative">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={f.url} alt="reference" className="h-14 w-14 rounded-lg object-cover" />
+              <button aria-label="Remove reference" onClick={() => setFiles((x) => x.filter((y) => y.id !== f.id))} className="absolute -right-1 -top-1 rounded-full bg-black p-0.5"><X size={12} /></button>
+            </div>
+          ))}</div>
+        )}
+        <textarea
+          ref={area} rows={hero ? 3 : 1} value={text} aria-label={hero ? "Describe your idea" : "Message"}
+          placeholder={hero ? "Describe your idea or paste your script" : "Type your message..."}
+          onChange={(e) => { setText(e.target.value); grow(e.target); }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
+          className={`w-full resize-none bg-transparent px-1 text-[17px] leading-[26px] text-[#EDEDED] placeholder:text-[#6A6A6A] focus:outline-none ${hero ? "min-h-[78px]" : ""}`}
+        />
+        <div className="mt-3 flex items-center gap-2.5">
+          <button type="button" aria-label="Attach" aria-haspopup="menu" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu((m) => !m); }}
+            className="grid h-11 w-11 place-items-center rounded-full bg-[#1C1C1C] text-[#EDEDED] hover:bg-[#262626]"><Plus size={20} /></button>
+          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
+          {hero && (
+            <label className="ml-1 flex items-center gap-2 text-[13px] text-[#8A8A8A]">
+              <input type="checkbox" checked={fictional} onChange={(e) => setFictional(e.target.checked)} className="accent-white" /> These characters are fictional
+            </label>
+          )}
+          <div className="ml-auto flex items-center gap-2.5">
+            <Pill icon={<Crop size={16} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
+              options={["16:9", "9:16", "1:1"].map((a) => ({ value: a, label: a }))} />
+            <Pill icon={<Timer size={16} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
+              options={[10, 20, 30].map((d) => ({ value: String(d), label: `${d}s` }))} />
+            {hero ? (
+              <button onClick={() => void send()} disabled={!canSend} title={!fictional ? "Tick 'These characters are fictional' first" : undefined}
+                className={`inline-flex h-11 items-center gap-2 rounded-full px-5 text-[16px] font-medium transition-colors ${canSend ? "bg-[#EDEDED] text-black hover:bg-white" : "bg-[#222] text-[#5A5A5A]"}`}>
+                Plan my video <ArrowRight size={17} aria-hidden />
+              </button>
+            ) : (
+              <button onClick={() => void send()} disabled={!canSend} aria-label="Send"
+                className={`grid h-11 w-11 place-items-center rounded-full ${canSend ? "bg-[#EDEDED] text-black" : "bg-[#222] text-[#5A5A5A]"}`}><ArrowUp size={18} /></button>
+            )}
+          </div>
         </div>
       </div>
     </div>

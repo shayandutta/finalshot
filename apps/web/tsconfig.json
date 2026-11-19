@@ -32,9 +32,10 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
+    ".next-accept/types/**/*.ts",
     ".next/types/**/*.ts",
     "next-env.d.ts",
-    ".next-accept/types/**/*.ts"
+    ".next-q2/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

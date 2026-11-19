@@ -32,6 +32,12 @@ export class QuickstartChatController {
   }
 
   @Post("quickstart/sessions/:id/approve") approve(@UserId() u: string, @Param("id") id: string) { return this.chat.approve(u, id); }
+  /** New video takes from the same approved plan and images (no re-plan, no new images). */
+  @Post("quickstart/sessions/:id/remake") remake(@UserId() u: string, @Param("id") id: string) { return this.chat.remake(u, id); }
+  /** { url, filename }: the final mp4, saved as "<film title>.mp4". */
+  @Get("projects/:id/film/download") download(@UserId() u: string, @Param("id") id: string) { return this.chat.download(u, id); }
+  /** Films for the empty-state hero (showcase + your own; empty if none). */
+  @Get("quickstart/hero") hero(@UserId() u: string) { return this.chat.hero(u); }
 }
 
 /** Reference images attached in Quickstart (images only, fictional subjects). Presigned upload like the CMS. */

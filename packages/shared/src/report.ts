@@ -8,6 +8,7 @@ export interface ReportAttempt {
   model: string; // provider / model id
   estimateUsd: number;
   costUsd: number | null; // actual (failed = 0; null while in flight)
+  gate?: { ok: boolean; problems: string[]; people?: number; medium?: string }[]; // keyframe check, one entry per try
   createdAt: string;
   seconds: number | null; // run time, start -> finish
 }
@@ -42,12 +43,14 @@ export interface RunReport {
   shots: ReportShot[];
   totals: {
     shots: number;
+    wallSeconds: number | null; // first job created -> film assembled (latest take)
     acceptedShots: number;
     videoGenerations: number; // successful shot video generations
     regenerationsPerAcceptedShot: number | null; // (videoGenerations - accepted) / accepted
     jobs: { succeeded: number; failed: number; retries: number };
     credits: { charged: number; released: number; held: number };
     usd: { total: number; byStage: { references: number; keyframes: number; videos: number; llm: number }; byTier: Record<string, number> };
+    judge: { model: string | null; weaker: boolean; note: string | null }; // which model judged the shots
     llm: { calls: number; failedCalls: number; byPurpose: Record<string, number>; inputTokens: number; outputTokens: number; costUsd: number };
   };
 }
