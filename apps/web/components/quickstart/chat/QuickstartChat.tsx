@@ -23,29 +23,41 @@ const SLOTS = [
   { offset: 2, w: 276, h: 155, x: 365 },
 ];
 
-/** Up to 5 films, the middle one larger and playing, the others stacked behind it (only real films, never placeholders). */
+/**
+ * Up to 5 films, the middle one larger and playing, the others stacked behind it (only real
+ * films, never placeholders). Nothing moves on its own: clicking a side film slides the strip
+ * so it comes to the centre (each card keeps its element, so it glides left or right).
+ */
 function HeroStrip({ films }: { films: HeroFilm[] }) {
+  // `at` is a virtual position that never wraps: card v shows films[v mod n]. Clicking a side
+  // card moves `at` by its offset, so the cards that stay on screen keep their element and glide.
   const [at, setAt] = useState(0);
-  useEffect(() => {
-    if (films.length < 2 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const t = setInterval(() => setAt((a) => (a + 1) % films.length), 7000);
-    return () => clearInterval(t);
-  }, [films.length]);
-  if (films.length === 0) return null;
-  const reach = Math.min(2, Math.floor((films.length - 1) / 2) + (films.length % 2 === 0 ? 1 : 0));
+  const n = films.length;
+  if (n === 0) return null;
+  const cards = SLOTS.map((slot) => ({ slot, v: at + slot.offset }));
   return (
     <div className="relative mx-auto h-[244px] w-full max-w-[1010px]" aria-label="Films made with frameloop">
-      {SLOTS.filter((s) => Math.abs(s.offset) <= reach).map((s) => {
-        const f = films[(at + s.offset + films.length * 5) % films.length]!;
-        const center = s.offset === 0;
-        return (
-          <div key={`${s.offset}-${f.url}`} className="absolute top-1/2 overflow-hidden rounded-[14px] border border-[#262626] bg-[#0A0A0A] shadow-[0_20px_60px_rgba(0,0,0,0.6)] transition-all duration-700"
-            style={{ width: s.w, height: s.h, left: `calc(50% + ${s.x}px - ${s.w / 2}px)`, transform: "translateY(-50%)", zIndex: 10 - Math.abs(s.offset) }}>
-            <video src={f.url} poster={f.poster} muted loop playsInline autoPlay={center} preload="metadata" className="h-full w-full object-cover" aria-label={f.title} />
-          </div>
-        );
+      {cards.map(({ slot, v }) => {
+        const film = films[((v % n) + n) % n]!;
+        return <HeroCard key={v} film={film} slot={slot} center={slot.offset === 0} onPick={() => setAt(v)} />;
       })}
     </div>
+  );
+}
+
+function HeroCard({ film, slot, center, onPick }: { film: HeroFilm; slot: (typeof SLOTS)[number]; center: boolean; onPick: () => void }) {
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const v = video.current;
+    if (!v) return;
+    if (center) void v.play().catch(() => undefined); else v.pause();
+  }, [center]);
+  return (
+    <button type="button" onClick={center ? undefined : onPick} aria-label={center ? film.title : `Show ${film.title}`} tabIndex={center ? -1 : 0}
+      className={`absolute top-1/2 overflow-hidden rounded-[14px] border border-[#262626] bg-[#0A0A0A] p-0 shadow-[0_20px_60px_rgba(0,0,0,0.6)] transition-[left,width,height,filter] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${center ? "cursor-default" : "cursor-pointer brightness-75 hover:brightness-100"}`}
+      style={{ width: slot.w, height: slot.h, left: `calc(50% + ${slot.x}px - ${slot.w / 2}px)`, transform: "translateY(-50%)", zIndex: 10 - Math.abs(slot.offset) }}>
+      <video ref={video} src={film.url} poster={film.poster} muted loop playsInline preload="metadata" className="pointer-events-none h-full w-full object-cover" />
+    </button>
   );
 }
 

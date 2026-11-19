@@ -89,6 +89,30 @@ describe("Quickstart session (Q2)", () => {
     expect(decodeURIComponent(url)).toContain(`attachment; filename="${filename}"`);
   });
 
+  it("a follow-up plan on a generated film regenerates only what changed (real estimate first)", async () => {
+    const s = await planned();
+    await chat.approve(user, s.id);
+    await finishAll(s.projectId);
+    expect((await chat.get(user, s.id)).status).toBe("done");
+
+    // follow-up: shot 2 gets a new action, everything else stays
+    const plan = structuredClone(s.plan!) as NonNullable<typeof s.plan> & { shots: { action: string; order: number }[] };
+    const second = plan.shots.find((x) => x.order === 2)!;
+    second.action = "At night, the stranger lights a match and the lamp flickers on.";
+    await prisma.quickstartSession.update({ where: { id: s.id }, data: { plan: plan as never, status: "ready" } });
+
+    const ready = await chat.get(user, s.id);
+    expect(ready.estimate).toMatchObject({ regenerate: 2, free: true }); // shot 2's keyframe + video
+    expect(ready.estimate!.reused).toBeGreaterThan(2);
+    expect(await prisma.node.count({ where: { projectId: s.projectId, status: "stale" } })).toBe(0); // the preview saved nothing
+
+    const jobsBefore = await prisma.job.count({ where: { projectId: s.projectId } });
+    await chat.approve(user, s.id); // not refused any more
+    const newJobs = await prisma.job.findMany({ where: { projectId: s.projectId }, orderBy: { createdAt: "asc" }, skip: jobsBefore, include: { node: true } });
+    expect(newJobs.map((j) => j.node.type).sort()).toEqual(["final_film", "shot_keyframe", "shot_video"]);
+    expect((newJobs.find((j) => j.node.type === "shot_keyframe")!.node.params as { action: string }).action).toBe(second.action);
+  });
+
   it("film file names", () => {
     expect(filmFileName("The Ascent")).toBe("The Ascent.mp4");
     expect(filmFileName('A/B: "quotes"?')).toBe("AB quotes.mp4");

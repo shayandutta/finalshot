@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, ArrowUp, ChevronDown, Crop, Paperclip, Plus, Timer, X } from "lucide-react";
+import { ArrowRight, ArrowUp, Check, ChevronDown, Crop, Paperclip, Plus, Timer, X } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -76,7 +76,7 @@ export const Composer = forwardRef<ComposerHandle, {
           </button>
         </div>
       )}
-      <div className={`border border-[#262626] bg-[#111111]/95 ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
+      <div className={`border border-[#262626] bg-[#111111]/95 transition-colors focus-within:border-[#3A3A3A] ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
         {files.length > 0 && (
           <div className="mb-3 flex gap-2">{files.map((f) => (
             <div key={f.id} className="relative">
@@ -91,15 +91,19 @@ export const Composer = forwardRef<ComposerHandle, {
           placeholder={hero ? "Describe your idea or paste your script" : "Type your message..."}
           onChange={(e) => { setText(e.target.value); grow(e.target); }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
-          className={`w-full resize-none bg-transparent px-2 text-[15px] leading-[22px] text-[#EDEDED] placeholder:text-[#6A6A6A] focus:outline-none ${hero ? "min-h-[54px]" : ""}`}
+          className={`composer-input w-full resize-none bg-transparent px-2 text-[15px] leading-[22px] text-[#EDEDED] placeholder:text-[#6A6A6A] focus:outline-none ${hero ? "min-h-[54px]" : ""}`}
         />
         <div className="mt-2 flex items-center gap-2">
           <button type="button" aria-label="Attach" aria-haspopup="menu" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu((m) => !m); }}
             className="grid h-9 w-9 place-items-center rounded-full bg-[#1A1A1A] text-[#EDEDED] hover:bg-[#262626]"><Plus size={17} /></button>
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
           {hero && (
-            <label className="ml-1 flex items-center gap-1.5 text-[12px] text-[#6A6A6A]">
-              <input type="checkbox" checked={fictional} onChange={(e) => setFictional(e.target.checked)} className="accent-white" /> These characters are fictional
+            <label className="ml-1 flex cursor-pointer select-none items-center gap-2 text-[12px] text-[#6A6A6A] hover:text-[#9A9A9A]">
+              <input type="checkbox" checked={fictional} onChange={(e) => setFictional(e.target.checked)} className="peer sr-only" />
+              <span aria-hidden className="grid h-[15px] w-[15px] place-items-center rounded-[4px] border border-[#3A3A3A] bg-[#151515] transition-colors peer-checked:border-[#8A8A8A] peer-checked:bg-[#2A2A2A] peer-focus-visible:ring-1 peer-focus-visible:ring-[#8A8A8A]">
+                {fictional && <Check size={11} strokeWidth={3} className="text-[#EDEDED]" />}
+              </span>
+              These characters are fictional
             </label>
           )}
           <div className="ml-auto flex items-center gap-2">

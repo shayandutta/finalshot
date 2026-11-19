@@ -197,3 +197,6 @@ body {
 
 html { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* Composer text areas: the caret already shows focus; the box itself lights up (focus-within) */
+.composer-input:focus-visible { outline: none; }

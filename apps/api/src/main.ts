@@ -4,6 +4,7 @@ import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
 import { logger } from "./logger";
 
+// started by nest --watch (dev) or node dist/main (prod)
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { logger: false, rawBody: true }); // rawBody: webhook signatures
   // credentials: the admin area uses an httpOnly session cookie
