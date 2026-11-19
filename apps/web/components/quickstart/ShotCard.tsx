@@ -1,5 +1,5 @@
 "use client";
-import { CAMERAS, type ShotList } from "@frameloop/shared";
+import { appearanceText, CAMERAS, type ShotList } from "@frameloop/shared";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 
 type Shot = ShotList["shots"][number];
@@ -52,7 +52,7 @@ export function ShotCard({ shot, index, count, list, onChange, onMove, onRemove 
         {list.characters.map((c) => {
           const on = shot.characterIds.includes(c.id);
           return (
-            <button key={c.id} aria-pressed={on} onClick={() => toggleChar(c.id)} className={`${chip} ${on ? "border-accent bg-accent/15 text-text" : "border-border text-text-faint hover:text-text-muted"}`}>
+            <button key={c.id} aria-pressed={on} onClick={() => toggleChar(c.id)} title={c.appearance ? appearanceText(c.appearance) : c.description} className={`${chip} ${on ? "border-accent bg-accent/15 text-text" : "border-border text-text-faint hover:text-text-muted"}`}>
               {c.name}
             </button>
           );

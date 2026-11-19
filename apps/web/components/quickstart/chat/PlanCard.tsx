@@ -1,5 +1,5 @@
 "use client";
-import { checkShotList, estimatePlanCredits, ShotListSchema, type ChatMessage, type ShotList } from "@frameloop/shared";
+import { appearanceText, checkShotList, estimatePlanCredits, ShotListSchema, type ChatMessage, type ShotList } from "@frameloop/shared";
 import { Clock, Crop, Film, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -46,7 +46,12 @@ export function PlanCard({ msg, projectId, aspect, live, status, balance, onSave
             <li key={s.id} className="flex items-center gap-3 py-2 text-[14px]">
               <span className="w-6 font-mono text-[#8A8A8A]">{s.order}</span>
               <span className={chip}>{s.camera.replace("_", " ")}</span>
-              <span className={chip}>{s.characterIds.map((id) => plan.characters.find((c) => c.id === id)?.name ?? id).join(", ")}</span>
+              {s.characterIds.map((id) => {
+                const c = plan.characters.find((x) => x.id === id);
+                // tooltip: the locked appearance (older plans: the description)
+                const look = c ? (c.appearance ? appearanceText(c.appearance) : c.description) : undefined;
+                return <span key={id} className={`${chip} cursor-help`} title={look} aria-label={look ? `${c?.name ?? id}. ${look}` : undefined}>{c?.name ?? id}</span>;
+              })}
               <span className="min-w-0 flex-1 truncate">{s.action}</span>
               <span className="font-mono text-[#8A8A8A]">{s.durationSec}s</span>
             </li>

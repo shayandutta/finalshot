@@ -104,7 +104,10 @@ export class QuickstartChatService implements OnModuleDestroy {
   async approve(userId: string, sessionId: string) {
     const s = await this.own(userId, sessionId);
     if (s.status !== "ready" || !s.plan) throw new ConflictException("nothing to approve yet");
-    const plan = ShotListSchema.parse(s.plan);
+    const parsed = ShotListSchema.safeParse(s.plan);
+    // plans made before locked appearances existed: ask for a re-plan instead of failing with a schema dump
+    if (!parsed.success) throw new UnprocessableEntityException("this plan is from an older version; send any change (e.g. \"keep it as is\") to re-plan it");
+    const plan = parsed.data;
     await this.quickstart.approve(userId, s.projectId, plan);
     const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, "all");
     const messages = s.messages as unknown as ChatMessage[];
@@ -119,7 +122,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     const s = await this.prisma.db.quickstartSession.findUniqueOrThrow({ where: { id: sessionId } });
     const projectId = s.projectId;
     const messages = s.messages as unknown as ChatMessage[];
-    const previous = s.plan ? ShotListSchema.parse(s.plan) : undefined;
+    const previous = s.plan ? (s.plan as unknown) : undefined; // may predate locked appearances; the planner adds them
     const steps: StepState[] = AGENT_STEPS.map((x) => ({ id: x.id, status: "pending" }));
     const card: ChatMessage = { id: msgId(), role: "assistant", kind: "steps", ts: now(), steps };
     messages.push(card);

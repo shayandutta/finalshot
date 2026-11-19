@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { checkShotList, ShotListSchema, type ShotList } from "@frameloop/shared";
+import { characterDescription, checkShotList, ShotListSchema, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { llmHttpError, LlmService } from "../llm/llm.service";
 import { PipelineService } from "../pipeline/pipeline.service";
@@ -68,7 +68,7 @@ export class QuickstartService {
 async function buildGraph(tx: Prisma.TransactionClient, projectId: string, list: ShotList) {
   const chars = new Map<string, { id: string; type: string }>();
   const locs = new Map<string, { id: string; type: string }>();
-  for (const c of list.characters) chars.set(c.id, await createNodeIn(tx, projectId, "character_sheet", { description: `${c.name}: ${c.description}`, style: "" }));
+  for (const c of list.characters) chars.set(c.id, await createNodeIn(tx, projectId, "character_sheet", { description: characterDescription(c), style: "" }));
   for (const l of list.locations) locs.set(l.id, await createNodeIn(tx, projectId, "location_ref", { description: `${l.name}: ${l.description}` }));
 
   const videos: { id: string; type: string }[] = [];

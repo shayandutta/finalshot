@@ -6,12 +6,26 @@
         {
           "id": "c1",
           "name": "Mara",
-          "description": "Woman in her thirties, short black hair, weathered face, yellow oilskin raincoat over a grey wool sweater, dark boots"
+          "description": "Woman in her thirties, short black hair, weathered face, yellow oilskin raincoat over a grey wool sweater, dark boots",
+          "appearance": {
+            "face": "weathered oval face, dark brown eyes, thin scar on left cheek",
+            "hair": "short black hair, cropped at the jaw",
+            "build": "woman in her thirties, lean and wiry, average height",
+            "outfit": "yellow oilskin raincoat over a grey wool sweater, dark navy trousers",
+            "footwear": "dark brown leather boots"
+          }
         },
         {
           "id": "c2",
           "name": "Old Tomas",
-          "description": "Lean man in his seventies, white beard, deep-set eyes, navy pea coat, flat cap, carries a brass lantern"
+          "description": "Lean man in his seventies, white beard, deep-set eyes, navy pea coat, flat cap, carries a brass lantern",
+          "appearance": {
+            "face": "lined face, deep-set pale blue eyes, full white beard",
+            "hair": "white hair under a navy flat cap",
+            "build": "lean man in his seventies, slightly stooped",
+            "outfit": "navy pea coat with brass buttons, grey scarf, charcoal trousers",
+            "footwear": "black rubber sea boots"
+          }
         }
       ],
       "locations": [
@@ -80,12 +94,26 @@
         {
           "id": "c1",
           "name": "Mara",
-          "description": "Woman in her thirties, short black hair, weathered face, yellow oilskin raincoat over a grey wool sweater, dark boots"
+          "description": "Woman in her thirties, short black hair, weathered face, yellow oilskin raincoat over a grey wool sweater, dark boots",
+          "appearance": {
+            "face": "weathered oval face, dark brown eyes, thin scar on left cheek",
+            "hair": "short black hair, cropped at the jaw",
+            "build": "woman in her thirties, lean and wiry, average height",
+            "outfit": "yellow oilskin raincoat over a grey wool sweater, dark navy trousers",
+            "footwear": "dark brown leather boots"
+          }
         },
         {
           "id": "c2",
           "name": "Old Tomas",
-          "description": "Lean man in his seventies, white beard, deep-set eyes, navy pea coat, flat cap, carries a brass lantern"
+          "description": "Lean man in his seventies, white beard, deep-set eyes, navy pea coat, flat cap, carries a brass lantern",
+          "appearance": {
+            "face": "lined face, deep-set pale blue eyes, full white beard",
+            "hair": "white hair under a navy flat cap",
+            "build": "lean man in his seventies, slightly stooped",
+            "outfit": "navy pea coat with brass buttons, grey scarf, charcoal trousers",
+            "footwear": "black rubber sea boots"
+          }
         }
       ],
       "locations": [
