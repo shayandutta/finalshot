@@ -1,6 +1,6 @@
 import { env } from "./env";
 import { createPrisma, createStorage } from "@frameloop/db";
-import { ProviderRegistry } from "@frameloop/providers";
+import { createNeuronBudget, ProviderRegistry } from "@frameloop/providers";
 import { QUEUES } from "@frameloop/shared";
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
@@ -25,7 +25,14 @@ async function main() {
     prisma,
     redis,
     storage: createStorage(env),
-    registry: new ProviderRegistry(env.PROVIDER_MODE),
+    registry: new ProviderRegistry(env.PROVIDER_MODE, {
+      cloudflare: {
+        accountId: env.CF_ACCOUNT_ID,
+        apiToken: env.CF_API_TOKEN,
+        model: env.CF_IMAGE_MODEL,
+        budget: createNeuronBudget(redis, env.CF_DAILY_NEURON_BUDGET),
+      },
+    }),
     llm: createWorkerLlm(prisma, env, logger),
     logger,
   };

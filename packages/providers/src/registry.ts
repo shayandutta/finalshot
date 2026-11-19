@@ -1,3 +1,4 @@
+import { CloudflareImageAdapter, type CloudflareOptions } from "./cloudflare/cfImage";
 import { MockImageAdapter } from "./mock/mockImage";
 import { MockVideoAdapter } from "./mock/mockVideo";
 import type { ProviderAdapter } from "./types";
@@ -6,15 +7,19 @@ export type ProviderMode = "mock" | "free";
 
 /**
  * Maps a node's modelId to its adapter (SPEC §5.5). Mock adapters are always
- * available; the free-tier adapters (Cloudflare, Kaggle) are added in 9a/9b
- * and only when PROVIDER_MODE=free.
+ * registered (old projects keep working); free-tier adapters only when
+ * PROVIDER_MODE=free: Cloudflare images (9a), Kaggle video (9b).
  */
 export class ProviderRegistry {
   private readonly adapters = new Map<string, ProviderAdapter>();
 
-  constructor(readonly mode: ProviderMode) {
+  constructor(
+    readonly mode: ProviderMode,
+    opts: { cloudflare?: CloudflareOptions } = {},
+  ) {
     this.register(new MockImageAdapter());
     this.register(new MockVideoAdapter());
+    if (mode === "free" && opts.cloudflare) this.register(new CloudflareImageAdapter(opts.cloudflare));
   }
 
   register(adapter: ProviderAdapter): void {

@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import type { GenInput, ProviderAdapter } from "../types";
 import { ffmpeg } from "./ffmpeg";
 import { colours } from "./look";
-import { createMockJob, mockPath, readState, runInBackground } from "./store";
+import { createMockJob, mockPath, readState, runInBackground } from "../local/jobStore";
 
 const FPS = 24;
 

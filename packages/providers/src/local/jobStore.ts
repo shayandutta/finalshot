@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { ProviderStatus } from "../types";
 
 /**
- * Mock "provider" job state, kept as small JSON files in the OS temp dir,
+ * Local provider job state (mock and Cloudflare adapters), kept as small JSON files in the OS temp dir,
  * so getStatus still works after the worker restarts.
  */
 const DIR = join(tmpdir(), "frameloop-mock");
@@ -21,8 +21,8 @@ interface MockState extends ProviderStatus {
 
 export const mockPath = (name: string) => join(DIR, name);
 
-export async function createMockJob(): Promise<string> {
-  const id = `mock-${randomUUID()}`;
+export async function createMockJob(prefix = "mock"): Promise<string> {
+  const id = `${prefix}-${randomUUID()}`;
   await writeState(id, { state: "running", startedAt: Date.now() });
   return id;
 }

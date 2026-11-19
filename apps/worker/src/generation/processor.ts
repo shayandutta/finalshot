@@ -1,4 +1,4 @@
-import { PermanentError } from "@frameloop/providers";
+import { nextUtcReset, PermanentError, ProviderQuotaError } from "@frameloop/providers";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
@@ -7,7 +7,8 @@ import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
 
 const PARENT_WAIT_MS = 2_000;
-const MAX_PARENT_WAIT_MS = 30 * 60_000;
+// generous: a parent may sit in waiting_quota until the next daily reset
+const MAX_PARENT_WAIT_MS = 48 * 60 * 60_000;
 const IN_FLIGHT = new Set(["queued", "running", "waiting_quota"]);
 
 /**
@@ -42,7 +43,10 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // On a retry the provider job may already exist: poll it again instead of paying twice.
   let providerJobId = job.providerJobId;
   if (!providerJobId) {
-    const refs = await Promise.all(parents.filter((p) => p.outputKey && p.outputKey.endsWith(".png")).map((p) => deps.storage.get(p.outputKey!)));
+    // reference images: character sheets first, then location, then keyframe (adapters may cap the count)
+    const rank = { character_sheet: 0, location_ref: 1, shot_keyframe: 2 } as Record<string, number>;
+    const refNodes = parents.filter((p) => p.outputKey?.endsWith(".png")).sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9));
+    const refs = await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!)));
     const input = buildGenInput(job.node, parents, refs);
     ({ providerJobId } = await adapter.submit(input));
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId } });
@@ -69,6 +73,10 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
   } catch (err) {
     if (err instanceof DelayedError) throw err;
     const message = (err as Error).message;
+    if (err instanceof ProviderQuotaError) {
+      await waitForQuota(deps, bull, message, token);
+      throw new DelayedError();
+    }
     const lastAttempt = bull.attemptsMade + 1 >= (bull.opts.attempts ?? 1);
     if (err instanceof PermanentError || lastAttempt) {
       await failJob(deps, bull.data.jobId, message);
@@ -77,4 +85,18 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
     deps.logger.warn({ jobId: bull.data.jobId, err: message, attempt: bull.attemptsMade + 1 }, "transient error, will retry");
     throw err;
   }
+}
+
+/**
+ * Free daily limit reached (SPEC_ADDENDUM A3/A4): never crash, never drop.
+ * Job + node -> waiting_quota, tell the UI, try again after the next UTC reset.
+ * The credit hold stays until the job really finishes.
+ */
+async function waitForQuota(deps: Deps, bull: BullJob<{ jobId: string }>, message: string, token?: string): Promise<void> {
+  const job = await deps.prisma.job.update({ where: { id: bull.data.jobId }, data: { status: "waiting_quota", error: message } });
+  await deps.prisma.node.update({ where: { id: job.nodeId }, data: { status: "waiting_quota" } });
+  const resumeAt = nextUtcReset();
+  deps.logger.warn({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId, resumeAt }, "quota reached, job waiting");
+  await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "waiting_quota", message: `${message} · resumes ${resumeAt.toISOString().slice(0, 16).replace("T", " ")} UTC` });
+  await bull.moveToDelayed(resumeAt.getTime(), token);
 }

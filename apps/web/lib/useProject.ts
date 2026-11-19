@@ -1,6 +1,7 @@
 "use client";
 import { ProgressEventSchema, type ProgressEvent } from "@frameloop/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { api } from "./api";
 import type { ApiProject } from "./types";
 
@@ -50,6 +51,7 @@ export function useProject(projectId: string, onEvent?: (e: ProgressEvent) => vo
         ),
       });
       if (ev.message) setMessages((m) => ({ ...m, [ev.nodeId]: ev.message! }));
+      if (ev.status === "waiting_quota" && ev.message) toast.warning(`Free daily limit reached. ${ev.message.split(" · ").pop()}`);
       if (ev.status !== "running" && ev.status !== "queued") refreshSoon();
       onEventRef.current?.(ev);
     };

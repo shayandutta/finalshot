@@ -16,6 +16,10 @@ const EnvSchema = z.object({
   GEMINI_VISION_MODEL: z.string().default(""),
   MAX_LLM_SPEND_USD: z.coerce.number().positive().default(2),
   PROVIDER_MODE: z.enum(["mock", "free"]).default("mock"),
+  CF_ACCOUNT_ID: z.string().default(""),
+  CF_API_TOKEN: z.string().default(""),
+  CF_IMAGE_MODEL: z.string().default("@cf/black-forest-labs/flux-2-klein-4b"),
+  CF_DAILY_NEURON_BUDGET: z.coerce.number().positive().default(9000),
 });
 
 export const env = EnvSchema.parse(process.env);

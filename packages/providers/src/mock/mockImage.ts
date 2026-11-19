@@ -2,7 +2,7 @@ import { estimateCredits } from "@frameloop/shared";
 import type { GenInput, ProviderAdapter } from "../types";
 import { ffmpeg, hasDrawtext, safeText } from "./ffmpeg";
 import { colours, shapeFilter } from "./look";
-import { createMockJob, mockPath, readState, runInBackground } from "./store";
+import { createMockJob, mockPath, readState, runInBackground } from "../local/jobStore";
 
 /**
  * Placeholder images made locally with ffmpeg: a seeded colour gradient,

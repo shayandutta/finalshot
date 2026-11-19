@@ -6,7 +6,7 @@ import { completeJob, failJob } from "../generation/finalize";
 import { assembleFilm } from "./assemble";
 
 const WAIT_MS = 3_000;
-const MAX_WAIT_MS = 60 * 60_000;
+const MAX_WAIT_MS = 48 * 60 * 60_000; // shots may wait for a daily quota reset
 const IN_FLIGHT = new Set(["queued", "running", "waiting_quota"]);
 
 /**

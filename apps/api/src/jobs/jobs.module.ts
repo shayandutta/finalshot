@@ -10,7 +10,13 @@ import { JobsService } from "./jobs.service";
   providers: [
     JobsService,
     // the API only uses adapters to estimate cost; the worker does the calls
-    { provide: ProviderRegistry, useFactory: () => new ProviderRegistry(env.PROVIDER_MODE) },
+    {
+      provide: ProviderRegistry,
+      useFactory: () =>
+        new ProviderRegistry(env.PROVIDER_MODE, {
+          cloudflare: { accountId: env.CF_ACCOUNT_ID, apiToken: env.CF_API_TOKEN, model: env.CF_IMAGE_MODEL },
+        }),
+    },
   ],
   exports: [JobsService],
 })

@@ -17,6 +17,7 @@ From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted
 | 6 | Continuity checker (frames, DAG references, cache, verdicts, badges) | done |
 | 7 | Fix drifted shots (planner, cost preview, confirm, max 2 rounds) | done |
 | 8 | Assembly + film player + run report | done |
+| 9a | Cloudflare Workers AI images (FLUX.2 klein) + daily neuron budget | done |
 
 ## Prerequisites
 
@@ -65,6 +66,7 @@ pnpm --filter @frameloop/db test       # credits ledger
 pnpm --filter @frameloop/api test      # graph integration test
 pnpm --filter @frameloop/worker test   # outbox relay (SKIP LOCKED)
 pnpm --filter @frameloop/llm test      # structured() repair loop, budget hook, redaction
+pnpm --filter @frameloop/providers test  # Cloudflare adapter (fake fetch) + neuron budget (Redis)
 
 # end to end, mock mode (start api + worker first: pnpm dev)
 pnpm --filter @frameloop/api e2e:m3
@@ -137,6 +139,19 @@ normalised to 832×480, 24fps, H.264 + silent AAC, then concatenated. It costs 1
 the north-star metric **regenerations per accepted shot** = (successful video generations − accepted shots) ÷ accepted
 shots, where accepted = current verdict green or amber.
 
+## Free mode: Cloudflare images (Milestone 9a)
+
+Set in `.env`: `PROVIDER_MODE=free`, `CF_ACCOUNT_ID`, `CF_API_TOKEN` (Workers AI read+edit), optionally
+`CF_DAILY_NEURON_BUDGET` (default 9000 of the free 10,000/day). Restart **every** worker (`pnpm dev`): workers share one
+queue, so a worker still in mock mode will pick up and fail Cloudflare jobs.
+
+- New image nodes (character, location, keyframe) use `cf:@cf/black-forest-labs/flux-2-klein-4b`; existing nodes keep
+  their model. Videos stay mock until 9b.
+- Keyframes send up to 4 reference images (characters first, then location), shrunk to ≤ 512×512, as multipart
+  `input_image_0..3`.
+- Each call reserves its estimated neurons in Redis first (26.05 per output 512² tile + 5.37 per reference; ~52 for a
+  character sheet). Over the budget, or a Cloudflare 429 → `waiting_quota`, resumes after 00:05 UTC. `GET /usage` shows today's count.
+
 ## How generation works (Milestone 3)
 
 1. API: job row + outbox row + credit **hold**, in one transaction → `202 { jobId }`. Same `Idempotency-Key` → same job.
@@ -155,7 +170,7 @@ apps/api       NestJS HTTP API + SSE + webhooks
 apps/worker    BullMQ workers
 packages/db    Prisma schema + client, seed, .env loader, credits ledger, project hashes, MinIO storage
 packages/shared  node-type rules, param schemas, cost table, request schemas, stableJson, DAG utils (browser-safe) + content hash ("@frameloop/shared/hash", Node only)
-packages/providers  ProviderAdapter interface, mock image/video adapters, registry
+packages/providers  ProviderAdapter interface, mock + Cloudflare adapters, neuron budget, registry
 packages/llm   LlmClient.structured(): JSON + Zod + repair loop; Gemini and fixture transports; prompts/
 ```
 

@@ -16,6 +16,7 @@ export const TEST_DATABASE_URL = (process.env.DATABASE_URL ?? "").replace(/\/([^
 export const dbTestConfig = {
   include: ["src/**/*.test.ts"],
   testTimeout: 30_000,
+  hookTimeout: 30_000,
   fileParallelism: false,
   env: { DATABASE_URL: TEST_DATABASE_URL },
   globalSetup: [resolve(root, "packages/db/test/globalSetup.ts")],

@@ -46,3 +46,11 @@ export class PermanentError extends Error {
     this.name = "PermanentError";
   }
 }
+
+/** A free-tier quota or our own daily budget is used up. The job waits ("waiting_quota") and resumes later. */
+export class ProviderQuotaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProviderQuotaError";
+  }
+}

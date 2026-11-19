@@ -59,7 +59,7 @@ export function Inspector({ node, message, onClose, onSave, onGenerate, onDelete
           <StatusChip status={node.status} />
           <span className="font-mono text-xs text-text-faint">~{estimateCredits(node.type, params)} credits</span>
         </div>
-        {node.status === "failed" && message && <p className="rounded-chip border border-bad/40 bg-bad/10 p-2 text-xs text-bad">{message}</p>}
+        {(node.status === "failed" || node.status === "waiting_quota") && message && <p className="rounded-chip border border-bad/40 bg-bad/10 p-2 text-xs text-bad">{message}</p>}
 
         {node.type === "shot_video" && <ContinuityPanel node={node} onRecheck={onRecheck} />}
 
