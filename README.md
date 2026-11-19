@@ -19,6 +19,7 @@ From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted
 | 8 | Assembly + film player + run report | done |
 | 9a | Cloudflare Workers AI images (FLUX.2 klein) + daily neuron budget | done |
 | 9b | Kaggle video (Wan 2.2 TI2V-5B notebook), batches, GPU-minutes budget, one-run lock | done |
+| 10 | Evals: `pnpm eval:shotlist`, `eval:continuity`, `compare -- --a --b`, `eval:samples` (see evals/README.md) | done |
 | 11 | Glass theme (tokens, 3 glass depths + fallbacks, X-ray toggle, quota chips) across all app screens | done |
 | 14 (static) | Landing page at `/` per VISUAL_PASS.md (media slots + placeholders, copy in `apps/web/content/landing.ts`, Zod schemas in `packages/shared/src/cms.ts`); studio at `/studio` | done |
 

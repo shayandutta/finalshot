@@ -2,7 +2,9 @@
   "name": "frameloop",
   "private": true,
   "packageManager": "pnpm@10.28.2",
-  "engines": { "node": ">=20.12" },
+  "engines": {
+    "node": ">=20.12"
+  },
   "scripts": {
     "build:packages": "pnpm -r --filter \"./packages/*\" build",
     "predev": "pnpm build:packages",
@@ -14,7 +16,11 @@
     "db:migrate": "prisma migrate dev --schema packages/db/prisma/schema.prisma",
     "db:seed": "pnpm --filter @frameloop/db seed",
     "db:studio": "prisma studio --schema packages/db/prisma/schema.prisma",
-    "postinstall": "pnpm db:generate"
+    "postinstall": "pnpm db:generate",
+    "eval:shotlist": "pnpm --filter @frameloop/worker eval:shotlist",
+    "eval:continuity": "pnpm --filter @frameloop/worker eval:continuity",
+    "eval:samples": "pnpm --filter @frameloop/worker eval:samples",
+    "compare": "pnpm --filter @frameloop/worker compare"
   },
   "devDependencies": {
     "@prisma/client": "6.19.3",

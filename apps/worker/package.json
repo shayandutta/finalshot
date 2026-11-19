@@ -7,7 +7,11 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eval:shotlist": "tsx src/evals/shotlist.ts",
+    "eval:continuity": "tsx src/evals/continuity.ts",
+    "eval:samples": "tsx src/evals/makeSamples.ts",
+    "compare": "tsx src/evals/compare.ts"
   },
   "dependencies": {
     "@frameloop/db": "workspace:*",

@@ -19,3 +19,8 @@ next-env.d.ts
 # Kaggle CLI (local venv) and run folders
 .venv-kaggle/
 .kaggle-runs/
+
+# eval outputs and generated samples
+evals/results/
+evals/continuity/
+evals/compare/

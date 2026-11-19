@@ -1,10 +1,11 @@
-import { CONTINUITY_PROMPT_VERSION, CONTINUITY_SYSTEM, continuityPrompt, QuotaExceededError } from "@frameloop/llm";
-import { checkContinuityReply, ContinuityReplySchema, scoreShot, type ShotVerdict } from "@frameloop/shared";
+import { CONTINUITY_PROMPT_VERSION, QuotaExceededError } from "@frameloop/llm";
+import type { ShotVerdict } from "@frameloop/shared";
 import { sha256 } from "@frameloop/shared/hash";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { extractFrames } from "../media/frames";
+import { judgeShot } from "./judge";
 import { loadReferences } from "./references";
 
 /** How long to wait before retrying when the free LLM quota is used up. */
@@ -52,19 +53,15 @@ export async function processContinuity(deps: Deps, jobId: string): Promise<Shot
     log.info({ cacheKey }, "continuity cache hit, no LLM call");
   } else {
     const p = (n: { params: unknown }) => n.params as Record<string, string>;
-    const { value } = await deps.llm.structured(ContinuityReplySchema, {
-      purpose: "continuity",
-      system: CONTINUITY_SYSTEM,
-      prompt: continuityPrompt({
-        characters: refs.characters.map((c) => ({ description: p(c).description ?? "" })),
-        location: refs.location ? { description: p(refs.location).description ?? "" } : undefined,
-        action: p(refs.keyframe).action ?? "",
-      }),
-      images: [...refImages, ...frames].map((data) => ({ mimeType: "image/png", data })),
+    verdict = await judgeShot(deps.llm, {
+      frames,
+      sheets: refImages.slice(0, refs.characters.length),
+      location: refs.location ? refImages[refs.characters.length] : undefined,
+      characters: refs.characters.map((c) => p(c).description ?? ""),
+      locationText: refs.location ? p(refs.location).description : undefined,
+      action: p(refs.keyframe).action ?? "",
       projectId: job.projectId,
-      check: checkContinuityReply,
     });
-    verdict = scoreShot(value.frames);
   }
 
   await prisma.$transaction([
