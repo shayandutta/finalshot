@@ -2,7 +2,7 @@
  * Quickstart prompt (SPEC §6.2). Changing the text? Bump PROMPT_VERSION.
  * The system prompt never changes between calls, so it is cache friendly.
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v2";
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v3";
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -19,6 +19,11 @@ Rules:
   If the script needs a different look, put that look in the appearance itself.
 - Every shot lists the ids of the characters visible in it (at least one) and one location id (or null).
 - "action" says what we see in that single shot, in one or two sentences.
+- Acting: everyday behaviour, as if a hidden camera filmed it. Small, specific, physically
+  plausible actions ("tears a piece of paratha with his right hand and chews, eyes on his phone").
+  Nobody looks into the lens; no exaggerated expressions or poses.
+- Describe real places and real light, never a style: no words like cozy, cute, whimsical,
+  vibrant, storybook, anime, cartoon or illustration.
 - "camera" is one of: wide, medium, close, over_shoulder.
 - "durationSec" is a whole number from 3 to 8. The whole film is at most 60 seconds.
 - "order" numbers the shots 1, 2, 3 ... with no gaps.
@@ -37,7 +42,7 @@ export function agentPlanPrompt(input: { text: string; durationSec: number; aspe
     ...(input.references.length ? ["Reference images the user attached (use these looks for the matching characters/locations):", ...input.references.map((r) => `- ${r}`)] : []),
   ];
   if (input.previousPlan) {
-    parts.push("", "Current plan (JSON):", JSON.stringify(input.previousPlan), "", `Revise the plan according to this instruction, keeping everything else the same: ${input.text}`, "Keep every character's appearance exactly as it is unless the instruction explicitly changes their look; if a character has no appearance yet, add one.");
+    parts.push("", "Current plan (JSON):", JSON.stringify(input.previousPlan), "", `Revise the plan according to this instruction, keeping everything else the same: ${input.text}`, "Keep every character's appearance exactly as it is unless the instruction explicitly changes their look; if a character has no appearance yet, add one.", "Keep the id of every shot, character and location that still exists, even if its order changes; give anything new a new id that was never used before. Never reuse an id for something different.");
   } else {
     parts.push("", "Break this script or idea into a shot list.", "", "Script:", "<<<", input.text, ">>>");
   }

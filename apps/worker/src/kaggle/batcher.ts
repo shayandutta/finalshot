@@ -1,5 +1,5 @@
 import { followLogs, KAGGLE_MODEL_ID, framesFor, type KaggleBudget, type KaggleVideoAdapter, type ManifestShot } from "@frameloop/providers";
-import { sizeFor } from "@frameloop/shared";
+import { motionPrompt, sizeFor, type Camera } from "@frameloop/shared";
 import { randomUUID } from "node:crypto";
 import { access, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -118,12 +118,12 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
       const shots = await Promise.all(
         batch.map(async ({ job, keyframe }): Promise<ManifestShot & { image: Buffer }> => {
           const params = job.node.params as { motionPrompt: string; durationSec: number };
-          const action = (keyframe.params as { action?: string }).action ?? "";
+          const camera = (keyframe.params as { camera?: Camera }).camera;
           return {
             shotId: job.id,
             keyframe: `${job.id}.png`,
             image: await deps.storage.get(keyframe.outputKey!),
-            prompt: `${params.motionPrompt}. ${action}`.slice(0, 800),
+            prompt: motionPrompt(params.motionPrompt, camera).slice(0, 800), // one simple motion + a camera move (Wan dialect)
             seed: job.node.seed,
             width: size.width,
             height: size.height,
@@ -132,7 +132,12 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
           };
         }),
       );
-      await cfg.adapter.startRun(runId, dir, shots, cfg.smoke ? 8 : 30);
+      const steps = cfg.smoke ? 8 : 30;
+      // the exact request per shot (prompt, frames, steps, size), like every other provider
+      for (const s of shots) {
+        await deps.prisma.job.update({ where: { id: s.shotId }, data: { request: { modelId: KAGGLE_MODEL_ID, prompt: s.prompt, seed: s.seed, width: s.width, height: s.height, numFrames: s.numFrames, fps: s.fps, steps, runId } } });
+      }
+      await cfg.adapter.startRun(runId, dir, shots, steps);
     } catch (err) {
       await cfg.budget.release(runId);
       const message = (err as Error).message;

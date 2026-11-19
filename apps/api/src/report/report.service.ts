@@ -46,6 +46,7 @@ export class ReportService {
           model: j.provider,
           estimateUsd: Number(j.estimateUsd),
           costUsd: j.costUsd === null ? null : Number(j.costUsd),
+          prompt: (j.request as { prompt?: string } | null)?.prompt ?? null,
           gate: (j.request as { gate?: ReportAttempt["gate"] } | null)?.gate,
           createdAt: j.createdAt.toISOString(),
           seconds: j.startedAt && j.finishedAt ? Math.round((j.finishedAt.getTime() - j.startedAt.getTime()) / 100) / 10 : null,

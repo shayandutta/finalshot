@@ -20,6 +20,7 @@ async function probe(file: string): Promise<{ duration: number; audio: boolean }
  * ONE ffmpeg pass with the concat filter (not the concat demuxer + stream copy,
  * which left audio/video timestamp gaps on short clips: the Paratha film came
  * out at 48000/1001 fps with a wrong duration). Every clip is:
+ * - deflickered (few-step video models pulse in brightness, QUICKSTART_MASTERPLAN §5.10 item 7),
  * - scaled + padded to the film size, constant 24 fps, yuv420p,
  * - cut to a whole number of frames (round(duration * 24)),
  * - given audio of exactly that length (its own, padded/trimmed, or silence).
@@ -44,7 +45,7 @@ export async function assembleFilm(clips: Buffer[], size: { width: number; heigh
       inputs.push("-i", file);
       // tpad clones the last frame if the source is a few frames short; trim makes the count exact
       filters.push(
-        `[${v}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${FPS},format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${frames},setpts=PTS-STARTPTS[v${i}]`,
+        `[${v}:v]deflicker=mode=pm:size=5,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${FPS},format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${frames},setpts=PTS-STARTPTS[v${i}]`,
       );
       if (hasAudio[i] ?? info.audio) {
         filters.push(`[${v}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=end=${seconds},asetpts=PTS-STARTPTS[a${i}]`);

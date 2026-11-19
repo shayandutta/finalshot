@@ -113,6 +113,33 @@ describe("Quickstart session (Q2)", () => {
     expect((newJobs.find((j) => j.node.type === "shot_keyframe")!.node.params as { action: string }).action).toBe(second.action);
   });
 
+  it("inserting a new shot 1 regenerates only that shot and the film (shots match by id, not position)", async () => {
+    const s = await planned();
+    await chat.approve(user, s.id);
+    await finishAll(s.projectId);
+    expect((await chat.get(user, s.id)).status).toBe("done");
+
+    type Plan = NonNullable<typeof s.plan> & { shots: { id: string; order: number; action: string; characterIds: string[]; locationId: string | null; camera: string; durationSec: number }[] };
+    const plan = structuredClone(s.plan!) as Plan;
+    const first = plan.shots.find((x) => x.order === 1)!;
+    plan.shots = [
+      { ...first, id: "s-new", order: 1, action: "A gull lands on the railing outside the lighthouse at dusk.", durationSec: 3 },
+      ...plan.shots.map((x) => ({ ...x, order: x.order + 1 })), // every old shot moves down one place, same id
+    ];
+    await prisma.quickstartSession.update({ where: { id: s.id }, data: { plan: plan as never, status: "ready" } });
+    expect((await chat.get(user, s.id)).estimate).toMatchObject({ regenerate: 2 }); // the new keyframe + video only
+
+    const jobsBefore = await prisma.job.count({ where: { projectId: s.projectId } });
+    await chat.approve(user, s.id);
+    const newJobs = await prisma.job.findMany({ where: { projectId: s.projectId }, orderBy: { createdAt: "asc" }, skip: jobsBefore, include: { node: true } });
+    expect(newJobs.map((j) => j.node.type).sort()).toEqual(["final_film", "shot_keyframe", "shot_video"]);
+    expect(newJobs.find((j) => j.node.type === "shot_keyframe")!.node.planKey).toBe("s-new");
+    const film = await prisma.node.findFirstOrThrow({ where: { projectId: s.projectId, type: "final_film" } });
+    const order = (film.params as { shotOrder: string[] }).shotOrder;
+    expect(order[0]).toBe(newJobs.find((j) => j.node.type === "shot_video")!.nodeId); // the new shot plays first
+    expect(order).toHaveLength(plan.shots.length);
+  });
+
   it("film file names", () => {
     expect(filmFileName("The Ascent")).toBe("The Ascent.mp4");
     expect(filmFileName('A/B: "quotes"?')).toBe("AB quotes.mp4");

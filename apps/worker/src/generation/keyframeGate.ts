@@ -4,10 +4,13 @@ import { keyframeGateProblems, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { judgeShot } from "../continuity/judge";
+import { dominantHueShare } from "../media/hue";
 
 export interface GateResult {
   ok: boolean;
   problems: string[];
+  warnings: string[]; // shown, not blocking (e.g. one-colour light)
+  hueShare: number;
   planned: number;
   verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "criteria" | "model">;
 }
@@ -20,7 +23,12 @@ export interface GateResult {
  * A judge quota error is a ProviderQuotaError, so the keyframe waits (waiting_quota) instead
  * of going to video unchecked.
  */
+/** Above this share of coloured pixels in one 60° hue window the light is "one colour" (Paratha: 0.996-1.0). */
+export const ONE_HUE_SHARE = 0.92;
+
 export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node[]; image: Buffer; projectId: string }): Promise<GateResult> {
+  // references are checked on their own: photograph, and exactly one person (character) or none (place)
+  if (args.node.type === "character_sheet" || args.node.type === "location_ref") return gateReference(deps, args);
   const characters = args.parents.filter((p) => p.type === "character_sheet");
   const location = args.parents.find((p) => p.type === "location_ref");
   const get = (n: Node) => deps.storage.get(n.outputKey!);
@@ -41,8 +49,43 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
     throw err;
   }
   const problems = keyframeGateProblems(verdict, characters.length);
-  const { score, medium, people, samePersonRepeated, reason, criteria, model } = verdict;
-  return { ok: problems.length === 0, problems, planned: characters.length, verdict: { score, medium, people, samePersonRepeated, reason, criteria, model } };
+  return result(problems, characters.length, verdict, await hueWarnings(args.image));
+}
+
+/**
+ * Reference images (QUICKSTART_MASTERPLAN §5.10 item 1): FLUX.2 copies the STYLE of its reference
+ * images too, so a drawn reference makes every keyframe drawn. A reference must be a photograph
+ * with exactly one person (character) or nobody (place) before any keyframe may use it.
+ */
+async function gateReference(deps: Deps, args: { node: Node; image: Buffer; projectId: string }): Promise<GateResult> {
+  const planned = args.node.type === "character_sheet" ? 1 : 0;
+  let verdict: ShotVerdict;
+  try {
+    verdict = await judgeShot(deps.llm, {
+      frames: [args.image], sheets: [], characters: [],
+      action: planned
+        ? `Reference photo of one person, full body, facing the camera, plain backdrop: ${String((args.node.params as { description?: string }).description ?? "")}`
+        : `Reference photo of an empty place, no people: ${String((args.node.params as { description?: string }).description ?? "")}`,
+      projectId: args.projectId,
+    });
+  } catch (err) {
+    if (err instanceof QuotaExceededError) throw new ProviderQuotaError(`reference check waiting for the judge's quota: ${err.message}`);
+    throw err;
+  }
+  // identity/outfit scores mean nothing without references: only medium + people count
+  const problems = keyframeGateProblems({ ...verdict, score: "green" }, planned);
+  return result(problems, planned, verdict, await hueWarnings(args.image));
+}
+
+async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShare: number }> {
+  const { share, saturated } = await dominantHueShare(image).catch(() => ({ share: 0, saturated: 0 }));
+  const flat = saturated > 0.5 && share > ONE_HUE_SHARE;
+  return { warnings: flat ? [`one-colour light (${Math.round(share * 100)}% of the colour in one hue band)`] : [], hueShare: Math.round(share * 1000) / 1000 };
+}
+
+function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
+  const { score, medium, people, samePersonRepeated, reason, criteria, model } = v;
+  return { ok: problems.length === 0, problems, ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, criteria, model } };
 }
 
 /** On with a real judge. Canned fixture replies cannot count people, so mock runs skip it unless KEYFRAME_GATE=1 (tests). */

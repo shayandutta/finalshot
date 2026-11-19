@@ -8,7 +8,8 @@ export interface ReportAttempt {
   model: string; // provider / model id
   estimateUsd: number;
   costUsd: number | null; // actual (failed = 0; null while in flight)
-  gate?: { ok: boolean; problems: string[]; people?: number; medium?: string; model?: string }[]; // keyframe check, one entry per try
+  prompt: string | null; // the exact final prompt sent to the provider (realism audit)
+  gate?: { ok: boolean; problems: string[]; warnings?: string[]; hueShare?: number; people?: number; medium?: string; model?: string }[]; // keyframe check, one entry per try
   createdAt: string;
   seconds: number | null; // run time, start -> finish
 }

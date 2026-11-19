@@ -20,7 +20,8 @@
     "eval:shotlist": "pnpm --filter @frameloop/worker eval:shotlist",
     "eval:continuity": "pnpm --filter @frameloop/worker eval:continuity",
     "eval:samples": "pnpm --filter @frameloop/worker eval:samples",
-    "compare": "pnpm --filter @frameloop/worker compare"
+    "compare": "pnpm --filter @frameloop/worker compare",
+    "bakeoff:style": "pnpm --filter @frameloop/worker bakeoff:style --"
   },
   "devDependencies": {
     "@prisma/client": "6.19.3",

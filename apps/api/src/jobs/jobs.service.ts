@@ -1,7 +1,7 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
-import { estimateCredits, parentsOf, QUEUES, round4, sizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
+import { estimateCredits, imageSizeFor, parentsOf, QUEUES, round4, sizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
 import { assertBudget, spendSoFar } from "./budget";
 import { shotApprovals } from "./approval";
 import { recomputeStatuses } from "../graph/stale";
@@ -139,7 +139,7 @@ export class JobsService {
     if (node.type === "final_film") return { credits: estimateCredits("final_film", params), usd: 0 };
     const adapter = this.registry.get(modelId);
     const project = await tx.project.findUnique({ where: { id: node.projectId }, select: { aspect: true } });
-    const size = sizeFor(project?.aspect);
+    const size = adapter.capabilities.kind === "video" ? sizeFor(project?.aspect) : imageSizeFor(project?.aspect, node.type);
     const refCount = await tx.edge.count({ where: { toNodeId: node.id } }); // keyframes: sheets + location go in as input images
     const input = {
       nodeType: node.type as NodeType, params, prompt: "", seed: node.seed, width: size.width, height: size.height,

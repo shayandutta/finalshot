@@ -86,16 +86,16 @@ export class QuickstartService {
 async function buildGraph(tx: Prisma.TransactionClient, projectId: string, list: ShotList) {
   const chars = new Map<string, { id: string; type: string }>();
   const locs = new Map<string, { id: string; type: string }>();
-  for (const c of list.characters) chars.set(c.id, await createNodeIn(tx, projectId, "character_sheet", { description: characterDescription(c), style: "" }));
-  for (const l of list.locations) locs.set(l.id, await createNodeIn(tx, projectId, "location_ref", { description: `${l.name}: ${l.description}` }));
+  for (const c of list.characters) chars.set(c.id, await createNodeIn(tx, projectId, "character_sheet", { description: characterDescription(c), style: "" }, undefined, c.id));
+  for (const l of list.locations) locs.set(l.id, await createNodeIn(tx, projectId, "location_ref", { description: `${l.name}: ${l.description}` }, undefined, l.id));
 
   const videos: { id: string; type: string }[] = [];
   for (const shot of [...list.shots].sort((a, b) => a.order - b.order)) {
-    const kf = await createNodeIn(tx, projectId, "shot_keyframe", { action: shot.action, camera: shot.camera });
+    const kf = await createNodeIn(tx, projectId, "shot_keyframe", { action: shot.action, camera: shot.camera }, undefined, shot.id);
     for (const cid of shot.characterIds) await connectIn(tx, projectId, chars.get(cid)!, kf);
     if (shot.locationId) await connectIn(tx, projectId, locs.get(shot.locationId)!, kf);
 
-    const video = await createNodeIn(tx, projectId, "shot_video", { motionPrompt: shot.action, durationSec: shot.durationSec });
+    const video = await createNodeIn(tx, projectId, "shot_video", { motionPrompt: shot.action, durationSec: shot.durationSec }, undefined, shot.id);
     await connectIn(tx, projectId, kf, video);
     videos.push(video);
   }
@@ -129,9 +129,10 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     const used = new Set<string>();
     const map = new Map<string, { id: string; type: string }>();
     for (const it of items) {
-      const hit = existing.find((n) => !used.has(n.id) && nameOf(n) === it.name.trim().toLowerCase());
-      if (hit) { used.add(hit.id); await setParams(tx, hit, it.params); map.set(it.id, hit); }
-      else map.set(it.id, await createNodeIn(tx, projectId, type, it.params));
+      const hit = existing.find((n) => !used.has(n.id) && n.planKey === it.id)
+        ?? existing.find((n) => !used.has(n.id) && !n.planKey && nameOf(n) === it.name.trim().toLowerCase());
+      if (hit) { used.add(hit.id); await setParams(tx, hit, it.params); if (hit.planKey !== it.id) await tx.node.update({ where: { id: hit.id }, data: { planKey: it.id } }); map.set(it.id, hit); }
+      else map.set(it.id, await createNodeIn(tx, projectId, type, it.params, undefined, it.id));
     }
     await remove(existing.filter((n) => !used.has(n.id)).map((n) => n.id));
     return map;
@@ -139,24 +140,34 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
   const chars = await refs("character_sheet", list.characters.map((c) => ({ id: c.id, name: c.name, params: { description: characterDescription(c), style: "" } })));
   const locs = await refs("location_ref", list.locations.map((l) => ({ id: l.id, name: l.name, params: { description: `${l.name}: ${l.description}` } })));
 
-  // shots: by position in the film (shotOrder), each video with its keyframe
+  // shots: by plan id first (stable across edits: inserting a shot 1 moves nobody), then by
+  // position among the shots that have no id match
   let film: { id: string; type: string } | undefined = of("final_film")[0];
   const order = ((film && (nodes.find((n) => n.id === film!.id)!.params as { shotOrder?: string[] }).shotOrder) ?? []).filter((id) => nodes.some((n) => n.id === id));
   const videosInOrder = [...order.map((id) => nodes.find((n) => n.id === id)!), ...of("shot_video").filter((v) => !order.includes(v.id))];
   const pairs = videosInOrder.map((video) => ({ video, keyframe: nodes.find((n) => n.type === "shot_keyframe" && edges.some((e) => e.fromNodeId === n.id && e.toNodeId === video.id)) }));
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  const claimed = new Set<string>();
+  const byId = new Map(shots.map((sh) => {
+    const p = pairs.find((x) => x.video.planKey === sh.id && !claimed.has(x.video.id));
+    if (p) claimed.add(p.video.id);
+    return [sh.id, p] as const;
+  }));
+  const free = pairs.filter((p) => !claimed.has(p.video.id) && !p.video.planKey); // legacy nodes without ids: by position
+  for (const sh of shots) if (!byId.get(sh.id) && free.length) { const p = free.shift()!; claimed.add(p.video.id); byId.set(sh.id, p); }
   const videos: { id: string; type: string }[] = [];
-  for (const [i, shot] of shots.entries()) {
-    const old = pairs[i];
+  for (const shot of shots) {
+    const old = byId.get(shot.id);
     let kf: { id: string; type: string }, video: { id: string; type: string };
     if (old?.keyframe) {
       await setParams(tx, old.keyframe, { action: shot.action, camera: shot.camera });
       await setParams(tx, old.video, { motionPrompt: shot.action, durationSec: shot.durationSec });
+      if (old.video.planKey !== shot.id) await tx.node.updateMany({ where: { id: { in: [old.video.id, old.keyframe.id] } }, data: { planKey: shot.id } });
       kf = old.keyframe; video = old.video;
     } else {
       if (old) await remove([old.video.id]);
-      kf = await createNodeIn(tx, projectId, "shot_keyframe", { action: shot.action, camera: shot.camera });
-      video = await createNodeIn(tx, projectId, "shot_video", { motionPrompt: shot.action, durationSec: shot.durationSec });
+      kf = await createNodeIn(tx, projectId, "shot_keyframe", { action: shot.action, camera: shot.camera }, undefined, shot.id);
+      video = await createNodeIn(tx, projectId, "shot_video", { motionPrompt: shot.action, durationSec: shot.durationSec }, undefined, shot.id);
       await connectIn(tx, projectId, kf, video);
     }
     // the keyframe's inputs: exactly this shot's characters + place
@@ -168,7 +179,7 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     videos.push(video);
   }
   // shots the new plan dropped
-  await remove(pairs.slice(shots.length).flatMap((p) => [p.video.id, ...(p.keyframe ? [p.keyframe.id] : [])]));
+  await remove(pairs.filter((p) => !claimed.has(p.video.id)).flatMap((p) => [p.video.id, ...(p.keyframe ? [p.keyframe.id] : [])]));
 
   if (!film) film = await createNodeIn(tx, projectId, "final_film", { shotOrder: videos.map((v) => v.id) });
   else await setParams(tx, nodes.find((n) => n.id === film!.id)!, { shotOrder: videos.map((v) => v.id), onlyOrdered: false });

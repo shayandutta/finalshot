@@ -12,6 +12,22 @@ export function estimateNeurons(width: number, height: number, refCount: number,
   return Math.round((tiles(width, height) * rates.outputTile + refCount * rates.inputTile) * 100) / 100;
 }
 
+/**
+ * Per model, from Cloudflare's pricing page (2026-11-20):
+ * - klein-9b: 1363.64 for the first megapixel, 181.82 per further output MP and per input-image MP
+ * - flux-2-dev: per STEP: 37.50 per output 512 tile, 18.75 per input 512 tile (we assume 25 steps)
+ */
+export const FLUX2_DEV_STEPS = 25;
+export function estimateNeuronsFor(model: string, width: number, height: number, refCount: number): number {
+  const mp = (width * height) / 1_048_576;
+  const refMp = refCount * (512 * 512) / 1_048_576;
+  let n: number;
+  if (model.endsWith("flux-2-klein-9b")) n = 1363.64 + Math.max(0, mp - 1) * 181.82 + refMp * 181.82;
+  else if (model.endsWith("flux-2-dev")) n = FLUX2_DEV_STEPS * (tiles(width, height) * 37.5 + refCount * 18.75);
+  else return estimateNeurons(width, height, refCount);
+  return Math.round(n * 100) / 100;
+}
+
 /** The two ioredis calls we need (keeps ioredis out of this package's runtime deps). */
 export interface RedisLike {
   eval(script: string, numKeys: number, ...args: (string | number)[]): Promise<unknown>;

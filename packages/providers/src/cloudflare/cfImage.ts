@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createMockJob, mockPath, readState, writeState } from "../local/jobStore";
 import { PermanentError, ProviderQuotaError, TransientError, type GenInput, type ProviderAdapter } from "../types";
 import { ensurePng, shrinkTo512 } from "./images";
-import { estimateNeurons, type NeuronBudget } from "./neurons";
+import { estimateNeuronsFor, type NeuronBudget } from "./neurons";
 
 export const CF_MAX_REFS = 4;
 
@@ -47,7 +47,7 @@ export class CloudflareImageAdapter implements ProviderAdapter {
     if (!accountId || !apiToken) throw new PermanentError("CF_ACCOUNT_ID / CF_API_TOKEN are not set");
 
     const refs = await Promise.all(input.refImages.slice(0, CF_MAX_REFS).map(shrinkTo512));
-    const neurons = estimateNeurons(input.width, input.height, refs.length);
+    const neurons = estimateNeuronsFor(this.opts.model, input.width, input.height, refs.length);
     if (budget && !(await budget.reserve(neurons))) {
       throw new ProviderQuotaError(`Cloudflare daily neuron budget reached (${budget.dailyBudget}); resumes after reset`);
     }

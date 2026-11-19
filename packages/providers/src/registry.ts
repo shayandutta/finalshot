@@ -1,4 +1,7 @@
 import { CloudflareImageAdapter, type CloudflareOptions } from "./cloudflare/cfImage";
+
+/** Extra Cloudflare image models (QUICKSTART_MASTERPLAN §5.10 item 6). */
+export const CF_EXTRA_MODELS = ["@cf/black-forest-labs/flux-2-klein-9b", "@cf/black-forest-labs/flux-2-dev"];
 import { SeedanceAdapter } from "./fal/seedance";
 import type { FalAuth } from "./fal/queue";
 import { KaggleVideoAdapter, type KaggleConfig } from "./kaggle/kaggleVideo";
@@ -25,7 +28,11 @@ export class ProviderRegistry {
   ) {
     this.register(new MockImageAdapter());
     this.register(new MockVideoAdapter());
-    if (mode === "free" && opts.cloudflare) this.register(new CloudflareImageAdapter(opts.cloudflare));
+    if (mode === "free" && opts.cloudflare) {
+      this.register(new CloudflareImageAdapter(opts.cloudflare));
+      // higher-quality Free options: selectable (bake-off, Settings), never defaults (non-commercial licences)
+      for (const model of CF_EXTRA_MODELS) if (model !== opts.cloudflare.model) this.register(new CloudflareImageAdapter({ ...opts.cloudflare, model }));
+    }
     if (mode === "free" && opts.kaggle) this.register(new KaggleVideoAdapter(opts.kaggle)); // legacy
     // paid (PAID_MODELS.md): Seedance draft/final tiers + gpt-image-2; Cloudflare stays selectable
     if (mode === "paid" && opts.paid) {

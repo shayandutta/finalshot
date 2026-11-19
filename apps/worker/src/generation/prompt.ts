@@ -1,5 +1,5 @@
 import type { GenInput } from "@frameloop/providers";
-import type { NodeType } from "@frameloop/shared";
+import { motionPrompt, PHOTOGRAPHIC_LOOK, realisticPrompt, type Camera, type NodeType } from "@frameloop/shared";
 
 interface NodeLike {
   type: string;
@@ -17,32 +17,34 @@ const p = (n: NodeLike) => n.params as Record<string, string | number | undefine
  */
 export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
   const params = p(node);
+  const desc = (n: NodeLike) => String(p(n).description ?? "").replace(/\.+$/, "");
   switch (node.type as NodeType) {
     case "character_sheet":
       // ONE front-facing full-body photo. Never a front/side/back sheet: image models copy the
       // layout of reference images, so a 3-view sheet put 3 copies of the man into keyframes.
-      return [
-        "Full-body photograph of one person standing alone, facing the camera, centred,",
-        "the whole body visible from head to shoes, arms relaxed at the sides,",
-        "plain light-grey studio backdrop, soft even light, natural skin texture.",
-        "Exactly one person, shown once. No text, no labels, no other views or poses.",
-        `${params.description}`,
-        `${params.style ?? ""}`,
-      ].join(" ").trim();
+      return realisticPrompt({
+        medium: "Full-body 35mm photograph of one person standing alone, facing the camera, centred",
+        subject: [desc(node), params.style ? String(params.style) : ""].filter(Boolean).join(". "),
+        setting: "Plain light-grey studio backdrop",
+        extra: ["The whole body is visible from head to shoes, arms relaxed at the sides", "Exactly one person, shown once. No text, no labels, no other views or poses"],
+      });
     case "location_ref":
-      return `Establishing shot, no people. ${params.description}`;
+      return realisticPrompt({ medium: "Candid 35mm film photograph of an empty place", subject: desc(node), camera: "wide", extra: ["No people in the frame"] });
     case "shot_keyframe": {
-      const chars = parents.filter((x) => x.type === "character_sheet").map((x) => p(x).description);
+      const chars = parents.filter((x) => x.type === "character_sheet").map(desc);
       const loc = parents.find((x) => x.type === "location_ref");
-      return [
-        `${String(params.camera).replace("_", " ")} shot.`,
-        `${params.action}.`,
-        chars.length ? `Characters: ${chars.join("; ")}.` : "",
-        loc ? `Location: ${p(loc).description}.` : "",
-      ].filter(Boolean).join(" ");
+      const camera = String(params.camera ?? "medium") as Camera;
+      return realisticPrompt({
+        subject: `${camera.replace("_", " ")} shot. ${String(params.action ?? "")}${chars.length ? ` The ${chars.length === 1 ? "person" : "people"}: ${chars.join("; ")}` : ""}`,
+        setting: loc ? `Setting: ${desc(loc)}` : undefined,
+        camera,
+        extra: [PHOTOGRAPHIC_LOOK.acting],
+      });
     }
-    case "shot_video":
-      return String(params.motionPrompt);
+    case "shot_video": {
+      const kf = parents.find((x) => x.type === "shot_keyframe");
+      return motionPrompt(String(params.motionPrompt ?? ""), (kf ? p(kf).camera : undefined) as Camera | undefined);
+    }
     default:
       return "";
   }

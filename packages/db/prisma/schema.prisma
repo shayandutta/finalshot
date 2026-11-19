@@ -103,6 +103,7 @@ model Node {
   outputHash  String?
   version     Int        @default(1)
   fixRounds   Int        @default(0) // automatic "fix drifted" rounds on this shot (max 2, SPEC 6.4)
+  planKey     String? // Quickstart plan id (c1, l1, s3) this node was built from; follow-ups match by it (not in the hash)
   approved    Boolean? // shot approval for Re-render final; null = follow continuity (green/amber = approved)
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt

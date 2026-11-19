@@ -16,11 +16,11 @@ import { PlanCard } from "./PlanCard";
 
 /** Slot sizes/offsets measured from the reference: a 410px centre film, two smaller ones each side, tucked behind. */
 const SLOTS = [
-  { offset: -2, w: 276, h: 155, x: -365 },
+  { offset: -2, w: 276, h: 155, x: -290 },
   { offset: -1, w: 352, h: 198, x: -152 },
   { offset: 0, w: 410, h: 236, x: 0 },
   { offset: 1, w: 352, h: 198, x: 152 },
-  { offset: 2, w: 276, h: 155, x: 365 },
+  { offset: 2, w: 276, h: 155, x: 290 },
 ];
 
 /**

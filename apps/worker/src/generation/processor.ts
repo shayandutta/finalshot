@@ -1,6 +1,6 @@
 import { nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { probeVideo } from "../media/frames";
-import { sizeFor } from "@frameloop/shared";
+import { imageSizeFor, sizeFor } from "@frameloop/shared";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
@@ -52,7 +52,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const rank = { character_sheet: 0, location_ref: 1, shot_keyframe: 2 } as Record<string, number>;
   const refNodes = parents.filter((p) => p.outputKey?.endsWith(".png")).sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9));
   const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
-  const buildInput = async () => buildGenInput(job.node, parents, await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!))), sizeFor(project?.aspect));
+  // stills at >= 1024px (imageSizeFor), clips at the film size (sizeFor)
+  const size = adapter.capabilities.kind === "video" ? sizeFor(project?.aspect) : imageSizeFor(project?.aspect, job.node.type);
+  const buildInput = async () => buildGenInput(job.node, parents, await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!))), size);
 
   /** submit (with the exact request stored) -> poll -> download. */
   const generate = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {
@@ -76,21 +78,22 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // HOTFIX keyframe gate: no keyframe goes to video unless it is a photograph with exactly the
   // planned people (no copies of one person) and not red. Fails -> regenerate once with another
   // seed; fails again -> this shot stops here (its video job fails: never sent to Kaggle).
-  if (job.node.type === "shot_keyframe" && keyframeGateOn(deps)) {
+  if ((job.node.type === "shot_keyframe" || job.node.type === "character_sheet" || job.node.type === "location_ref") && keyframeGateOn(deps)) {
+    const what = job.node.type === "shot_keyframe" ? "keyframe" : "reference";
     let gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId });
     const tries = [gate];
     if (!gate.ok) {
-      log.warn({ problems: gate.problems, verdict: gate.verdict }, "keyframe rejected, regenerating once");
-      await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Keyframe check: ${gate.problems[0]}. Trying again.` });
+      log.warn({ problems: gate.problems, verdict: gate.verdict }, `${what} rejected, regenerating once`);
+      await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${what[0]!.toUpperCase()}${what.slice(1)} check: ${gate.problems[0]}. Trying again.` });
       const base = await buildInput();
-      const people = gate.planned === 1 ? "Exactly one person" : `Exactly ${gate.planned} different people`;
-      const retry = { ...base, seed: (base.seed + 7919) % 2_147_483_647, prompt: `${base.prompt} ${people} in the frame, each shown once; one single photograph, not several views.` };
+      const people = gate.planned === 0 ? "Nobody in the frame" : gate.planned === 1 ? "Exactly one person in the frame, shown once" : `Exactly ${gate.planned} different people in the frame, each shown once`;
+      const retry = { ...base, seed: (base.seed + 7919) % 2_147_483_647, prompt: `${base.prompt} ${people}. A real photograph taken with a camera, one single image, not several views.` };
       out = await generate(retry, { gateRetry: true });
       gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId });
       tries.push(gate);
     }
-    await prisma.job.update({ where: { id: job.id }, data: { request: { ...((await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as object), gate: tries.map((t) => ({ ok: t.ok, problems: t.problems, ...t.verdict })) } } });
-    if (!gate.ok) throw new PermanentError(`Keyframe rejected after 2 tries: ${gate.problems.join("; ")}`);
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...((await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as object), gate: tries.map((t) => ({ ok: t.ok, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict })) } } });
+    if (!gate.ok) throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${gate.problems.join("; ")}`);
   }
 
   const { status, bytes } = out;

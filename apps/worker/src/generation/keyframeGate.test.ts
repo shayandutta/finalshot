@@ -109,8 +109,32 @@ describe("keyframeGateProblems", () => {
 describe("character reference prompt", () => {
   it("asks for ONE front-facing full-body photo, never a multi-view sheet", () => {
     const p = buildPrompt({ type: "character_sheet", params: { description: "The Man: grey jacket" }, seed: 1 }, []);
-    expect(p).toMatch(/^Full-body photograph of one person/);
+    expect(p).toMatch(/^Full-body 35mm photograph of one person/);
     expect(p).toMatch(/head to shoes/);
-    expect(p).not.toMatch(/sheet|side and back|views,/i);
+    expect(p).not.toMatch(/sheet|side and back|views,|character/i);
   });
 });
+
+describe("reference check (§5.10 item 1: a drawn reference makes every keyframe drawn)", () => {
+  async function ref(type: "character_sheet" | "location_ref", description: string) {
+    const p = await prisma.project.create({ data: { userId, title: "ref gate" } });
+    const n = await prisma.node.create({ data: { projectId: p.id, type, params: { description }, provider: "mock", modelId: "mock:image", seed: 3, status: "queued" } });
+    const job = await prisma.job.create({ data: { projectId: p.id, nodeId: n.id, kind: "generation", provider: "mock", costEstimate: 1, inputHash: "h", idempotencyKey: randomUUID() } });
+    await handleGeneration(deps, bull(job.id));
+    return prisma.job.findUniqueOrThrow({ where: { id: job.id } });
+  }
+  it("a drawn (anime) character reference is rejected, so no keyframe can copy its style", async () => {
+    const job = await ref("character_sheet", "[fixture:anime] Leo: slim, glasses");
+    expect(job.status).toBe("failed");
+    expect(job.error).toBe("Reference rejected after 2 tries: looks like anime, not a photograph");
+  });
+  it("a place reference must show nobody", async () => {
+    const job = await ref("location_ref", "[fixture:default] Bedroom: wooden walls"); // fixture judge sees 1 person
+    expect(job.error).toBe("Reference rejected after 2 tries: 1 person in frame, 0 planned");
+  });
+  it("a photographic one-person character reference passes", async () => {
+    const job = await ref("character_sheet", "Leo: slim, glasses");
+    expect(job.status).toBe("succeeded");
+  });
+});
+

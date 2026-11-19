@@ -11,6 +11,16 @@ export const ASPECTS = {
 export type Aspect = keyof typeof ASPECTS;
 export const sizeFor = (aspect: string | null | undefined) => ASPECTS[(aspect ?? "16:9") as Aspect] ?? ASPECTS["16:9"];
 
+/**
+ * Still images are made at >= 1024px on the long side (realism: small renders look plastic);
+ * the video stage scales them down to sizeFor(). Character references are a portrait full body.
+ */
+const IMAGE_SIZES: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1024, height: 576 }, "9:16": { width: 576, height: 1024 }, "1:1": { width: 1024, height: 1024 } };
+export function imageSizeFor(aspect: string | null | undefined, nodeType?: string): { width: number; height: number } {
+  if (nodeType === "character_sheet") return { width: 768, height: 1024 };
+  return IMAGE_SIZES[(aspect ?? "16:9") as Aspect] ?? IMAGE_SIZES["16:9"];
+}
+
 export const DURATIONS = [10, 20, 30] as const;
 
 /** The agent's planning steps, in order (QUICKSTART_CHAT §3). */

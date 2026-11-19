@@ -141,10 +141,10 @@ export class GraphService {
 type Tx = Prisma.TransactionClient;
 
 /** Validate params for the node type and insert the node. Used by the canvas and Quickstart. */
-export function createNodeIn(tx: Tx, projectId: string, type: NodeType, rawParams: unknown, seed?: number) {
+export function createNodeIn(tx: Tx, projectId: string, type: NodeType, rawParams: unknown, seed?: number, planKey?: string) {
   const params = validate(ParamsSchemas[type], rawParams);
   return tx.node.create({
-    data: { projectId, type, params: params as Prisma.InputJsonValue, seed: seed ?? randomSeed(), ...defaultModel(type) },
+    data: { projectId, type, params: params as Prisma.InputJsonValue, seed: seed ?? randomSeed(), planKey: planKey ?? null, ...defaultModel(type) },
   });
 }
 

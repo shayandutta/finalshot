@@ -11,7 +11,8 @@
     "eval:shotlist": "tsx src/evals/shotlist.ts",
     "eval:continuity": "tsx src/evals/continuity.ts",
     "eval:samples": "tsx src/evals/makeSamples.ts",
-    "compare": "tsx src/evals/compare.ts"
+    "compare": "tsx src/evals/compare.ts",
+    "bakeoff:style": "tsx src/evals/bakeoff.ts"
   },
   "dependencies": {
     "@frameloop/db": "workspace:*",

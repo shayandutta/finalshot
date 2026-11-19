@@ -49,9 +49,13 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
   const ratio = aspect.replace(":", " / ");
   const generating = videos.filter(busy).length;
   // one line per problem, never a blank tile
-  const problems = [...keyframes, ...videos]
-    .map((n) => ({ n, i: (n.type === "shot_video" ? videos : keyframes).indexOf(n) + 1 }))
+  const refs = nodes.filter((n) => n.type === "character_sheet" || n.type === "location_ref");
+  const problems = [...refs, ...keyframes, ...videos]
+    .map((n) => ({ n, i: (n.type === "shot_video" ? videos : n.type === "shot_keyframe" ? keyframes : refs).indexOf(n) + 1 }))
     .filter(({ n }) => n.status === "failed" || n.status === "waiting_quota");
+  const what = (n: ApiNode, i: number) => n.type === "character_sheet" ? `Cast photo (${String(n.params.description ?? "").split(":")[0]})`
+    : n.type === "location_ref" ? `Place photo (${String(n.params.description ?? "").split(":")[0]})`
+    : `Shot ${i} ${n.type === "shot_keyframe" ? "image" : "video"}`;
 
   const download = async () => {
     try { const { url } = await api.filmDownload(projectId); window.location.href = url; } catch (e) { toast.error((e as Error).message); }
@@ -103,10 +107,10 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
           {problems.map(({ n, i }) => (
             <li key={n.id} className="flex flex-wrap items-center gap-2">
               {n.status === "waiting_quota" ? (
-                <span className="text-[#8A8A8A]">Shot {i} · {messages[n.id] ?? "Free limit reached. Resumes after the reset."}</span>
+                <span className="text-[#8A8A8A]">{what(n, i)} · {messages[n.id] ?? "Free limit reached. Resumes after the reset."}</span>
               ) : (
                 <>
-                  <span className="text-[#FF8A8A]">Shot {i} {n.type === "shot_keyframe" ? "image" : "video"} failed{messages[n.id] ? `: ${messages[n.id]}` : ""}</span>
+                  <span className="text-[#FF8A8A]">{what(n, i)} failed{messages[n.id] ? `: ${messages[n.id]}` : ""}</span>
                   <button onClick={() => void retry(n)} className="text-[#EDEDED] underline decoration-[#555] underline-offset-4 hover:decoration-[#EDEDED]">Regenerate?</button>
                 </>
               )}
