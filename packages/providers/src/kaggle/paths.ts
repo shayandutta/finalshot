@@ -19,6 +19,7 @@ export function kaggleConfigFromEnv(env: Record<string, string | undefined>) {
     kernelSlug: env.KAGGLE_KERNEL_SLUG ?? "",
     // optional cache of the model weights (kaggle/weights/frameloop_weights.ipynb); default <user>/frameloop-weights
     weightsKernelSlug: env.KAGGLE_WEIGHTS_KERNEL_SLUG || (env.KAGGLE_USERNAME ? `${env.KAGGLE_USERNAME}/frameloop-weights` : undefined),
+    weightsTeKernelSlug: env.KAGGLE_WEIGHTS_TE_KERNEL_SLUG || (env.KAGGLE_USERNAME ? `${env.KAGGLE_USERNAME}/frameloop-weights-te` : undefined),
     notebookPath: findUp("kaggle/frameloop_video.ipynb") ?? "kaggle/frameloop_video.ipynb",
   };
 }

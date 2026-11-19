@@ -11,7 +11,8 @@ export interface KaggleConfig extends KaggleAuth {
   datasetSlug: string; // user/frameloop-inputs (private)
   kernelSlug: string; // user/frameloop-video
   notebookPath: string; // kaggle/frameloop_video.ipynb
-  weightsKernelSlug?: string; // user/frameloop-weights: cached fp16 weights, attached when its run is complete
+  weightsKernelSlug?: string; // user/frameloop-weights: cached fp16 transformer + VAE, attached when its run is complete
+  weightsTeKernelSlug?: string; // user/frameloop-weights-te: cached fp16 text encoder
 }
 
 /** One shot in manifest.json, exactly what the notebook reads. */
@@ -77,7 +78,8 @@ export class KaggleVideoAdapter implements ProviderAdapter {
     await this.waitForDataset();
 
     await writeFile(join(kernel, "frameloop_video.ipynb"), await readFile(c.notebookPath));
-    const weights = await this.cachedWeights();
+    // both cache parts (transformer + VAE; text encoder) when their notebooks finished: no download per run
+    const weights = (await Promise.all([this.config.weightsKernelSlug, this.config.weightsTeKernelSlug].map((s) => this.cachedWeights(s)))).filter((s): s is string => !!s);
     await writeFile(join(kernel, "kernel-metadata.json"), JSON.stringify({
       id: c.kernelSlug,
       title: c.kernelSlug.split("/")[1],
@@ -89,14 +91,13 @@ export class KaggleVideoAdapter implements ProviderAdapter {
       enable_internet: true, // to download the model weights
       dataset_sources: [c.datasetSlug],
       competition_sources: [],
-      kernel_sources: weights ? [weights] : [], // cached weights: skips the 34 GB download
+      kernel_sources: weights, // cached fp16 FastWan (2 notebooks: a notebook's output is capped at ~20 GB)
     }, null, 2));
     await kaggle(c, ["kernels", "push", "-p", kernel, "--accelerator", "NvidiaTeslaT4"]);
   }
 
   /** The weights notebook's slug if it has finished successfully (its output is the cache), else null. */
-  private async cachedWeights(): Promise<string | null> {
-    const slug = this.config.weightsKernelSlug;
+  private async cachedWeights(slug: string | undefined): Promise<string | null> {
     if (!slug) return null;
     try {
       return parseKernelStatus(await kaggle(this.config, ["kernels", "status", slug], 60_000)) === "complete" ? slug : null;
