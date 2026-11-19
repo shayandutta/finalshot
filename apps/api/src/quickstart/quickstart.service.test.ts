@@ -77,6 +77,14 @@ describe("quickstart", () => {
     await expect(quickstart.approve(user, id, broken)).rejects.toMatchObject({ status: 422 });
 
     await quickstart.approve(user, id, shotList);
+    const nodes = await prisma.node.count({ where: { projectId: id } });
+    // retry after a failed start (e.g. too few credits): nothing generated yet -> rebuilt, not refused
+    await quickstart.approve(user, id, shotList);
+    expect(await prisma.node.count({ where: { projectId: id } })).toBe(nodes);
+
+    // once anything has been generated, the canvas is no longer empty: refuse
+    const node = await prisma.node.findFirstOrThrow({ where: { projectId: id } });
+    await prisma.job.create({ data: { projectId: id, nodeId: node.id, kind: "generation", provider: "mock", costEstimate: 1, inputHash: "h", idempotencyKey: `t-${id}` } });
     await expect(quickstart.approve(user, id, shotList)).rejects.toMatchObject({ status: 409 });
   });
 });

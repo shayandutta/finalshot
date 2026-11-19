@@ -49,7 +49,12 @@ export class QuickstartService {
     return this.prisma.db.$transaction(async (tx) => {
       await lockProject(tx, projectId);
       if ((await tx.node.count({ where: { projectId } })) > 0) {
-        throw new ConflictException("this project already has nodes; Quickstart builds into an empty canvas");
+        // a previous Approve built the graph but generating never started (e.g. too few credits):
+        // nothing was generated or paid for, so rebuild from the current plan instead of refusing
+        if ((await tx.job.count({ where: { projectId } })) > 0) {
+          throw new ConflictException("this project already has nodes; Quickstart builds into an empty canvas");
+        }
+        await tx.node.deleteMany({ where: { projectId } }); // edges cascade
       }
       return buildGraph(tx, projectId, shotList);
     });
