@@ -1,10 +1,15 @@
 import { CloudflareImageAdapter, type CloudflareOptions } from "./cloudflare/cfImage";
+import { SeedanceAdapter } from "./fal/seedance";
+import type { FalAuth } from "./fal/queue";
 import { KaggleVideoAdapter, type KaggleConfig } from "./kaggle/kaggleVideo";
+import { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";
 import { MockImageAdapter } from "./mock/mockImage";
 import { MockVideoAdapter } from "./mock/mockVideo";
 import type { ProviderAdapter } from "./types";
 
-export type ProviderMode = "mock" | "free";
+export type ProviderMode = "mock" | "free" | "paid";
+
+export interface PaidOptions { fal: FalAuth; draftModel: string; finalModel: string; openai: OpenAiOptions }
 
 /**
  * Maps a node's modelId to its adapter (SPEC §5.5). Mock adapters are always
@@ -16,12 +21,19 @@ export class ProviderRegistry {
 
   constructor(
     readonly mode: ProviderMode,
-    opts: { cloudflare?: CloudflareOptions; kaggle?: KaggleConfig } = {},
+    opts: { cloudflare?: CloudflareOptions; kaggle?: KaggleConfig; paid?: PaidOptions } = {},
   ) {
     this.register(new MockImageAdapter());
     this.register(new MockVideoAdapter());
     if (mode === "free" && opts.cloudflare) this.register(new CloudflareImageAdapter(opts.cloudflare));
-    if (mode === "free" && opts.kaggle) this.register(new KaggleVideoAdapter(opts.kaggle));
+    if (mode === "free" && opts.kaggle) this.register(new KaggleVideoAdapter(opts.kaggle)); // legacy
+    // paid (PAID_MODELS.md): Seedance draft/final tiers + gpt-image-2; Cloudflare stays selectable
+    if (mode === "paid" && opts.paid) {
+      this.register(new SeedanceAdapter(opts.paid.draftModel, "480p", opts.paid.fal));
+      this.register(new SeedanceAdapter(opts.paid.finalModel, "720p", opts.paid.fal));
+      this.register(new GptImageAdapter(opts.paid.openai));
+    }
+    if (mode === "paid" && opts.cloudflare) this.register(new CloudflareImageAdapter(opts.cloudflare));
   }
 
   register(adapter: ProviderAdapter): void {

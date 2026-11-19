@@ -13,3 +13,4 @@ export * from "./cms";
 export * from "./cmsAdmin";
 export * from "./pipeline";
 export * from "./agent";
+export * from "./pricing";

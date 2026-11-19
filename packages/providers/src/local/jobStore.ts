@@ -41,7 +41,7 @@ export async function readState(id: string): Promise<ProviderStatus> {
   if (state.state === "running" && Date.now() - state.startedAt > LOST_AFTER_MS) {
     return { state: "failed", error: "mock job lost (worker restarted mid-run)" };
   }
-  return { state: state.state, outputUrl: state.outputUrl, error: state.error };
+  return { state: state.state, outputUrl: state.outputUrl, error: state.error, costUsd: state.costUsd };
 }
 
 /**

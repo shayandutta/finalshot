@@ -19,14 +19,19 @@ export const ProviderStatusSchema = z.object({
   state: z.enum(["queued", "running", "succeeded", "failed"]),
   outputUrl: z.string().optional(),
   error: z.string().optional(),
+  costUsd: z.number().optional(), // actual cost when the provider reports it
 });
 export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
 
 /** SPEC §5.5. The core code only ever talks to this interface. */
 export interface ProviderAdapter {
   id: string;
-  capabilities: { kind: "image" | "video"; imageRefs: number; maxDurationSec?: number; audio?: boolean; batch?: boolean };
+  capabilities: { kind: "image" | "video"; imageRefs: number; maxDurationSec?: number; audio?: boolean; batch?: boolean; pollMs?: number[] };
   estimateCost(input: GenInput): number;
+  /** Paid providers: USD estimate before the call (budget caps). Free/mock: undefined = $0. */
+  estimateUsd?(input: GenInput): number;
+  /** The exact request a job sends (model id, prompt, params), stored so a shot can be re-run. */
+  describeRequest?(input: GenInput): Record<string, unknown>;
   submit(input: GenInput): Promise<{ providerJobId: string }>;
   getStatus(providerJobId: string): Promise<ProviderStatus>;
 }

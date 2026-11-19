@@ -8,3 +8,6 @@ export * from "./kaggle/kaggleVideo";
 export * from "./kaggle/cli";
 export * from "./kaggle/gpuBudget";
 export * from "./kaggle/paths";
+export * from "./fal/queue";
+export { SeedanceAdapter } from "./fal/seedance";
+export { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";

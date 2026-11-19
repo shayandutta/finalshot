@@ -75,6 +75,8 @@ model Project {
   title       String
   showcase    Boolean  @default(false) // only showcase projects stream publicly (SPEC_ADDENDUM_2 §4)
   aspect      String   @default("16:9") // 16:9 | 9:16 | 1:1: sets image/video/film sizes
+  videoTier   String   @default("draft") // draft (Seedance Fast 480p) | final (Seedance 720p)
+  imageProvider String @default("gpt-image-2") // gpt-image-2 | cloudflare
   activeRunId String? // the run new pipeline events belong to
   createdAt   DateTime @default(now())
   user       User     @relation(fields: [userId], references: [id])
@@ -101,6 +103,7 @@ model Node {
   outputHash  String?
   version     Int        @default(1)
   fixRounds   Int        @default(0) // automatic "fix drifted" rounds on this shot (max 2, SPEC 6.4)
+  approved    Boolean? // shot approval for Re-render final; null = follow continuity (green/amber = approved)
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
   project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -138,6 +141,9 @@ model Job {
   costActual     Int?
   error          String?
   inputHash      String // node recipe hash when the job was created (SPEC 5.3)
+  estimateUsd    Decimal   @default(0) @db.Decimal(10, 4) // paid providers: estimate before the call
+  costUsd        Decimal?  @db.Decimal(10, 4) // actual (provider-reported, else estimate); 0 when failed
+  request        Json? // exact model id + prompt + params sent, so a shot can be re-run with the same inputs
   outputKey      String? // MinIO key of this attempt's output (kept for version history)
   idempotencyKey String    @unique
   createdAt      DateTime  @default(now())
