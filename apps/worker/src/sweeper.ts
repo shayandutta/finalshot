@@ -19,8 +19,10 @@ export async function sweepOnce(deps: Deps): Promise<number> {
   for (const job of stuck) {
     const log = deps.logger.child({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId });
     // Kaggle runs take tens of minutes and are tracked by the Kaggle batcher, never by the sweeper
-    if (deps.registry.has(job.node.modelId) && deps.registry.get(job.node.modelId).capabilities.batch) continue;
-    if (!job.providerJobId || !deps.registry.has(job.node.modelId)) {
+    // a model this worker doesn't know belongs to a worker in another mode: leave it alone
+    if (!deps.registry.has(job.node.modelId)) continue;
+    if (deps.registry.get(job.node.modelId).capabilities.batch) continue;
+    if (!job.providerJobId) {
       await failJob(deps, job.id, "stuck job was never submitted to a provider");
       continue;
     }
