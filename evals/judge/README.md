@@ -5,4 +5,8 @@
 
 - `bad/paratha`: the first real free-tier run. Outfit changes between shots (shorts → trousers),
   shot 2 has an anime face, flat one-colour light. The v1 judge passed all three as green.
-  The v2 judge must never mark these green (`REAL_JUDGE=1` test in apps/worker).
+  The v2 judge must never mark these green (`LIVE_TESTS=1` test in apps/worker).
+
+## Live tests
+Tests that call real Gemini or any real provider only run with `LIVE_TESTS=1` (plus the key).
+`pnpm test` uses fixtures and never spends quota.

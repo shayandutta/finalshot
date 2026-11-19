@@ -9,10 +9,11 @@ import { JUDGE_FRAMES, judgeShot } from "./judge";
  * Regression (QUICKSTART_MASTERPLAN D6): the v1 judge passed the Paratha shots as green 9/10/9
  * although the outfit changes between shots and shot 2 has an anime face. The v2 judge must
  * never call them green, and must see shot 2 as not a photograph.
- * Real Gemini calls (free tier, 3 vision calls), so it only runs with REAL_JUDGE=1 + GEMINI_API_KEY.
+ * Real Gemini calls (free tier, 3 vision calls), so it only runs with LIVE_TESTS=1 + GEMINI_API_KEY.
  * Use GEMINI_VISION_MODEL=gemini-3.5-flash: flash-lite passed shots 1 and 3 as green (measured 2026-11-20).
  */
-const real = process.env.REAL_JUDGE === "1" && !!process.env.GEMINI_API_KEY;
+// opt-in only: the normal test run uses fixtures and never spends provider quota
+const real = process.env.LIVE_TESTS === "1" && !!process.env.GEMINI_API_KEY;
 const dir = resolve(process.cwd(), "../../evals/judge/bad/paratha");
 
 describe.skipIf(!real)("judge v2 on the Paratha run (real Gemini)", () => {
