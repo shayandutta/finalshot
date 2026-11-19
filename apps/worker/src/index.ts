@@ -11,6 +11,7 @@ import { handleContinuity } from "./continuity/processor";
 import { handleMedia, requeueStuckMedia } from "./media/processMedia";
 import type { Deps } from "./deps";
 import { handleGeneration } from "./generation/processor";
+import { wakePoll } from "./generation/poll";
 import { createWorkerLlm } from "./llm";
 import { recordEventsWith } from "./events";
 import { logger } from "./logger";
@@ -53,6 +54,12 @@ async function main() {
   const queues = createQueues(redis);
   const stopRelay = startRelay(deps.prisma, queues, logger);
   const stopSweeper = startSweeper(deps);
+  // fal webhooks (off unless FAL_WEBHOOK_URL): the API verifies + dedupes, we only wake the poll early
+  if (env.FAL_WEBHOOK_URL) {
+    const sub = new Redis(env.REDIS_URL);
+    await sub.subscribe("fal:webhook");
+    sub.on("message", (_channel, requestId: string) => wakePoll(requestId));
+  }
   const generation = new Worker(QUEUES.generation, (job, token) => handleGeneration(deps, job, token), {
     connection: redis,
     concurrency: 4,
