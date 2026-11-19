@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v2";
+export const CONTINUITY_PROMPT_VERSION = "continuity-v3";
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and FOUR frames
@@ -33,10 +33,21 @@ Step 2. Score each criterion 0-10 (10 = perfect, 7 = acceptable, 4 or less = cle
 - anatomy: hands, fingers, face, limbs, food/objects held correctly. Extra or melted fingers = 3.
 - artifacts: no warping, melting, flicker, smeared faces, text glitches.
 
-Frames from OTHER shots of the same film may be attached. The character must look and dress
-exactly the same in this shot as in those: any garment difference between shots (for example
-dark shorts there and long khaki trousers here, or a different top) = outfit 3. A face drawn in a
-different style than in the other shots = style 3.
+THE PLANNED APPEARANCE IS THE SOURCE OF TRUTH. When a character comes with a "PLANNED APPEARANCE"
+(face, hair, build, outfit, footwear), score identity and outfit by comparing THIS shot's frames
+with that written plan, garment by garment. Example: plan says "dark shorts", frames show khaki
+trousers = outfit 3; frames show dark shorts = outfit stays high.
+
+Frames from OTHER shots of the same film may be attached as context. Use them for face and style
+(a face drawn in a different style than in the other shots = style 3). With a planned appearance,
+NEVER lower this shot's outfit score because another shot differs: if this shot matches the plan,
+the other shot is the one that is wrong, not this one.
+
+WITHOUT a planned appearance (the reference text does not say what is worn below the waist or on
+the feet), the other shots ARE the reference: list every garment in this shot (top, trousers or
+shorts or skirt, footwear) and compare it with the other shots. Any difference, for example dark
+shorts in one and long khaki trousers in another = outfit 3 for this shot, because nobody can
+tell which shot is right.
 
 The references may themselves be drawings: use them only for WHO and WHAT THEY WEAR, never as
 proof that a drawn style is acceptable. Do not judge the plot or composition.
@@ -58,7 +69,11 @@ export interface ContinuityPromptInput {
 export function continuityPrompt(input: ContinuityPromptInput): string {
   const lines: string[] = [];
   let n = 1;
-  for (const c of input.characters) lines.push(`Image ${n++}: character reference. ${c.description}`);
+  for (const c of input.characters) {
+    // character sheets made from a plan carry the locked appearance ("... Outfit: ... Footwear: ...")
+    const planned = /\bOutfit:/.test(c.description);
+    lines.push(planned ? `Image ${n++}: character reference. PLANNED APPEARANCE (source of truth): ${c.description}` : `Image ${n++}: character reference. ${c.description}`);
+  }
   if (input.location) lines.push(`Image ${n++}: location reference. ${input.location.description}`);
   for (let i = 0; i < (input.otherShots ?? 0); i++) lines.push(`Image ${n++}: a frame from ANOTHER shot of the same film (same character, same day, same clothes).`);
   const count = input.frames ?? 4;

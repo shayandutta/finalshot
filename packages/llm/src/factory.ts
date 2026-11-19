@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FixtureTransport } from "./fixture";
 import { GeminiTransport } from "./gemini";
-import { BudgetExceededError, type LlmTransport } from "./types";
+import { BudgetExceededError, type LlmErrorEvent, type LlmTransport } from "./types";
 import type { LlmCallRecord, LlmHooks } from "./client";
 
 export interface LlmConfig {
@@ -13,9 +13,9 @@ export interface LlmConfig {
 }
 
 /** Same choice in the API and the worker: Gemini, or saved fixtures (zero calls). */
-export function createTransport(cfg: LlmConfig): LlmTransport {
+export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEvent) => void } = {}): LlmTransport {
   if (cfg.LLM_PROVIDER === "gemini") {
-    return new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL });
+    return new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError });
   }
   return new FixtureTransport(findFixtures());
 }

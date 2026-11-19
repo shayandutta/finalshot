@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@frameloop/db";
-import { budgetHooks, createTransport, LlmClient } from "@frameloop/llm";
+import { budgetHooks, createTransport, LlmClient, type LlmErrorEvent } from "@frameloop/llm";
 import type { Logger } from "pino";
 
 /** Worker LLM client: every call logged to LlmCall, per-project budget enforced. */
@@ -14,5 +14,7 @@ export function createWorkerLlm(prisma: PrismaClient, env: Parameters<typeof cre
     },
     env.MAX_LLM_SPEND_USD,
   );
-  return new LlmClient(createTransport(env), hooks);
+  // every failed call, retries included, with the provider's full error text (key redacted)
+  const onError = (e: LlmErrorEvent) => (e.final ? logger.error(e, "llm call failed") : logger.warn(e, "llm call failed, retrying"));
+  return new LlmClient(createTransport(env, { onError }), hooks);
 }

@@ -6,12 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createPrisma, createStorage, enqueueContinuityJob, loadEnv } from "@frameloop/db";
-import { FixtureTransport, LlmClient } from "@frameloop/llm";
+import { FixtureTransport, GeminiTransport, LlmClient } from "@frameloop/llm";
+import type { Job as BullJob } from "bullmq";
 import { ProviderRegistry } from "@frameloop/providers";
 import { Redis } from "ioredis";
 import pino from "pino";
 import type { Deps } from "../deps";
-import { processContinuity } from "./processor";
+import { handleContinuity, processContinuity } from "./processor";
 
 /**
  * Milestone 6 acceptance: real ffmpeg frames, real MinIO, test database,
@@ -114,5 +115,27 @@ describe("continuity checker", () => {
     const { verdict } = await check(s);
     expect(verdict).toMatchObject({ score: "red", sameFace: 4, outfitMatches: false });
     expect(verdict?.reason).toBe("outfit 3/10 · different face, raincoat missing");
+  });
+
+  it("a mocked 429 that outlasts the retries parks the shot in waiting_quota (not failed) until the provider's retry time", async () => {
+    const s = await shot("she looks over the edge", "mandelbrot=s=320x240:r=10,trim=duration=2"); // own frames: no cache hit
+    const quotaBody = '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"120s"}]}}';
+    const limited = new LlmClient(new GeminiTransport({
+      apiKey: "k", textModel: "lite", visionModel: "flash",
+      generateContent: async () => { throw Object.assign(new Error(quotaBody), { status: 429 }); },
+      sleep: async () => undefined,
+    }));
+    const jobId = await prisma.$transaction((tx) =>
+      enqueueContinuityJob(tx, { projectId: s.projectId, nodeId: s.videoId, inputHash: "h", provider: "gemini", idempotencyKey: randomUUID() }),
+    );
+    let delayedUntil = 0;
+    const bull = { data: { jobId }, attemptsMade: 2, opts: { attempts: 3 }, moveToDelayed: async (ts: number) => void (delayedUntil = ts) } as unknown as BullJob<{ jobId: string }>;
+    const before = Date.now();
+    await expect(handleContinuity({ ...deps, llm: limited }, bull, "token")).rejects.toThrow("movedToDelayed"); // BullMQ re-runs it later: BullMQ re-runs it later
+    const job = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
+    expect(job.status).toBe("waiting_quota"); // even on the last attempt: never "failed" for a quota error
+    expect(job.error).toMatch(/quota/i);
+    expect(delayedUntil - before).toBeGreaterThanOrEqual(120_000);
+    expect(delayedUntil - before).toBeLessThan(130_000);
   });
 });

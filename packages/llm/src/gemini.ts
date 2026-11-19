@@ -3,7 +3,7 @@
 type GenAIModule = typeof import("@google/genai", { with: { "resolution-mode": "import" } });
 let genai: Promise<GenAIModule> | undefined;
 const loadGenAI = () => (genai ??= import("@google/genai"));
-import { QuotaExceededError, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
+import { QuotaExceededError, type LlmErrorEvent, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -12,14 +12,34 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Model ids come from env; we never hard-code them. JSON output is requested
  * with responseMimeType + responseJsonSchema.
  *
- * 429 / 5xx: exponential backoff with jitter (2s, 4s, 8s ...), then give up
- * with QuotaExceededError so callers can show "resumes after reset".
+ * Models: the continuity judge uses GEMINI_VISION_MODEL; everything else (planner, reference
+ * descriptions) uses GEMINI_TEXT_MODEL, so a stronger judge never changes the planner.
+ *
+ * 429 / RESOURCE_EXHAUSTED: wait what Google asks for ("retry in 37s" / retryDelay) or back off
+ * exponentially with jitter (2s, 4s, 8s ...). If the wait is longer than MAX_WAIT_MS (a daily
+ * limit) or retries run out: QuotaExceededError(retryAfterMs), so the caller parks the work in
+ * waiting_quota instead of failing it. 5xx: same backoff, then the original error.
+ * Every failure is reported through onError (full provider message), retries included.
  */
+const MAX_WAIT_MS = 60_000;
+
+/** Google's own "retry in N s" hint, from the error text (RetryInfo.retryDelay or the message). */
+export function retryDelayMs(message: string): number | undefined {
+  const m = /"retryDelay"\s*:\s*"([\d.]+)s"/.exec(message) ?? /retry in ([\d.]+)\s*s/i.exec(message);
+  return m ? Math.ceil(Number(m[1]) * 1000) : undefined;
+}
+
+type GenerateContent = (args: unknown) => Promise<{ text?: string; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } }>;
 export class GeminiTransport implements LlmTransport {
   readonly name = "gemini";
   private client: InstanceType<GenAIModule["GoogleGenAI"]> | undefined;
 
-  constructor(private readonly opts: { apiKey: string; textModel: string; visionModel: string; maxRetries?: number; baseDelayMs?: number }) {
+  constructor(private readonly opts: {
+    apiKey: string; textModel: string; visionModel: string; maxRetries?: number; baseDelayMs?: number;
+    onError?: (e: LlmErrorEvent) => void;
+    generateContent?: GenerateContent; // tests: a fake API
+    sleep?: (ms: number) => Promise<void>; // tests: no real waiting
+  }) {
     if (!opts.apiKey) throw new Error("GEMINI_API_KEY is not set (or use LLM_PROVIDER=fixture)");
     if (!opts.textModel || !opts.visionModel) {
       throw new Error("set GEMINI_TEXT_MODEL and GEMINI_VISION_MODEL to exact model ids from Google AI Studio");
@@ -27,25 +47,31 @@ export class GeminiTransport implements LlmTransport {
   }
 
   async complete(req: LlmRequest): Promise<LlmResponse> {
-    const model = req.images?.length ? this.opts.visionModel : this.opts.textModel;
+    const model = req.purpose === "continuity" ? this.opts.visionModel : this.opts.textModel;
     const parts = [
       ...(req.images ?? []).map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.data.toString("base64") } })),
       { text: req.prompt },
     ];
     const maxRetries = this.opts.maxRetries ?? 4;
-    const { ApiError, GoogleGenAI } = await loadGenAI();
-    this.client ??= new GoogleGenAI({ apiKey: this.opts.apiKey });
+    const wait = this.opts.sleep ?? sleep;
+    let generate = this.opts.generateContent;
+    if (!generate) {
+      const { GoogleGenAI } = await loadGenAI();
+      this.client ??= new GoogleGenAI({ apiKey: this.opts.apiKey });
+      const c = this.client;
+      generate = (args) => c.models.generateContent(args as Parameters<typeof c.models.generateContent>[0]);
+    }
 
     for (let attempt = 0; ; attempt++) {
       try {
-        const res = await this.client.models.generateContent({
+        const res = await generate({
           model,
           contents: [{ role: "user", parts }],
           config: {
             systemInstruction: req.system,
             responseMimeType: "application/json",
             ...(req.jsonSchema ? { responseJsonSchema: req.jsonSchema } : {}),
-            temperature: 0.4,
+            temperature: req.purpose === "continuity" ? 0 : 0.4, // the judge should give the same verdict for the same frames
           },
         });
         return {
@@ -55,15 +81,27 @@ export class GeminiTransport implements LlmTransport {
           model,
         };
       } catch (err) {
-        const status = err instanceof ApiError ? err.status : 0;
-        const retryable = status === 429 || status >= 500;
-        if (!retryable) throw err;
+        const status = typeof (err as { status?: unknown }).status === "number" ? (err as { status: number }).status : 0;
+        const message = String((err as Error).message ?? err).replaceAll(this.opts.apiKey, "***");
+        const quota = status === 429 || /RESOURCE_EXHAUSTED/.test(message);
+        const retryable = quota || status >= 500;
+        const report = (e: Partial<LlmErrorEvent>) => this.opts.onError?.({ purpose: req.purpose, model, attempt, status: status || undefined, message, final: true, ...e });
+        if (!retryable) { report({}); throw err; }
+
+        const asked = retryDelayMs(message);
+        if (quota && asked !== undefined && asked > MAX_WAIT_MS) {
+          report({}); // a daily limit: no point waiting here
+          throw new QuotaExceededError(`Gemini quota reached (${model}), resumes in ~${Math.ceil(asked / 60_000)} min`, asked);
+        }
         if (attempt >= maxRetries) {
-          if (status === 429) throw new QuotaExceededError();
+          report({});
+          if (quota) throw new QuotaExceededError(`Gemini rate limit (${model}) after ${attempt + 1} tries`, asked);
           throw err;
         }
         const exp = (this.opts.baseDelayMs ?? 2_000) * 2 ** attempt;
-        await sleep(exp / 2 + Math.random() * (exp / 2));
+        const delay = asked ?? exp / 2 + Math.random() * (exp / 2);
+        report({ retryInMs: delay, final: false });
+        await wait(delay);
       }
     }
   }

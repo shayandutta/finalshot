@@ -37,5 +37,28 @@ describe.skipIf(!real)("judge v2 on the Paratha run (real Gemini)", () => {
     expect(verdicts.map((v) => v.score)).not.toContain("green");
     expect(verdicts[1]!.score).toBe("red");
     expect(verdicts[1]!.medium).not.toBe("photograph");
-  }, 180_000);
+  }, 600_000);
+
+  it("with the planned appearance as source of truth, only the shot that differs from the plan is red", async () => {
+    const llm = client();
+    const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as { location: string; actions: Record<string, string> };
+    // the plan says dark shorts: shot 1 matches it, shot 3 (khaki trousers) does not
+    const planned = "Leo: Age 30, slim build, gentle face, short messy brown hair. Face: gentle face, wire-rimmed spectacles. Hair: short messy brown hair. Build: slim, about 30. Outfit: plain grey crew-neck t-shirt, dark charcoal knee-length shorts. Footwear: barefoot.";
+    const sheet = await readFile(join(dir, "sheet.png"));
+    const location = await readFile(join(dir, "location.png"));
+    const keyframes = await Promise.all([1, 2, 3].map((n) => readFile(join(dir, `keyframe${n}.png`))));
+    const judge = async (i: number) => {
+      const shot = `shot${i + 1}`;
+      const frames = await extractFrames(await readFile(join(dir, `${shot}.mp4`)), JUDGE_FRAMES);
+      const v = await judgeShot(llm, { frames, sheets: [sheet], location, characters: [planned], locationText: meta.location, action: meta.actions[shot]!, otherShots: keyframes.filter((_, j) => j !== i) });
+      console.log(`planned ${shot}: ${v.score} · ${JSON.stringify(v.criteria)} · ${v.reason}`);
+      return v;
+    };
+    const [one, three] = [await judge(0), await judge(2)];
+    expect(one.criteria.outfit).toBeGreaterThanOrEqual(7);
+    expect(one.score).not.toBe("red");
+    expect(three.criteria.outfit).toBeLessThanOrEqual(4);
+    expect(three.score).toBe("red");
+  }, 600_000);
 });
+

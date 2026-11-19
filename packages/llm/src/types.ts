@@ -20,12 +20,24 @@ export interface LlmTransport {
   complete(req: LlmRequest): Promise<LlmResponse>;
 }
 
-/** The free tier said "too many requests" even after backing off. */
+/** The free tier said "too many requests" even after backing off. retryAfterMs = what the provider asked for, if it said. */
 export class QuotaExceededError extends Error {
-  constructor(message = "Free daily limit reached, resumes after reset") {
+  constructor(message = "Free daily limit reached, resumes after reset", readonly retryAfterMs?: number) {
     super(message);
     this.name = "QuotaExceededError";
   }
+}
+
+/** One failed model call (every retry and the final failure), for logs. Never contains the API key. */
+export interface LlmErrorEvent {
+  purpose: string;
+  projectId?: string;
+  model?: string;
+  attempt: number;
+  status?: number; // HTTP status when known
+  message: string; // the provider's full error text
+  retryInMs?: number; // set when we will retry
+  final: boolean; // true = the call gave up and the error goes to the caller
 }
 
 /** The project hit MAX_LLM_SPEND_USD. */

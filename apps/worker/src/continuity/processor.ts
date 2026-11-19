@@ -96,10 +96,14 @@ export async function handleContinuity(deps: Deps, bull: BullJob<{ jobId: string
     await processContinuity(deps, jobId);
   } catch (err) {
     const job = await deps.prisma.job.findUnique({ where: { id: jobId } });
+    // the full error, every time (judge errors used to vanish into "failed")
+    deps.logger.warn({ jobId, nodeId: job?.nodeId, projectId: job?.projectId, attempt: bull.attemptsMade + 1, err: { name: (err as Error).name, message: (err as Error).message, stack: (err as Error).stack } }, "continuity check error");
     if (err instanceof QuotaExceededError && job) {
+      // rate/quota limit: park the shot in waiting_quota (never fail it) and retry when the provider said, else in 30 min
+      const delay = err.retryAfterMs ? Math.max(60_000, err.retryAfterMs) : QUOTA_RETRY_MS;
       await deps.prisma.job.update({ where: { id: jobId }, data: { status: "waiting_quota", error: err.message } });
       await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId, status: "succeeded", message: err.message });
-      await bull.moveToDelayed(Date.now() + QUOTA_RETRY_MS, token);
+      await bull.moveToDelayed(Date.now() + delay, token);
       throw new DelayedError();
     }
     const last = bull.attemptsMade + 1 >= (bull.opts.attempts ?? 1);
