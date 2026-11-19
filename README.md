@@ -1,6 +1,6 @@
 # frameloop
 
-A small AI filmmaking studio with a **verify-and-fix loop**: script → shot list → canvas (DAG) → generate → continuity check → fix drifted shots → final film. See [SPEC.md](SPEC.md) and [SPEC_ADDENDUM.md](SPEC_ADDENDUM.md) (free stack + UI; wins on conflict).
+A small AI filmmaking studio with a **verify-and-fix loop**: script → shot list → canvas (DAG) → generate → continuity check → fix drifted shots → final film. See [SPEC.md](SPEC.md), [SPEC_ADDENDUM.md](SPEC_ADDENDUM.md) (free stack) and [SPEC_ADDENDUM_2.md](SPEC_ADDENDUM_2.md) (Glass theme, CMS, live pipeline). Precedence: addendum 2 > addendum 1 > SPEC.
 
 From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted shots thanks to the check-and-fix loop**, not better raw video than commercial tools.
 
