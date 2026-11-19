@@ -1,8 +1,11 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
-import { estimateCredits, parentsOf, QUEUES, sizeFor, topoOrder, type NodeType } from "@frameloop/shared";
-import { assertBudget } from "./budget";
+import { estimateCredits, parentsOf, QUEUES, round4, sizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
+import { assertBudget, spendSoFar } from "./budget";
+import { shotApprovals } from "./approval";
+import { recomputeStatuses } from "../graph/stale";
+import { findRedShots } from "../fix/redShots";
 import { env } from "../env";
 import { PrismaService } from "../prisma.service";
 import { IN_FLIGHT, planNode } from "./plan";
@@ -130,30 +133,109 @@ export class JobsService {
     return { jobId };
   }
 
+  /** Credits + $ estimate for one generation of this node (optionally on another model). Assembly is free. */
+  async estimate(tx: Tx, node: Node, modelId = node.modelId): Promise<{ credits: number; usd: number }> {
+    const params = node.params as Record<string, unknown>;
+    if (node.type === "final_film") return { credits: estimateCredits("final_film", params), usd: 0 };
+    const adapter = this.registry.get(modelId);
+    const project = await tx.project.findUnique({ where: { id: node.projectId }, select: { aspect: true } });
+    const size = sizeFor(project?.aspect);
+    const refCount = await tx.edge.count({ where: { toNodeId: node.id } }); // keyframes: sheets + location go in as input images
+    const input = {
+      nodeType: node.type as NodeType, params, prompt: "", seed: node.seed, width: size.width, height: size.height,
+      refImages: Array.from({ length: refCount }, () => Buffer.alloc(0)),
+      durationSec: typeof params.durationSec === "number" ? params.durationSec : undefined,
+    };
+    return { credits: adapter.estimateCost(input), usd: adapter.estimateUsd?.(input) ?? 0 };
+  }
+
+  /** The model "final" tier videos use: Seedance Standard 720p when paid, else the node's own model. */
+  private finalModel(node: Node): string {
+    return env.PROVIDER_MODE === "paid" ? `fal:${env.SEEDANCE_FINAL_MODEL}` : node.modelId;
+  }
+
+  /**
+   * POST /projects/:id/rerender-final: approved shots only, at the final tier
+   * (keyframes are reused, so each shot keeps its exact first frame), then the
+   * usual continuity check per clip and a film assembled from those shots only.
+   */
+  async rerenderFinal(userId: string, projectId: string, key: string) {
+    const project = await this.prisma.db.project.findFirst({ where: { id: projectId, userId } });
+    if (!project) throw new NotFoundException("project not found");
+    await this.pipeline?.ensureRun(projectId);
+
+    return withIdempotency(() =>
+      this.prisma.db.$transaction(async (tx) => {
+        await lockProject(tx, projectId);
+        const replay = await tx.job.findMany({ where: { idempotencyKey: { startsWith: `${key}:` } } });
+        if (replay.length > 0) return { jobIds: replay.map((j) => j.id), skipped: [], estimatedCredits: sum(replay) };
+
+        const approved = [...(await shotApprovals(tx, projectId)).values()].filter((s) => s.approved).map((s) => s.video);
+        if (approved.length === 0) throw new UnprocessableEntityException("approve at least one finished shot first");
+        for (const v of approved) {
+          // tier is part of the params, so the content hash changes and only these shots go stale
+          await tx.node.update({ where: { id: v.id }, data: { modelId: this.finalModel(v), params: { ...(v.params as object), tier: "final" } } });
+        }
+        const film = await tx.node.findFirst({ where: { projectId, type: "final_film" } });
+        if (film) {
+          const order = ((film.params as { shotOrder?: string[] }).shotOrder ?? []).filter((id) => approved.some((v) => v.id === id));
+          const shotOrder = [...order, ...approved.map((v) => v.id).filter((id) => !order.includes(id))];
+          await tx.node.update({ where: { id: film.id }, data: { params: { ...(film.params as object), shotOrder, onlyOrdered: true } } });
+        }
+        await tx.project.update({ where: { id: projectId }, data: { videoTier: "final" } });
+        await recomputeStatuses(tx, projectId);
+
+        const ids = new Set([...approved.map((v) => v.id), ...(film ? [film.id] : [])]);
+        return this.createJobsIn(tx, userId, projectId, key, (n) => ids.has(n.id) && n.status !== "succeeded");
+      }),
+    );
+  }
+
+  /** PATCH /nodes/:id/approval. Not part of the content hash: nothing goes stale. */
+  async setApproval(userId: string, nodeId: string, approved: boolean | null) {
+    const node = await this.prisma.db.node.findFirst({ where: { id: nodeId, project: { userId } } });
+    if (!node) throw new NotFoundException(`node ${nodeId} not found`);
+    if (node.type !== "shot_video") throw new UnprocessableEntityException("only shot videos can be approved");
+    const updated = await this.prisma.db.node.update({ where: { id: nodeId }, data: { approved } });
+    const state = (await shotApprovals(this.prisma.db, node.projectId)).get(nodeId)!;
+    return { nodeId, approved: updated.approved, effective: state.approved };
+  }
+
+  /** GET /projects/:id/cost-preview: the estimated $ shown on each button. */
+  async costPreview(userId: string, projectId: string): Promise<CostPreview> {
+    const db = this.prisma.db;
+    const project = await db.project.findFirst({ where: { id: projectId, userId } });
+    if (!project) throw new NotFoundException("project not found");
+    const nodes = await db.node.findMany({ where: { projectId } });
+    const usdOf = async (list: Node[], model?: (n: Node) => string) => {
+      let t = 0;
+      for (const n of list) t += (await this.estimate(db, n, model?.(n))).usd;
+      return round4(t);
+    };
+    const approved = [...(await shotApprovals(db, projectId)).values()].filter((s) => s.approved).map((s) => s.video);
+    const red = await findRedShots(db, projectId);
+    const spend = await spendSoFar(db, projectId);
+    return {
+      spentUsd: round4(spend.project),
+      filmBudgetUsd: env.FILM_BUDGET_USD,
+      todayUsd: round4(spend.day),
+      dailyLimitUsd: env.DAILY_SPEND_USD,
+      generateUsd: await usdOf(nodes.filter((n) => ["idle", "stale", "failed"].includes(n.status))),
+      staleUsd: await usdOf(nodes.filter((n) => n.status === "stale")),
+      fixUsd: await usdOf(red.flatMap((r) => [r.keyframe, r.video])),
+      rerenderFinalUsd: await usdOf(approved, (n) => this.finalModel(n)),
+      approvedShots: approved.length,
+    };
+  }
+
   /**
    * job + outbox + hold, inside the caller's transaction.
    * A final film is an ffmpeg assembly job (no provider), on its own queue.
    */
   private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string) {
-    const params = node.params as Record<string, unknown>;
     const assembly = node.type === "final_film";
-    let provider = "ffmpeg";
-    let estimate = estimateCredits("final_film", params);
-    let estimateUsd = 0;
-    if (!assembly) {
-      const adapter = this.registry.get(node.modelId);
-      provider = adapter.id;
-      const project = await tx.project.findUnique({ where: { id: node.projectId }, select: { aspect: true } });
-      const size = sizeFor(project?.aspect);
-      const refCount = await tx.edge.count({ where: { toNodeId: node.id } }); // keyframes: sheets + location as inputs
-      const input = {
-        nodeType: node.type as NodeType, params, prompt: "", seed: node.seed, width: size.width, height: size.height,
-        refImages: Array.from({ length: refCount }, () => Buffer.alloc(0)),
-        durationSec: typeof params.durationSec === "number" ? params.durationSec : undefined,
-      };
-      estimate = adapter.estimateCost(input);
-      estimateUsd = adapter.estimateUsd?.(input) ?? 0;
-    }
+    const provider = assembly ? "ffmpeg" : this.registry.get(node.modelId).id;
+    const { credits: estimate, usd: estimateUsd } = await this.estimate(tx, node);
     await assertBudget(tx, node.projectId, estimateUsd); // refuses (402) above FILM_BUDGET_USD / DAILY_SPEND_USD
 
     const job = await tx.job.create({

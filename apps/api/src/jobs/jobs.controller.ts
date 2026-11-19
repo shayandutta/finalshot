@@ -1,4 +1,5 @@
-import { Controller, Headers, HttpCode, Param, Post, Query, Res } from "@nestjs/common";
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from "@nestjs/common";
+import { ApprovalBody } from "@frameloop/shared";
 import type { Response } from "express";
 import { z } from "zod";
 import { UserId } from "../common/user-id.decorator";
@@ -31,6 +32,25 @@ export class JobsController {
   @HttpCode(202)
   continuity(@UserId() userId: string, @Param("id") id: string, @Headers("idempotency-key") key: unknown) {
     return this.jobs.checkContinuity(userId, id, validate(IdempotencyKey, key));
+  }
+
+  /** 202 { jobIds, skipped, estimatedCredits }: approved shots again at the final tier, then the film. */
+  @Post("projects/:id/rerender-final")
+  @HttpCode(202)
+  rerenderFinal(@UserId() userId: string, @Param("id") id: string, @Headers("idempotency-key") key: unknown) {
+    return this.jobs.rerenderFinal(userId, id, validate(IdempotencyKey, key));
+  }
+
+  /** Estimated $ for Generate / Regenerate stale / Fix / Re-render final, and spend so far. */
+  @Get("projects/:id/cost-preview")
+  costPreview(@UserId() userId: string, @Param("id") id: string) {
+    return this.jobs.costPreview(userId, id);
+  }
+
+  /** { approved: true | false | null } -> include / exclude a shot from Re-render final (null = verdict default). */
+  @Patch("nodes/:id/approval")
+  approval(@UserId() userId: string, @Param("id") id: string, @Body() body: unknown) {
+    return this.jobs.setApproval(userId, id, validate(ApprovalBody, body).approved);
   }
 
   /** 202 { jobIds, skipped, estimatedCredits }. ?scope=all also generates idle and failed nodes. */

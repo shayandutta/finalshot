@@ -5,7 +5,7 @@ import { AppModule } from "./app.module";
 import { logger } from "./logger";
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { logger: false });
+  const app = await NestFactory.create(AppModule, { logger: false, rawBody: true }); // rawBody: webhook signatures
   // credentials: the admin area uses an httpOnly session cookie
   app.enableCors({ origin: env.PUBLIC_SITE_URL, credentials: true });
   app.enableShutdownHooks();

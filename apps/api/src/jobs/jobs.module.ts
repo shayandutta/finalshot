@@ -1,3 +1,4 @@
+import { FalWebhookController } from "./falWebhook.controller";
 import { Module } from "@nestjs/common";
 import { kaggleConfigFromEnv, ProviderRegistry } from "@frameloop/providers";
 import { env } from "../env";
@@ -6,7 +7,7 @@ import { JobsController } from "./jobs.controller";
 import { JobsService } from "./jobs.service";
 
 @Module({
-  controllers: [JobsController, CreditsController],
+  controllers: [JobsController, CreditsController, FalWebhookController],
   providers: [
     JobsService,
     // the API only uses adapters to estimate cost; the worker does the calls

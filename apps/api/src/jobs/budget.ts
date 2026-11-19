@@ -12,6 +12,19 @@ import { env } from "../env";
  */
 export async function assertBudget(tx: Prisma.TransactionClient, projectId: string, addUsd: number): Promise<void> {
   if (addUsd <= 0) return; // free / mock providers
+  const spent = await spendSoFar(tx, projectId);
+  const film = spent.project + addUsd;
+  const day = spent.day + addUsd;
+  if (film > env.FILM_BUDGET_USD) {
+    throw new HttpException({ code: "budget", message: `This would bring the film to ~${usd(film)}, over its ${usd(env.FILM_BUDGET_USD)} budget (FILM_BUDGET_USD).` }, HttpStatus.PAYMENT_REQUIRED);
+  }
+  if (day > env.DAILY_SPEND_USD) {
+    throw new HttpException({ code: "budget", message: `This would bring today's spend to ~${usd(day)}, over the ${usd(env.DAILY_SPEND_USD)} daily limit (DAILY_SPEND_USD).` }, HttpStatus.PAYMENT_REQUIRED);
+  }
+}
+
+/** $ spent on this film and today (UTC) across all films. */
+export async function spendSoFar(tx: Prisma.TransactionClient, projectId: string): Promise<{ project: number; day: number }> {
   const [row] = await tx.$queryRaw<{ project: number; day: number }[]>`
     SELECT
       COALESCE(SUM(CASE WHEN "projectId" = ${projectId} THEN spend END), 0)::float AS project,
@@ -23,12 +36,5 @@ export async function assertBudget(tx: Prisma.TransactionClient, projectId: stri
              ELSE 0 END AS spend
       FROM "Job"
     ) j`;
-  const film = (row?.project ?? 0) + addUsd;
-  const day = (row?.day ?? 0) + addUsd;
-  if (film > env.FILM_BUDGET_USD) {
-    throw new HttpException({ code: "budget", message: `This would bring the film to ~${usd(film)}, over its ${usd(env.FILM_BUDGET_USD)} budget (FILM_BUDGET_USD).` }, HttpStatus.PAYMENT_REQUIRED);
-  }
-  if (day > env.DAILY_SPEND_USD) {
-    throw new HttpException({ code: "budget", message: `This would bring today's spend to ~${usd(day)}, over the ${usd(env.DAILY_SPEND_USD)} daily limit (DAILY_SPEND_USD).` }, HttpStatus.PAYMENT_REQUIRED);
-  }
+  return { project: row?.project ?? 0, day: row?.day ?? 0 };
 }

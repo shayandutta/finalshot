@@ -2,6 +2,8 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import type { ContinuityResult, Job } from "@frameloop/db";
 import type { ReportAttempt, ReportShot, ReportVerdict, RunReport } from "@frameloop/shared";
 import { PrismaService } from "../prisma.service";
+import { round4 } from "@frameloop/shared";
+import { shotApprovals } from "../jobs/approval";
 import { StorageService } from "../storage.service";
 
 const verdict = (r: ContinuityResult): ReportVerdict => ({ score: r.score, sameFace: r.sameFace, reason: r.reason, checkedAt: r.createdAt.toISOString() });
@@ -41,6 +43,9 @@ export class ReportService {
           status: j.status,
           error: j.error,
           credits: charged.get(j.id) ?? 0,
+          model: j.provider,
+          estimateUsd: Number(j.estimateUsd),
+          costUsd: j.costUsd === null ? null : Number(j.costUsd),
           createdAt: j.createdAt.toISOString(),
           seconds: j.startedAt && j.finishedAt ? Math.round((j.finishedAt.getTime() - j.startedAt.getTime()) / 100) / 10 : null,
         }));
@@ -51,6 +56,8 @@ export class ReportService {
     const order = ((film?.params as { shotOrder?: string[] } | undefined)?.shotOrder ?? []).filter((id) => videos.some((v) => v.id === id));
     const ordered = [...order.map((id) => videos.find((v) => v.id === id)!), ...videos.filter((v) => !order.includes(v.id))];
 
+    const approvals = await shotApprovals(db, projectId);
+    const paid = (a: ReportAttempt[]) => a.reduce((s, x) => s + (x.costUsd ?? 0), 0);
     const shots: ReportShot[] = ordered.map((video, i) => {
       const keyframe = nodes.find((n) => n.type === "shot_keyframe" && edges.some((e) => e.fromNodeId === n.id && e.toNodeId === video.id)) ?? null;
       const mine = results.filter((r) => r.nodeId === video.id);
@@ -67,6 +74,8 @@ export class ReportService {
         verdicts: mine.map(verdict),
         current: current ? verdict(current) : null,
         accepted: current?.score === "green" || current?.score === "amber",
+        approved: approvals.get(video.id)?.approved ?? false,
+        costUsd: round4(paid(keyframe ? attempts(keyframe.id) : []) + paid(attempts(video.id))),
       };
     });
 
@@ -98,6 +107,23 @@ export class ReportService {
           released: sum("release"),
           held: ledger.filter((e) => e.type === "hold" && !settled.has(e.jobId)).reduce((s, e) => s + e.amount, 0),
         },
+        usd: (() => {
+          const typeOf = new Map(nodes.map((n) => [n.id, n.type]));
+          const cost = (pred: (j: Job) => boolean) => round4(jobs.filter(pred).reduce((s, j) => s + Number(j.costUsd ?? 0), 0));
+          const llmUsd = round4(llm.reduce((s, c) => s + c.costUsd, 0));
+          const byStage = {
+            references: cost((j) => ["character_sheet", "location_ref"].includes(typeOf.get(j.nodeId) ?? "")),
+            keyframes: cost((j) => typeOf.get(j.nodeId) === "shot_keyframe"),
+            videos: cost((j) => typeOf.get(j.nodeId) === "shot_video"),
+            llm: llmUsd,
+          };
+          const byTier: Record<string, number> = {};
+          for (const j of jobs) if (typeOf.get(j.nodeId) === "shot_video" && j.costUsd !== null) {
+            const tier = (j.request as { model?: string } | null)?.model?.includes("/fast/") ? "draft" : "final";
+            byTier[tier] = round4((byTier[tier] ?? 0) + Number(j.costUsd));
+          }
+          return { total: round4(byStage.references + byStage.keyframes + byStage.videos + llmUsd), byStage, byTier };
+        })(),
         llm: {
           calls: llm.length,
           failedCalls: llm.filter((c) => !c.ok).length,

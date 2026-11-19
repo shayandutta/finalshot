@@ -25,6 +25,22 @@ export const CreateEdgeBody = z.object({
 });
 
 export type CreateNodeInput = z.infer<typeof CreateNodeBody>;
+/** PATCH /nodes/:id/approval: true/false = user choice; null = back to the verdict default (green/amber on, red off). */
+export const ApprovalBody = z.object({ approved: z.boolean().nullable() });
+
+/** GET /projects/:id/cost-preview: estimated $ for each action button, plus spend so far. */
+export interface CostPreview {
+  spentUsd: number; // this film: succeeded actual + in-flight estimates
+  filmBudgetUsd: number;
+  todayUsd: number;
+  dailyLimitUsd: number;
+  generateUsd: number; // idle + stale + failed nodes at their current models
+  staleUsd: number;
+  fixUsd: number; // red shots: keyframe + video
+  rerenderFinalUsd: number; // approved shots at the final tier
+  approvedShots: number;
+}
+
 export type PatchNodeInput = z.infer<typeof PatchNodeBody>;
 export type CreateEdgeInput = z.infer<typeof CreateEdgeBody>;
 

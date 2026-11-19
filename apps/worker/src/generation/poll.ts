@@ -15,8 +15,9 @@ export function backoffMs(attempt: number, baseMs = 1_000, capMs = 15_000): numb
 
 /** A webhook (when enabled) can wake a waiting poll immediately instead of after its interval. */
 const wakers = new Map<string, () => void>();
-export function wakePoll(providerJobId: string): void {
-  wakers.get(providerJobId)?.();
+export function wakePoll(requestId: string): void {
+  // fal provider job ids are "<request_id>@<model>"
+  for (const [id, wake] of wakers) if (id === requestId || id.startsWith(`${requestId}@`)) wake();
 }
 function sleepOrWake(id: string, ms: number): Promise<void> {
   return new Promise((resolve) => {

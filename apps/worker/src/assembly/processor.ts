@@ -22,8 +22,11 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   if (!job || job.status === "succeeded" || job.status === "failed") return;
   const log = deps.logger.child({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId });
 
+  const filmParams = job.node.params as { shotOrder?: string[]; onlyOrdered?: boolean };
   const shots = (await prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } }))
     .map((e) => e.from)
+    // Re-render final: only the approved shots (listed in shotOrder) make the film
+    .filter((s) => !filmParams.onlyOrdered || (filmParams.shotOrder ?? []).includes(s.id))
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   if (shots.length === 0) throw new PermanentError("the final film has no shot videos connected");
 
@@ -36,7 +39,7 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
     throw new DelayedError();
   }
 
-  const order = ((job.node.params as { shotOrder?: string[] }).shotOrder ?? []).filter((id) => shots.some((s) => s.id === id));
+  const order = (filmParams.shotOrder ?? []).filter((id) => shots.some((s) => s.id === id));
   const ordered = [...order.map((id) => shots.find((s) => s.id === id)!), ...shots.filter((s) => !order.includes(s.id))];
 
   await prisma.job.update({ where: { id: job.id }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
