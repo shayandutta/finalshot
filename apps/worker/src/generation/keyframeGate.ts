@@ -9,7 +9,7 @@ export interface GateResult {
   ok: boolean;
   problems: string[];
   planned: number;
-  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "criteria">;
+  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "criteria" | "model">;
 }
 
 /**
@@ -41,8 +41,8 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
     throw err;
   }
   const problems = keyframeGateProblems(verdict, characters.length);
-  const { score, medium, people, samePersonRepeated, reason, criteria } = verdict;
-  return { ok: problems.length === 0, problems, planned: characters.length, verdict: { score, medium, people, samePersonRepeated, reason, criteria } };
+  const { score, medium, people, samePersonRepeated, reason, criteria, model } = verdict;
+  return { ok: problems.length === 0, problems, planned: characters.length, verdict: { score, medium, people, samePersonRepeated, reason, criteria, model } };
 }
 
 /** On with a real judge. Canned fixture replies cannot count people, so mock runs skip it unless KEYFRAME_GATE=1 (tests). */

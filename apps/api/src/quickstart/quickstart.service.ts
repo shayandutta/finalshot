@@ -60,6 +60,19 @@ export class QuickstartService {
     });
   }
 
+  /**
+   * Follow-up plan on a project that already has a graph: bring the graph in line with the
+   * new plan, inside the caller's transaction (project lock held). Unchanged characters,
+   * places and shots keep their nodes, params and seeds, so their content hash is the same
+   * and their outputs are reused; only what the plan changed goes stale (or is new).
+   * Matching: characters/places by name, shots by position.
+   */
+  async syncIn(tx: Prisma.TransactionClient, projectId: string, shotList: ShotList) {
+    const problems = checkShotList(shotList);
+    if (problems.length) throw new UnprocessableEntityException({ message: problems[0], errors: problems });
+    await syncGraph(tx, projectId, shotList);
+  }
+
   private async assertProject(userId: string, projectId: string) {
     const p = await this.prisma.db.project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
     if (!p) throw new NotFoundException("project not found");
@@ -92,4 +105,74 @@ async function buildGraph(tx: Prisma.TransactionClient, projectId: string, list:
 
   await tx.project.update({ where: { id: projectId }, data: { title: list.title } });
   return { nodes: chars.size + locs.size + videos.length * 2 + 1, edges: await tx.edge.count({ where: { projectId } }) };
+}
+
+type Tx = Prisma.TransactionClient;
+type NodeRow = Awaited<ReturnType<Tx["node"]["findMany"]>>[number];
+
+/** Update params only when they really changed (same params -> same hash -> output reused). */
+async function setParams(tx: Tx, node: NodeRow, params: Record<string, unknown>) {
+  const next = { ...(node.params as Record<string, unknown>), ...params }; // keeps extras like tier: "final"
+  if (JSON.stringify(next) !== JSON.stringify(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
+}
+
+async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
+  const nodes = await tx.node.findMany({ where: { projectId }, orderBy: { createdAt: "asc" } });
+  const edges = await tx.edge.findMany({ where: { projectId } });
+  const of = (type: string) => nodes.filter((n) => n.type === type);
+  const nameOf = (n: NodeRow) => String((n.params as { description?: string }).description ?? "").split(":")[0]!.trim().toLowerCase();
+  const remove = async (ids: string[]) => { if (ids.length) await tx.node.deleteMany({ where: { id: { in: ids } } }); };
+
+  // characters + places: match by name
+  const refs = async (type: "character_sheet" | "location_ref", items: { id: string; name: string; params: Record<string, unknown> }[]) => {
+    const existing = of(type);
+    const used = new Set<string>();
+    const map = new Map<string, { id: string; type: string }>();
+    for (const it of items) {
+      const hit = existing.find((n) => !used.has(n.id) && nameOf(n) === it.name.trim().toLowerCase());
+      if (hit) { used.add(hit.id); await setParams(tx, hit, it.params); map.set(it.id, hit); }
+      else map.set(it.id, await createNodeIn(tx, projectId, type, it.params));
+    }
+    await remove(existing.filter((n) => !used.has(n.id)).map((n) => n.id));
+    return map;
+  };
+  const chars = await refs("character_sheet", list.characters.map((c) => ({ id: c.id, name: c.name, params: { description: characterDescription(c), style: "" } })));
+  const locs = await refs("location_ref", list.locations.map((l) => ({ id: l.id, name: l.name, params: { description: `${l.name}: ${l.description}` } })));
+
+  // shots: by position in the film (shotOrder), each video with its keyframe
+  let film: { id: string; type: string } | undefined = of("final_film")[0];
+  const order = ((film && (nodes.find((n) => n.id === film!.id)!.params as { shotOrder?: string[] }).shotOrder) ?? []).filter((id) => nodes.some((n) => n.id === id));
+  const videosInOrder = [...order.map((id) => nodes.find((n) => n.id === id)!), ...of("shot_video").filter((v) => !order.includes(v.id))];
+  const pairs = videosInOrder.map((video) => ({ video, keyframe: nodes.find((n) => n.type === "shot_keyframe" && edges.some((e) => e.fromNodeId === n.id && e.toNodeId === video.id)) }));
+  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  const videos: { id: string; type: string }[] = [];
+  for (const [i, shot] of shots.entries()) {
+    const old = pairs[i];
+    let kf: { id: string; type: string }, video: { id: string; type: string };
+    if (old?.keyframe) {
+      await setParams(tx, old.keyframe, { action: shot.action, camera: shot.camera });
+      await setParams(tx, old.video, { motionPrompt: shot.action, durationSec: shot.durationSec });
+      kf = old.keyframe; video = old.video;
+    } else {
+      if (old) await remove([old.video.id]);
+      kf = await createNodeIn(tx, projectId, "shot_keyframe", { action: shot.action, camera: shot.camera });
+      video = await createNodeIn(tx, projectId, "shot_video", { motionPrompt: shot.action, durationSec: shot.durationSec });
+      await connectIn(tx, projectId, kf, video);
+    }
+    // the keyframe's inputs: exactly this shot's characters + place
+    const want = [...shot.characterIds.map((c) => chars.get(c)!), ...(shot.locationId ? [locs.get(shot.locationId)!] : [])];
+    const into = await tx.edge.findMany({ where: { toNodeId: kf.id }, include: { from: { select: { type: true } } } });
+    const stale = into.filter((e) => (e.from.type === "character_sheet" || e.from.type === "location_ref") && !want.some((w) => w.id === e.fromNodeId));
+    if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale.map((e) => e.id) } } });
+    for (const w of want) if (!into.some((e) => e.fromNodeId === w.id)) await connectIn(tx, projectId, w, kf);
+    videos.push(video);
+  }
+  // shots the new plan dropped
+  await remove(pairs.slice(shots.length).flatMap((p) => [p.video.id, ...(p.keyframe ? [p.keyframe.id] : [])]));
+
+  if (!film) film = await createNodeIn(tx, projectId, "final_film", { shotOrder: videos.map((v) => v.id) });
+  else await setParams(tx, nodes.find((n) => n.id === film!.id)!, { shotOrder: videos.map((v) => v.id), onlyOrdered: false });
+  const intoFilm = await tx.edge.findMany({ where: { toNodeId: film.id } });
+  for (const v of videos) if (!intoFilm.some((e) => e.fromNodeId === v.id)) await connectIn(tx, projectId, v, film);
+  await tx.project.update({ where: { id: projectId }, data: { title: list.title } });
 }

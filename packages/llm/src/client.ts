@@ -51,7 +51,7 @@ export class LlmClient {
     return this.transport.name;
   }
 
-  async structured<S extends z.ZodType>(schema: S, req: StructuredRequest<z.infer<S>>): Promise<{ value: z.infer<S>; repairs: number }> {
+  async structured<S extends z.ZodType>(schema: S, req: StructuredRequest<z.infer<S>>): Promise<{ value: z.infer<S>; repairs: number; model: string }> {
     const jsonSchema = toGeminiSchema(schema);
     let prompt = req.prompt;
     let errors: string[] = [];
@@ -71,7 +71,7 @@ export class LlmClient {
         costUsd: (res.inputTokens * this.pricing.inputPerMTok + res.outputTokens * this.pricing.outputPerMTok) / 1e6,
         ok: errors.length === 0,
       });
-      if (errors.length === 0) return { value: result.value as z.infer<S>, repairs: attempt };
+      if (errors.length === 0) return { value: result.value as z.infer<S>, repairs: attempt, model: res.model };
 
       prompt = repairPrompt(req.prompt, res.text, errors);
     }

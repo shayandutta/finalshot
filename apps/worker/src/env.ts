@@ -13,7 +13,10 @@ const EnvSchema = z.object({
   LLM_PROVIDER: z.enum(["gemini", "fixture"]).default("fixture"),
   GEMINI_API_KEY: z.string().default(""),
   GEMINI_TEXT_MODEL: z.string().default(""),
-  GEMINI_VISION_MODEL: z.string().default(""),
+  GEMINI_VISION_MODEL: z.string().default(""), // the judge (gemini-3.5-flash)
+  // judge's daily quota used up: "fallback" = judge with GEMINI_JUDGE_FALLBACK_MODEL (weaker) until reset; "wait" = park the shot (Settings in Q3)
+  JUDGE_ON_QUOTA: z.enum(["fallback", "wait"]).default("fallback"),
+  GEMINI_JUDGE_FALLBACK_MODEL: z.string().default("gemini-3.5-flash-lite"),
   MAX_LLM_SPEND_USD: z.coerce.number().positive().default(2),
   PROVIDER_MODE: z.enum(["mock", "free", "paid"]).default("paid"), // tests force mock
   FAL_KEY: z.string().default(""),

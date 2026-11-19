@@ -39,6 +39,10 @@ export class GeminiTransport implements LlmTransport {
     onError?: (e: LlmErrorEvent) => void;
     generateContent?: GenerateContent; // tests: a fake API
     sleep?: (ms: number) => Promise<void>; // tests: no real waiting
+    /** The judge's daily quota ran out: "fallback" = judge with judgeFallbackModel until it resets; "wait" = park the shot. */
+    judgeOnQuota?: "fallback" | "wait";
+    judgeFallbackModel?: string;
+    now?: () => number; // tests
   }) {
     if (!opts.apiKey) throw new Error("GEMINI_API_KEY is not set (or use LLM_PROVIDER=fixture)");
     if (!opts.textModel || !opts.visionModel) {
@@ -46,8 +50,28 @@ export class GeminiTransport implements LlmTransport {
     }
   }
 
+  /** Until when the judge model's daily quota is used up (then we use the fallback, or wait). */
+  private judgeBlockedUntil = 0;
+
   async complete(req: LlmRequest): Promise<LlmResponse> {
-    const model = req.purpose === "continuity" ? this.opts.visionModel : this.opts.textModel;
+    if (req.purpose !== "continuity") return this.call(req, this.opts.textModel);
+    const now = this.opts.now?.() ?? Date.now();
+    const fallback = this.opts.judgeOnQuota !== "wait" && this.opts.judgeFallbackModel && this.opts.judgeFallbackModel !== this.opts.visionModel ? this.opts.judgeFallbackModel : null;
+    // the strong judge is out of quota for today: go straight to the fallback until it resets
+    if (fallback && now < this.judgeBlockedUntil) return this.call(req, fallback);
+    try {
+      return await this.call(req, this.opts.visionModel);
+    } catch (err) {
+      if (!(err instanceof QuotaExceededError)) throw err;
+      // daily limit (Google's hint), or "unknown": try the strong judge again in 30 min
+      this.judgeBlockedUntil = now + (err.retryAfterMs ?? 30 * 60_000);
+      if (!fallback) throw err;
+      this.opts.onError?.({ purpose: req.purpose, model: this.opts.visionModel, attempt: 0, status: 429, message: `judge quota used up until ${new Date(this.judgeBlockedUntil).toISOString()}; judging with ${fallback} (weaker) until then`, final: false });
+      return this.call(req, fallback);
+    }
+  }
+
+  private async call(req: LlmRequest, model: string): Promise<LlmResponse> {
     const parts = [
       ...(req.images ?? []).map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.data.toString("base64") } })),
       { text: req.prompt },

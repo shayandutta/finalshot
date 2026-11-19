@@ -57,7 +57,11 @@ export interface ShotVerdict {
   criteria: Criteria;
   people: number;
   samePersonRepeated: boolean;
+  model?: string; // which model judged (a "-lite" fallback is a weaker judge)
 }
+
+/** flash-lite (the quota fallback) misses outfit changes: its verdicts are labelled weaker. */
+export const isWeakerJudge = (model?: string | null) => !!model && /lite/i.test(model);
 
 /**
  * Keyframe gate (HOTFIX): a keyframe goes to video only if it is a photograph, shows exactly

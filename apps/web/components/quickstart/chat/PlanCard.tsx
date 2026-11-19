@@ -20,7 +20,7 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
   const [draft, setDraft] = useState<ShotList>(plan);
   const [busy, setBusy] = useState(false);
   useEffect(() => setDraft(plan), [plan]);
-  const credits = edit ? estimatePlanCredits(draft) : msg.estimate ?? estimatePlanCredits(plan);
+  const credits = edit ? estimatePlanCredits(draft) : estimate?.credits ?? msg.estimate ?? estimatePlanCredits(plan);
   const total = plan.shots.reduce((s, x) => s + x.durationSec, 0);
   const tooLow = balance !== null && balance < credits;
   const parsed = ShotListSchema.safeParse(draft);
@@ -93,6 +93,9 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
               </button>
               {status === "ready" && <button onClick={() => setEdit(true)} className="text-[15px] text-[#8A8A8A] hover:text-[#EDEDED]">Edit</button>}
               {tooLow && <span className="text-[14px] text-[#F5A524]">Needs ~{credits} credits, you have {balance}</span>}
+              {estimate?.regenerate !== undefined && (
+                <span className="text-[14px] text-[#8A8A8A]">{estimate.regenerate === 0 ? "Nothing changed: everything is reused" : `Regenerates ${estimate.regenerate} · reuses ${estimate.reused}`}</span>
+              )}
             </div>
           )}
         </div>

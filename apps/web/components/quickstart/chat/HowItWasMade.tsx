@@ -4,6 +4,7 @@ import { ChevronDown, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import type { ApiNode } from "@/lib/types";
+import { FLAGS } from "@/lib/flags";
 
 const scoreColor = (s?: string) => (s === "green" ? "text-[#3DDC84]" : s === "amber" ? "text-[#F5B800]" : s === "red" ? "text-[#FF5A5A]" : "text-[#8A8A8A]");
 
@@ -62,10 +63,11 @@ export function HowItWasMade({ projectId, nodes, report, aspect }: { projectId: 
                       <div className="min-w-0 space-y-1">
                         <p className="text-[#BDBDBD]"><span className="font-mono text-[#8A8A8A]">{s.index}</span> · {s.action}</p>
                         {gate.length > 0 && (
-                          <p className="text-[#8A8A8A]">keyframe check: {gate.map((g, i) => <span key={i} className={g.ok ? "text-[#3DDC84]" : "text-[#FF5A5A]"}>{i > 0 && " → "}{g.ok ? "passed" : g.problems[0]}</span>)}</p>
+                          <p className="text-[#8A8A8A]">keyframe check: {gate.map((g, i) => <span key={i} className={g.ok ? "text-[#3DDC84]" : "text-[#FF5A5A]"}>{i > 0 && " → "}{g.ok ? "passed" : g.problems[0]}{g.model && /lite/i.test(g.model) ? " (weaker judge)" : ""}</span>)}</p>
                         )}
                         {s.current && (
-                          <p className="text-[#8A8A8A]">judge: <span className={scoreColor(s.current.score)}>{s.current.score}</span> · {s.current.reason}</p>
+                          <p className="text-[#8A8A8A]">judge: <span className={scoreColor(s.current.score)}>{s.current.score}</span> · {s.current.reason}
+                            {s.current.weaker && <span className="ml-1.5 rounded-full border border-[#F5B800]/40 px-2 py-0.5 text-[12px] text-[#F5B800]" title={`${s.current.model}: the strong judge was out of quota; outfit checks are weaker`}>weaker judge</span>}</p>
                         )}
                         <p className="font-mono text-[12px] text-[#6A6A6A]">
                           {lastVideo?.model ?? ""}{s.videoAttempts.length > 1 ? ` · ${s.videoAttempts.length} takes` : ""}{s.costUsd > 0 ? ` · ${usd(s.costUsd)}` : " · $0"}
@@ -82,7 +84,7 @@ export function HowItWasMade({ projectId, nodes, report, aspect }: { projectId: 
               total {usd(report.totals.usd.total)} · images {usd(report.totals.usd.byStage.references + report.totals.usd.byStage.keyframes)} · video {usd(report.totals.usd.byStage.videos)} · {report.totals.credits.charged} credits · {report.totals.llm.calls} LLM calls
             </p>
           )}
-          <Link href={`/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-[14px] text-[#8A8A8A] hover:text-[#EDEDED]"><Workflow size={14} aria-hidden /> Open in Canvas</Link>
+          {FLAGS.canvas && <Link href={`/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-[14px] text-[#8A8A8A] hover:text-[#EDEDED]"><Workflow size={14} aria-hidden /> Open in Canvas</Link>}
         </div>
       )}
     </div>

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { FLAGS } from "@/lib/flags";
 import type { ProjectSummary } from "@/lib/types";
 import { GlassRing } from "../landing/GlassRing";
 
@@ -22,7 +23,7 @@ export function Sidebar() {
   const latest = recent[0]?.id;
   const nav = [
     { href: "/quickstart", label: "Quick Start", icon: Zap, active: path.startsWith("/quickstart") || path.endsWith("/quickstart") },
-    { href: latest ? `/projects/${latest}` : "/studio", label: "Canvas", icon: Workflow, active: /^\/projects\/[^/]+$/.test(path) },
+    ...(FLAGS.canvas ? [{ href: latest ? `/projects/${latest}` : "/studio", label: "Canvas", icon: Workflow, active: /^\/projects\/[^/]+$/.test(path) }] : []),
     { href: "/studio", label: "Films", icon: Film, active: path === "/studio" },
   ];
   const bottom = [
@@ -47,7 +48,7 @@ export function Sidebar() {
       </div>
       <nav className="space-y-1">
         {nav.map((n) => <Link key={n.label} href={n.href} aria-current={n.active ? "page" : undefined} className={item(n.active)}><n.icon size={16} aria-hidden />{!collapsed && n.label}{tip(n.label)}</Link>)}
-        <span className={`${item(false)} cursor-not-allowed opacity-60`} aria-disabled="true"><LayoutTemplate size={16} aria-hidden />{!collapsed && <>Templates <span className="ml-auto rounded bg-[#1C1C1C] px-1.5 text-[10px] uppercase">soon</span></>}{tip("Templates (soon)")}</span>
+        {FLAGS.templates && <span className={`${item(false)} cursor-not-allowed opacity-60`} aria-disabled="true"><LayoutTemplate size={16} aria-hidden />{!collapsed && <>Templates <span className="ml-auto rounded bg-[#1C1C1C] px-1.5 text-[10px] uppercase">soon</span></>}{tip("Templates (soon)")}</span>}
       </nav>
       {!collapsed && recent.length > 0 && (
         <div className="mt-6 min-h-0 flex-1 overflow-hidden">

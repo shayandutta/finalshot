@@ -8,12 +8,22 @@ import { AppShell } from "@/components/shell/AppShell";
 import { TUTORIALS, TutorialsModal } from "@/components/shell/TutorialsModal";
 import { connectLive, type EventSourceCtor } from "@frameloop/shared";
 import { api, type HeroFilm, type Session } from "@/lib/api";
+import { FLAGS } from "@/lib/flags";
 import { AgentStepCard } from "./AgentStepCard";
 import { Composer, type ComposerHandle } from "./Composer";
 import { MovieCard } from "./MovieCard";
 import { PlanCard } from "./PlanCard";
 
-/** Up to 5 films, the middle one large and playing, the others stacked behind it (only real films, never placeholders). */
+/** Slot sizes/offsets measured from the reference: a 410px centre film, two smaller ones each side, tucked behind. */
+const SLOTS = [
+  { offset: -2, w: 276, h: 155, x: -365 },
+  { offset: -1, w: 352, h: 198, x: -152 },
+  { offset: 0, w: 410, h: 236, x: 0 },
+  { offset: 1, w: 352, h: 198, x: 152 },
+  { offset: 2, w: 276, h: 155, x: 365 },
+];
+
+/** Up to 5 films, the middle one larger and playing, the others stacked behind it (only real films, never placeholders). */
 function HeroStrip({ films }: { films: HeroFilm[] }) {
   const [at, setAt] = useState(0);
   useEffect(() => {
@@ -22,18 +32,15 @@ function HeroStrip({ films }: { films: HeroFilm[] }) {
     return () => clearInterval(t);
   }, [films.length]);
   if (films.length === 0) return null;
-  const slots = [-2, -1, 0, 1, 2];
+  const reach = Math.min(2, Math.floor((films.length - 1) / 2) + (films.length % 2 === 0 ? 1 : 0));
   return (
-    <div className="relative mx-auto h-[340px] w-full max-w-[1400px]" aria-label="Films made with frameloop">
-      {slots.map((offset) => {
-        if (films.length < 5 && Math.abs(offset) > Math.floor(films.length / 2)) return null;
-        const f = films[(at + offset + films.length * 5) % films.length]!;
-        const center = offset === 0;
-        const w = center ? 570 : Math.abs(offset) === 1 ? 300 : 240;
-        const h = center ? 340 : Math.abs(offset) === 1 ? 276 : 216;
+    <div className="relative mx-auto h-[244px] w-full max-w-[1010px]" aria-label="Films made with frameloop">
+      {SLOTS.filter((s) => Math.abs(s.offset) <= reach).map((s) => {
+        const f = films[(at + s.offset + films.length * 5) % films.length]!;
+        const center = s.offset === 0;
         return (
-          <div key={`${offset}-${f.url}`} className="absolute top-1/2 overflow-hidden rounded-2xl border border-[#2A2A2A] bg-[#0A0A0A] shadow-2xl transition-all duration-700"
-            style={{ width: w, height: h, left: `calc(50% + ${offset * 330 - (center ? 0 : Math.sign(offset) * 20)}px - ${w / 2}px)`, transform: "translateY(-50%)", zIndex: 10 - Math.abs(offset) }}>
+          <div key={`${s.offset}-${f.url}`} className="absolute top-1/2 overflow-hidden rounded-[14px] border border-[#262626] bg-[#0A0A0A] shadow-[0_20px_60px_rgba(0,0,0,0.6)] transition-all duration-700"
+            style={{ width: s.w, height: s.h, left: `calc(50% + ${s.x}px - ${s.w / 2}px)`, transform: "translateY(-50%)", zIndex: 10 - Math.abs(s.offset) }}>
             <video src={f.url} poster={f.poster} muted loop playsInline autoPlay={center} preload="metadata" className="h-full w-full object-cover" aria-label={f.title} />
           </div>
         );
@@ -123,22 +130,22 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const latestPlan = [...(session?.messages ?? [])].reverse().find((m) => m.kind === "plan" && !m.superseded)?.id;
   const lastProgress = [...(session?.messages ?? [])].reverse().find((m) => m.kind === "progress")?.id;
   const empty = !loading && !session;
-  const card = "flex items-center gap-4 rounded-2xl border border-[#242424] bg-[#0E0E0E]/90 px-5 py-4 text-left hover:border-[#333] hover:bg-[#121212]";
+  const card = "flex h-16 items-center gap-3 rounded-[14px] border border-[#242424] bg-[#0C0C0C]/90 px-3 text-left hover:border-[#333] hover:bg-[#111]";
 
   return (
     <AppShell plan={session?.status === "planning" ? null : session?.plan}>
       <div className="relative h-full">
         <div ref={thread} onScroll={onScroll} className="h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {empty ? (
-            <div className="mx-auto flex min-h-full max-w-[1120px] flex-col justify-center px-4 pb-16">
+            <div className={`mx-auto flex min-h-full max-w-[1010px] flex-col px-4 pb-16 ${films.length ? "pt-4" : "justify-center"}`}>
               <HeroStrip films={films} />
-              <h1 className={`text-center text-[56px] font-semibold leading-[1.05] tracking-[-0.02em] ${films.length ? "mt-14" : ""}`}>What&apos;s your film about?</h1>
-              <div className="mx-auto mt-10 grid w-full max-w-[1110px] gap-3 sm:grid-cols-3">
-                <Link href="/studio" className={card}><span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[#2A2A2A]"><Workflow size={18} aria-hidden /></span><span><span className="block text-[17px] font-semibold">Canvas</span><span className="text-[15px] text-[#8A8A8A]">Build with full control</span></span></Link>
-                <Link href="/studio" className={card}><span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[#2A2A2A]"><Film size={18} aria-hidden /></span><span><span className="block text-[17px] font-semibold">Films</span><span className="text-[15px] text-[#8A8A8A]">Watch what you&apos;ve made</span></span></Link>
-                <button onClick={() => setTutorials(true)} className={card}><span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[#2A2A2A]"><BookOpen size={18} aria-hidden /></span><span><span className="block text-[17px] font-semibold">Tutorials</span><span className="text-[15px] text-[#8A8A8A]">Learn by making an example</span></span></button>
+              <h1 className={`text-center text-[44px] font-semibold leading-[1.1] tracking-[-0.02em] ${films.length ? "mt-[46px]" : ""}`}>What&apos;s your film about?</h1>
+              <div className={`mx-auto mt-[42px] grid w-full max-w-[802px] gap-[9px] ${FLAGS.canvas ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+                {FLAGS.canvas && <Link href="/studio" className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#2A2A2A] bg-[#141414]"><Workflow size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Canvas</span><span className="text-[13px] text-[#8A8A8A]">Build with full control</span></span></Link>}
+                <Link href="/studio" className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#2A2A2A] bg-[#141414]"><Film size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Films</span><span className="text-[13px] text-[#8A8A8A]">Watch what you&apos;ve made</span></span></Link>
+                <button onClick={() => setTutorials(true)} className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#2A2A2A] bg-[#141414]"><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-[#8A8A8A]">Learn by making an example</span></span></button>
               </div>
-              <div className="mx-auto mt-4 w-full max-w-[1110px]">
+              <div className="mx-auto mt-[21px] w-full max-w-[802px]">
                 <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} onAspect={setAspect} onDuration={setDuration} onSend={send} />
               </div>
             </div>

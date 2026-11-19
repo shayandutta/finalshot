@@ -11,10 +11,10 @@ function Pill({ icon, label, value, options, disabled, onChange }: {
   icon: React.ReactNode; label: string; value: string; options: { value: string; label: string }[]; disabled?: boolean; onChange: (v: string) => void;
 }) {
   return (
-    <label className={`relative inline-flex h-11 items-center gap-2 rounded-full bg-[#1C1C1C] pl-3.5 pr-9 text-[14px] text-[#CFCFCF] ${disabled ? "opacity-60" : "hover:bg-[#232323]"}`}>
+    <label className={`relative inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1A1A1A] pl-3 pr-8 text-[13px] text-[#CFCFCF] ${disabled ? "opacity-60" : "hover:bg-[#232323]"}`}>
       {icon}
       <span aria-hidden>{options.find((o) => o.value === value)?.label ?? value}</span>
-      <ChevronDown size={14} className="pointer-events-none absolute right-3 text-[#8A8A8A]" aria-hidden />
+      <ChevronDown size={13} className="pointer-events-none absolute right-2.5 text-[#8A8A8A]" aria-hidden />
       <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default">
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
@@ -76,7 +76,7 @@ export const Composer = forwardRef<ComposerHandle, {
           </button>
         </div>
       )}
-      <div className={`border border-[#262626] bg-[#111111]/95 ${hero ? "rounded-[28px] px-5 pb-4 pt-5" : "rounded-[24px] px-4 pb-3 pt-3.5"}`}>
+      <div className={`border border-[#262626] bg-[#111111]/95 ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
         {files.length > 0 && (
           <div className="mb-3 flex gap-2">{files.map((f) => (
             <div key={f.id} className="relative">
@@ -87,34 +87,34 @@ export const Composer = forwardRef<ComposerHandle, {
           ))}</div>
         )}
         <textarea
-          ref={area} rows={hero ? 3 : 1} value={text} aria-label={hero ? "Describe your idea" : "Message"}
+          ref={area} rows={hero ? 2 : 1} value={text} aria-label={hero ? "Describe your idea" : "Message"}
           placeholder={hero ? "Describe your idea or paste your script" : "Type your message..."}
           onChange={(e) => { setText(e.target.value); grow(e.target); }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
-          className={`w-full resize-none bg-transparent px-1 text-[17px] leading-[26px] text-[#EDEDED] placeholder:text-[#6A6A6A] focus:outline-none ${hero ? "min-h-[78px]" : ""}`}
+          className={`w-full resize-none bg-transparent px-2 text-[15px] leading-[22px] text-[#EDEDED] placeholder:text-[#6A6A6A] focus:outline-none ${hero ? "min-h-[54px]" : ""}`}
         />
-        <div className="mt-3 flex items-center gap-2.5">
+        <div className="mt-2 flex items-center gap-2">
           <button type="button" aria-label="Attach" aria-haspopup="menu" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu((m) => !m); }}
-            className="grid h-11 w-11 place-items-center rounded-full bg-[#1C1C1C] text-[#EDEDED] hover:bg-[#262626]"><Plus size={20} /></button>
+            className="grid h-9 w-9 place-items-center rounded-full bg-[#1A1A1A] text-[#EDEDED] hover:bg-[#262626]"><Plus size={17} /></button>
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
           {hero && (
-            <label className="ml-1 flex items-center gap-2 text-[13px] text-[#8A8A8A]">
+            <label className="ml-1 flex items-center gap-1.5 text-[12px] text-[#6A6A6A]">
               <input type="checkbox" checked={fictional} onChange={(e) => setFictional(e.target.checked)} className="accent-white" /> These characters are fictional
             </label>
           )}
-          <div className="ml-auto flex items-center gap-2.5">
-            <Pill icon={<Crop size={16} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
+          <div className="ml-auto flex items-center gap-2">
+            <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
               options={["16:9", "9:16", "1:1"].map((a) => ({ value: a, label: a }))} />
-            <Pill icon={<Timer size={16} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
+            <Pill icon={<Timer size={14} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
               options={[10, 20, 30].map((d) => ({ value: String(d), label: `${d}s` }))} />
             {hero ? (
               <button onClick={() => void send()} disabled={!canSend} title={!fictional ? "Tick 'These characters are fictional' first" : undefined}
-                className={`inline-flex h-11 items-center gap-2 rounded-full px-5 text-[16px] font-medium transition-colors ${canSend ? "bg-[#EDEDED] text-black hover:bg-white" : "bg-[#222] text-[#5A5A5A]"}`}>
-                Plan my video <ArrowRight size={17} aria-hidden />
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[14px] font-medium transition-colors ${canSend ? "bg-[#EDEDED] text-black hover:bg-white" : "bg-[#222] text-[#5A5A5A]"}`}>
+                Plan my video <ArrowRight size={15} aria-hidden />
               </button>
             ) : (
               <button onClick={() => void send()} disabled={!canSend} aria-label="Send"
-                className={`grid h-11 w-11 place-items-center rounded-full ${canSend ? "bg-[#EDEDED] text-black" : "bg-[#222] text-[#5A5A5A]"}`}><ArrowUp size={18} /></button>
+                className={`grid h-9 w-9 place-items-center rounded-full ${canSend ? "bg-[#EDEDED] text-black" : "bg-[#222] text-[#5A5A5A]"}`}><ArrowUp size={16} /></button>
             )}
           </div>
         </div>

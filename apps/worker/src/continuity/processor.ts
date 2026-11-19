@@ -58,6 +58,7 @@ export async function processContinuity(deps: Deps, jobId: string): Promise<Shot
       score: cached.score, sameFace: cached.sameFace, outfitMatches: cached.outfitMatches, settingConsistent: cached.settingConsistent, reason: cached.reason,
       medium: (cached.medium ?? "photograph") as ShotVerdict["medium"], criteria: cached.criteria as unknown as ShotVerdict["criteria"],
       people: 1, samePersonRepeated: false, // not stored for clips; the keyframe gate checks them
+      model: cached.judgeModel ?? undefined,
     };
     log.info({ cacheKey }, "continuity cache hit, no LLM call");
   } else {
@@ -119,6 +120,6 @@ export async function handleContinuity(deps: Deps, bull: BullJob<{ jobId: string
 
 /** The verdict fields that have columns (people counts only matter to the keyframe gate). */
 function stored(v: ShotVerdict) {
-  const { people: _p, samePersonRepeated: _s, ...rest } = v;
-  return rest;
+  const { people: _p, samePersonRepeated: _s, model, ...rest } = v;
+  return { ...rest, judgeModel: model ?? null };
 }

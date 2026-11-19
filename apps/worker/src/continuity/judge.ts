@@ -24,7 +24,7 @@ export const JUDGE_FRAMES = [0.02, 0.33, 0.66, 0.98];
 export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<ShotVerdict> {
   const others = (input.otherShots ?? []).slice(0, 2);
   const images = [...input.sheets, ...(input.location ? [input.location] : []), ...others, ...input.frames];
-  const { value } = await llm.structured(ContinuityReplySchema, {
+  const { value, model } = await llm.structured(ContinuityReplySchema, {
     purpose: "continuity",
     system: CONTINUITY_SYSTEM,
     prompt: continuityPrompt({
@@ -38,5 +38,5 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
     projectId: input.projectId,
     check: checkContinuityReply,
   });
-  return scoreShot(value, { photographic: true }); // Q4 adds the look lock; photographic is the default
+  return { ...scoreShot(value, { photographic: true }), model }; // Q4 adds the look lock; photographic is the default
 }

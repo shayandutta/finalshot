@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { FLAGS } from "@/lib/flags";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -63,7 +64,7 @@ export default function Studio() {
               const chip = status(p.summary);
               return (
                 <li key={p.id}>
-                  <Link href={`/projects/${p.id}`} className="group block transition-transform duration-300 hover:-translate-y-0.5">
+                  <Link href={FLAGS.canvas ? `/projects/${p.id}` : `/projects/${p.id}/quickstart`} className="group block transition-transform duration-300 hover:-translate-y-0.5">
                     <div className="relative overflow-hidden rounded-[var(--radius)]">
                       <MediaSlot media={{ slot: `studio.${p.id}`, kind: "image", ratio: "16/9", alt: `${p.title} poster`, src: p.summary?.posterUrl ?? undefined }} showLabel={false} />
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/0 to-white/0 transition-colors group-hover:via-white/[0.04] group-hover:to-white/[0.10]" />

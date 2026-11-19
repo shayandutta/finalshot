@@ -80,3 +80,46 @@ describe("GeminiTransport: 429 / quota handling", () => {
     expect(a.calls.map((c) => c.model)).toEqual(["flash", "lite"]);
   });
 });
+
+describe("GeminiTransport: judge quota fallback", () => {
+  const daily = rateLimited(3600); // Google: retry in an hour = the daily quota is gone
+  function judge(mode: "fallback" | "wait") {
+    const calls: string[] = [];
+    let clock = 1_000_000;
+    let flashLeft = 1; // flash answers once, then is out of quota
+    const t = new GeminiTransport({
+      apiKey: "k", textModel: "lite", visionModel: "flash", judgeOnQuota: mode, judgeFallbackModel: "lite",
+      now: () => clock, sleep: async () => undefined,
+      generateContent: async (args) => {
+        const model = (args as { model: string }).model;
+        calls.push(model);
+        if (model === "flash" && flashLeft-- <= 0) throw Object.assign(new Error(daily.message), { status: 429 });
+        return { text: "{}", usageMetadata: {} };
+      },
+    });
+    return { t, calls, tick: (ms: number) => (clock += ms), refill: () => (flashLeft = 99) };
+  }
+
+  it("falls back to flash-lite on the judge's daily quota, stays there until the reset, then goes back to flash", async () => {
+    const j = judge("fallback");
+    expect((await j.t.complete(req())).model).toBe("flash");
+    expect((await j.t.complete(req())).model).toBe("lite"); // flash said "daily quota": this verdict comes from lite
+    expect((await j.t.complete(req())).model).toBe("lite"); // no wasted flash call while it is blocked
+    expect(j.calls).toEqual(["flash", "flash", "lite", "lite"]);
+    j.tick(3_600_000 + 1); j.refill(); // quota reset
+    expect((await j.t.complete(req())).model).toBe("flash");
+  });
+
+  it("'wait' mode never falls back: the quota error goes to the caller (the shot waits)", async () => {
+    const j = judge("wait");
+    await j.t.complete(req());
+    await expect(j.t.complete(req())).rejects.toBeInstanceOf(QuotaExceededError);
+    expect(j.calls).toEqual(["flash", "flash"]);
+  });
+
+  it("the planner never uses the judge model or its fallback logic", async () => {
+    const j = judge("fallback");
+    expect((await j.t.complete(req("shotlist"))).model).toBe("lite");
+    expect(j.calls).toEqual(["lite"]);
+  });
+});

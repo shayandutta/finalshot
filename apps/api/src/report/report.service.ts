@@ -2,11 +2,11 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import type { ContinuityResult, Job } from "@frameloop/db";
 import type { ReportAttempt, ReportShot, ReportVerdict, RunReport } from "@frameloop/shared";
 import { PrismaService } from "../prisma.service";
-import { round4 } from "@frameloop/shared";
+import { isWeakerJudge, round4 } from "@frameloop/shared";
 import { shotApprovals } from "../jobs/approval";
 import { StorageService } from "../storage.service";
 
-const verdict = (r: ContinuityResult): ReportVerdict => ({ score: r.score, sameFace: r.sameFace, reason: r.reason, checkedAt: r.createdAt.toISOString() });
+const verdict = (r: ContinuityResult): ReportVerdict => ({ score: r.score, model: r.judgeModel, weaker: isWeakerJudge(r.judgeModel), sameFace: r.sameFace, reason: r.reason, checkedAt: r.createdAt.toISOString() });
 
 /**
  * Run report: every shot, every attempt, continuity scores, retries, credits,

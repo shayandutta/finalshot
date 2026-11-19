@@ -2,13 +2,15 @@ import { ConflictException, Injectable, NotFoundException, OnModuleDestroy, Opti
 import type { Prisma } from "@frameloop/db";
 import { agentPlanPrompt, DESCRIBE_REFERENCE_SYSTEM, SHOTLIST_SYSTEM } from "@frameloop/llm";
 import {
-  AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, estimatePlanCredits, projectChannel, ShotListSchema,
+  AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState,
 } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
-import { planEstimate } from "./estimate";
+import { etaMinutes, planEstimate } from "./estimate";
+
+const ROLLBACK = Symbol("rollback");
 import { Redis } from "ioredis";
 import { z } from "zod";
 import { env } from "../env";
@@ -85,7 +87,9 @@ export class QuickstartChatService implements OnModuleDestroy {
       }
     }
     const plan = s.plan ? ShotListSchema.safeParse(s.plan) : null;
-    const estimate = plan?.success ? await planEstimate(this.prisma.db, plan.data, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL) : null;
+    const estimate = !plan?.success ? null
+      : s.status === "ready" && (await this.hasGenerated(s.projectId)) ? await this.followUpEstimate(s.projectId, plan.data)
+      : await planEstimate(this.prisma.db, plan.data, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL);
     return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits(), estimate };
   }
 
@@ -117,7 +121,16 @@ export class QuickstartChatService implements OnModuleDestroy {
     // plans made before locked appearances existed: ask for a re-plan instead of failing with a schema dump
     if (!parsed.success) throw new UnprocessableEntityException("this plan is from an older version; send any change (e.g. \"keep it as is\") to re-plan it");
     const plan = parsed.data;
-    await this.quickstart.approve(userId, s.projectId, plan);
+    if (await this.hasGenerated(s.projectId)) {
+      // follow-up plan on a film that was already generated: update the graph, regenerate only what is stale or new
+      await this.prisma.db.$transaction(async (tx) => {
+        await lockProject(tx, s.projectId);
+        await this.quickstart.syncIn(tx, s.projectId, plan);
+        await recomputeStatuses(tx, s.projectId);
+      });
+    } else {
+      await this.quickstart.approve(userId, s.projectId, plan);
+    }
     const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, "all");
     const messages = s.messages as unknown as ChatMessage[];
     messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Generating your movie." }, { id: msgId(), role: "assistant", kind: "progress", ts: now() });
@@ -150,6 +163,31 @@ export class QuickstartChatService implements OnModuleDestroy {
     return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length, skipped: result.skipped.length };
   }
 
+  private async hasGenerated(projectId: string) {
+    return (await this.prisma.db.job.count({ where: { projectId } })) > 0;
+  }
+
+  /**
+   * The real price of a follow-up plan: apply it to the graph in a transaction that is
+   * rolled back, and count what would go stale or be new (hash-based reuse decides).
+   */
+  private async followUpEstimate(projectId: string, plan: ShotList): Promise<PlanEstimate> {
+    let out: PlanEstimate | null = null;
+    await this.prisma.db.$transaction(async (tx) => {
+      await this.quickstart.syncIn(tx, projectId, plan);
+      const { nodes } = await recomputeStatuses(tx, projectId);
+      const todo = nodes.filter((n) => n.type !== "final_film" && ["idle", "stale", "failed"].includes(n.status));
+      let usdSum = 0, credits = 0;
+      for (const n of todo) { const e = await this.jobs.estimate(tx, n); usdSum += e.usd; credits += e.credits; }
+      const videos = todo.filter((n) => n.type === "shot_video").length;
+      const family = env.PROVIDER_MODE === "paid" ? "fal" : env.PROVIDER_MODE === "free" ? "kaggle" : "other";
+      const eta = videos ? await etaMinutes(tx, family, videos) : { minutes: todo.length ? 1 : 0, basis: "default" as const, runs: 0 };
+      out = { usd: Math.round(usdSum * 10_000) / 10_000, free: env.PROVIDER_MODE !== "paid", ...eta, credits, regenerate: todo.length, reused: nodes.filter((n) => n.type !== "final_film").length - todo.length };
+      throw ROLLBACK; // nothing is saved: this was only a preview
+    }).catch((e) => { if (e !== ROLLBACK) throw e; });
+    return out!;
+  }
+
   /** The final film as a download named after the film ("The Ascent.mp4"). */
   async download(userId: string, projectId: string) {
     const project = await this.prisma.db.project.findFirst({ where: { id: projectId, userId } });
@@ -174,7 +212,8 @@ export class QuickstartChatService implements OnModuleDestroy {
       }
     }
     const mine = await this.prisma.db.node.findMany({
-      where: { type: "final_film", status: "succeeded", outputKey: { not: null }, project: { userId } },
+      // real films only: never mock/test outputs (their shots were "generated" by the mock provider)
+      where: { type: "final_film", status: "succeeded", outputKey: { not: null }, project: { userId, nodes: { none: { type: "shot_video", modelId: { startsWith: "mock:" } } } } },
       orderBy: { updatedAt: "desc" }, take: 5 - out.length, include: { project: { select: { title: true, aspect: true } } },
     });
     for (const n of mine) out.push({ title: n.project.title, url: await this.storage.storage.presignedUrl(n.outputKey!, 3600), aspect: n.project.aspect, projectId: n.projectId });

@@ -10,12 +10,15 @@ export interface LlmConfig {
   GEMINI_API_KEY: string;
   GEMINI_TEXT_MODEL: string;
   GEMINI_VISION_MODEL: string;
+  JUDGE_ON_QUOTA?: "fallback" | "wait";
+  GEMINI_JUDGE_FALLBACK_MODEL?: string;
 }
 
 /** Same choice in the API and the worker: Gemini, or saved fixtures (zero calls). */
 export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEvent) => void } = {}): LlmTransport {
   if (cfg.LLM_PROVIDER === "gemini") {
-    return new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError });
+    return new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError,
+      judgeOnQuota: cfg.JUDGE_ON_QUOTA ?? "fallback", judgeFallbackModel: cfg.GEMINI_JUDGE_FALLBACK_MODEL || cfg.GEMINI_TEXT_MODEL });
   }
   return new FixtureTransport(findFixtures());
 }

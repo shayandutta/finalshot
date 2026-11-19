@@ -168,7 +168,12 @@ export function deliveredSeconds(list: Pick<ShotList, "shots">, limits: OutputLi
 }
 
 /** Plan card numbers: estimated $ (0 on free tiers) and minutes, from our own past runs when we have them. */
-export interface PlanEstimate { usd: number; free: boolean; minutes: number; basis: "history" | "default"; runs: number }
+export interface PlanEstimate {
+  usd: number; free: boolean; minutes: number; basis: "history" | "default"; runs: number;
+  credits?: number; // follow-up plans: only what regenerates
+  regenerate?: number; // follow-up: nodes that will be generated (new or changed)
+  reused?: number; // follow-up: nodes whose outputs are reused as they are
+}
 
 /** "The Ascent" -> "The Ascent.mp4"; strips characters file systems reject. */
 export function filmFileName(title: string): string {
