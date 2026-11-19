@@ -16,7 +16,7 @@ function selectedPath(edges: DagEdge[], id: string | null): Set<string> | null {
  * the user already has (dragging survives live updates); new nodes get the
  * auto-layout position.
  */
-export function toFlow(project: ApiProject, prev: FrameNodeType[], selectedId: string | null) {
+export function toFlow(project: ApiProject, prev: FrameNodeType[], selectedId: string | null, messages: Record<string, string> = {}) {
   const dagEdges = project.edges.map((e) => ({ from: e.fromNodeId, to: e.toNodeId }));
   const path = selectedPath(dagEdges, selectedId);
   const layout = autoLayout(project.nodes);
@@ -35,7 +35,7 @@ export function toFlow(project: ApiProject, prev: FrameNodeType[], selectedId: s
       position: old?.position ?? layout.get(node.id)!,
       measured: old?.measured,
       selected: node.id === selectedId,
-      data: { node, dimmed: path !== null && !path.has(node.id), needsManual: node.continuity?.score === "red" && needsManual(node.id) },
+      data: { node, message: messages[node.id], dimmed: path !== null && !path.has(node.id), needsManual: node.continuity?.score === "red" && needsManual(node.id) },
     };
   });
 

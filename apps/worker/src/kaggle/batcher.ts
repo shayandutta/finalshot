@@ -1,4 +1,4 @@
-import { KAGGLE_MODEL_ID, framesFor, type KaggleBudget, type KaggleVideoAdapter, type ManifestShot } from "@frameloop/providers";
+import { followLogs, KAGGLE_MODEL_ID, framesFor, type KaggleBudget, type KaggleVideoAdapter, type ManifestShot } from "@frameloop/providers";
 import { randomUUID } from "node:crypto";
 import { access, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -38,6 +38,32 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
   const stateKey = cfg.stateKey ?? "frameloop:kaggle:active-run";
   const log = deps.logger.child({ component: "kaggle" });
   const getState = async () => JSON.parse((await deps.redis.get(stateKey)) ?? "null") as RunStateRecord | null;
+  const followers = new Map<string, () => void>(); // runId -> stop following the live log
+
+  /**
+   * Follow the notebook's live log: FRAMELOOP|stage|... lines become progress
+   * messages on every shot of the run within seconds; FRAMELOOP|shot|{...ok:false}
+   * fails that shot (and refunds it) right away instead of at the end of the run.
+   */
+  async function follow(state: RunStateRecord) {
+    if (followers.has(state.runId)) return;
+    const jobs = await deps.prisma.job.findMany({ where: { id: { in: state.jobIds } }, select: { id: true, projectId: true, nodeId: true } });
+    const stop = followLogs(cfg.adapter.config, cfg.adapter.config.kernelSlug, (raw) => {
+      const line = raw.replace(/\x1b\[[0-9;]*m/g, "");
+      const m = /FRAMELOOP\|(stage|shot)\|(.*)$/.exec(line);
+      if (!m) return;
+      if (m[1] === "stage") {
+        for (const j of jobs) void publish(deps.redis, { projectId: j.projectId, nodeId: j.nodeId, jobId: j.id, status: "running", message: `Kaggle: ${m[2]}` });
+        log.info({ runId: state.runId, progress: m[2] }, "kaggle progress");
+        return;
+      }
+      try {
+        const r = JSON.parse(m[2]!) as { shotId: string; ok: boolean; error?: string };
+        if (!r.ok && state.jobIds.includes(r.shotId)) void failJob(deps, r.shotId, r.error ?? "shot failed on Kaggle");
+      } catch { /* not JSON: ignore */ }
+    });
+    followers.set(state.runId, stop);
+  }
 
   async function readyJobs() {
     const jobs = await deps.prisma.job.findMany({
@@ -113,6 +139,7 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
   }
 
   async function poll(state: RunStateRecord): Promise<void> {
+    await follow(state);
     const elapsed = Date.now() - state.startedAt;
     let status: Awaited<ReturnType<KaggleVideoAdapter["runStatus"]>>;
     try {
@@ -138,6 +165,8 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
         await failJob(deps, jobId, `${why}${logTail && !r ? ` · log: ${logTail.slice(-300)}` : ""}`);
       }
     }
+    followers.get(state.runId)?.();
+    followers.delete(state.runId);
     await deps.redis.del(stateKey);
     await cfg.budget.release(state.runId);
     await rm(state.dir, { recursive: true, force: true });

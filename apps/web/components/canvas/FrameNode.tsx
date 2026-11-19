@@ -8,7 +8,7 @@ import type { ApiNode } from "@/lib/types";
 import { ContinuityBadge } from "../ContinuityBadge";
 import { StatusChip } from "../StatusChip";
 
-export type FrameNodeData = { node: ApiNode; dimmed: boolean; needsManual?: boolean };
+export type FrameNodeData = { node: ApiNode; dimmed: boolean; needsManual?: boolean; message?: string };
 export type FrameNodeType = Node<FrameNodeData, "frame">;
 
 /**
@@ -17,7 +17,7 @@ export type FrameNodeType = Node<FrameNodeData, "frame">;
  * dashed amber outline when stale, tungsten sweep line while running.
  */
 function FrameNodeView({ data, selected }: NodeProps<FrameNodeType>) {
-  const { node, dimmed, needsManual } = data;
+  const { node, dimmed, needsManual, message } = data;
   const meta = NODE_META[node.type];
   const video = useRef<HTMLVideoElement>(null);
   const takesInputs = INPUT_RULES[node.type].length > 0;
@@ -78,6 +78,7 @@ function FrameNodeView({ data, selected }: NodeProps<FrameNodeType>) {
           <StatusChip status={node.status} />
         </div>
         <p className="line-clamp-2 text-[13px] leading-snug text-text">{summary(node.type, node.params)}</p>
+        {message && (node.status === "running" || node.status === "queued") && <p className="truncate font-mono text-[11px] text-text-muted" title={message}>{message}</p>}
       </div>
 
       {node.status === "running" && (

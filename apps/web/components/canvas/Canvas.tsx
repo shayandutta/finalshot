@@ -38,11 +38,11 @@ export function Canvas({ projectId, initialNodeId }: { projectId: string; initia
   useEffect(() => {
     if (!project) return;
     setNodes((prev) => {
-      const flow = toFlow(project, prev, selectedId);
+      const flow = toFlow(project, prev, selectedId, messages);
       setEdges(flow.edges);
       return flow.nodes;
     });
-  }, [project, selectedId, setNodes, setEdges]);
+  }, [project, selectedId, messages, setNodes, setEdges]);
 
   const afterChange = useCallback(async (preview?: { staleNodeIds: string[]; estimatedCredits: number; newlyStale?: string[] }) => {
     await refresh();
