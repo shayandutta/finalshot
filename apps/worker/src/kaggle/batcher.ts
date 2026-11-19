@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { access, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Deps } from "../deps";
+import { transferKeys } from "@frameloop/db";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
 
@@ -22,6 +23,7 @@ interface RunStateRecord {
   jobIds: string[];
   startedAt: number;
   dir: string;
+  imported?: string[]; // clips already imported from R2 while the run was going
 }
 
 const FPS = 24;
@@ -76,7 +78,10 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
     const ready = [];
     for (const job of jobs) {
       const kf = (await deps.prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } })).map((e) => e.from).find((n) => n.type === "shot_keyframe");
-      if (kf?.status === "succeeded" && kf.outputKey) ready.push({ job, keyframe: kf });
+      if (!kf) continue;
+      // with R2 the run starts on Approve: keyframes still being made join through R2 as they pass
+      const ok = kf.status === "succeeded" && kf.outputKey ? true : !!deps.transfer && ["idle", "queued", "running", "waiting_quota", "stale"].includes(kf.status);
+      if (ok) ready.push({ job, keyframe: kf });
     }
     const projectId = ready[0]?.job.projectId;
     return ready.filter((r) => r.job.projectId === projectId).slice(0, cfg.maxShots);
@@ -116,13 +121,13 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
     const size = sizeFor((await deps.prisma.project.findUnique({ where: { id: batch[0]!.job.projectId }, select: { aspect: true } }))?.aspect);
     try {
       const shots = await Promise.all(
-        batch.map(async ({ job, keyframe }): Promise<ManifestShot & { image: Buffer }> => {
+        batch.map(async ({ job, keyframe }): Promise<ManifestShot & { image?: Buffer }> => {
           const params = job.node.params as { motionPrompt: string; durationSec: number };
           const camera = (keyframe.params as { camera?: Camera }).camera;
           return {
             shotId: job.id,
             keyframe: `${job.id}.png`,
-            image: await deps.storage.get(keyframe.outputKey!),
+            image: keyframe.status === "succeeded" && keyframe.outputKey ? await deps.storage.get(keyframe.outputKey) : undefined,
             prompt: motionPrompt(params.motionPrompt, camera).slice(0, 800), // one simple motion + a camera move (Wan dialect)
             seed: job.node.seed,
             width: size.width,
@@ -132,7 +137,14 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
           };
         }),
       );
-      const steps = cfg.smoke ? 8 : 30;
+      const steps = 3; // FastWan: 3-step DMD (the notebook uses its own fixed timesteps)
+      if (deps.transfer) {
+        for (const s of shots) {
+          if (s.image) await deps.transfer.put(transferKeys.keyframe(s.shotId), s.image, "image/png");
+          s.keyframeUrl = await deps.transfer.getUrl(transferKeys.keyframe(s.shotId), 13 * 3600);
+          s.clipPutUrl = await deps.transfer.putUrl(transferKeys.clip(s.shotId), "video/mp4", 13 * 3600);
+        }
+      }
       // the exact request per shot (prompt, frames, steps, size), like every other provider
       for (const s of shots) {
         await deps.prisma.job.update({ where: { id: s.shotId }, data: { request: { modelId: KAGGLE_MODEL_ID, prompt: s.prompt, seed: s.seed, width: s.width, height: s.height, numFrames: s.numFrames, fps: s.fps, steps, runId } } });
@@ -160,8 +172,28 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
     log.info({ runId, shots: batch.length, projectId: batch[0]!.job.projectId }, "Kaggle run started");
   }
 
+  /** R2: import every clip the moment Kaggle uploads it (the UI shows it while the run goes on). */
+  async function importFinished(state: RunStateRecord): Promise<void> {
+    if (!deps.transfer) return;
+    const imported = new Set(state.imported ?? []);
+    for (const jobId of state.jobIds) {
+      if (imported.has(jobId)) continue;
+      const bytes = await deps.transfer.get(transferKeys.clip(jobId)).catch(() => null);
+      if (!bytes) continue;
+      const job = await deps.prisma.job.findUnique({ where: { id: jobId } });
+      if (job && job.status !== "succeeded" && job.status !== "failed") await completeJob(deps, jobId, { bytes, ext: "mp4", contentType: "video/mp4" });
+      imported.add(jobId);
+      log.info({ runId: state.runId, jobId }, "clip imported from R2 while the run continues");
+    }
+    if (imported.size !== (state.imported ?? []).length) {
+      state.imported = [...imported];
+      await deps.redis.set(stateKey, JSON.stringify(state), "KEEPTTL");
+    }
+  }
+
   async function poll(state: RunStateRecord): Promise<void> {
     await follow(state);
+    await importFinished(state);
     const elapsed = Date.now() - state.startedAt;
     let status: Awaited<ReturnType<KaggleVideoAdapter["runStatus"]>>;
     try {
@@ -177,6 +209,9 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
     const sameRun = results?.runId === state.runId;
 
     for (const jobId of state.jobIds) {
+      if (state.imported?.includes(jobId)) continue; // already imported from R2
+      const current = await deps.prisma.job.findUnique({ where: { id: jobId }, select: { status: true } });
+      if (current?.status === "succeeded" || current?.status === "failed") continue; // e.g. its keyframe was rejected
       const r = sameRun ? results!.shots.find((s) => s.shotId === jobId) : undefined;
       const file = join(outputDir, "outputs", `${jobId}.mp4`);
       const exists = await access(file).then(() => true, () => false);

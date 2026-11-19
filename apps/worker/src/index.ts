@@ -1,5 +1,5 @@
 import { env } from "./env";
-import { createPrisma, createStorage } from "@frameloop/db";
+import { createPrisma, createStorage, createTransfer, transferConfigured } from "@frameloop/db";
 import { createKaggleBudget, createNeuronBudget, KAGGLE_MODEL_ID, kaggleConfigFromEnv, ProviderRegistry, type KaggleVideoAdapter } from "@frameloop/providers";
 import { join } from "node:path";
 import { QUEUES } from "@frameloop/shared";
@@ -48,6 +48,7 @@ async function main() {
     }),
     llm: createWorkerLlm(prisma, env, logger),
     logger,
+    transfer: transferConfigured(env) ? createTransfer(env) : undefined, // R2 for Kaggle: early start + clip-by-clip
   };
   await deps.prisma.$queryRaw`SELECT 1`;
   recordEventsWith(prisma);

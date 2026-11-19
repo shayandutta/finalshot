@@ -24,6 +24,8 @@ export interface ManifestShot {
   height: number;
   numFrames: number; // 4k + 1
   fps: number;
+  keyframeUrl?: string; // R2: presigned GET; the notebook waits for the keyframe to appear (early start)
+  clipPutUrl?: string; // R2: presigned PUT; the notebook uploads the clip the moment it is done
 }
 
 export const ResultsSchema = z.object({
@@ -60,14 +62,14 @@ export class KaggleVideoAdapter implements ProviderAdapter {
   }
 
   /** Upload inputs as a new dataset version, wait until Kaggle has processed it, push + run the notebook. */
-  async startRun(runId: string, dir: string, shots: (ManifestShot & { image: Buffer })[], steps: number): Promise<void> {
+  async startRun(runId: string, dir: string, shots: (ManifestShot & { image?: Buffer })[], steps: number): Promise<void> {
     const c = this.config;
     const input = join(dir, "input");
     const kernel = join(dir, "kernel");
     await mkdir(input, { recursive: true });
     await mkdir(kernel, { recursive: true });
 
-    for (const s of shots) await writeFile(join(input, s.keyframe), s.image);
+    for (const s of shots) if (s.image) await writeFile(join(input, s.keyframe), s.image); // early start: later keyframes come through R2
     const manifest = { runId, steps, shots: shots.map(({ image: _img, ...rest }) => rest) };
     await writeFile(join(input, "manifest.json"), JSON.stringify(manifest, null, 2));
     await writeFile(join(input, "dataset-metadata.json"), JSON.stringify({ id: c.datasetSlug, title: c.datasetSlug.split("/")[1], licenses: [{ name: "CC0-1.0" }] }));

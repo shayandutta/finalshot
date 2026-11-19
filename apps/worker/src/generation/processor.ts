@@ -9,6 +9,7 @@ import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
 import { gateKeyframe, keyframeGateOn } from "./keyframeGate";
 import { renderPreviews } from "./preview";
+import { transferKeys } from "@frameloop/db";
 
 const PARENT_WAIT_MS = 2_000;
 // generous: a parent may sit in waiting_quota until the next daily reset
@@ -108,7 +109,10 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   }
   costUsd ??= Number(job.estimateUsd);
   await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png", costUsd });
-  if (job.node.type === "shot_keyframe") await renderPreviews(deps, job.nodeId, bytes); // watch the film as stills right away
+  if (job.node.type === "shot_keyframe") {
+    await renderPreviews(deps, job.nodeId, bytes); // watch the film as stills right away
+    await shareWithKaggle(deps, job.nodeId, bytes); // R2: a Kaggle run started on Approve picks it up now
+  }
 }
 
 /**
@@ -148,4 +152,14 @@ async function waitForQuota(deps: Deps, bull: BullJob<{ jobId: string }>, messag
   deps.logger.warn({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId, resumeAt }, "quota reached, job waiting");
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "waiting_quota", message: `${message} · resumes ${resumeAt.toISOString().slice(0, 16).replace("T", " ")} UTC` });
   await bull.moveToDelayed(resumeAt.getTime(), token);
+}
+
+/** A Kaggle run that started on Approve is waiting for this keyframe: put it in R2 under its video job's key. */
+async function shareWithKaggle(deps: Deps, keyframeNodeId: string, bytes: Buffer): Promise<void> {
+  if (!deps.transfer) return;
+  const videos = await deps.prisma.edge.findMany({ where: { fromNodeId: keyframeNodeId, to: { type: "shot_video" } }, select: { toNodeId: true } });
+  const jobs = await deps.prisma.job.findMany({ where: { nodeId: { in: videos.map((v) => v.toNodeId) }, kind: "generation", provider: { startsWith: "kaggle:" }, status: { in: ["queued", "running"] } } });
+  for (const j of jobs) {
+    await deps.transfer.put(transferKeys.keyframe(j.id), bytes, "image/png").catch((err: Error) => deps.logger.warn({ jobId: j.id, err: err.message }, "could not share the keyframe with Kaggle"));
+  }
 }

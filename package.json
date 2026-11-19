@@ -24,7 +24,9 @@
     "bakeoff:style": "pnpm --filter @frameloop/worker bakeoff:style --",
     "modal:deploy": "node scripts/modal.mjs deploy",
     "modal:prefetch": "node scripts/modal.mjs prefetch",
-    "bakeoff:video": "pnpm --filter @frameloop/worker bakeoff:video --"
+    "bakeoff:video": "pnpm --filter @frameloop/worker bakeoff:video --",
+    "kaggle:weights": "pnpm --filter @frameloop/worker kaggle:weights",
+    "r2:setup": "pnpm --filter @frameloop/worker r2:setup"
   },
   "devDependencies": {
     "@prisma/client": "6.19.3",

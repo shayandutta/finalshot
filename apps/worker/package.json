@@ -13,7 +13,9 @@
     "eval:samples": "tsx src/evals/makeSamples.ts",
     "compare": "tsx src/evals/compare.ts",
     "bakeoff:style": "tsx src/evals/bakeoff.ts",
-    "bakeoff:video": "tsx src/evals/bakeoffVideo.ts"
+    "bakeoff:video": "tsx src/evals/bakeoffVideo.ts",
+    "kaggle:weights": "tsx src/kaggle/pushWeights.ts",
+    "r2:setup": "tsx src/kaggle/r2Setup.ts"
   },
   "dependencies": {
     "@frameloop/db": "workspace:*",

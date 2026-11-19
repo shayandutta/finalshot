@@ -5,6 +5,7 @@ export { loadEnv } from "./env";
 export * from "./ledger";
 export * from "./graphHashes";
 export * from "./storage";
+export * from "./transfer";
 export * from "./continuityJobs";
 
 // The single dev user (SPEC §2). Auth can replace this later.

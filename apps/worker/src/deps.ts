@@ -1,4 +1,4 @@
-import type { PrismaClient, Storage } from "@frameloop/db";
+import type { PrismaClient, Storage, Transfer } from "@frameloop/db";
 import type { LlmClient } from "@frameloop/llm";
 import type { ProviderRegistry } from "@frameloop/providers";
 import type { Redis } from "ioredis";
@@ -12,4 +12,6 @@ export interface Deps {
   registry: ProviderRegistry;
   llm: LlmClient;
   logger: Logger;
+  /** R2 transfer storage for Kaggle (optional): early start + clip-by-clip import */
+  transfer?: Transfer;
 }
