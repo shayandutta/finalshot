@@ -7,6 +7,7 @@ A small AI filmmaking studio with a **verify-and-fix loop**: script → shot lis
 | Milestone | What | State |
 |---|---|---|
 | 0 | Monorepo, docker-compose, Prisma schema + migration | done |
+| 1 | `packages/shared`: DAG utils, stable JSON, content hash + tests | done |
 
 ## Prerequisites
 
@@ -29,6 +30,13 @@ Check: `curl localhost:4000/health` → `{"ok":true}`; open http://localhost:300
 
 > Postgres is mapped to **5433** on the host so it does not clash with a local Postgres on 5432.
 
+## Test
+
+```bash
+pnpm test                              # all packages
+pnpm --filter @frameloop/shared test   # DAG, stableJson, hash
+```
+
 ## Layout
 
 ```
@@ -36,7 +44,8 @@ apps/web       Next.js + React Flow canvas
 apps/api       NestJS HTTP API + SSE + webhooks
 apps/worker    BullMQ workers
 packages/db    Prisma schema, client, seed, .env loader
-packages/shared, providers, llm   (filled in later milestones)
+packages/shared  stableJson, DAG utils (browser-safe) + content hash ("@frameloop/shared/hash", Node only)
+packages/providers, llm   (filled in later milestones)
 ```
 
 `packages/db` is an addition to the SPEC layout: both api and worker need the same Prisma client, so it lives in one package.

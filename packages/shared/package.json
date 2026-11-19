@@ -4,11 +4,17 @@
   "private": true,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./hash": { "types": "./dist/hash.d.ts", "default": "./dist/hash.js" }
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "@types/node": "20.19.25"
+    "@types/node": "20.19.25",
+    "vitest": "3.2.4"
   }
 }

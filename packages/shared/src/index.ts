@@ -1,2 +1,3 @@
-// Filled in Milestone 1: DAG utilities, content hash, stable JSON.
-export {};
+// Browser-safe exports. Node-only hashing lives in "@frameloop/shared/hash".
+export * from "./stableJson";
+export * from "./dag";
