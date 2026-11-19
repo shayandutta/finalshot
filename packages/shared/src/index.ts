@@ -11,3 +11,4 @@ export * from "./fixPlan";
 export * from "./report";
 export * from "./cms";
 export * from "./cmsAdmin";
+export * from "./pipeline";

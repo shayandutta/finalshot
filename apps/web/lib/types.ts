@@ -11,6 +11,7 @@ export interface ApiNode {
   status: NodeStatus;
   version: number;
   fixRounds: number;
+  modelId: string;
   outputKey: string | null;
   outputUrl: string | null;
   createdAt: string;

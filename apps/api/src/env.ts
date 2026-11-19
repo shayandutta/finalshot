@@ -13,6 +13,7 @@ const EnvSchema = z.object({
   ADMIN_PASSWORD: z.string().default(""),
   SESSION_SECRET: z.string().default(""),
   PUBLIC_SITE_URL: z.string().url().default("http://localhost:3000"),
+  LIVE_MAX_CONNECTIONS_PER_IP: z.coerce.number().int().min(1).max(50).default(3),
   S3_ENDPOINT: z.string().url(),
   S3_BUCKET: z.string().min(1),
   S3_ACCESS_KEY: z.string().min(1),

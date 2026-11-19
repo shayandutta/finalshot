@@ -1,9 +1,10 @@
-import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
+import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
 import { checkShotList, ShotListSchema, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { llmHttpError, LlmService } from "../llm/llm.service";
+import { PipelineService } from "../pipeline/pipeline.service";
 import { PrismaService } from "../prisma.service";
 
 /**
@@ -16,10 +17,15 @@ export class QuickstartService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly llm: LlmService,
+    @Optional() private readonly pipeline?: PipelineService,
   ) {}
 
   async breakDown(userId: string, projectId: string, script: string): Promise<{ shotList: ShotList; repairs: number }> {
     await this.assertProject(userId, projectId);
+    if (this.pipeline) {
+      await this.pipeline.startRun(projectId);
+      await this.pipeline.record(projectId, "script", "succeeded", `${script.trim().split(/\s+/).length} words`);
+    }
     try {
       const { value, repairs } = await this.llm.client.structured(ShotListSchema, {
         purpose: "shotlist",
@@ -28,6 +34,7 @@ export class QuickstartService {
         projectId,
         check: checkShotList,
       });
+      await this.pipeline?.record(projectId, "shotlist", "succeeded", `${value.shots.length} shots · ${value.characters.length} characters${repairs ? ` · ${repairs} repair(s)` : ""}`);
       return { shotList: value, repairs };
     } catch (err) {
       throw llmHttpError(err);

@@ -1,10 +1,11 @@
-import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
+import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
 import { estimateCredits, parentsOf, QUEUES, topoOrder, type NodeType } from "@frameloop/shared";
 import { env } from "../env";
 import { PrismaService } from "../prisma.service";
 import { IN_FLIGHT, planNode } from "./plan";
+import { PipelineService } from "../pipeline/pipeline.service";
 
 type Tx = Prisma.TransactionClient;
 const ACTIVE = { in: [...IN_FLIGHT] };
@@ -19,6 +20,7 @@ export class JobsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly registry: ProviderRegistry,
+    @Optional() private readonly pipeline?: PipelineService, // records pipeline runs (Milestone 15)
   ) {}
 
   /** POST /nodes/:id/generate. Same Idempotency-Key -> same job, never a second one. */
@@ -62,6 +64,7 @@ export class JobsService {
   async generateProject(userId: string, projectId: string, key: string, scope: "stale" | "all") {
     const project = await this.prisma.db.project.findFirst({ where: { id: projectId, userId } });
     if (!project) throw new NotFoundException("project not found");
+    await this.pipeline?.ensureRun(projectId);
 
     return withIdempotency(() =>
       this.prisma.db.$transaction(async (tx) => {

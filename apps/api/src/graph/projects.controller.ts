@@ -65,6 +65,12 @@ export class ProjectsController {
     return { ...project, nodes };
   }
 
+  /** Use the current PROVIDER_MODE's models for every node (mock -> free). Marks generated nodes stale. */
+  @Post(":id/use-current-models")
+  useCurrentModels(@UserId() userId: string, @Param("id") id: string) {
+    return this.graph.useCurrentModels(userId, id);
+  }
+
   @Post(":id/nodes")
   addNode(@UserId() userId: string, @Param("id") id: string, @Body() body: unknown) {
     return this.graph.addNode(userId, id, validate(CreateNodeBody, body));

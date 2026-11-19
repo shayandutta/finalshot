@@ -12,6 +12,7 @@ import { handleMedia, requeueStuckMedia } from "./media/processMedia";
 import type { Deps } from "./deps";
 import { handleGeneration } from "./generation/processor";
 import { createWorkerLlm } from "./llm";
+import { recordEventsWith } from "./events";
 import { logger } from "./logger";
 import { startRelay } from "./outbox/relay";
 import { createQueues } from "./queues";
@@ -41,6 +42,7 @@ async function main() {
     logger,
   };
   await deps.prisma.$queryRaw`SELECT 1`;
+  recordEventsWith(prisma);
 
   const queues = createQueues(redis);
   const stopRelay = startRelay(deps.prisma, queues, logger);

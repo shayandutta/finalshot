@@ -13,6 +13,7 @@ import { useCredits, useProject } from "@/lib/useProject";
 import { AddNodeBar } from "./AddNodeBar";
 import { FrameNode, type FrameNodeType } from "./FrameNode";
 import { toFlow } from "./graphView";
+import { PipelineDrawer } from "../pipeline/PipelineDrawer";
 import { FixDriftedDialog } from "./FixDriftedDialog";
 import { Inspector } from "./Inspector";
 import { TopBar } from "./TopBar";
@@ -30,6 +31,7 @@ export function Canvas({ projectId, initialNodeId }: { projectId: string; initia
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialNodeId ?? null);
   const [fixing, setFixing] = useState(false);
+  const [pipelineOpen, setPipelineOpen] = useState(false);
   const closeFix = useCallback(() => setFixing(false), []);
 
   // project (live) + selection -> React Flow state
@@ -83,12 +85,14 @@ export function Canvas({ projectId, initialNodeId }: { projectId: string; initia
   if (!project) return <div className="h-screen animate-pulse bg-surface-1" aria-label="Loading project" />;
 
   const selected = project.nodes.find((n) => n.id === selectedId) ?? null;
+  const mockNodes = project.nodes.filter((n) => n.modelId?.startsWith("mock:")).length;
   const red = project.nodes.filter((n) => n.type === "shot_video" && n.continuity?.score === "red").length;
   const pending = project.nodes.filter((n) => ["idle", "stale", "failed"].includes(n.status)).length;
   const film = project.nodes.find((n) => n.type === "final_film");
 
   return (
     <div className="flex h-screen flex-col">
+      {pipelineOpen && <PipelineDrawer projectId={projectId} onClose={() => setPipelineOpen(false)} />}
       {fixing && (
         <FixDriftedDialog projectId={projectId} onClose={closeFix} onDone={async () => { await refresh(); await credits.refresh(); }} />
       )}
@@ -100,6 +104,7 @@ export function Canvas({ projectId, initialNodeId }: { projectId: string; initia
         pendingCount={pending}
         redCount={red}
         onFixDrifted={() => setFixing(true)}
+        onPipeline={() => setPipelineOpen(true)}
         canAssemble={!!film && !["queued", "running"].includes(film.status)}
         onAssemble={() => film && void api.generateNode(film.id).then((r) => {
           toast[r.reused ? "message" : "success"](r.reused ? "The film is already up to date" : "Assembling the film…");
@@ -111,6 +116,15 @@ export function Canvas({ projectId, initialNodeId }: { projectId: string; initia
       <div className="flex min-h-0 flex-1">
         <div className="relative flex-1">
           <AddNodeBar onAdd={(t) => void addNode(t)} />
+          {mockNodes > 0 && (
+            <div className="absolute right-4 top-4 z-10 flex max-w-md items-center gap-3 rounded-[var(--radius)] border border-warn/40 bg-black/70 p-3 text-xs text-text-muted">
+              <span>{mockNodes} node{mockNodes > 1 ? "s use" : " uses"} placeholder (mock) models. Real models: Cloudflare images + Kaggle video (needs <code>PROVIDER_MODE=free</code>).</span>
+              <button className="pill pill-solid h-8 shrink-0 text-xs" onClick={() => api.useCurrentModels(projectId).then((r) => {
+                toast[r.switched ? "success" : "message"](r.switched ? `${r.switched} nodes switched · ${r.staleNodeIds.length} stale (~${r.estimatedCredits} credits). Press Regenerate stale.` : "Already on the current models (is PROVIDER_MODE=free?)");
+                return refresh();
+              }).catch(fail)}>Use real models</button>
+            </div>
+          )}
           {project.nodes.length === 0 && (
             <div className="absolute inset-0 z-[6] flex flex-col items-center justify-center gap-4 pointer-events-none">
               <p className="font-serif text-3xl text-text-muted">An empty stage.</p>

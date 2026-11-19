@@ -70,15 +70,18 @@ model User {
 }
 
 model Project {
-  id         String   @id @default(cuid())
-  userId     String
-  title      String
-  createdAt  DateTime @default(now())
+  id          String   @id @default(cuid())
+  userId      String
+  title       String
+  showcase    Boolean  @default(false) // only showcase projects stream publicly (SPEC_ADDENDUM_2 §4)
+  activeRunId String? // the run new pipeline events belong to
+  createdAt   DateTime @default(now())
   user       User     @relation(fields: [userId], references: [id])
   nodes      Node[]
   edges      Edge[]
   jobs       Job[]
   llmCalls   LlmCall[]
+  pipelineEvents PipelineEvent[]
 
   @@index([userId])
 }
@@ -337,4 +340,20 @@ model AuditLog {
   user      AdminUser? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
+}
+
+// Every pipeline step, persisted for the live view, replays and the in-app drawer (SPEC_ADDENDUM_2 §4.1)
+model PipelineEvent {
+  id        String   @id @default(cuid())
+  projectId String
+  runId     String
+  ts        DateTime @default(now())
+  stage     String // script | shotlist | character_sheet | location_ref | keyframe | video_queued | video_running | video_done | continuity | fix | assembly | done | failed | waiting_quota
+  nodeId    String?
+  status    String
+  payload   Json
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, runId, ts])
+  @@index([runId, ts])
 }

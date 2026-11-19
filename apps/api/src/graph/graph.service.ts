@@ -103,6 +103,29 @@ export class GraphService {
     });
   }
 
+  /**
+   * Switch a project's nodes to the models the current PROVIDER_MODE uses
+   * (e.g. a project built in mock mode -> Cloudflare + Kaggle). A model change
+   * changes the content hash, so generated nodes go stale; nothing is regenerated
+   * until the user presses Regenerate stale.
+   */
+  async useCurrentModels(userId: string, projectId: string) {
+    await this.assertProject(userId, projectId);
+    return this.db.$transaction(async (tx) => {
+      await lockProject(tx, projectId);
+      const nodes = await tx.node.findMany({ where: { projectId } });
+      let switched = 0;
+      for (const n of nodes) {
+        const want = defaultModel(n.type as NodeType);
+        if (n.modelId === want.modelId) continue;
+        await tx.node.update({ where: { id: n.id }, data: want });
+        switched++;
+      }
+      const { newlyStale, nodes: after } = await recomputeStatuses(tx, projectId);
+      return { switched, ...stalePreview(after, newlyStale) };
+    });
+  }
+
   private async assertProject(userId: string, projectId: string) {
     const project = await this.db.project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
     if (!project) throw new NotFoundException("project not found");

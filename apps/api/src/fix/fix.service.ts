@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
+import { Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject } from "@frameloop/db";
 import { FIXPLAN_SYSTEM, fixplanPrompt } from "@frameloop/llm";
 import { estimateCredits, FixPlanSchema, MAX_FIX_ROUNDS, type FixPreview } from "@frameloop/shared";
@@ -6,6 +6,7 @@ import { updateNodeIn } from "../graph/graph.service";
 import { recomputeStatuses } from "../graph/stale";
 import { JobsService, withIdempotency } from "../jobs/jobs.service";
 import { llmHttpError, LlmService } from "../llm/llm.service";
+import { PipelineService } from "../pipeline/pipeline.service";
 import { PrismaService } from "../prisma.service";
 import { findRedShots } from "./redShots";
 
@@ -22,6 +23,7 @@ export class FixService {
     private readonly prisma: PrismaService,
     private readonly llm: LlmService,
     private readonly jobs: JobsService,
+    @Optional() private readonly pipeline?: PipelineService,
   ) {}
 
   async preview(userId: string, projectId: string): Promise<FixPreview> {
@@ -94,7 +96,10 @@ export class FixService {
         await recomputeStatuses(tx, projectId); // keyframe + video (+ film) go stale
         return this.jobs.createJobsIn(tx, userId, projectId, key, (node) => targets.has(node.id) && node.status === "stale");
       }),
-    );
+    ).then(async (res) => {
+      await this.pipeline?.record(projectId, "fix", "running", `regenerating ${shots.length} drifted shot(s)`);
+      return res;
+    });
   }
 
   private async assertProject(userId: string, projectId: string) {
