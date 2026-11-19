@@ -23,6 +23,7 @@ const EnvSchema = z.object({
   CF_API_TOKEN: z.string().default(""),
   CF_IMAGE_MODEL: z.string().default("@cf/black-forest-labs/flux-2-klein-4b"),
   CF_DAILY_NEURON_BUDGET: z.coerce.number().positive().default(9000),
+  KAGGLE_WEEKLY_GPU_MINUTES_BUDGET: z.coerce.number().positive().default(1500),
 });
 
 export const env = EnvSchema.parse(process.env);

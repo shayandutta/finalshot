@@ -20,6 +20,11 @@ const EnvSchema = z.object({
   CF_API_TOKEN: z.string().default(""),
   CF_IMAGE_MODEL: z.string().default("@cf/black-forest-labs/flux-2-klein-4b"),
   CF_DAILY_NEURON_BUDGET: z.coerce.number().positive().default(9000),
+  KAGGLE_MAX_SHOTS_PER_RUN: z.coerce.number().int().min(1).max(20).default(8),
+  KAGGLE_WEEKLY_GPU_MINUTES_BUDGET: z.coerce.number().positive().default(1500),
+  KAGGLE_MAX_CLIP_SECONDS: z.coerce.number().min(1).max(5).default(3),
+  KAGGLE_POLL_SECONDS: z.coerce.number().int().min(5).default(60),
+  KAGGLE_SMOKE: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
 });
 
 export const env = EnvSchema.parse(process.env);

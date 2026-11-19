@@ -23,6 +23,7 @@ export async function sweepOnce(deps: Deps): Promise<number> {
       continue;
     }
     const adapter = deps.registry.get(job.node.modelId);
+    if (adapter.capabilities.batch) continue; // Kaggle runs are tracked by the Kaggle batcher
     let status: ProviderStatus;
     try {
       status = ProviderStatusSchema.parse(await adapter.getStatus(job.providerJobId));

@@ -4,3 +4,7 @@ export { MockImageAdapter } from "./mock/mockImage";
 export { MockVideoAdapter } from "./mock/mockVideo";
 export { CloudflareImageAdapter, CF_MAX_REFS, type CloudflareOptions } from "./cloudflare/cfImage";
 export * from "./cloudflare/neurons";
+export * from "./kaggle/kaggleVideo";
+export * from "./kaggle/cli";
+export * from "./kaggle/gpuBudget";
+export * from "./kaggle/paths";

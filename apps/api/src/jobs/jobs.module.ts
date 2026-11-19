@@ -1,5 +1,5 @@
 import { Module } from "@nestjs/common";
-import { ProviderRegistry } from "@frameloop/providers";
+import { kaggleConfigFromEnv, ProviderRegistry } from "@frameloop/providers";
 import { env } from "../env";
 import { CreditsController } from "./credits.controller";
 import { JobsController } from "./jobs.controller";
@@ -15,6 +15,7 @@ import { JobsService } from "./jobs.service";
       useFactory: () =>
         new ProviderRegistry(env.PROVIDER_MODE, {
           cloudflare: { accountId: env.CF_ACCOUNT_ID, apiToken: env.CF_API_TOKEN, model: env.CF_IMAGE_MODEL },
+          kaggle: kaggleConfigFromEnv(process.env), // the API only estimates; the worker runs Kaggle
         }),
     },
   ],

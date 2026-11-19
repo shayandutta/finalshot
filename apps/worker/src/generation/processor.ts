@@ -36,6 +36,11 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   }
 
   const adapter = deps.registry.get(job.node.modelId);
+  if (adapter.capabilities.batch) {
+    // Kaggle video: inputs are ready; the Kaggle batcher picks this job up in its next run
+    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "queued", message: "waiting for the next Kaggle run" });
+    return;
+  }
   await prisma.job.update({ where: { id: job.id }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
   await prisma.node.update({ where: { id: job.nodeId }, data: { status: "running" } });
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0 });

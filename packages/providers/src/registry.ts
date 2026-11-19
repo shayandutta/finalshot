@@ -1,4 +1,5 @@
 import { CloudflareImageAdapter, type CloudflareOptions } from "./cloudflare/cfImage";
+import { KaggleVideoAdapter, type KaggleConfig } from "./kaggle/kaggleVideo";
 import { MockImageAdapter } from "./mock/mockImage";
 import { MockVideoAdapter } from "./mock/mockVideo";
 import type { ProviderAdapter } from "./types";
@@ -15,11 +16,12 @@ export class ProviderRegistry {
 
   constructor(
     readonly mode: ProviderMode,
-    opts: { cloudflare?: CloudflareOptions } = {},
+    opts: { cloudflare?: CloudflareOptions; kaggle?: KaggleConfig } = {},
   ) {
     this.register(new MockImageAdapter());
     this.register(new MockVideoAdapter());
     if (mode === "free" && opts.cloudflare) this.register(new CloudflareImageAdapter(opts.cloudflare));
+    if (mode === "free" && opts.kaggle) this.register(new KaggleVideoAdapter(opts.kaggle));
   }
 
   register(adapter: ProviderAdapter): void {

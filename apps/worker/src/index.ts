@@ -1,10 +1,12 @@
 import { env } from "./env";
 import { createPrisma, createStorage } from "@frameloop/db";
-import { createNeuronBudget, ProviderRegistry } from "@frameloop/providers";
+import { createKaggleBudget, createNeuronBudget, KAGGLE_MODEL_ID, kaggleConfigFromEnv, ProviderRegistry, type KaggleVideoAdapter } from "@frameloop/providers";
+import { join } from "node:path";
 import { QUEUES } from "@frameloop/shared";
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { handleAssembly } from "./assembly/processor";
+import { createKaggleBatcher } from "./kaggle/batcher";
 import { handleContinuity } from "./continuity/processor";
 import type { Deps } from "./deps";
 import { handleGeneration } from "./generation/processor";
@@ -32,6 +34,7 @@ async function main() {
         model: env.CF_IMAGE_MODEL,
         budget: createNeuronBudget(redis, env.CF_DAILY_NEURON_BUDGET),
       },
+      kaggle: kaggleConfigFromEnv(process.env),
     }),
     llm: createWorkerLlm(prisma, env, logger),
     logger,
@@ -56,12 +59,33 @@ async function main() {
   const assembly = new Worker(QUEUES.assembly, (job, token) => handleAssembly(deps, job, token), { connection: redis, concurrency: 1 });
   assembly.on("error", (err) => logger.error({ err }, "assembly worker error"));
 
-  logger.info({ providerMode: env.PROVIDER_MODE }, "worker ready");
+  // Kaggle video runs (free mode): one batch at a time, polled on a timer, never overlapping ticks
+  let stopKaggle = () => {};
+  if (deps.registry.has(KAGGLE_MODEL_ID)) {
+    const batcher = createKaggleBatcher(deps, {
+      adapter: deps.registry.get(KAGGLE_MODEL_ID) as KaggleVideoAdapter,
+      budget: createKaggleBudget(redis, env.KAGGLE_WEEKLY_GPU_MINUTES_BUDGET),
+      maxShots: env.KAGGLE_MAX_SHOTS_PER_RUN,
+      maxClipSeconds: env.KAGGLE_MAX_CLIP_SECONDS,
+      smoke: env.KAGGLE_SMOKE,
+      runsDir: join(process.cwd(), "../../.kaggle-runs"),
+    });
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      batcher.tick().catch((err) => logger.error({ err }, "kaggle batcher failed")).finally(() => (busy = false));
+    }, env.KAGGLE_POLL_SECONDS * 1000);
+    stopKaggle = () => clearInterval(timer);
+  }
+
+  logger.info({ providerMode: env.PROVIDER_MODE, kaggle: deps.registry.has(KAGGLE_MODEL_ID) }, "worker ready");
 
   const shutdown = async () => {
     logger.info("worker shutting down");
     stopRelay();
     stopSweeper();
+    stopKaggle();
     await Promise.all([generation.close(), continuity.close(), assembly.close()]);
     await Promise.all(Object.values(queues).map((q) => q.close()));
     await Promise.all([deps.prisma.$disconnect(), redis.quit()]);

@@ -15,3 +15,7 @@ next-env.d.ts
 
 .DS_Store
 *.log
+
+# Kaggle CLI (local venv) and run folders
+.venv-kaggle/
+.kaggle-runs/
