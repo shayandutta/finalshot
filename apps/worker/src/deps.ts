@@ -1,4 +1,5 @@
 import type { PrismaClient, Storage } from "@frameloop/db";
+import type { LlmClient } from "@frameloop/llm";
 import type { ProviderRegistry } from "@frameloop/providers";
 import type { Redis } from "ioredis";
 import type { Logger } from "pino";
@@ -9,5 +10,6 @@ export interface Deps {
   redis: Redis;
   storage: Storage;
   registry: ProviderRegistry;
+  llm: LlmClient;
   logger: Logger;
 }

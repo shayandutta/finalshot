@@ -3,6 +3,8 @@ import { CreateNodeBody, CreateProjectBody } from "@frameloop/shared";
 import { UserId } from "../common/user-id.decorator";
 import { validate } from "../common/validate";
 import { StorageService } from "../storage.service";
+import { PrismaService } from "../prisma.service";
+import { continuityByNode } from "./continuity.view";
 import { GraphService } from "./graph.service";
 
 @Controller("projects")
@@ -10,6 +12,7 @@ export class ProjectsController {
   constructor(
     private readonly graph: GraphService,
     private readonly storage: StorageService,
+    private readonly prisma: PrismaService,
   ) {}
 
   @Post()
@@ -26,11 +29,13 @@ export class ProjectsController {
   @Get(":id")
   async get(@UserId() userId: string, @Param("id") id: string) {
     const project = await this.graph.getProject(userId, id);
+    const continuity = await continuityByNode(this.prisma.db, this.storage.storage, id, project.nodes);
     // presigned preview URLs (1h) so <img>/<video> can load straight from MinIO
     const nodes = await Promise.all(
       project.nodes.map(async (n) => ({
         ...n,
         outputUrl: n.outputKey ? await this.storage.storage.presignedUrl(n.outputKey, 3600) : null,
+        ...continuity.get(n.id),
       })),
     );
     return { ...project, nodes };

@@ -4,8 +4,10 @@ import { ProviderRegistry } from "@frameloop/providers";
 import { QUEUES } from "@frameloop/shared";
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
+import { handleContinuity } from "./continuity/processor";
 import type { Deps } from "./deps";
 import { handleGeneration } from "./generation/processor";
+import { createWorkerLlm } from "./llm";
 import { logger } from "./logger";
 import { startRelay } from "./outbox/relay";
 import { createQueues } from "./queues";
@@ -13,15 +15,17 @@ import { startSweeper } from "./sweeper";
 
 /**
  * Worker process: outbox relay -> BullMQ queues -> generation worker,
- * plus the sweeper. Continuity and assembly workers arrive in Milestones 6 and 8.
+ * continuity worker, plus the sweeper. The assembly worker arrives in Milestone 8.
  */
 async function main() {
   const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null }); // BullMQ requires null
+  const prisma = createPrisma();
   const deps: Deps = {
-    prisma: createPrisma(),
+    prisma,
     redis,
     storage: createStorage(env),
     registry: new ProviderRegistry(env.PROVIDER_MODE),
+    llm: createWorkerLlm(prisma, env, logger),
     logger,
   };
   await deps.prisma.$queryRaw`SELECT 1`;
@@ -34,6 +38,12 @@ async function main() {
     concurrency: 4,
   });
   generation.on("error", (err) => logger.error({ err }, "generation worker error"));
+  // one vision call per shot; low concurrency keeps us under free-tier rate limits
+  const continuity = new Worker(QUEUES.continuity, (job, token) => handleContinuity(deps, job, token), {
+    connection: redis,
+    concurrency: 2,
+  });
+  continuity.on("error", (err) => logger.error({ err }, "continuity worker error"));
 
   logger.info({ providerMode: env.PROVIDER_MODE }, "worker ready");
 
@@ -41,7 +51,7 @@ async function main() {
     logger.info("worker shutting down");
     stopRelay();
     stopSweeper();
-    await generation.close();
+    await Promise.all([generation.close(), continuity.close()]);
     await Promise.all(Object.values(queues).map((q) => q.close()));
     await Promise.all([deps.prisma.$disconnect(), redis.quit()]);
     process.exit(0);

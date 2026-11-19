@@ -1,7 +1,8 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
-import { holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, type Node } from "@frameloop/db";
+import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
 import { parentsOf, QUEUES, topoOrder, type NodeType } from "@frameloop/shared";
+import { env } from "../env";
 import { PrismaService } from "../prisma.service";
 import { IN_FLIGHT, planNode } from "./plan";
 
@@ -37,7 +38,7 @@ export class JobsService {
         const { nodes, edges, hashes } = await projectHashes(tx, node.projectId);
         const fresh = nodes.find((n) => n.id === nodeId)!;
         const parents = edges.filter((e) => e.toNodeId === nodeId).map((e) => nodes.find((n) => n.id === e.fromNodeId)!);
-        const active = await tx.job.findFirst({ where: { nodeId, status: ACTIVE } });
+        const active = await tx.job.findFirst({ where: { nodeId, kind: "generation", status: ACTIVE } });
 
         const plan = planNode({ node: fresh, hash: hashes.get(nodeId)!, parents, activeJobId: active?.id });
         if (plan.kind === "blocked") throw new UnprocessableEntityException(plan.reason);
@@ -96,6 +97,23 @@ export class JobsService {
         return { jobIds, skipped, estimatedCredits };
       }),
     );
+  }
+
+  /** POST /nodes/:id/continuity: re-check a finished shot video. Same frames -> cached verdict, no LLM call. */
+  async checkContinuity(userId: string, nodeId: string, key: string) {
+    const node = await this.prisma.db.node.findFirst({ where: { id: nodeId, project: { userId } } });
+    if (!node) throw new NotFoundException(`node ${nodeId} not found`);
+    if (node.type !== "shot_video") throw new UnprocessableEntityException("continuity checks run on shot videos");
+    if (!node.outputKey || !node.outputHash) throw new UnprocessableEntityException("generate this shot video first");
+
+    const jobId = await this.prisma.db.$transaction(async (tx) => {
+      const active = await tx.job.findFirst({ where: { nodeId, kind: "continuity", status: ACTIVE } });
+      if (active) return active.id;
+      return enqueueContinuityJob(tx, {
+        projectId: node.projectId, nodeId, inputHash: node.outputHash!, provider: env.LLM_PROVIDER, idempotencyKey: `continuity:${key}`,
+      });
+    });
+    return { jobId };
   }
 
   /** job + outbox + hold, inside the caller's transaction. */

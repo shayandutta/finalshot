@@ -1,4 +1,4 @@
-import { captureCredits, outputKey, projectHashes, releaseCredits, type Prisma } from "@frameloop/db";
+import { captureCredits, enqueueContinuityJob, outputKey, projectHashes, releaseCredits, type Prisma } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 
@@ -35,7 +35,15 @@ export async function completeJob(deps: Deps, jobId: string, output: { bytes: Bu
 
     const { hashes } = await projectHashes(tx, open.projectId);
     const status = open.inputHash === hashes.get(open.nodeId) ? ("succeeded" as const) : ("stale" as const);
-    await tx.node.update({ where: { id: open.nodeId }, data: { status, outputKey: key, outputHash: open.inputHash } });
+    const node = await tx.node.update({ where: { id: open.nodeId }, data: { status, outputKey: key, outputHash: open.inputHash } });
+
+    // every finished shot video gets a continuity check (SPEC §6.3), queued in the same transaction
+    if (node.type === "shot_video" && status === "succeeded") {
+      await enqueueContinuityJob(tx, {
+        projectId: open.projectId, nodeId: open.nodeId, inputHash: open.inputHash,
+        provider: deps.llm.provider, idempotencyKey: `continuity:${jobId}`,
+      });
+    }
     return status;
   });
 

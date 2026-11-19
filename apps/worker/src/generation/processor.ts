@@ -56,7 +56,6 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const bytes = await fetchOutput(status.outputUrl);
   const video = adapter.capabilities.kind === "video";
   await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png" });
-  // Milestone 6: shot_video successes enqueue a continuity job here.
 }
 
 /**

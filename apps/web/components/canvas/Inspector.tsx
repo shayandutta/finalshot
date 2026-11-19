@@ -5,6 +5,7 @@ import { useState } from "react";
 import { NODE_META } from "@/lib/nodeMeta";
 import type { ApiNode } from "@/lib/types";
 import { StatusChip } from "../StatusChip";
+import { ContinuityPanel } from "./ContinuityPanel";
 import { ParamFields } from "./ParamFields";
 
 interface Props {
@@ -14,12 +15,13 @@ interface Props {
   onSave: (params: Record<string, unknown>, seed: number) => Promise<void>;
   onGenerate: () => Promise<void>;
   onDelete: () => Promise<void>;
+  onRecheck: () => Promise<void>;
 }
 
 const btn = "inline-flex items-center justify-center gap-1.5 rounded-chip px-3 py-2 text-sm font-medium transition-colors disabled:opacity-40";
 
 /** Right-hand drawer: preview + editable params + actions for the selected node. */
-export function Inspector({ node, message, onClose, onSave, onGenerate, onDelete }: Props) {
+export function Inspector({ node, message, onClose, onSave, onGenerate, onDelete, onRecheck }: Props) {
   const meta = NODE_META[node.type];
   const [params, setParams] = useState(node.params);
   const [seed, setSeed] = useState(node.seed);
@@ -58,6 +60,8 @@ export function Inspector({ node, message, onClose, onSave, onGenerate, onDelete
           <span className="font-mono text-xs text-text-faint">~{estimateCredits(node.type, params)} credits</span>
         </div>
         {node.status === "failed" && message && <p className="rounded-chip border border-bad/40 bg-bad/10 p-2 text-xs text-bad">{message}</p>}
+
+        {node.type === "shot_video" && <ContinuityPanel node={node} onRecheck={onRecheck} />}
 
         <ParamFields type={node.type} params={params} onChange={(k, v) => setParams((p) => ({ ...p, [k]: v }))} />
 

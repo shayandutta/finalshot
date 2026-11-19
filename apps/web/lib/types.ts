@@ -13,6 +13,18 @@ export interface ApiNode {
   outputKey: string | null;
   outputUrl: string | null;
   createdAt: string;
+  continuity?: ContinuityView | null;
+  /** status of a queued/running continuity check, if any */
+  continuityJob?: "queued" | "running" | "waiting_quota" | null;
+}
+
+export interface ContinuityView {
+  score: "green" | "amber" | "red";
+  reason: string;
+  sameFace?: number;
+  outfitMatches?: boolean;
+  settingConsistent?: boolean;
+  frameUrls?: string[];
 }
 
 export interface ApiEdge {

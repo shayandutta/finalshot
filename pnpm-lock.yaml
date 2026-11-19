@@ -121,6 +121,9 @@ importers:
       '@frameloop/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@frameloop/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       '@frameloop/providers':
         specifier: workspace:*
         version: link:../../packages/providers

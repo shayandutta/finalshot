@@ -5,6 +5,7 @@ import { INPUT_RULES } from "@frameloop/shared";
 import { NODE_WIDTH } from "@/lib/layout";
 import { NODE_META, summary } from "@/lib/nodeMeta";
 import type { ApiNode } from "@/lib/types";
+import { ContinuityBadge } from "../ContinuityBadge";
 import { StatusChip } from "../StatusChip";
 
 export type FrameNodeData = { node: ApiNode; dimmed: boolean };
@@ -49,6 +50,11 @@ function FrameNodeView({ data, selected }: NodeProps<FrameNodeType>) {
             onMouseEnter={() => void video.current?.play()}
             onMouseLeave={() => video.current?.pause()}
           />
+        )}
+        {node.type === "shot_video" && (
+          <div className="absolute left-2 top-2">
+            <ContinuityBadge node={node} />
+          </div>
         )}
         {!node.outputUrl && (
           <div className="flex h-full items-center justify-center text-text-faint">

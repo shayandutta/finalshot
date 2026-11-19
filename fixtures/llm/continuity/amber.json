@@ -1,0 +1,4 @@
+{ "frames": [
+  { "sameFace": 8, "outfitMatches": true, "settingConsistent": true, "reason": "consistent" },
+  { "sameFace": 7, "outfitMatches": false, "settingConsistent": true, "reason": "jacket turns from yellow to orange" }
+] }

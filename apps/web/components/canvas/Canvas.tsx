@@ -23,6 +23,7 @@ export function Canvas({ projectId }: { projectId: string }) {
   const credits = useCredits();
   const { project, error, messages, refresh } = useProject(projectId, (ev) => {
     if (ev.status === "succeeded" || ev.status === "failed") void credits.refresh();
+    if (ev.continuity?.score === "red") toast.error(`Shot drifted: ${ev.continuity.reason}`);
   });
   const [nodes, setNodes, onNodesChange] = useNodesState<FrameNodeType>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -145,6 +146,9 @@ export function Canvas({ projectId }: { projectId: string }) {
                 await refresh();
                 await credits.refresh();
               } catch (err) { fail(err); }
+            }}
+            onRecheck={async () => {
+              try { await api.recheckContinuity(selected.id); toast.message("Continuity check queued"); await refresh(); } catch (err) { fail(err); }
             }}
             onDelete={async () => {
               try { await afterChange(await api.deleteNode(selected.id)); setSelectedId(null); } catch (err) { fail(err); }

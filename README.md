@@ -14,6 +14,7 @@ From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted
 | 3 | Credits ledger, jobs, outbox, BullMQ, mock adapters, generation worker, sweeper | done |
 | 4 | SSE realtime + React Flow canvas (live status, previews, inspector, generate) | done |
 | 5 | `packages/llm` (Gemini + fixture, repair loop, budget) + Quickstart | done |
+| 6 | Continuity checker (frames, DAG references, cache, verdicts, badges) | done |
 
 ## Prerequisites
 
@@ -104,6 +105,17 @@ Rate limits (429) are retried with exponential backoff + jitter; if the quota is
 a project stops calling the LLM once it reaches `MAX_LLM_SPEND_USD` (free tier = $0, so this only matters with pricing set).
 
 Fixtures live in `fixtures/llm/<purpose>/`. Put `[fixture:invalid-first]` in a script to watch the repair loop fix a broken reply.
+
+## Continuity checks (Milestone 6)
+
+Every shot video that finishes is checked automatically: ffmpeg grabs frames at 25% and 75%, the worker walks the
+graph up to the shot's character sheet(s) and location, and one vision call per shot returns a verdict per frame.
+The badge on the video node is **green** (face ≥ 8, outfit + setting match), **amber** (face 6–7.9 or one mismatch)
+or **red**; hover it for the reason. The inspector shows the judged frames and a **Re-check** button.
+
+Identical frames + references + prompt version hit the cache: no new LLM call. In fixture mode every shot is green;
+put `[fixture:red]` or `[fixture:amber]` in a keyframe's action to simulate drift.
+If the free Gemini quota runs out, the check waits (`waiting_quota`) and retries 30 minutes later.
 
 ## How generation works (Milestone 3)
 

@@ -47,6 +47,7 @@ export const api = {
   addEdge: (fromNodeId: string, toNodeId: string) => request<{ edge: { id: string } } & StalePreview>("POST", "/edges", { fromNodeId, toNodeId }),
   deleteEdge: (id: string) => request<StalePreview>("DELETE", `/edges/${id}`),
   generateNode: (id: string) => request<{ jobId: string | null; reused: boolean }>("POST", `/nodes/${id}/generate`, undefined, idem()),
+  recheckContinuity: (id: string) => request<{ jobId: string }>("POST", `/nodes/${id}/continuity`, undefined, idem()),
   generateProject: (id: string, scope: "stale" | "all") =>
     request<{ jobIds: string[]; skipped: { nodeId: string; reason: string }[]; estimatedCredits: number }>(
       "POST", `/projects/${id}/regenerate-stale?scope=${scope}`, undefined, idem(),

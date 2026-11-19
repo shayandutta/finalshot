@@ -1,0 +1,4 @@
+{ "frames": [
+  { "sameFace": 9, "outfitMatches": true, "settingConsistent": true, "reason": "consistent" },
+  { "sameFace": 8.5, "outfitMatches": true, "settingConsistent": true, "reason": "consistent" }
+] }

@@ -1,0 +1,115 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { createPrisma, createStorage, enqueueContinuityJob, loadEnv } from "@frameloop/db";
+import { FixtureTransport, LlmClient } from "@frameloop/llm";
+import { ProviderRegistry } from "@frameloop/providers";
+import { Redis } from "ioredis";
+import pino from "pino";
+import type { Deps } from "../deps";
+import { processContinuity } from "./processor";
+
+/**
+ * Milestone 6 acceptance: real ffmpeg frames, real MinIO, test database,
+ * fixture LLM. Mock videos get badges; a re-run uses the cache (no new LLM call).
+ */
+loadEnv();
+const run = promisify(execFile);
+const prisma = createPrisma();
+const redis = new Redis(process.env.REDIS_URL!);
+const userId = `continuity-test-${randomUUID()}`;
+const llm = new LlmClient(new FixtureTransport(join(process.cwd(), "../../fixtures/llm")), {
+  afterCall: async (call) => void (await prisma.llmCall.create({ data: call })),
+});
+const deps: Deps = {
+  prisma,
+  redis,
+  storage: createStorage(process.env as never),
+  registry: new ProviderRegistry("mock"),
+  llm,
+  logger: pino({ level: "silent" }),
+};
+
+/** Small test media made with ffmpeg (lavfi sources need no input files). */
+async function media(source: string, ext: "png" | "mp4"): Promise<Buffer> {
+  const dir = await mkdtemp(join(tmpdir(), "fl-test-"));
+  const out = join(dir, `x.${ext}`);
+  const args = ext === "png" ? ["-f", "lavfi", "-i", source, "-frames:v", "1", out] : ["-f", "lavfi", "-i", source, "-pix_fmt", "yuv420p", out];
+  await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args]);
+  const bytes = await readFile(out);
+  await rm(dir, { recursive: true, force: true });
+  return bytes;
+}
+
+/** char + location -> keyframe -> video, all with outputs in MinIO. Returns the video node id. */
+async function shot(action: string, videoSource: string) {
+  const project = await prisma.project.create({ data: { userId, title: "continuity" } });
+  const node = async (type: "character_sheet" | "location_ref" | "shot_keyframe" | "shot_video", params: object, bytes: Buffer, ext: string) => {
+    const n = await prisma.node.create({ data: { projectId: project.id, type, params, provider: "mock", modelId: "mock:x", seed: 1, status: "succeeded", outputHash: "h" } });
+    const key = `projects/${project.id}/nodes/${n.id}/test.${ext}`;
+    await deps.storage.put(key, bytes, ext === "png" ? "image/png" : "video/mp4");
+    return prisma.node.update({ where: { id: n.id }, data: { outputKey: key } });
+  };
+  const char = await node("character_sheet", { description: "woman, red jacket" }, await media("color=c=red:s=320x240", "png"), "png");
+  const loc = await node("location_ref", { description: "rooftop" }, await media("color=c=blue:s=320x240", "png"), "png");
+  const kf = await node("shot_keyframe", { action, camera: "wide" }, await media("color=c=green:s=320x240", "png"), "png");
+  const vid = await node("shot_video", { motionPrompt: "push in", durationSec: 2 }, await media(videoSource, "mp4"), "mp4");
+  await prisma.edge.createMany({
+    data: [
+      { projectId: project.id, fromNodeId: char.id, toNodeId: kf.id },
+      { projectId: project.id, fromNodeId: loc.id, toNodeId: kf.id },
+      { projectId: project.id, fromNodeId: kf.id, toNodeId: vid.id },
+    ],
+  });
+  return { projectId: project.id, videoId: vid.id };
+}
+
+const check = async (s: { projectId: string; videoId: string }) => {
+  const jobId = await prisma.$transaction((tx) =>
+    enqueueContinuityJob(tx, { projectId: s.projectId, nodeId: s.videoId, inputHash: "h", provider: "fixture", idempotencyKey: randomUUID() }),
+  );
+  return { jobId, verdict: await processContinuity(deps, jobId) };
+};
+const llmCalls = (projectId: string) => prisma.llmCall.count({ where: { projectId, purpose: "continuity" } });
+
+beforeAll(async () => {
+  await prisma.user.create({ data: { id: userId, name: "continuity test" } });
+});
+afterAll(async () => {
+  await prisma.project.deleteMany({ where: { userId } });
+  await prisma.user.delete({ where: { id: userId } });
+  await Promise.all([prisma.$disconnect(), redis.quit()]);
+});
+
+describe("continuity checker", () => {
+  it("a mock video gets a green badge, stored with its two frames", async () => {
+    const s = await shot("she looks over the edge", "testsrc=s=320x240:d=2");
+    const { jobId, verdict } = await check(s);
+    expect(verdict?.score).toBe("green");
+    expect(await llmCalls(s.projectId)).toBe(1);
+
+    const result = await prisma.continuityResult.findFirstOrThrow({ where: { jobId } });
+    expect(result.framesKeys).toHaveLength(2);
+    expect((await prisma.job.findUniqueOrThrow({ where: { id: jobId } })).status).toBe("succeeded");
+  });
+
+  it("re-running on the same frames uses the cache: no new LLM call", async () => {
+    const s = await shot("she looks over the edge", "testsrc2=s=320x240:d=2");
+    await check(s);
+    const again = await check(s);
+    expect(again.verdict?.score).toBe("green");
+    expect(await llmCalls(s.projectId)).toBe(1);
+    expect(await prisma.continuityResult.count({ where: { nodeId: s.videoId } })).toBe(2);
+  });
+
+  it("a drifted shot comes back red with the worst frame's reason", async () => {
+    const s = await shot("he turns [fixture:red]", "smptebars=s=320x240:d=2");
+    const { verdict } = await check(s);
+    expect(verdict).toMatchObject({ score: "red", sameFace: 4.5, outfitMatches: false });
+    expect(verdict?.reason).toContain("different person");
+  });
+});

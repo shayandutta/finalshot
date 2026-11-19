@@ -26,6 +26,13 @@ export class JobsController {
     return result;
   }
 
+  /** 202 { jobId }: queue a continuity re-check for a shot video. */
+  @Post("nodes/:id/continuity")
+  @HttpCode(202)
+  continuity(@UserId() userId: string, @Param("id") id: string, @Headers("idempotency-key") key: unknown) {
+    return this.jobs.checkContinuity(userId, id, validate(IdempotencyKey, key));
+  }
+
   /** 202 { jobIds, skipped, estimatedCredits }. ?scope=all also generates idle and failed nodes. */
   @Post("projects/:id/regenerate-stale")
   @HttpCode(202)

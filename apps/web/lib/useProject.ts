@@ -41,7 +41,14 @@ export function useProject(projectId: string, onEvent?: (e: ProgressEvent) => vo
       const parsed = ProgressEventSchema.safeParse(JSON.parse(msg.data));
       if (!parsed.success) return;
       const ev = parsed.data;
-      setProject((p) => p && { ...p, nodes: p.nodes.map((n) => (n.id === ev.nodeId ? { ...n, status: ev.status } : n)) });
+      setProject((p) => p && {
+        ...p,
+        nodes: p.nodes.map((n) =>
+          n.id !== ev.nodeId ? n
+            : ev.continuity ? { ...n, status: ev.status, continuity: { ...n.continuity, ...ev.continuity }, continuityJob: null }
+            : { ...n, status: ev.status },
+        ),
+      });
       if (ev.message) setMessages((m) => ({ ...m, [ev.nodeId]: ev.message! }));
       if (ev.status !== "running" && ev.status !== "queued") refreshSoon();
       onEventRef.current?.(ev);
