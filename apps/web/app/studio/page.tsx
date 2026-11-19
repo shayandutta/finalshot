@@ -1,14 +1,26 @@
 "use client";
-import { Film, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { GlassRing } from "@/components/landing/GlassRing";
+import { MediaSlot } from "@/components/landing/MediaSlot";
+import { XrayToggle } from "@/components/XrayToggle";
 import { api } from "@/lib/api";
 import type { ProjectSummary } from "@/lib/types";
 
-/** Studio home: project list + new project. Posters and Quickstart arrive later. */
-export default function Home() {
+/** Status chip text from real counts only. */
+function status(s: ProjectSummary["summary"]): { text: string; tone: string } | null {
+  if (!s) return null;
+  if (s.generating) return { text: "generating…", tone: "text-info border-info/40" };
+  if (s.shots === 0) return { text: "no shots yet", tone: "text-text-muted border-[var(--border)]" };
+  if (s.drifted > 0) return { text: `${s.drifted} drifted`, tone: "text-bad border-bad/40" };
+  if (s.checked === s.shots) return { text: `${s.shots} shots · all checked`, tone: "text-ok border-ok/40" };
+  return { text: `${s.shots} shots`, tone: "text-text-muted border-[var(--border)]" };
+}
+
+/** Studio home (VISUAL_PASS §5). */
+export default function Studio() {
   const router = useRouter();
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [title, setTitle] = useState("");
@@ -29,44 +41,51 @@ export default function Home() {
   };
 
   return (
-    <main className="mx-auto max-w-5xl px-8 py-14">
-      <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent">frameloop · studio</p>
-      <h1 className="mt-3 text-5xl font-semibold tracking-tight">Your <em className="font-serif font-normal">films</em></h1>
+    <div className="min-h-screen">
+      <nav className="wrap flex h-20 items-center justify-between" aria-label="Studio">
+        <Link href="/" className="flex items-center gap-2.5 text-[17px] font-medium tracking-tight"><GlassRing size={26} /> frameloop</Link>
+        <XrayToggle />
+      </nav>
+      <main className="wrap pb-32 pt-[clamp(48px,10vh,120px)]">
+        <p className="label text-text-muted">frameloop · studio</p>
+        <h1 className="display t-section mt-4">Your <span className="accent-word">films</span></h1>
 
-      <form onSubmit={create} className="mt-10 flex gap-2">
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Name a new film…"
-          aria-label="New film title"
-          className="flex-1 glass-2 rounded-card px-4 py-3 text-text placeholder:text-text-faint focus:border-accent focus:outline-none"
-        />
-        <button className="inline-flex items-center gap-2 rounded-card bg-accent px-5 font-medium text-accent-fg hover:brightness-110">
-          <Plus size={16} /> New film
-        </button>
-      </form>
+        <form onSubmit={create} className="mt-14 flex items-center gap-2 rounded-full border border-[var(--border)] bg-white/[0.04] p-2 pl-6 focus-within:border-[var(--border-strong)]">
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Name a new film…" aria-label="New film title"
+            className="min-w-0 flex-1 bg-transparent text-lg text-[var(--text)] placeholder:text-text-muted focus:outline-none" />
+          <button className="pill pill-solid shrink-0">New film <span aria-hidden>↗</span></button>
+        </form>
 
-      {projects === null && <div className="mt-10 grid grid-cols-3 gap-4">{[0, 1, 2].map((i) => <div key={i} className="h-36 animate-pulse rounded-card bg-surface-1" />)}</div>}
+        {projects === null && (
+          <div className="mt-16 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="slot-ph relative aspect-video rounded-[var(--radius)]" />)}</div>
+        )}
+        {projects?.length === 0 && <p className="display mt-24 text-center text-[clamp(32px,4vw,64px)] text-text-muted">Your first film starts with a <span className="accent-word">sentence.</span></p>}
 
-      {projects?.length === 0 && (
-        <p className="mt-16 text-center font-serif text-3xl text-text-muted">Your first film starts with a sentence.</p>
-      )}
-
-      {projects && projects.length > 0 && (
-        <ul className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {projects.map((p) => (
-            <li key={p.id}>
-              <Link href={`/projects/${p.id}`} className="group block glass-1 prism rounded-card p-5 transition-transform hover:-translate-y-1">
-                <div className="flex aspect-[832/480] items-center justify-center rounded-chip bg-surface-2 text-text-faint">
-                  <Film size={28} strokeWidth={1.25} aria-hidden />
-                </div>
-                <h2 className="mt-4 truncate font-serif text-2xl group-hover:text-accent">{p.title}</h2>
-                <p className="mt-1 font-mono text-xs text-text-faint">{new Date(p.createdAt).toLocaleString()}</p>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </main>
+        {projects && projects.length > 0 && (
+          <ul className="mt-16 grid gap-x-6 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
+            {projects.map((p) => {
+              const chip = status(p.summary);
+              return (
+                <li key={p.id}>
+                  <Link href={`/projects/${p.id}`} className="group block transition-transform duration-300 hover:-translate-y-0.5">
+                    <div className="relative overflow-hidden rounded-[var(--radius)]">
+                      <MediaSlot media={{ slot: `studio.${p.id}`, kind: "image", ratio: "16/9", alt: `${p.title} poster`, src: p.summary?.posterUrl ?? undefined }} showLabel={false} />
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/0 to-white/0 transition-colors group-hover:via-white/[0.04] group-hover:to-white/[0.10]" />
+                    </div>
+                    <div className="mt-4 flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h2 className="display truncate text-[24px]">{p.title}</h2>
+                        <p className="mt-1 font-mono text-xs text-text-muted">{new Date(p.createdAt).toLocaleDateString()}</p>
+                      </div>
+                      {chip && <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] ${chip.tone}`}>{chip.text}</span>}
+                    </div>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </main>
+    </div>
   );
 }

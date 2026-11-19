@@ -62,8 +62,8 @@ function FrameNodeView({ data, selected }: NodeProps<FrameNodeType>) {
           </div>
         )}
         {!node.outputUrl && (
-          <div className="flex h-full items-center justify-center text-text-faint">
-            <meta.icon size={28} strokeWidth={1.25} aria-hidden />
+          <div className="slot-ph relative h-full w-full overflow-hidden">
+            <span className="label absolute bottom-2 left-2 text-[9px] text-text-muted">{meta.label} · {meta.media}</span>
           </div>
         )}
       </div>

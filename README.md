@@ -20,7 +20,7 @@ From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted
 | 9a | Cloudflare Workers AI images (FLUX.2 klein) + daily neuron budget | done |
 | 9b | Kaggle video (Wan 2.2 TI2V-5B notebook), batches, GPU-minutes budget, one-run lock | done |
 | 11 | Glass theme (tokens, 3 glass depths + fallbacks, X-ray toggle, quota chips) across all app screens | done |
-| 14 (static) | Landing page at `/` (hero, the loop, how it works, under the glass, CTA); studio moved to `/studio`; copy in `apps/web/lib/landing.ts`, CMS-driven in 12-14 | done |
+| 14 (static) | Landing page at `/` per VISUAL_PASS.md (media slots + placeholders, copy in `apps/web/content/landing.ts`, Zod schemas in `packages/shared/src/cms.ts`); studio at `/studio` | done |
 
 ## Prerequisites
 

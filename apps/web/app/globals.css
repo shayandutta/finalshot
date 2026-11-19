@@ -5,23 +5,25 @@
  * never raw hex. Dark is the default; [data-theme="light"] is "daylight".
  */
 :root {
-  /* Glass (SPEC_ADDENDUM_2 §2): panes of glass floating over a near-black stage. */
-  --bg: #07080a;
-  --surface-1: rgb(255 255 255 / 0.045); /* glass-1 */
-  --surface-2: rgb(255 255 255 / 0.07);  /* glass-2 */
-  --surface-3: rgb(255 255 255 / 0.10);  /* glass-3 */
+  /* VISUAL_PASS §1: near-black stage, warm off-white type, hairlines; glass only over media */
+  --bg: #0a0a0a;
+  --surface-1: rgb(255 255 255 / 0.04);
+  --surface-2: rgb(255 255 255 / 0.06);
+  --surface-3: rgb(255 255 255 / 0.09);
   --glass-blur-1: 16px;
   --glass-blur-2: 20px;
   --glass-blur-3: 24px;
   --glass-highlight: rgb(255 255 255 / 0.18);
-  --glass-border: rgb(255 255 255 / 0.08);
-  --border: rgb(255 255 255 / 0.08);
-  --border-strong: rgb(255 255 255 / 0.16);
-  --text: #f3f6f8;
-  --text-muted: #b4bec7;
-  --text-faint: #8a959f;
-  --accent: #d6f3ff; /* prism ice */
-  --accent-fg: #061018;
+  --glass-border: rgb(255 255 255 / 0.10);
+  --border: rgb(255 255 255 / 0.10);
+  --border-strong: rgb(255 255 255 / 0.18);
+  --text: #efeee8;
+  --text-muted: #8b8a85;
+  --text-faint: #8b8a85;
+  --text-dim: #3a3a38;
+  --accent: #efeee8; /* the solid off-white pill */
+  --accent-fg: #0a0a0a;
+  --gold: rgb(200 169 106 / 0.6);
   --live: #ff5a5a;
   --ok: #5fd39a;
   --warn: #f0c65a;
@@ -74,17 +76,43 @@
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-serif: var(--font-instrument-serif);
+  --font-display: var(--font-inter-tight);
+  --color-text-dim: var(--text-dim);
 }
 
 body {
   color: var(--text);
-  /* soft light pools behind the glass, so panels have something to refract */
-  background:
-    radial-gradient(1200px 600px at 10% -10%, rgb(120 200 255 / 0.10), transparent 60%),
-    radial-gradient(900px 500px at 110% 10%, rgb(255 255 255 / 0.06), transparent 60%),
-    var(--bg);
-  background-attachment: fixed;
+  background: var(--bg);
 }
+
+/* Type scale (VISUAL_PASS §1) */
+.display { font-family: var(--font-inter-tight), sans-serif; font-weight: 550; letter-spacing: -0.05em; line-height: 0.9; }
+.t-hero { font-size: clamp(64px, 10vw, 200px); }
+.t-section { font-size: clamp(52px, 8vw, 160px); }
+.t-tab { font-size: clamp(40px, 5vw, 96px); }
+.label { font-family: var(--font-geist-mono), monospace; font-size: 11px; text-transform: uppercase; letter-spacing: 0.2em; }
+.accent-word { font-family: var(--font-instrument-serif), serif; font-style: italic; font-weight: 400; letter-spacing: -0.02em; }
+.wrap { max-width: 1600px; margin-inline: auto; padding-inline: 6vw; }
+.section-pad { padding-block: clamp(120px, 18vh, 220px); }
+
+/* Pills (VISUAL_PASS §1): glass for nav/secondary, solid off-white for the primary CTA */
+.pill { display: inline-flex; align-items: center; gap: 0.5rem; height: 44px; padding-inline: 20px; border-radius: 999px; font-size: 15px; font-weight: 500; transition: background 200ms, transform 200ms; }
+.pill-glass { background: rgb(255 255 255 / 0.06); border: 1px solid var(--border); color: var(--text); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.pill-glass:hover { background: rgb(255 255 255 / 0.12); }
+.pill-solid { background: var(--text); color: #0a0a0a; }
+.pill-solid:hover { transform: translateY(-1px); }
+
+/* Film grain across the site (SVG noise, 3%) */
+.grain { position: fixed; inset: 0; z-index: 60; pointer-events: none; opacity: 0.03;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+
+/* Media slot placeholder: an unlit stage, never a broken image */
+.slot-ph { background: linear-gradient(160deg, #141414, #0d0d0d); }
+.slot-ph::before { content: ""; position: absolute; inset: -30%; background: radial-gradient(35% 35% at 50% 50%, rgb(239 238 232 / 0.07), transparent 70%); animation: drift 20s ease-in-out infinite alternate; }
+@keyframes drift { from { transform: translate(-12%, -8%); } to { transform: translate(14%, 10%); } }
+@keyframes bob { 50% { transform: translateY(6px); } }
+@keyframes slowscale { from { transform: scale(1); } to { transform: scale(1.06); } }
+@keyframes caret { 50% { opacity: 0; } }
 
 /* Glass panels, 3 depth levels: translucent fill, blur, top-edge highlight, hairline border */
 .glass-1, .glass-2, .glass-3 {
@@ -151,6 +179,10 @@ body {
 .sweep { animation: sweep 1.4s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .sweep, .live-dot { animation: none; }
+  .sweep, .live-dot, .slot-ph::before { animation: none; }
+  .motion-anim { animation: none !important; }
   * { transition: none !important; }
 }
+
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

@@ -21,9 +21,33 @@ export class ProjectsController {
     return this.graph.createProject(userId, title);
   }
 
+  /** Projects + a small read-only summary for the studio cards: poster, shot count, drift, generating. */
   @Get()
-  list(@UserId() userId: string) {
-    return this.graph.listProjects(userId);
+  async list(@UserId() userId: string) {
+    const projects = await this.graph.listProjects(userId);
+    const ids = projects.map((p) => p.id);
+    const [nodes, results] = await Promise.all([
+      this.prisma.db.node.findMany({ where: { projectId: { in: ids } }, select: { id: true, projectId: true, type: true, status: true, outputKey: true, outputHash: true } }),
+      this.prisma.db.continuityResult.findMany({ where: { node: { projectId: { in: ids } } }, orderBy: { createdAt: "desc" }, select: { nodeId: true, score: true, job: { select: { inputHash: true } } } }),
+    ]);
+    return Promise.all(
+      projects.map(async (p) => {
+        const mine = nodes.filter((n) => n.projectId === p.id);
+        const videos = mine.filter((n) => n.type === "shot_video");
+        const verdict = (v: (typeof videos)[number]) => results.find((r) => r.nodeId === v.id && r.job.inputHash === v.outputHash)?.score;
+        const poster = mine.find((n) => n.type === "shot_keyframe" && n.outputKey?.endsWith(".png")) ?? mine.find((n) => n.outputKey?.endsWith(".png"));
+        return {
+          ...p,
+          summary: {
+            shots: videos.length,
+            checked: videos.filter((v) => verdict(v)).length,
+            drifted: videos.filter((v) => verdict(v) === "red").length,
+            generating: mine.some((n) => ["queued", "running"].includes(n.status)),
+            posterUrl: poster?.outputKey ? await this.storage.storage.presignedUrl(poster.outputKey, 3600) : null,
+          },
+        };
+      }),
+    );
   }
 
   @Get(":id")

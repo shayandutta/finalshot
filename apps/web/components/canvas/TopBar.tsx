@@ -2,6 +2,7 @@
 import { ArrowLeft, BarChart3, Clapperboard, Coins, FileText, Play, RefreshCw, Wrench } from "lucide-react";
 import Link from "next/link";
 import { QuotaChips } from "../QuotaChips";
+import { XrayToggle } from "../XrayToggle";
 import type { StalePreview } from "@frameloop/shared";
 
 const btn = "inline-flex items-center gap-1.5 rounded-chip px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-40";
@@ -27,7 +28,7 @@ export function TopBar(props: {
         <Link href="/studio" className="rounded-chip p-1.5 text-text-muted hover:bg-surface-2" aria-label="Back to studio">
           <ArrowLeft size={16} />
         </Link>
-        <h1 className="font-serif text-2xl leading-none">{props.title}</h1>
+        <h1 className="display text-2xl leading-none">{props.title}</h1>
       </div>
       <div className="flex items-center gap-2">
         <Link href={`/projects/${props.projectId}/quickstart`} className={`${btn} text-text-muted hover:bg-surface-2`}>
@@ -40,6 +41,7 @@ export function TopBar(props: {
           <BarChart3 size={14} /> Report
         </Link>
         <QuotaChips />
+        <XrayToggle className="!h-8 !px-3 text-sm" />
         <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 font-mono text-xs text-text-muted" title="Available credits">
           <Coins size={13} aria-hidden /> {props.credits ?? "—"}
         </span>

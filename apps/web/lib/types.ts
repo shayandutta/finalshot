@@ -47,4 +47,5 @@ export interface ProjectSummary {
   id: string;
   title: string;
   createdAt: string;
+  summary?: { shots: number; checked: number; drifted: number; generating: boolean; posterUrl: string | null };
 }

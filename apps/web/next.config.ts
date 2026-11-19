@@ -8,6 +8,8 @@ if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 const config: NextConfig = {
   transpilePackages: ["@frameloop/shared"],
+  // keep the dev badge away from bottom-left UI (VISUAL_PASS §3.1)
+  devIndicators: { position: "bottom-right" },
   env: {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000",
     // single dev user (SPEC §2). Visible in the browser bundle: dev only.
