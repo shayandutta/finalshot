@@ -79,3 +79,11 @@ describe("redact", () => {
     expect(out).not.toContain("abc.def");
   });
 });
+
+describe("Gemini response schema", () => {
+  it("keeps shape, types, enums and required fields, drops bounds Gemini rejects as 'too many states'", async () => {
+    const { stripBounds } = await import("./client");
+    const s = stripBounds({ type: "object", required: ["a"], properties: { a: { type: "array", maxItems: 10, items: { type: "string", maxLength: 40, enum: ["x", "y"] } }, n: { type: "integer", minimum: 3, maximum: 8, default: 5 } } }) as Record<string, any>;
+    expect(s).toEqual({ type: "object", required: ["a"], properties: { a: { type: "array", items: { type: "string", enum: ["x", "y"] } }, n: { type: "integer" } } });
+  });
+});

@@ -117,5 +117,18 @@ function stripFences(text: string): string {
 /** Zod -> JSON Schema for Gemini's responseJsonSchema (drop the $schema meta key). */
 function toGeminiSchema(schema: z.ZodType): unknown {
   const { $schema: _ignored, ...rest } = z.toJSONSchema(schema, { unrepresentable: "any" }) as Record<string, unknown>;
-  return rest;
+  return stripBounds(rest);
+}
+
+/**
+ * Gemini rejects response schemas with "too many states" (HTTP 400) once lengths, item counts and
+ * number bounds pile up on a nested schema (the v7 shot list hit it, 2026-11-21). Those bounds are
+ * enforced by Zod after the reply anyway (and fed back into the repair loop), so the schema sent
+ * to the model keeps only the shape, types, enums and required fields.
+ */
+const BOUND_KEYS = new Set(["minItems", "maxItems", "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "pattern", "format", "default", "additionalProperties"]);
+export function stripBounds(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(stripBounds);
+  if (!node || typeof node !== "object") return node;
+  return Object.fromEntries(Object.entries(node as Record<string, unknown>).filter(([k]) => !BOUND_KEYS.has(k)).map(([k, v]) => [k, stripBounds(v)]));
 }
