@@ -41,11 +41,13 @@ export const imageModel = (id: string) => IMAGE_MODELS.find((m) => m.id === id);
 
 export interface VideoModelInfo {
   id: string;
-  provider: "modal" | "kaggle" | "cloudflare" | "fal" | "local";
+  provider: "modal" | "kaggle" | "cloudflare" | "fal" | "local" | "study";
   label: string;
   usdPerSec: number | null; // null = your own credit/quota (Modal: H100 seconds; Kaggle: free GPU hours)
   licence: { name: string; commercial: boolean | null; note?: string };
   defaultable: boolean;
+  /** false = study / bake-off only (vendor-study/): never registered, picked, defaulted or shipped */
+  shippable?: boolean;
 }
 
 /** Video models (Q8). Default: Wan2.2 on Modal (picked from the bake-off); unconfirmed licences never default. */
@@ -57,7 +59,21 @@ export const VIDEO_MODELS: VideoModelInfo[] = [
   { id: "modal:ltx2", provider: "modal", label: "LTX-2 distilled, with audio (Modal H100)", usdPerSec: 0.014, licence: { name: "LTX-2 Community License (weights); code Apache-2.0", commercial: null, note: "commercial terms unconfirmed: never a default until the licence is checked" }, defaultable: false },
   { id: "cfv:lightricks/ltx-2-5-fast", provider: "cloudflare", label: "LTX-2.5 fast, 720p, audio (Cloudflare)", usdPerSec: 0.09, licence: { name: "Cloudflare third-party model terms", commercial: true }, defaultable: false },
   { id: "cfv:bytedance/seedance-2.0", provider: "cloudflare", label: "Seedance 2.0, 480p, audio (Cloudflare)", usdPerSec: 0.07, licence: { name: "Cloudflare third-party model terms", commercial: true }, defaultable: false },
+  // study only (vendor-study/, docs/VIMAX_PORT.md): bake-off experiments, NOT SHIPPABLE
+  { id: "study:holocine", provider: "study", label: "HoloCine multi-shot (study only)", usdPerSec: null, licence: { name: "CC BY-NC-SA 4.0", commercial: false, note: "non-commercial: study and bake-offs only, never in apps/ or packages/" }, defaultable: false, shippable: false },
 ];
+
+/**
+ * Third-party projects we study but never ship (vendor-study/, gitignored). Nothing in apps/ or
+ * packages/ may import, call or copy them. ViMax (MIT) is the exception: its prompts/agents are
+ * ported into the TypeScript planner with credit in THIRD_PARTY_NOTICES.md.
+ */
+export const NOT_SHIPPABLE = [
+  { name: "OpenMontage", licence: "AGPL-3.0", use: "internal study only" },
+  { name: "HoloCine", licence: "CC BY-NC-SA 4.0 (non-commercial)", use: "internal study and bake-off experiments only" },
+] as const;
+
+export const isShippableVideoModel = (id: string) => VIDEO_MODELS.find((m) => m.id === id)?.shippable !== false;
 
 /** The video model picker in the composer: what the user can choose per film. */
 export const VIDEO_CHOICES = [

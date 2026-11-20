@@ -404,3 +404,32 @@ model UserAsset {
 
   @@index([userId, createdAt])
 }
+
+// ---- Golden gate (ROADMAP.md §3): Shayan's ratings and private gallery comparisons ----
+
+/// "Would I post this?" 1-5, per golden run and idea (/admin/golden).
+model GoldenRating {
+  id        String   @id @default(cuid())
+  runId     String // folder name under out/golden (or "fixtures")
+  ideaId    String
+  rating    Int // 1-5
+  notes     String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([runId, ideaId])
+}
+
+/// A video Shayan uploaded by hand from a public gallery (Keyframe / Higgsfield) to compare against.
+/// Private to /admin/golden: never shown anywhere else, never used for training or generation.
+model GoldenGallery {
+  id          String   @id @default(cuid())
+  storageKey  String
+  mimeType    String
+  sizeBytes   Int
+  source      String // e.g. "Keyframe gallery", "Higgsfield gallery"
+  description String   @default("") // what the scene is, in our own words
+  ideaId      String? // the "compare with gallery" golden idea written for it
+  status      String   @default("uploading") // uploading | ready
+  createdAt   DateTime @default(now())
+}

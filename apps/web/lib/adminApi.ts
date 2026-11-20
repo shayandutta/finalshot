@@ -17,7 +17,24 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+export interface GoldenLedgerEntry { id: string; label: string; ok: boolean | null; detail: string }
+export interface GoldenIdeaRun {
+  ideaId: string; dir: string; title: string; text: string; aspect: string; durationSec: number; kind: string; mode: string; status: string; error?: string; hasFilm: boolean;
+  keyframes: string[]; clips: { shotId: string; file: string; sheet: string }[];
+  ledger: GoldenLedgerEntry[]; metrics: { locksPassed: number; locksTotal: number; duplicateKeyframes: number; mainSubjectStills: number; costUsd: number; minutes: number } | null; diff: string[];
+  rating: { rating: number; notes: string } | null;
+}
+export interface GoldenGalleryItem { id: string; source: string; description: string; ideaId: string | null; url: string; createdAt: string }
+export const goldenFileUrl = (runId: string, path: string) => `${API_URL}/admin/golden/file?${new URLSearchParams({ run: runId, path })}`;
+
 export const adminApi = {
+  goldenRuns: () => request<{ runId: string; ideas: GoldenIdeaRun[] }[]>("GET", "/admin/golden/runs"),
+  goldenRate: (runId: string, ideaId: string, rating: number, notes: string) => request("PUT", "/admin/golden/ratings", { runId, ideaId, rating, notes }),
+  goldenGallery: () => request<GoldenGalleryItem[]>("GET", "/admin/golden/gallery"),
+  goldenGalleryUpload: (f: File, source: string, description: string) => request<{ id: string; uploadUrl: string; contentType: string }>("POST", "/admin/golden/gallery/uploads", { filename: f.name, mimeType: f.type, sizeBytes: f.size, source, description }),
+  goldenGalleryComplete: (id: string) => request("POST", `/admin/golden/gallery/${id}/complete`),
+  goldenGalleryEdit: (id: string, body: { source?: string; description?: string; ideaId?: string | null }) => request("PUT", `/admin/golden/gallery/${id}`, body),
+  goldenGalleryRemove: (id: string) => request("DELETE", `/admin/golden/gallery/${id}`),
   login: (email: string, password: string) => request<AdminMe>("POST", "/admin/auth/login", { email, password }),
   me: () => request<AdminMe>("GET", "/admin/auth/me"),
   changePassword: (currentPassword: string, newPassword: string) => request<{ ok: true }>("POST", "/admin/auth/change-password", { currentPassword, newPassword }),
