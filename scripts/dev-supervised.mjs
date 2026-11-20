@@ -3,12 +3,17 @@
  * pnpm dev:supervised — like `pnpm dev`, but one crashed process never stops the others.
  * Builds the packages once, then runs api, worker and web side by side; any of them that exits
  * is restarted after a short back-off (longer if it keeps crashing). Ctrl+C stops everything.
+ * Health watchdog: a process that is running but not answering (api /health on 4000, web on 3000)
+ * for 20 s is killed with its whole process group and restarted the same way.
  * Logs are prefixed [api] / [worker] / [web].
  */
 import { spawn, spawnSync } from "node:child_process";
 
 const APPS = ["api", "worker", "web"];
 const COLORS = { api: "\x1b[36m", worker: "\x1b[35m", web: "\x1b[32m" };
+const HEALTH = { api: `${process.env.API_URL ?? "http://localhost:4000"}/health`, web: process.env.WEB_URL ?? "http://localhost:3000/" };
+const HEALTH_FAIL_MS = 20_000; // down this long -> restart
+const STARTUP_GRACE_MS = 120_000; // first compile/boot may take a while before it ever answers
 let stopping = false;
 const children = new Map();
 
@@ -26,7 +31,9 @@ function prefix(app, chunk) {
 function start(app, attempt = 0) {
   if (stopping) return;
   const startedAt = Date.now();
-  const child = spawn("pnpm", ["--filter", `@frameloop/${app}`, "dev"], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+  // own process group, so a restart also kills what nest/next started (the hung server itself)
+  const child = spawn("pnpm", ["--filter", `@frameloop/${app}`, "dev"], { stdio: ["ignore", "pipe", "pipe"], env: process.env, detached: true });
+  child.startedAt = startedAt;
   children.set(app, child);
   child.stdout.on("data", (c) => prefix(app, c));
   child.stderr.on("data", (c) => prefix(app, c));
@@ -41,11 +48,48 @@ function start(app, attempt = 0) {
   });
 }
 
+function killGroup(child, signal) {
+  try {
+    process.kill(-child.pid, signal);
+  } catch {
+    child.kill(signal);
+  }
+}
+
 for (const app of APPS) start(app);
+
+/** Watchdog: running but not answering for HEALTH_FAIL_MS -> kill the group; the exit handler restarts it. */
+const health = new Map(); // app -> { up: boolean once answered, failingSince }
+async function watch() {
+  for (const [app, url] of Object.entries(HEALTH)) {
+    const child = children.get(app);
+    if (!child || stopping) continue;
+    const h = health.get(child) ?? { up: false, failingSince: null };
+    health.set(child, h);
+    let ok = false;
+    try {
+      ok = (await fetch(url, { signal: AbortSignal.timeout(4000) })).ok;
+    } catch {}
+    if (ok) {
+      h.up = true;
+      h.failingSince = null;
+      continue;
+    }
+    if (!h.up && Date.now() - child.startedAt < STARTUP_GRACE_MS) continue;
+    h.failingSince ??= Date.now();
+    if (Date.now() - h.failingSince >= HEALTH_FAIL_MS && !h.killed) {
+      h.killed = true;
+      prefix(app, `not answering on ${url} for ${HEALTH_FAIL_MS / 1000}s; restarting`);
+      killGroup(child, "SIGTERM");
+      setTimeout(() => { if (children.get(app) === child) killGroup(child, "SIGKILL"); }, 5000).unref();
+    }
+  }
+}
+setInterval(() => void watch(), 5000).unref();
 
 const stop = () => {
   stopping = true;
-  for (const c of children.values()) c.kill("SIGTERM");
+  for (const c of children.values()) killGroup(c, "SIGTERM");
   setTimeout(() => process.exit(0), 3000).unref();
 };
 process.on("SIGINT", stop);
