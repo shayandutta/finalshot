@@ -28,6 +28,7 @@ export const ParamsSchemas = {
     platePeople: z.number().int().min(0).max(20).optional(), // people already in that photo (they become our subject)
     interior: z.boolean().optional(), // false = open air (no rooms, windows or ceilings)
     light: z.string().max(300).optional(), // this place's own light, written by the planner
+    crowd: z.boolean().optional(), // bystanders belong here (a busy market): not counted as cast
   }),
   shot_keyframe: z.object({
     action: z.string().min(1).max(2000),
@@ -40,6 +41,8 @@ export const ParamsSchemas = {
     accessories: z.array(z.string().max(80)).max(10).optional(), // the judge checks each one (a miss = regenerate)
     others: z.array(z.string().max(600)).max(6).optional(), // one-shot people/subjects: text only, no reference image
     styleAssetKey: z.string().max(300).optional(), // the user's photo as colour/mood reference (role style)
+    framingText: z.string().max(200).optional(), // the user's own size/lens/speed words, verbatim
+    emotion: z.string().max(200).optional(), // the user's own emotion words; the judge checks the face
   }),
   shot_video: z.object({
     motionPrompt: z.string().min(1).max(2000),
@@ -47,6 +50,7 @@ export const ParamsSchemas = {
     motion: z.enum(["live", "ambient"]).optional(), // ambient -> living still (still:ffmpeg)
     cameraMove: z.enum(CAMERA_MOVES).optional(),
     cameraMoveText: z.string().max(300).optional(), // the user's own words for the move, verbatim
+    framingText: z.string().max(200).optional(), // "slow motion", "macro": the user's words, verbatim
   }),
   final_film: z.object({
     // ordered shot_video node ids; empty means "use edge order"

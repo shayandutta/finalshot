@@ -32,7 +32,11 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   if (!job || job.status === "succeeded" || job.status === "failed") return; // already handled
 
   const log = deps.logger.child({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId });
-  const parents = (await prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } })).map((e) => e.from);
+  const allParents = (await prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } })).map((e) => e.from);
+  // a keyframe whose location image failed its checks goes on without it (the prompt still describes
+  // the place); the job records it, so the ledger says what happened
+  const droppedLocation = job.node.type === "shot_keyframe" ? allParents.filter((p) => p.type === "location_ref" && p.status === "failed") : [];
+  const parents = allParents.filter((p) => !droppedLocation.includes(p));
 
   // Parents first. A parent that is still generating: wait (re-check in 2s).
   // A parent that is not generating and has no valid output: this job cannot run.
@@ -89,14 +93,15 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const extra = await Promise.all(assetKeys.map(async (k) => toPng(await deps.storage.get(k))));
     // order matters: the prompt's "Image N" lines follow it (identity photo first, style photo last)
     const images = np.referenceAssetKey ? [extra[0]!, ...parentImages, ...extra.slice(1)] : [...parentImages, ...extra];
-    return buildGenInput(job.node, usedRefs, images, size);
+    // a failed location image still gives its description (text only, no "Image N" line)
+    return buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true }))], images, size);
   };
 
   /** submit (with the exact request stored) -> poll -> download. */
   const generate = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {
     const referenceAssetKeys = [...assetKeys, ...uploadedParents];
     const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
-    const request = { ...(kept ? { batch: kept } : {}), modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...adapter.describeRequest?.(input), ...extra };
+    const request = { ...(kept ? { batch: kept } : {}), modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...adapter.describeRequest?.(input), ...extra };
     await prisma.job.update({ where: { id: job.id }, data: { request } });
     const { providerJobId: id } = await adapter.submit(input);
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });

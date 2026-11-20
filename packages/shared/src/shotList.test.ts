@@ -118,6 +118,41 @@ describe("A2 planner rules (ROADMAP R2, R6, R7)", () => {
   });
 });
 
+describe("A2 gate fixes: variety, framing/emotion locks, scene light", () => {
+  const base = () => ({
+    title: "t", realPeople: [],
+    characters: [{ id: "c1", name: "Tom", description: "a man", appearance: { face: "oval", hair: "short dark", build: "slim", outfit: "navy sweater", footwear: "black shoes" } }],
+    locations: [{ id: "l1", name: "Study", description: "a small study by a window", interior: true, light: "dusk, cool blue window light" }],
+    locks: [] as { kind: "framing" | "emotion"; text: string }[],
+    shots: [
+      { id: "s1", order: 1, characterIds: ["c1"], locationId: "l1", action: "He reads the letter.", firstFrame: "Medium shot, eye level. He holds a letter in both hands, eyes on the page.", camera: "medium" as const, durationSec: 5 },
+      { id: "s2", order: 2, characterIds: ["c1"], locationId: "l1", action: "He tears up.", firstFrame: "Close shot, eye level. His face, eyes wet, a tear on his cheek.", camera: "close" as const, durationSec: 5 },
+    ],
+  });
+  it("back-to-back shots in one place differ in size or angle", () => {
+    const l = base();
+    l.shots[1]!.camera = "medium" as never;
+    expect(checkShotList(ShotListSchema.parse(l)).join(" ")).toMatch(/s1 and s2 follow each other .* same size/);
+    expect(checkShotList(ShotListSchema.parse({ ...l, shots: [l.shots[0], { ...l.shots[1], angle: "low" }] }))).toEqual([]);
+  });
+  it("framing and emotion locks reach a shot verbatim", () => {
+    const l = base();
+    l.locks = [{ kind: "emotion", text: "tears up" }, { kind: "framing", text: "close-up" }];
+    const errs = checkShotList(ShotListSchema.parse(l)).join(" ");
+    expect(errs).toMatch(/emotion "tears up"; copy those exact words into "emotion"/);
+    expect(errs).toMatch(/"close-up"; copy those exact words into "framingText"/);
+    Object.assign(l.shots[1]!, { emotion: "slowly tears up", framingText: "close-up" });
+    expect(checkShotList(ShotListSchema.parse(l))).toEqual([]);
+  });
+  it("time of day comes from the location's light, the same in every shot", () => {
+    const l = base();
+    l.shots[0]!.firstFrame += " Warm sunset light.";
+    expect(checkShotList(ShotListSchema.parse(l)).join(" ")).toMatch(/s1 firstFrame says "sunset"/);
+    l.shots[0]!.firstFrame = l.shots[0]!.firstFrame.replace("sunset", "dusk");
+    expect(checkShotList(ShotListSchema.parse(l))).toEqual([]);
+  });
+});
+
 describe("films without people; identity only for recurring subjects (A2 step 2)", () => {
   const candle = () => ShotListSchema.parse({
     title: "Candle", realPeople: [], characters: [],

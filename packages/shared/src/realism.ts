@@ -101,7 +101,8 @@ export const CAMERA_MOVE_PHRASE: Record<string, string> = {
  * subject motion. The user's own camera words go in unchanged (`moveText`); otherwise the plan's
  * move. Never a stock camera phrase. Positive phrasing only (guidance 1.0: negatives do nothing).
  */
-export function motionPrompt(action: string, move?: string, moveText?: string): string {
+export function motionPrompt(action: string, move?: string, moveText?: string, framing?: string): string {
   const camera = moveText?.trim() ? moveText.trim() : CAMERA_MOVE_PHRASE[move ?? "static"] ?? CAMERA_MOVE_PHRASE.static!;
-  return filterTriggers(`Camera: ${sentence(camera)} ${sentence(action)} Natural, unhurried movement, realistic physics. Live-action footage.`);
+  // the user's own size/lens/speed words ("slow motion", "macro"), verbatim
+  return filterTriggers(`Camera: ${sentence(camera)} ${framing?.trim() ? sentence(framing.trim()) + " " : ""}${sentence(action)} Natural, unhurried movement, realistic physics. Live-action footage.`);
 }

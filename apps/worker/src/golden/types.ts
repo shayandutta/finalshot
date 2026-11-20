@@ -14,9 +14,10 @@ export interface GoldenIdea {
   /** "compare with gallery": the private gallery upload this idea mirrors */
   galleryId?: string;
   locks: {
-    camera?: string[]; // words that must reach the plan and the video prompts verbatim
-    setting?: "indoor" | "outdoor";
+    camera?: string[]; // camera moves, sizes, lenses, speeds: must reach the plan and the video prompts verbatim
+    setting?: "indoor" | "outdoor"; // only when the text says so (no lock = either)
     actions?: string[];
+    emotions?: string[]; // what a face shows ("tears up"): verbatim in the plan, judged on the keyframe
     wardrobe?: string[];
     mainSubjectLive?: boolean; // R6: the main subject is never a still
   };
@@ -54,7 +55,7 @@ export interface PlanLite {
   title: string;
   characters: { id: string; name: string }[];
   locations: { id: string; name: string; description: string }[];
-  shots: { id: string; action: string; camera: string; durationSec: number; characterIds: string[]; locationId: string | null; motion?: string; cameraMove?: string; cameraMoveText?: string }[];
+  shots: { id: string; action: string; camera: string; durationSec: number; characterIds: string[]; locationId: string | null; motion?: string; cameraMove?: string; cameraMoveText?: string; framingText?: string; emotion?: string }[];
 }
 
 export interface LedgerEntry { id: string; label: string; ok: boolean | null; detail: string }

@@ -113,6 +113,7 @@ function keyframeParams(shot: ShotList["shots"][number], list: ShotList) {
   const accessories = shown.flatMap((c) => (c.appearance.accessories ?? []).map((a) => `${c.name}: ${a}`));
   return {
     action: shot.action, camera: shot.camera, firstFrame: shot.firstFrame, angle: shot.angle, people: shot.characterIds.length,
+    ...(shot.framingText ? { framingText: shot.framingText } : {}), ...(shot.emotion ? { emotion: shot.emotion } : {}),
     facing: shot.facing, ...(shown.length ? { appearances: shown.map((c) => characterDescription(c)) } : {}), ...(accessories.length ? { accessories } : {}),
     ...(others.length ? { others } : {}), ...(style ? { styleAssetKey: style.assetKey } : {}),
   };
@@ -129,6 +130,7 @@ const videoParams = (shot: ShotList["shots"][number]) => ({
   ...(shot.motion === "ambient" ? { motion: "ambient" as const } : {}),
   ...(shot.cameraMove && shot.cameraMove !== "static" ? { cameraMove: shot.cameraMove } : {}),
   ...(shot.cameraMoveText ? { cameraMoveText: shot.cameraMoveText } : {}),
+  ...(shot.framingText ? { framingText: shot.framingText } : {}),
 });
 /** A place: description + its own light + indoor/outdoor (ROADMAP R2: no fixed lighting phrase). */
 const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
@@ -139,13 +141,14 @@ const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
   })(),
   ...(l.interior !== undefined ? { interior: l.interior } : {}),
   ...(l.light ? { light: l.light } : {}),
+  ...(l.crowd ? { crowd: true } : {}),
 });
 
 /** Follow-up: update a shot video's params and (live <-> ambient) its renderer; unchanged = same hash. */
 async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number]) {
   const next: Record<string, unknown> = { ...(node.params as Record<string, unknown>), motionPrompt: shot.action, durationSec: shot.durationSec };
   if (shot.motion === "ambient") next.motion = "ambient"; else delete next.motion;
-  for (const k of ["cameraMove", "cameraMoveText"] as const) delete next[k];
+  for (const k of ["cameraMove", "cameraMoveText", "framingText"] as const) delete next[k];
   Object.assign(next, videoParams(shot));
   if (JSON.stringify(next) !== JSON.stringify(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
   const live = defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId);

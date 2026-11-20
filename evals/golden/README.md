@@ -15,3 +15,6 @@ are private to /admin/golden.
 
 Output: `out/golden/<run>/` (index.html, one folder per idea: run.json, ledger, keyframes,
 clips, contact sheets). `fixtures/`: saved runs used as regression tests.
+
+## Locks rule (2026-11-21)
+A lock is only what the idea text states. Nothing the text does not say becomes a lock (Café news: "a café table" is not "indoors", so no setting lock; same for Spice market). Inherently open-air places named in the text (ocean, beach, ridge, street, coastal road, landscape) keep "outdoor".

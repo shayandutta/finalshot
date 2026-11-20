@@ -76,15 +76,14 @@
   },
   {
     "id": "cafe-news",
-    "title": "Caf\u00e9 news",
-    "text": "Two friends sit at a caf\u00e9 table. One of them shares big news; the other reacts. Dialogue close-ups on each face.",
+    "title": "Café news",
+    "text": "Two friends sit at a café table. One of them shares big news; the other reacts. Dialogue close-ups on each face.",
     "aspect": "16:9",
     "durationSec": 15,
     "locks": {
       "camera": [
         "close-up"
       ],
-      "setting": "indoor",
       "actions": [
         "shares news",
         "reacts"
@@ -134,10 +133,12 @@
     "locks": {
       "setting": "indoor",
       "actions": [
-        "reads a letter",
-        "tears up"
+        "reads a letter"
       ],
-      "mainSubjectLive": true
+      "mainSubjectLive": true,
+      "emotions": [
+        "tears up"
+      ]
     },
     "kind": "golden"
   },
@@ -166,7 +167,6 @@
     "aspect": "16:9",
     "durationSec": 12,
     "locks": {
-      "setting": "outdoor",
       "actions": [
         "haggles"
       ],

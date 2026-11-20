@@ -33,7 +33,9 @@ const Subject = Entity.extend({ kind: z.enum(["animal", "product", "vehicle", "o
 
 /** A user instruction the film must honour (R1 locks): the user's own words, verbatim. */
 export const LockSchema = z.object({
-  kind: z.enum(["camera_move", "style", "action", "wardrobe", "setting", "aspect", "duration", "reference"]),
+  // framing = shot size, lens or speed words ("close-up", "macro", "slow motion"); emotion = what a face
+  // shows ("tears up", "laughs", "shocked"): both copied verbatim into the shots they apply to
+  kind: z.enum(["camera_move", "framing", "emotion", "style", "action", "wardrobe", "setting", "aspect", "duration", "reference"]),
   text: z.string().min(1).max(300),
 });
 export type Lock = z.infer<typeof LockSchema>;
@@ -41,7 +43,10 @@ export type Lock = z.infer<typeof LockSchema>;
 /** A place, with its own light and whether it is indoors (no fixed lighting phrase: ROADMAP R2). */
 const Location = Entity.extend({
   interior: z.boolean().optional(),
+  // the scene's light, written once: time of day + light colour; copied into every keyframe here
   light: z.string().max(300).optional(),
+  // bystanders belong in this place (a busy market, a crowded street): they don't count as cast
+  crowd: z.boolean().optional(),
 });
 
 /** One line for tooltips and prompts. */
@@ -71,6 +76,8 @@ export const ShotSchema = z.object({
   // what the camera does, apart from what the people do (ViMax motion_desc split)
   cameraMove: z.enum(CAMERA_MOVES).default("static"),
   cameraMoveText: z.string().max(300).optional(), // the user's own camera words, copied unchanged
+  framingText: z.string().max(200).optional(), // the user's own size/lens/speed words ("macro", "slow motion"), unchanged
+  emotion: z.string().max(200).optional(), // the user's own emotion words this shot's face shows ("tears up"), unchanged
   // lengths are assigned by code (assignDurations), never by the LLM: it only sets a relative weight
   weight: z.number().int().min(1).max(3).default(1),
   durationSec: z.number().int().min(1).max(8).default(5),
@@ -140,6 +147,28 @@ export function checkShotList(list: ShotList): string[] {
       errors.push(`the user asked for the camera move "${lock.text}"; copy those exact words into "cameraMoveText" of the shot(s) it applies to`);
     }
   }
+  for (const [kind, field, what] of [["framing", "framingText", "shot size, lens or speed"], ["emotion", "emotion", "emotion"]] as const) {
+    for (const lock of list.locks.filter((l) => l.kind === kind)) {
+      if (!list.shots.some((s) => (s[field] ?? "").toLowerCase().includes(lock.text.toLowerCase()))) {
+        errors.push(`the user asked for the ${what} "${lock.text}"; copy those exact words into "${field}" of the shot(s) it applies to`);
+      }
+    }
+  }
+  // shot variety: back-to-back shots in one place differ in shot size or camera angle
+  const ordered = [...list.shots].sort((a, b) => a.order - b.order);
+  for (let i = 1; i < ordered.length; i++) {
+    const a = ordered[i - 1]!, b = ordered[i]!;
+    if (a.locationId === b.locationId && a.camera === b.camera && a.angle === b.angle) errors.push(`shots ${a.id} and ${b.id} follow each other in the same place with the same size (${b.camera}) and angle (${b.angle}); change the size or the angle of ${b.id}`);
+  }
+  // scene light: the time of day and light colour come from the location, the same in every shot
+  const locs = new Map(list.locations.map((l) => [l.id, l]));
+  for (const shot of list.shots) {
+    const light = shot.locationId ? locs.get(shot.locationId)?.light : undefined;
+    if (!light) continue;
+    for (const m of shot.firstFrame.matchAll(TIME_OF_DAY)) {
+      if (!light.toLowerCase().includes(m[0].toLowerCase())) errors.push(`shot ${shot.id} firstFrame says "${m[0]}" but its location's light is "${light}"; the light and time of day come from the location: remove them from the firstFrame or match the location`);
+    }
+  }
   // distinct shots: two shots may not share size, angle and the same first frame
   for (let i = 0; i < list.shots.length; i++) for (let j = i + 1; j < list.shots.length; j++) {
     const a = list.shots[i]!, b = list.shots[j]!;
@@ -162,6 +191,7 @@ export function checkShotList(list: ShotList): string[] {
   return errors;
 }
 
+const TIME_OF_DAY = /\b(dawn|sunrise|morning|midday|noon|afternoon|golden hour|sunset|dusk|twilight|evening|night|midnight|blue hour)\b/gi;
 const INDOOR_WORDS = /\b(window(?:s|sill)?|room|ceiling|indoors?|interior|lamp|curtains?|wall lamp|hallway|corridor)\b/i;
 const BAREFOOT = /\b(bare[- ]?foot(ed)?|bare feet|shoeless|no shoes|without (?:her |his |their |any )?shoes|in (?:her|his|their) socks|(?:kicks?|takes?|pulls?) off (?:her|his|their) (?:shoes|boots|sneakers|trainers|sandals|heels))\b/i;
 const SHOE = /\b(shoes?|boots?|sneakers?|trainers?|sandals?|heels|loafers?|slippers?|flip[- ]?flops?|clogs?)\b/i;

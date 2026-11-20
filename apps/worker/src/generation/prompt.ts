@@ -41,9 +41,10 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
     case "location_ref":
       // the place's own light; open-air places say so positively (no negative prompts on FLUX)
       return realisticPrompt({
-        medium: `Candid 35mm film photograph of an empty ${params.interior === false ? "open-air place outdoors" : "place"}`,
+        medium: params.crowd ? `Candid 35mm film photograph of a ${params.interior === false ? "busy open-air place outdoors" : "busy place"}`
+          : `Candid 35mm film photograph of an empty ${params.interior === false ? "open-air place outdoors" : "place"}`,
         subject: desc(node), light: params.light ? String(params.light) : undefined, camera: "wide",
-        extra: ["The place is empty of people"],
+        extra: [params.crowd ? "Bystanders go about their day in the background" : "The place is empty of people"],
       });
     case "shot_keyframe": {
       // ViMax "Image N" addressing: one line per input image, in the order they are sent. References
@@ -59,7 +60,7 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
           ? `Image ${n++} is a face reference for identity only: ${desc(x).split(":")[0]}'s face and hair; their pose, clothes and place in the frame come from the description below`
           : `Image ${n++} shows the ${kind} (${desc(x).split(":")[0]}): keep its exact look; its position comes from the description below`);
       }
-      if (loc) {
+      if (loc && !(loc as { textOnly?: boolean }).textOnly) {
         const platePeople = Number(lp?.platePeople ?? 0);
         images.push(lp?.assetKey
           ? `Image ${n++} is the real place: keep its terrain, layout, light, weather and colours, and set the scene in it${platePeople > 0 && Number(params.people ?? 0) > 0 ? `. The ${platePeople === 1 ? "figure" : "figures"} already in that photo ${platePeople === 1 ? "is" : "are"} the person described below, in the same spot and at the same scale` : ""}`
@@ -71,14 +72,17 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
       // the appearance lock of everyone shown, every time (identity drift until the A5 identity pack)
       const looks = Array.isArray(params.appearances) ? (params.appearances as string[]).filter((a) => !others.includes(a)) : [];
       return realisticPrompt({
-        subject: [...images, frame, ...looks.map((a) => `The person: ${a}`), ...others.map((o) => `In the frame: ${o}`)].join(". "),
-        setting: loc ? `Setting${lp?.interior === false ? ", outdoors in the open air" : ""}: ${desc(loc)}` : undefined,
-        light: lp?.light ? String(lp.light) : undefined,
+        subject: [...images, ...(params.framingText ? [`Framing: ${String(params.framingText)}`] : []), frame,
+          ...(params.emotion ? [`Expression: ${String(params.emotion)}, clearly visible on the face`] : []),
+          ...looks.map((a) => `The person: ${a}`), ...others.map((o) => `In the frame: ${o}`)].join(". "),
+        setting: loc ? `Setting${lp?.interior === false ? ", outdoors in the open air" : ""}: ${desc(loc)}${lp?.crowd ? ". Bystanders in the background" : ""}` : undefined,
+        // the scene's light, written once per place and the same in every shot there
+        light: lp?.light ? `Light, the same in every shot of this scene: ${String(lp.light)}` : undefined,
         camera,
       });
     }
     case "shot_video":
-      return motionPrompt(String(params.motionPrompt ?? ""), params.cameraMove ? String(params.cameraMove) : undefined, params.cameraMoveText ? String(params.cameraMoveText) : undefined);
+      return motionPrompt(String(params.motionPrompt ?? ""), params.cameraMove ? String(params.cameraMove) : undefined, params.cameraMoveText ? String(params.cameraMoveText) : undefined, params.framingText ? String(params.framingText) : undefined);
     default:
       return "";
   }

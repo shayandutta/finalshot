@@ -16,6 +16,10 @@ export interface JudgeInput {
   interior?: boolean; // the place is planned indoors / outdoors
   accessories?: string[]; // "Name: item" to check one by one
   model?: string; // judge with this model only (golden runs pin their judge)
+  previousShot?: Buffer; // keyframes: the previous shot in the same place (framing check)
+  emotion?: string; // the user's emotion words the face must show
+  surface?: string; // what the place/surface must be
+  crowd?: boolean; // bystanders belong in the place
 }
 
 /** Frames sampled per shot: start, one third, two thirds, end. */
@@ -29,7 +33,7 @@ export const JUDGE_FRAMES = [0.02, 0.33, 0.66, 0.98];
  */
 export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<ShotVerdict> {
   const others = (input.otherShots ?? []).slice(0, 2);
-  const images = [...input.sheets, ...(input.location ? [input.location] : []), ...others, ...input.frames];
+  const images = [...input.sheets, ...(input.location ? [input.location] : []), ...others, ...(input.previousShot ? [input.previousShot] : []), ...input.frames];
   const { value, model } = await llm.structured(ContinuityReplySchema, {
     purpose: "continuity",
     system: CONTINUITY_SYSTEM,
@@ -43,6 +47,10 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
       plannedPeople: input.plannedPeople,
       interior: input.interior,
       accessories: input.accessories,
+      previousShot: !!input.previousShot,
+      emotion: input.emotion,
+      surface: input.surface,
+      crowd: input.crowd,
     }),
     images: images.map((data) => ({ mimeType: "image/png", data })),
     projectId: input.projectId,

@@ -72,3 +72,22 @@ describe("judge v3: pose and accessories (identity drift until A5)", () => {
     expect(keyframeGateProblems(v, 1)).toEqual(["pose doesn't match the plan: faces the camera, plan says seen from behind"]);
   });
 });
+
+describe("judge v8: framing, emotion, surface; crowded places", () => {
+  it("framing / emotion / surface 'no' is amber and regenerates", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    for (const c of ["framing", "emotion", "surface"] as const) {
+      const v = scoreShot(r({ checks: { ...r().checks, [c]: { answer: "no", reason: "x" } } }));
+      expect(v.score).toBe("amber");
+      expect(keyframeGateProblems(v, 1)).toEqual([`${c} doesn't match the plan: x`]);
+    }
+  });
+  it("in a crowded place bystanders don't fail the people count; the main-people answer does", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    const v = scoreShot(r({ people: 9 }));
+    expect(keyframeGateProblems(v, 2, { crowd: true })).toEqual([]);
+    expect(keyframeGateProblems(v, 2)[0]).toMatch(/9 people in frame, 2 planned/);
+    const wrong = scoreShot(r({ people: 9, checks: { ...r().checks, peopleCount: { answer: "no", reason: "only one main person" } } }));
+    expect(keyframeGateProblems(wrong, 2, { crowd: true })[0]).toMatch(/main people: only one main person/);
+  });
+});

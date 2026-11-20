@@ -38,7 +38,9 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   const location = args.parents.find((p) => p.type === "location_ref");
   const get = (n: Node) => deps.storage.get(n.outputKey!);
   const text = (n: Node) => String((n.params as { description?: string }).description ?? "");
-  const params = args.node.params as { action?: string; firstFrame?: string; people?: number; accessories?: string[] };
+  const params = args.node.params as { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string };
+  const lp = location ? (location.params as { interior?: boolean; crowd?: boolean }) : undefined;
+  const previous = await previousShotImage(deps, args.node);
   const project = await deps.prisma.project.findUnique({ where: { id: args.projectId }, select: { judgeModel: true } });
   let verdict: ShotVerdict;
   try {
@@ -53,6 +55,9 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       plannedPeople: typeof params.people === "number" ? params.people : characters.length,
       interior: location ? (location.params as { interior?: boolean }).interior : undefined,
       accessories: params.accessories,
+      ...(previous ? { previousShot: previous } : {}),
+      ...(params.emotion ? { emotion: params.emotion } : {}),
+      ...(lp?.crowd ? { crowd: true } : {}),
       model: project?.judgeModel ?? undefined,
       projectId: args.projectId,
     });
@@ -63,12 +68,41 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   // planned people: every person in the shot (recurring ones have a reference, one-shot ones only text)
   const planned = typeof params.people === "number" ? params.people : characters.length;
   const interior = location ? (location.params as { interior?: boolean }).interior : undefined;
-  const problems = keyframeGateProblems(verdict, planned, { interior });
+  const problems = keyframeGateProblems(verdict, planned, { interior, crowd: !!lp?.crowd });
   // R3 distinctness (programmatic): never the same picture as another shot of this film
   const duplicateOf = await duplicateOfOther(deps, args.node, args.image);
   if (duplicateOf) problems.push(`the same picture as another shot (composition ${duplicateOf.similarity.toFixed(2)}): change size, angle or placement`);
   const r = result(problems, planned, verdict, await hueWarnings(args.image));
   return { ...r, hard: r.hard || !!duplicateOf, ...(duplicateOf ? { duplicateOf } : {}) };
+}
+
+/**
+ * Shot variety: the keyframe of the shot just before this one in the same place (its finished
+ * output, or its batched candidate while the batch is being judged). undefined = none to compare.
+ */
+async function previousShotImage(deps: Deps, node: Node): Promise<Buffer | undefined> {
+  // the film's shot order lives in the graph (final_film.shotOrder, else creation time), not in params:
+  // params are part of the content hash, so an inserted shot must not change every later keyframe
+  const { prisma } = deps;
+  const film = await prisma.node.findFirst({ where: { projectId: node.projectId, type: "final_film" } });
+  if (!film) return undefined;
+  const videoEdges = await prisma.edge.findMany({ where: { toNodeId: film.id }, orderBy: { from: { createdAt: "asc" } }, select: { fromNodeId: true } }); // as assembly: shotOrder, else creation time
+  const listed = ((film.params as { shotOrder?: string[] }).shotOrder ?? []).filter(Boolean);
+  const videos = listed.length ? listed : videoEdges.map((e) => e.fromNodeId);
+  const kfOf = async (videoId: string) => (await prisma.edge.findFirst({ where: { toNodeId: videoId, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
+  const mine = await prisma.edge.findFirst({ where: { fromNodeId: node.id, to: { type: "shot_video" } }, select: { toNodeId: true } });
+  const i = mine ? videos.indexOf(mine.toNodeId) : -1;
+  if (i <= 0) return undefined;
+  const prev = await kfOf(videos[i - 1]!);
+  if (!prev) return undefined;
+  // only within one place (a cut to a new place may repeat a size)
+  const locOf = async (id: string) => (await prisma.edge.findFirst({ where: { toNodeId: id, from: { type: "location_ref" } }, select: { fromNodeId: true } }))?.fromNodeId ?? null;
+  if ((await locOf(prev.id)) !== (await locOf(node.id))) return undefined;
+  if (prev.status === "succeeded" && prev.outputKey) return deps.storage.get(prev.outputKey).catch(() => undefined);
+  const job = await prisma.job.findFirst({ where: { nodeId: prev.id, kind: "generation" }, orderBy: { createdAt: "desc" }, select: { request: true } });
+  const cands = (job?.request as { batch?: { candidates?: { key: string }[] } } | null)?.batch?.candidates;
+  const key = cands?.[cands.length - 1]?.key;
+  return key ? deps.storage.get(key).catch(() => undefined) : undefined;
 }
 
 async function duplicateOfOther(deps: Deps, node: Node, image: Buffer): Promise<{ nodeId: string; similarity: number } | undefined> {
@@ -87,6 +121,14 @@ async function duplicateOfOther(deps: Deps, node: Node, image: Buffer): Promise<
  */
 async function gateReference(deps: Deps, args: { node: Node; image: Buffer; projectId: string }): Promise<GateResult> {
   const kind = (args.node.params as { kind?: string }).kind;
+  const lp = args.node.params as { crowd?: boolean };
+  // the location image must be the surface/setting its shots need ("on the water" = water, not a pier).
+  // The shots come from the graph (its keyframes), not params: params are hashed, a new shot must
+  // not remake the place.
+  const here = args.node.type === "location_ref"
+    ? (await deps.prisma.edge.findMany({ where: { fromNodeId: args.node.id, to: { type: "shot_keyframe" } }, include: { to: true } })).map((e) => String((e.to.params as { firstFrame?: string; action?: string }).firstFrame ?? (e.to.params as { action?: string }).action ?? "")).filter(Boolean)
+    : [];
+  const surface = here.length ? `The shots planned here: ${here.map((t, i) => `(${i + 1}) ${t}`).join(" ")} Does this place give them the surface and setting they need?` : undefined;
   const planned = args.node.type === "character_sheet" && (!kind || kind === "person") ? 1 : 0;
   const project = await deps.prisma.project.findUnique({ where: { id: args.projectId }, select: { judgeModel: true } });
   let verdict: ShotVerdict;
@@ -96,7 +138,9 @@ async function gateReference(deps: Deps, args: { node: Node; image: Buffer; proj
       action: planned
         ? `Reference photo of one person, full body, facing the camera, plain backdrop: ${String((args.node.params as { description?: string }).description ?? "")}`
         : kind ? `Reference photo of the ${kind} alone on a plain backdrop, no people: ${String((args.node.params as { description?: string }).description ?? "")}`
+        : lp.crowd ? `Reference photo of a place where bystanders belong: ${String((args.node.params as { description?: string }).description ?? "")}`
         : `Reference photo of an empty place, no people: ${String((args.node.params as { description?: string }).description ?? "")}`,
+      ...(surface ? { surface } : {}),
       model: project?.judgeModel ?? undefined,
       projectId: args.projectId,
     });
@@ -105,8 +149,12 @@ async function gateReference(deps: Deps, args: { node: Node; image: Buffer; proj
     throw err;
   }
   // identity/outfit scores mean nothing without references: only medium + people count
-  const problems = keyframeGateProblems({ ...verdict, score: "green" }, planned);
-  return result(problems, planned, verdict, await hueWarnings(args.image));
+  // a crowded place (a busy market) may show bystanders: that's a warning, not a failure
+  const crowd = args.node.type === "location_ref" && !!lp.crowd;
+  const all = keyframeGateProblems({ ...verdict, score: "green" }, planned);
+  const problems = crowd ? all.filter((p) => !/people in frame|person in frame/.test(p)) : all;
+  const r = result(problems, planned, verdict, await hueWarnings(args.image));
+  return crowd && verdict.people > 0 ? { ...r, warnings: [...r.warnings, `${verdict.people} bystanders (a crowded place)`] } : r;
 }
 
 async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShare: number }> {
@@ -117,7 +165,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } = v;
-  const soft = (p: string) => /^(camera size|pose|action) doesn't match the plan|^accessory missing/.test(p);
+  const soft = (p: string) => /^(camera size|pose|action|framing|emotion|surface) doesn't match the plan|^accessory missing/.test(p);
   return { ok: problems.length === 0, problems, hard: problems.some((p) => !soft(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } };
 }
 

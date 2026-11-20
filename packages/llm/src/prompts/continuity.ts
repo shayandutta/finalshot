@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v7"; // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v8"; // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -41,6 +41,12 @@ that names what you see. "no" only when you can point to the problem; when in do
   every frame (top, trousers or shorts, footwear, colours)? "n/a" when there is nothing to compare.
 - anatomy: are hands, fingers, faces, limbs and held objects correct, with no warping, melting,
   smears or text glitches?
+Only when the plan below asks for them (otherwise leave them out):
+- framing: is the shot frame framed DIFFERENTLY from the PREVIOUS SHOT image (a different shot size or
+  camera angle)? Nearly the same view of the same subject is "no".
+- emotion: does the face clearly show the PLANNED EMOTION? A neutral face is "no".
+- surface: is the place and the surface the subject stands or moves on what the plan says ("on the
+  water" needs open water, not a pier, beach or ground)?
 interior: true if the frames show an indoor space (a room, even with a window to the outside).
 accessories: when ACCESSORIES TO CHECK are listed, one entry per item: {"item": "...", "answer":
 "yes" if it is clearly visible on that person, else "no", "reason": "..."}.
@@ -80,6 +86,14 @@ export interface ContinuityPromptInput {
   interior?: boolean;
   /** named accessories to check, "Name: item" */
   accessories?: string[];
+  /** a frame of the previous shot is attached (framing check) */
+  previousShot?: boolean;
+  /** the user's emotion words the face must show */
+  emotion?: string;
+  /** what the place/surface must be (location plates: the shots planned there) */
+  surface?: string;
+  /** bystanders belong in the place: count only the planned main people */
+  crowd?: boolean;
 }
 
 /** Explains which attached image is which. Images are sent in this exact order. */
@@ -93,12 +107,16 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
   }
   if (input.location) lines.push(`Image ${n++}: location reference. ${input.location.description}`);
   for (let i = 0; i < (input.otherShots ?? 0); i++) lines.push(`Image ${n++}: a frame from ANOTHER shot of the same film (same character, same day, same clothes).`);
+  if (input.previousShot) lines.push(`Image ${n++}: the PREVIOUS SHOT (for the framing check only).`);
   const count = input.frames ?? 4;
   const at = count === 4 ? ["start", "one third in", "two thirds in", "end"] : count === 1 ? ["the keyframe, a still image"] : Array.from({ length: count }, (_, i) => `frame ${i + 1}`);
   for (let i = 0; i < count; i++) lines.push(`Image ${n++}: shot frame ${i + 1} (${at[i]}).`);
   const plan = [
     ...(input.shotPlan ? [`THE PLANNED FIRST FRAME (source of truth for size, angle, placement, facing and pose): ${input.shotPlan}`] : []),
-    ...(input.plannedPeople !== undefined ? [`PLANNED NUMBER OF PEOPLE: ${input.plannedPeople}`] : []),
+    ...(input.plannedPeople !== undefined ? [input.crowd ? `PLANNED NUMBER OF MAIN PEOPLE: ${input.plannedPeople}. Bystanders in the background belong to this place: peopleCount counts only the main people.` : `PLANNED NUMBER OF PEOPLE: ${input.plannedPeople}`] : []),
+    ...(input.emotion ? [`PLANNED EMOTION (answer "emotion"): ${input.emotion}`] : []),
+    ...(input.surface ? [`PLACE AND SURFACE (answer "surface"): ${input.surface}`] : []),
+    ...(input.previousShot ? ["Answer \"framing\" against the PREVIOUS SHOT image."] : []),
     ...(input.interior !== undefined ? [`The place is planned ${input.interior ? "INDOORS" : "OUTDOORS, in the open air"}.`] : []),
     ...(input.accessories?.length ? [`ACCESSORIES TO CHECK: ${input.accessories.join("; ")}`] : []),
   ];

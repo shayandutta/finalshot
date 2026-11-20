@@ -17,7 +17,10 @@ export type Medium = (typeof MEDIUMS)[number];
 export const CHECKS = ["photograph", "peopleCount", "cameraSize", "pose", "action", "setting", "identity", "outfit", "anatomy"] as const;
 export type CheckName = (typeof CHECKS)[number];
 export type Answer = "yes" | "no" | "n/a";
-export type Checks = Record<CheckName, { answer: Answer; reason: string }>;
+/** Asked only when the plan gives what to compare against (n/a otherwise); a "no" means regenerate. */
+export const EXTRA_CHECKS = ["framing", "emotion", "surface"] as const;
+export type ExtraCheckName = (typeof EXTRA_CHECKS)[number];
+export type Checks = Record<CheckName, { answer: Answer; reason: string }> & Partial<Record<ExtraCheckName, { answer: Answer; reason: string }>>;
 
 /** Kept for older views (canvas badges, reports): derived from the answers (yes = 10, no = 3). */
 export const CRITERIA = ["identity", "outfit", "setting", "style", "realism", "anatomy", "artifacts"] as const;
@@ -31,7 +34,12 @@ export const ContinuityReplySchema = z.object({
   people: z.number().int().min(0).max(20), // human figures in the busiest frame; every visible copy counts
   samePersonRepeated: z.boolean(), // the same person appears more than once in one frame (copied front/side/back layout)
   interior: z.boolean(), // the frames show an indoor space (a room, even with a window to the outside)
-  checks: z.object(Object.fromEntries(CHECKS.map((c) => [c, check])) as Record<CheckName, typeof check>),
+  checks: z.object({
+    ...(Object.fromEntries(CHECKS.map((c) => [c, check])) as Record<CheckName, typeof check>),
+    // framing: framed differently from the previous shot; emotion: the face shows the planned emotion;
+    // surface: the place/surface is what the plan says ("on the water" = water, not a pier)
+    ...(Object.fromEntries(EXTRA_CHECKS.map((c) => [c, check.optional()])) as Record<ExtraCheckName, z.ZodOptional<typeof check>>),
+  }),
   // one yes/no per named accessory the plan lists (glasses, a red scarf): a miss means regenerate
   accessories: z.array(z.object({ item: z.string().min(1).max(120), answer: z.enum(["yes", "no"]), reason: z.string().min(1).max(160) })).optional(),
   reason: z.string().min(1).max(200),
@@ -91,17 +99,22 @@ export const isWeakerJudge = (model?: string | null) => !!model && /lite/i.test(
  * the people planned for the shot (no copies of one person) and the judge does not call it red.
  * Returns the problems; empty = pass.
  */
-export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: { photographic?: boolean; interior?: boolean } = {}): string[] {
+export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: { photographic?: boolean; interior?: boolean; crowd?: boolean } = {}): string[] {
   const problems: string[] = [];
   // hard fails (red)
   if ((opts.photographic ?? true) && v.medium !== "photograph") problems.push(`looks like ${v.medium.replace("_", " ")}, not a photograph`);
   if (v.samePersonRepeated) problems.push(`the same person appears ${v.people > 1 ? `${v.people} times` : "more than once"} (copied the reference layout)`);
-  else if (v.people !== plannedPeople) problems.push(`${v.people} ${v.people === 1 ? "person" : "people"} in frame, ${plannedPeople} planned`);
+  // a crowded place (a busy market): bystanders are expected, so the judge counts only the main people
+  else if (opts.crowd ? v.checks?.peopleCount?.answer === "no" : v.people !== plannedPeople) problems.push(opts.crowd ? `main people: ${v.checks?.peopleCount?.reason ?? "wrong count"} (${plannedPeople} planned)` : `${v.people} ${v.people === 1 ? "person" : "people"} in frame, ${plannedPeople} planned`);
   if (opts.interior !== undefined && v.interior !== undefined && v.interior !== opts.interior) problems.push(opts.interior ? "outdoors, but the place is indoors" : "indoors, but the place is outdoors");
   // the planned shot (R3): camera size, pose/facing, first moment of the action; named accessories
   for (const c of ["cameraSize", "pose", "action"] as const) {
     const a = v.checks?.[c];
     if (a?.answer === "no") problems.push(`${c === "cameraSize" ? "camera size" : c} doesn't match the plan: ${a.reason}`);
+  }
+  for (const c of EXTRA_CHECKS) {
+    const a = v.checks?.[c];
+    if (a?.answer === "no") problems.push(`${c} doesn't match the plan: ${a.reason}`);
   }
   for (const a of v.accessories ?? []) if (a.answer === "no") problems.push(`accessory missing: ${a.item}`);
   if (v.score === "red" && problems.length === 0) problems.push(v.reason);
@@ -118,7 +131,7 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
   const photographic = opts.photographic ?? true;
   const c = reply.checks as Checks;
   const no = CHECKS.filter((k) => c[k]?.answer === "no");
-  const missing = (reply.accessories ?? []).filter((a) => a.answer === "no");
+  const missing = [...(reply.accessories ?? []).filter((a) => a.answer === "no"), ...EXTRA_CHECKS.filter((k) => c[k]?.answer === "no").map((k) => ({ item: k, reason: c[k]!.reason }))];
   const hard = (photographic && reply.medium !== "photograph") || !reply.mediumConsistent || reply.samePersonRepeated || no.some((k) => HARD.includes(k));
   const first = no[0];
   const score: ContinuityScore = hard ? "red" : no.length || missing.length ? "amber" : "green";

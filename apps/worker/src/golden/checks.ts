@@ -40,7 +40,8 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
       const clip = run.nodes.find((n) => n.type === "shot_video" && n.planKey === s.id);
       const node = run.mode === "full" ? clip : kf;
       const job = node ? [...run.jobs].reverse().find((j) => j.nodeId === node.id) : undefined;
-      const state = !node ? "no node in the graph" : node.status === "succeeded" ? "made" : `${node.status}${job?.error ? `: ${job.error.slice(0, 160)}` : ""}`;
+      const noPlate = (job?.request?.madeWithoutLocationImage as string[] | undefined)?.length ? " (without its location image: it failed its checks)" : "";
+      const state = !node ? "no node in the graph" : node.status === "succeeded" ? `made${noPlate}` : `${node.status}${job?.error ? `: ${job.error.slice(0, 160)}` : ""}`;
       return { id: s.id, ok: node?.status === "succeeded", state };
     });
     add("shots.accounted", `Every planned shot made (${fate.filter((f) => f.ok).length}/${fate.length})`, run.status === "blocked" ? null : fate.every((f) => f.ok), fate.map((f) => `${f.id} ${f.state}`).join(" | "));
@@ -92,7 +93,7 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
     run.clips.length ? run.clips.map((c) => `${c.shotId} ${c.duration.toFixed(1)}s@${c.fps}fps`).join(", ") : `planned ${plan?.shots.map((s) => `${s.id} ${s.durationSec}s`).join(", ") ?? "-"}`);
 
   // camera locks: verbatim in the plan, and (full runs) in the video prompts
-  const planText = plan ? plan.shots.map((s) => `${s.camera} ${s.cameraMove ?? ""} ${s.cameraMoveText ?? ""} ${s.action}`).join(" ") : "";
+  const planText = plan ? plan.shots.map((s) => `${s.camera} ${s.cameraMove ?? ""} ${s.cameraMoveText ?? ""} ${s.framingText ?? ""} ${s.action}`).join(" ") : "";
   const videoPrompts = run.jobs.filter((j) => j.type === "shot_video").map((j) => String(j.request?.prompt ?? "")).join(" ");
   let cameraCarried = 0;
   for (const word of idea.locks.camera ?? []) {
@@ -103,8 +104,32 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
     add(`camera.${word}`, `Camera "${word}" carried verbatim`, ok, `plan: ${inPlan ? "yes" : "no"}${inVideo === null ? "" : `; video prompt: ${inVideo ? "yes" : "no"}`}`);
   }
 
-  // actions / wardrobe locks: present in the plan text (keyframe prompts for wardrobe)
-  for (const a of idea.locks.actions ?? []) add(`action.${a}`, `Action "${a}" in the plan`, plan ? has(planText, a.split(" ")[0]!) : false, plan ? "" : "no plan");
+  // action locks: kept as a lock in the user's words (or the verb in the plan), and the judge said
+  // yes to "is the pose the first moment of the planned action?" on every keyframe
+  const finalGate = (j: RunRecord["jobs"][number]) => {
+    const g = j.request?.gate as { checks?: Record<string, { answer: string; reason: string }> }[] | undefined;
+    return g?.[g.length - 1]?.checks;
+  };
+  const kfJobs = run.jobs.filter((j) => j.type === "shot_keyframe" && j.status === "succeeded");
+  const planLocks = (plan as { locks?: { kind: string; text: string }[] } | null)?.locks ?? [];
+  for (const a of idea.locks.actions ?? []) {
+    const inPlan = !!plan && (planLocks.some((l) => has(l.text, a)) || has(planText, stem(a.split(" ")[0]!)));
+    const noes = kfJobs.map((j) => finalGate(j)?.action).filter((c) => c?.answer === "no");
+    add(`action.${a}`, `Action "${a}" planned and posed`, plan ? inPlan && noes.length === 0 : false,
+      plan ? `plan: ${inPlan ? "yes" : "no"}; judge: ${kfJobs.length ? (noes.length ? `no (${noes.map((c) => c!.reason).join("; ").slice(0, 160)})` : "yes") : "no keyframes"}` : "no plan");
+  }
+  // emotion locks: verbatim in a shot's "emotion", and the judge saw it on that shot's face
+  for (const e of idea.locks.emotions ?? []) {
+    const shots = plan?.shots.filter((s) => has(s.emotion ?? "", e)) ?? [];
+    const answers = shots.map((s) => {
+      const node = run.nodes.find((n) => n.type === "shot_keyframe" && n.planKey === s.id);
+      const job = node ? [...kfJobs].reverse().find((j) => j.nodeId === node.id) : undefined;
+      return job ? finalGate(job)?.emotion : undefined;
+    });
+    const seen = answers.some((a) => a?.answer === "yes");
+    add(`emotion.${e}`, `Emotion "${e}" planned and on the face`, plan ? shots.length > 0 && seen : false,
+      `plan: ${shots.length ? shots.map((s) => s.id).join(", ") : "no"}; judge: ${answers.map((a) => (a ? `${a.answer} (${a.reason})` : "not judged")).join("; ") || "-"}`);
+  }
   const kfPrompts = run.jobs.filter((j) => j.type === "shot_keyframe" || j.type === "character_sheet").map((j) => String(j.request?.prompt ?? "")).join(" ");
   for (const w of idea.locks.wardrobe ?? []) add(`wardrobe.${w}`, `Wardrobe "${w}" in the image prompts`, kfPrompts ? has(kfPrompts, w) : null, "");
 
@@ -153,4 +178,9 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
       costUsd: Math.round(cost * 10000) / 10000, minutes: Math.round(minutes * 10) / 10,
     },
   };
+}
+
+/** "climbs" -> "climb", "eating" -> "eat", "haggles" -> "haggl": a loose verb match for the plan text. */
+function stem(word: string): string {
+  return word.toLowerCase().replace(/(ing|es|s)$/, "");
 }
