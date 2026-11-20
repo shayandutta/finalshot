@@ -58,8 +58,9 @@ describe("target length and delivered length", () => {
     expect(checkTargetLength(base(), 20)).toEqual([]); // 4 shots, 20s: 3..6 shots allowed
     expect(checkTargetLength(base(), 10)[0]).toMatch(/between 2 and 3 shots/); // 4 shots can't be 3s+ each in 10s
     expect(checkTargetLength(base(), 60)[0]).toMatch(/between 8 and 20 shots/);
-    expect(checkTargetLength(base(), 20, 5)).toEqual([]); // Wan: exactly 4 x 5s
-    expect(checkTargetLength(base(), 10, 5)[0]).toMatch(/exactly 2 shots/);
+    expect(checkTargetLength(base(), 20, 5)).toEqual([]); // Wan, A2.5: 4 to 6 shots of 3-5 s
+    expect(checkTargetLength(base(), 10, 5)[0]).toMatch(/between 2 and 3 shots/); // 4 shots can't be 3 s+ each in 10 s
+    expect(checkTargetLength(base(), 30, 5)[0]).toMatch(/between 6 and 10 shots/); // about one shot per 3-5 s
     const timed = assignDurations(base(), 20);
     expect(timed.shots.reduce((t, x) => t + x.durationSec, 0)).toBe(20);
     expect(timed.shots.every((x) => x.durationSec >= 3 && x.durationSec <= 8)).toBe(true);
@@ -113,7 +114,8 @@ describe("A2 planner rules (ROADMAP R2, R6, R7)", () => {
   it("live shots at the model's native length (R7)", () => {
     const l = ShotListSchema.parse(base());
     expect(checkTargetLength(l, 10, 5)).toEqual([]); // 2 x 5s
-    expect(checkTargetLength({ ...l, shots: [...l.shots, { ...l.shots[1]!, id: "s3", order: 3 }] }, 10, 5)[0]).toMatch(/exactly 2 shots/);
+    expect(checkTargetLength({ ...l, shots: [...l.shots, { ...l.shots[1]!, id: "s3", order: 3 }] }, 10, 5)).toEqual([]); // 3 shots in 10 s is fine now (A2.5)
+    expect(checkTargetLength({ ...l, shots: [l.shots[0]!] }, 10, 5)[0]).toMatch(/between 2 and 3 shots/);
     expect(assignDurations({ ...l, shots: l.shots.map((x) => ({ ...x, durationSec: 3 })) }, 10, 5).shots.map((x) => x.durationSec)).toEqual([5, 5]);
   });
 });

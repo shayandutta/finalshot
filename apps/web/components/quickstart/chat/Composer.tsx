@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, Paperclip, Plus, Timer, X } from "lucide-react";
+import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Timer, X } from "lucide-react";
 import { DURATIONS, VIDEO_CHOICES } from "@frameloop/shared";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -38,9 +38,10 @@ function Pill({ icon, label, value, options, disabled, onChange }: {
  */
 export const Composer = forwardRef<ComposerHandle, {
   hero: boolean; disabled: boolean; aspect: string; duration: number; videoModel: string; lockSettings?: boolean;
+  inputKind?: "idea" | "script"; onInputKind?: (k: "idea" | "script") => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
   onSend: (text: string, attachmentIds: string[], fictional: boolean) => Promise<void>;
-}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, onAspect, onDuration, onVideoModel, onSend }, ref) {
+}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
   const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
@@ -151,12 +152,17 @@ export const Composer = forwardRef<ComposerHandle, {
             className="grid h-9 w-9 place-items-center rounded-full bg-[#1A1A1A] text-[#EDEDED] hover:bg-[#262626]"><Plus size={17} /></button>
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
           <div className="ml-auto flex items-center gap-2">
+            {hero && onInputKind && (
+              // ViMax's two ways in: a short idea (we write the story and script) or your own full script
+              <Pill icon={<FileText size={14} aria-hidden />} label="What you typed" value={inputKind} onChange={(v) => onInputKind(v as "idea" | "script")}
+                options={[{ value: "idea", label: "Idea", title: "We write the story and the script" }, { value: "script", label: "Script", title: "Your full script, scene by scene" }]} />
+            )}
             <Pill icon={<Clapperboard size={14} aria-hidden />} label="Video model" value={videoModel} disabled={lockSettings} onChange={onVideoModel}
               options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />
             <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
               options={["16:9", "9:16", "1:1"].map((a) => ({ value: a, label: a }))} />
             <Pill icon={<Timer size={14} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
-              options={DURATIONS.map((d) => ({ value: String(d), label: `${d}s` }))} />
+              options={(DURATIONS as readonly number[]).includes(duration) ? DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })) : [...DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })), { value: String(duration), label: `${duration}s` }]} />
             {hero ? (
               <button onClick={() => void send()} disabled={!canSend}
                 className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[14px] font-medium transition-colors ${canSend ? "bg-[#EDEDED] text-black hover:bg-white" : "bg-[#222] text-[#5A5A5A]"}`}>

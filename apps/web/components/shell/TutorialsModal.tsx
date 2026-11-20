@@ -20,7 +20,7 @@ export const TUTORIALS = [
     title: "The Last Bus",
     blurb: "Two characters, one place. Watch how each look stays locked from shot to shot.",
     prompt: "Late at night, an old bus driver and a young student in a green hoodie share the last bus home. She falls asleep against the window; at her stop he gently wakes her.",
-    aspect: "16:9", durationSec: 20,
+    aspect: "16:9", durationSec: 30,
     tint: "from-[#0f2233] via-[#0a1018] to-black",
   },
   {

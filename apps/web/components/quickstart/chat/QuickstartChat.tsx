@@ -11,7 +11,7 @@ import { api, type HeroFilm, type Session } from "@/lib/api";
 import { FLAGS } from "@/lib/flags";
 import { AgentStepCard } from "./AgentStepCard";
 import { Composer, type ComposerHandle } from "./Composer";
-import { DEFAULT_VIDEO_MODEL, VIDEO_CHOICES, type VideoChoice } from "@frameloop/shared";
+import { DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, VIDEO_CHOICES, type VideoChoice } from "@frameloop/shared";
 import { MovieCard } from "./MovieCard";
 import { PlanCard } from "./PlanCard";
 
@@ -73,7 +73,8 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(!!projectId);
   const [aspect, setAspect] = useState("16:9");
-  const [duration, setDuration] = useState(20);
+  const [duration, setDuration] = useState<number>(DEFAULT_DURATION);
+  const [inputKind, setInputKind] = useState<"idea" | "script">("idea");
   // the video model pick is remembered on this device (default: Wan2.2 on Modal)
   const [videoModel, setVideoModelState] = useState<string>(DEFAULT_VIDEO_MODEL);
   useEffect(() => {
@@ -146,7 +147,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));
@@ -171,7 +172,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 <button onClick={() => setTutorials(true)} className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#2A2A2A] bg-[#141414]"><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-[#8A8A8A]">Learn by making an example</span></span></button>
               </div>
               <div className="mx-auto mt-[21px] w-full max-w-[802px]">
-                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
+                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={setInputKind} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
               </div>
             </div>
           ) : (

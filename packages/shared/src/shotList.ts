@@ -102,6 +102,18 @@ export const ShotSchema = z.object({
   motion: z.enum(["live", "ambient"]).default("live"),
 });
 
+/** Screenwriter stage (ViMax port): the story an idea becomes, then the script by scenes. */
+export const StorySchema = z.object({
+  title: z.string().min(1).max(200),
+  logline: z.string().min(1).max(400),
+  characters: z.array(z.object({ name: z.string().min(1).max(80), traits: z.string().max(400), motivation: z.string().max(300) })).max(4).default([]),
+  setting: z.string().min(1).max(400),
+  goal: z.string().min(1).max(300),
+  narrative: z.string().min(1).max(4000),
+});
+export type Story = z.infer<typeof StorySchema>;
+export const ScriptSchema = z.object({ scenes: z.array(z.string().min(1).max(2000)).min(1).max(6) });
+
 export const ShotListSchema = z.object({
   title: z.string().min(1).max(200),
   logline: z.string().max(500).optional(), // one or two sentences for the plan card
@@ -112,19 +124,25 @@ export const ShotListSchema = z.object({
   locations: z.array(Location).min(1).max(3),
   locks: z.array(LockSchema).max(12).default([]), // R1: the user's explicit instructions, verbatim
   beats: z.array(BeatSchema).max(5).default([]), // A2.5: planned first; every shot maps to one
+  // the screenwriter stage's output (set by code, never by the shot-list LLM): shown on the plan card + ledger
+  story: StorySchema.optional(),
+  script: z.array(z.string().max(2000)).max(6).optional(),
   // the user's reference photos and what each is for (set by code after planning, never by the LLM)
   references: z.array(z.object({
     assetId: z.string(), assetKey: z.string(), role: z.enum(["location", "character", "subject", "style"]),
     targetId: z.string().optional(), description: z.string().max(400).optional(),
     people: z.number().int().min(0).max(20).optional(), // people already in the photo
   })).max(4).default([]),
-  shots: z.array(ShotSchema).min(1).max(10),
+  shots: z.array(ShotSchema).min(1).max(20), // MAX_SHOTS
 });
 
 export type ShotList = z.infer<typeof ShotListSchema>;
 export type Shot = z.infer<typeof ShotSchema>;
 
 export const MAX_FILM_SECONDS = 60;
+/** A2.5: films of 15 / 30 / 60 s get about one shot per 3-5 s. */
+export const MAX_SHOTS = 20;
+export const MIN_SHOT_SEC = 3;
 
 /**
  * Checks Zod cannot express (SPEC §6.2). Returns a list of problems; empty
@@ -343,7 +361,8 @@ export function clipPlan(targetSec: number, clipSec: number): number[] {
  * shots; otherwise any count whose shots can be 3-8 s each.
  */
 export function shotCountRange(targetSec: number, clipSec?: number): { min: number; max: number } {
-  if (clipSec) { const n = clipPlan(targetSec, clipSec).length; return { min: n, max: n }; }
+  // A2.5: about one shot per 3-5 s (each shot is at most one clip of the model)
+  if (clipSec) { const min = Math.ceil(targetSec / clipSec); return { min, max: Math.min(MAX_SHOTS, Math.max(min, Math.floor(targetSec / MIN_SHOT_SEC))) }; }
   return { min: Math.max(1, Math.ceil(targetSec / 8)), max: Math.max(1, Math.floor(targetSec / 3)) };
 }
 
@@ -363,13 +382,23 @@ export function checkTargetLength(list: ShotList, targetSec: number, clipSec?: n
 export function assignDurations(list: ShotList, targetSec: number, clipSec?: number): ShotList {
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
   if (clipSec) {
-    // full-length clips first, the shorter one last (weights pick which shot gets the short clip later)
-    // pacing (A2.5): the longest clips go to the shots of the most important beats
-    const lens = [...clipPlan(targetSec, clipSec)].sort((a, b) => b - a);
+    // A2.5 pacing: every shot starts at the shortest useful clip (3 s, or an even share when the film
+    // is shorter), then the rest goes to the shots of the most important beats first, each up to the
+    // model's clip length. Sums exactly to the target whenever n is within shotCountRange.
+    const n = shots.length;
+    const T = Math.max(1, Math.round(targetSec));
+    const lo = Math.min(MIN_SHOT_SEC, Math.max(1, Math.floor(T / n)));
+    const len = new Map(shots.map((s) => [s.id, lo]));
     const importance = (s: Shot) => list.beats.find((b) => b.id === s.beatId)?.importance ?? s.weight ?? 1;
-    const ranked = shots.map((s, i) => ({ s, i })).sort((a, b) => importance(b.s) - importance(a.s) || a.i - b.i);
-    const byId = new Map(ranked.map(({ s }, k) => [s.id, lens[Math.min(k, lens.length - 1)]!]));
-    return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: byId.get(s.id)! })) };
+    const ranked = shots.map((s, i) => ({ s, i })).sort((a, b) => importance(b.s) - importance(a.s) || a.i - b.i).map((x) => x.s);
+    let left = T - lo * n;
+    for (const s of ranked) {
+      if (left <= 0) break;
+      const add = Math.min(clipSec - lo, left);
+      len.set(s.id, lo + add);
+      left -= add;
+    }
+    return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: len.get(s.id)! })) };
   }
   const w = (x: Shot) => list.beats.find((b) => b.id === x.beatId)?.importance ?? x.weight ?? 1; // beat importance first
   const total = shots.reduce((s, x) => s + w(x), 0);

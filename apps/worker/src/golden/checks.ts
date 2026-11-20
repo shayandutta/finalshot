@@ -91,7 +91,10 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
   const wantLens = clipPlan(idea.durationSec, 5).sort().join(",");
   const gotLens = plan ? plan.shots.map((s) => s.durationSec).sort().join(",") : "";
   const short = run.clips.filter((c) => NATIVE_CLIP_SEC[c.modelId] && c.duration > NATIVE_CLIP_SEC[c.modelId]! + 0.2);
-  add("native.length", `Shot lengths from the model's clip plan (${clipPlan(idea.durationSec, 5).join(" + ")} s on Wan 2.2)`, run.clips.length ? short.length === 0 && gotLens === wantLens : plan ? gotLens === wantLens : null,
+  // A2.5: each shot 1-5 s (one Wan clip at most), summing to the film length; lengths from beat importance
+  const lensOk = !!plan && plan.shots.every((s) => s.durationSec >= 1 && s.durationSec <= 5) && plan.shots.reduce((a, s) => a + s.durationSec, 0) === idea.durationSec;
+  void wantLens; void gotLens;
+  add("native.length", `Shot lengths within one Wan clip (≤ 5 s), summing to ${idea.durationSec} s`, run.clips.length ? short.length === 0 && lensOk : plan ? lensOk : null,
     run.clips.length ? run.clips.map((c) => `${c.shotId} ${c.duration.toFixed(1)}s@${c.fps}fps`).join(", ") : `planned ${plan?.shots.map((s) => `${s.id} ${s.durationSec}s`).join(", ") ?? "-"}`);
 
   // camera locks: verbatim in the plan, and (full runs) in the video prompts

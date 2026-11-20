@@ -28,17 +28,20 @@ export function imageSizeFor(aspect: string | null | undefined, nodeType?: strin
   return IMAGE_SIZES[(aspect ?? "16:9") as Aspect] ?? IMAGE_SIZES["16:9"];
 }
 
-/** Composer presets; the session accepts any whole length from 4 to 30 s (code splits it into clips). */
-export const DURATIONS = [5, 8, 10, 15, 20, 30] as const;
+/** A2.5: the composer offers 15 / 30 / 60 s (default 30); the session accepts any whole 4-60 s (golden ideas). */
+export const DURATIONS = [15, 30, 60] as const;
+export const DEFAULT_DURATION = 30;
 export const MIN_FILM_SEC = 4;
-export const MAX_SESSION_SEC = 30;
+export const MAX_SESSION_SEC = 60;
 
 /** The agent's planning steps, in order (QUICKSTART_CHAT §3). */
 export const AGENT_STEPS = [
   { id: "read", label: "Reading your script", phase: "Understanding request" },
   { id: "understand", label: "Understanding the request", phase: "Understanding request" },
+  { id: "story", label: "Writing the story and script", phase: "Planning the film" },
   { id: "plan", label: "Planning the storyboard", phase: "Planning the film" },
   { id: "check", label: "Checking the plan", phase: "Planning the film" },
+  { id: "refs", label: "Choosing references for each shot", phase: "Planning the film" },
   { id: "estimate", label: "Estimating cost", phase: "Planning the film" },
   { id: "save", label: "Saving the plan", phase: "Planning the film" },
 ] as const;
@@ -60,6 +63,7 @@ export interface ChatMessage {
   ts: string;
   text?: string;
   attachments?: { id: string; url?: string }[];
+  inputKind?: "script"; // the first message is a full script (ViMax Script2Video), not an idea
   steps?: StepState[];
   summary?: string; // "Planned in 11s · 4 shots"
   plan?: ShotList;
@@ -85,7 +89,9 @@ export type AgentEvent = z.infer<typeof AgentEventSchema>;
 export const SessionCreateBody = z.object({
   text: z.string().min(3).max(8000),
   aspect: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
-  durationSec: z.number().int().min(4).max(30).default(20),
+  durationSec: z.number().int().min(4).max(60).default(30),
+  // ViMax's two ways in: a short idea (story -> script -> shots) or a full script the user pastes (script -> shots)
+  inputKind: z.enum(["idea", "script"]).default("idea"),
   attachmentIds: z.array(z.string()).max(4).default([]),
   videoModel: z.enum(["modal:wan22", "modal:ltx2", "kaggle:wan2.2-ti2v-5b"]).optional(), // the picker; empty = the default
   // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face

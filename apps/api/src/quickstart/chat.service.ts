@@ -1,9 +1,9 @@
 import { ConflictException, Injectable, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import type { Prisma } from "@frameloop/db";
-import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, SHOTLIST_SYSTEM } from "@frameloop/llm";
+import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, developStoryPrompt, screenwriterRequirement, SHOTLIST_SYSTEM, WRITE_SCRIPT_SYSTEM, writeScriptPrompt } from "@frameloop/llm";
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
-  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, shotCountRange } from "@frameloop/shared";
+  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, shotCountRange, ScriptSchema, StorySchema } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -56,10 +56,10 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string }) {
+  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script" }) {
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -288,18 +288,30 @@ export class QuickstartChatService implements OnModuleDestroy {
       const refNotes = references.map((r) => r.role === "location" ? `The user's photo of the PLACE (it becomes the location; set the film in it${r.interior === false ? ", outdoors" : ""}): ${r.description}`
         : r.role === "style" ? `The user's photo for the COLOURS, LIGHT AND MOOD only: ${r.description}`
         : `The user's photo of a ${r.role === "character" ? "PERSON (their look becomes a character's appearance)" : "SUBJECT (an animal or object to appear in the film)"}: ${r.description}`);
+      // screenwriter stage (ViMax Idea2Video / Script2Video): idea -> story -> script by scenes; a
+      // pasted script skips the story. Follow-ups revise the plan directly.
+      const inputKind = (messages.find((m) => m.role === "user") as { inputKind?: string } | undefined)?.inputKind === "script" ? "script" : "idea";
+      const screen = previous ? null : await step("story", async () => {
+        const requirement = screenwriterRequirement({ durationSec: s.durationSec, shots: shotRange });
+        const story = inputKind === "idea"
+          ? (await this.llm.client.structured(StorySchema, { purpose: "story", system: DEVELOP_STORY_SYSTEM, prompt: developStoryPrompt(text, requirement), projectId })).value
+          : undefined;
+        const storyText = story ? `${story.title}\n${story.logline}\nSetting: ${story.setting}\nGoal: ${story.goal}\nCharacters: ${story.characters.map((c) => `${c.name} (${c.traits}; wants: ${c.motivation})`).join("; ") || "none"}\n\n${story.narrative}` : text;
+        const script = (await this.llm.client.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement), projectId })).value.scenes;
+        return { value: { story, script }, note: `${story ? `"${story.title}" · ` : ""}${script.length} scene${script.length > 1 ? "s" : ""}` };
+      });
       const { value: planned, repairs } = await step("plan", async () => {
         const r = await this.llm.client.structured(ShotListSchema, {
           purpose: "shotlist",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange }),
+          prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           check: (l) => [...checkShotList(l, { story: true }), ...lengthCheck(l, s.durationSec, clipSec)],
         });
         return { value: r, note: `${r.value.characters.length} characters · ${r.value.locations.length} locations · ${r.value.shots.length} shots` };
       });
       // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role
-      const timed = assignDurations(planned, s.durationSec, clipSec);
+      const timed = { ...assignDurations(planned, s.durationSec, clipSec), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}) };
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {

@@ -33,13 +33,12 @@ Story first (plan this before any shot):
   medium, then close.
 
 Rules:
-- 0 to 4 characters (people only), 0 to 4 subjects, 1 to 3 locations, 1 to 10 shots.
+- 0 to 4 characters (people only), 0 to 4 subjects, 1 to 3 locations, 1 to 20 shots.
 - "characters" are people. Animals, products, vehicles and objects that matter (a dog, a perfume
   bottle, a vintage car, a candle) go in "subjects" with a "kind" (animal, product, vehicle, object)
   and a description of exactly how they look. A film may have no people at all: then "characters" is [].
-- Keep the shot count small. A single moment (one person, one place, one action, like "a woman
-  stands on a cliff and looks around") is 1 or 2 shots in the same place. A short story is 3 to 5.
-  Fewer, longer shots look better than many short ones.
+- Use the shot count you are given (about one shot per 3 to 5 seconds). Spend extra shots on
+  coverage of the key moment (wide, medium, close) and on the action moving on, never on repeats.
 - Give every character and location a short id (like "c1", "l1") and a visual description.
   The description is reused in every shot, so describe what stays the same, not what happens.
 - Every character also gets a LOCKED "appearance": face, hair (colour + style), build,
@@ -114,12 +113,12 @@ export function shotlistPrompt(script: string): string {
 }
 
 /** Quickstart chat: plan (or re-plan) with the user's settings, reference notes and the previous plan. */
-export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number } }): string {
-  const count = input.shots ? (input.shots.min === input.shots.max ? `exactly ${input.shots.min}` : `${input.shots.min} to ${input.shots.max}`) : "1 to 10";
+export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string }): string {
+  const count = input.shots ? (input.shots.min === input.shots.max ? `exactly ${input.shots.min}` : `${input.shots.min} to ${input.shots.max}`) : "1 to 20";
   // tagged blocks keep the user's instructions apart from the idea (ViMax <USER_REQUIREMENT> style)
   const parts = [
     "<FILM_SPEC>",
-    `Length: ${input.durationSec} seconds. Aspect ratio: ${input.aspect}. Shots: ${count}.${input.clipSec ? ` Every shot becomes a ${input.clipSec}-second clip.` : ""}`,
+    `Length: ${input.durationSec} seconds. Aspect ratio: ${input.aspect}. Shots: ${count}.${input.clipSec ? ` Every shot becomes a clip of 3 to ${input.clipSec} seconds.` : ""}`,
     "</FILM_SPEC>",
     ...(input.references.length ? ["<REFERENCES>", ...input.references.map((r) => `- ${r}`), "</REFERENCES>"] : []),
   ];
@@ -127,6 +126,8 @@ export function agentPlanPrompt(input: { text: string; durationSec: number; aspe
     parts.push("", "Current plan (JSON):", JSON.stringify(input.previousPlan), "", `Revise the plan according to this instruction, keeping everything else the same: ${input.text}`, "Keep every character's appearance exactly as it is unless the instruction explicitly changes their look; if a character has no appearance yet, add one.", "Keep the id of every shot, character and location that still exists, even if its order changes; give anything new a new id that was never used before. Never reuse an id for something different.");
   } else {
     parts.push("", "Break this idea into a shot list. Put every explicit instruction it contains in \"locks\", in the user's own words.", "", "<IDEA>", input.text, "</IDEA>");
+    // screenwriter stage (ViMax): the story's script by scenes; shots follow it, locks still come from <IDEA>
+    if (input.script?.length) parts.push("", "The screenwriter turned the idea into this script. Plan the beats and shots from it; each scene's place is a location (scenes in the same place share one).", ...(input.storyLogline ? [`Logline: ${input.storyLogline}`] : []), "<SCRIPT>", ...input.script.map((sc, i) => `Scene ${i + 1}:\n${sc}`), "</SCRIPT>");
   }
   return parts.join("\n");
 }

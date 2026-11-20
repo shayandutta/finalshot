@@ -1,0 +1,19 @@
+{
+  "title": "The Last Lighthouse",
+  "logline": "A keeper's apprentice must light the old lamp before the storm swallows a fishing boat.",
+  "characters": [
+    {
+      "name": "Mara",
+      "traits": "woman in her thirties, short black hair, yellow oilskin",
+      "motivation": "prove she can keep the light"
+    },
+    {
+      "name": "Old Tomas",
+      "traits": "lean man in his seventies, white beard, navy pea coat",
+      "motivation": "hand the light on"
+    }
+  ],
+  "setting": "A lighthouse on a stormy cliff at dusk",
+  "goal": "Light the lamp in time",
+  "narrative": "Mara climbs to the lighthouse in the rain. Old Tomas waits with the lantern. In the lamp room he hands it over. Mara lights the lamp and the beam sweeps the sea."
+}
