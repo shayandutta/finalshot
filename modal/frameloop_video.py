@@ -49,7 +49,7 @@ LIGHTNING_REPO = "lightx2v/Wan2.2-Lightning"
 LIGHTNING_DIR = "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1"
 KLEIN_REPO = "black-forest-labs/FLUX.2-klein-4B"  # Apache-2.0, the same model Cloudflare serves as flux-2-klein-4b
 # an L4 container second: GPU $0.000222 + 24 GiB x $0.00000222 + 2 cores x $0.0000131 (modal.com/pricing, 2026-11-21)
-KLEIN_USD_PER_SEC = 0.000222 + 24 * 0.00000222 + 2 * 0.0000131
+KLEIN_USD_PER_SEC = 0.000222 + 24 * 0.00000222 + 2 * 0.0000131  # L4; the A10 fallback is ~$0.000085/s more
 KLEIN_BOOT_SECONDS = 20  # smaller image boot + ~16 GB of weights (measured in the smoke test)
 
 
@@ -182,7 +182,7 @@ class Wan22:
                 "model": "wan22-lightning", "audio": False}
 
 
-@app.cls(image=image, gpu="L4", volumes={"/weights": weights}, timeout=600, scaledown_window=30, memory=24576, cpu=2, max_containers=1)
+@app.cls(image=image, gpu=["L4", "A10"], volumes={"/weights": weights}, timeout=600, scaledown_window=30, memory=24576, cpu=2, max_containers=1)
 class Klein4b:
     """Keyframes: FLUX.2 [klein] 4B with Cloudflare's settings (fixed 4 steps, guidance 1.0, the worker's
     size and seed, up to 4 reference images <= 512 px), so results compare with the Cloudflare baseline.
