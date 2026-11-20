@@ -42,10 +42,12 @@ async function main() {
     await adapter.startRun(runId, out, list, 3);
     const pushed = (Date.now() - t0) / 1000;
     console.log(`pushed in ${pushed.toFixed(0)}s; running...`);
-    let status = await adapter.runStatus();
+    // a laptop network blip must not end the measurement: retry the status check
+    const statusOf = async () => { for (let i = 0; ; i++) { try { return await adapter.runStatus(); } catch (e) { if (i >= 30) throw e; await new Promise((r) => setTimeout(r, 20_000)); } } };
+    let status = await statusOf();
     while (status === "queued" || status === "running") {
       await new Promise((r) => setTimeout(r, 20_000));
-      status = await adapter.runStatus();
+      status = await statusOf();
       process.stdout.write(`\r${((Date.now() - t0) / 60_000).toFixed(1)} min · ${status}   `);
     }
     const wall = (Date.now() - t0) / 1000;
