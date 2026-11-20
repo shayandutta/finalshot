@@ -114,9 +114,10 @@ export class GraphService {
     return this.db.$transaction(async (tx) => {
       await lockProject(tx, projectId);
       const nodes = await tx.node.findMany({ where: { projectId } });
+      const { videoModelId } = await tx.project.findUniqueOrThrow({ where: { id: projectId }, select: { videoModelId: true } });
       let switched = 0;
       for (const n of nodes) {
-        const want = defaultModel(n.type as NodeType);
+        const want = defaultModel(n.type as NodeType, videoModelId);
         if (n.modelId === want.modelId || n.modelId === "still:ffmpeg") continue; // living stills stay living stills
         await tx.node.update({ where: { id: n.id }, data: want });
         switched++;
@@ -141,10 +142,11 @@ export class GraphService {
 type Tx = Prisma.TransactionClient;
 
 /** Validate params for the node type and insert the node. Used by the canvas and Quickstart. */
-export function createNodeIn(tx: Tx, projectId: string, type: NodeType, rawParams: unknown, seed?: number, planKey?: string) {
+export async function createNodeIn(tx: Tx, projectId: string, type: NodeType, rawParams: unknown, seed?: number, planKey?: string) {
   const params = validate(ParamsSchemas[type], rawParams);
+  const videoModelId = type === "shot_video" ? (await tx.project.findUnique({ where: { id: projectId }, select: { videoModelId: true } }))?.videoModelId : null;
   return tx.node.create({
-    data: { projectId, type, params: params as Prisma.InputJsonValue, seed: seed ?? randomSeed(), planKey: planKey ?? null, ...defaultModel(type) },
+    data: { projectId, type, params: params as Prisma.InputJsonValue, seed: seed ?? randomSeed(), planKey: planKey ?? null, ...defaultModel(type, videoModelId) },
   });
 }
 

@@ -14,8 +14,14 @@ export interface ModalOptions {
 
 /** H100 on Modal (modal.com/pricing, 2026-11-20). */
 export const MODAL_H100_USD_PER_SEC = 0.001097;
-/** Rough generation seconds per output second, until the bake-off measures them. */
-const GEN_SEC_PER_CLIP_SEC: Record<ModalVideoModel, number> = { ltx2: 8, wan22: 14 };
+/** One container second as billed: H100 + 96 GB memory (bake-off billing report, 2026-11-20). */
+export const MODAL_CONTAINER_USD_PER_SEC = 0.00123;
+/** Generation seconds per output second at 720p, measured in the bake-off (Wan ~125 s, LTX-2 ~65 s per 5 s clip). */
+export const MODAL_GEN_SEC_PER_CLIP_SEC: Record<ModalVideoModel, number> = { ltx2: 13, wan22: 25 };
+/** A cold start (boot + load, Wan 72 s / LTX-2 32 s measured) plus the 60 s idle minute after the last clip. */
+export const MODAL_OVERHEAD_SEC: Record<ModalVideoModel, number> = { ltx2: 45 + 32 + 60, wan22: 45 + 72 + 60 };
+/** Longest clip we ask for: Wan2.2 A14B is trained on 81 frames at 16 fps. */
+export const MODAL_MAX_CLIP_SEC = 5;
 
 /**
  * Image-to-video on the user's own Modal account (modal/frameloop_video.py). The keyframe goes in
@@ -35,10 +41,10 @@ export class ModalVideoAdapter implements ProviderAdapter {
     return 0; // the user's own Modal credit, not ours
   }
   estimateUsd(input: GenInput): number {
-    return Math.round((input.durationSec ?? 5) * GEN_SEC_PER_CLIP_SEC[this.opts.model] * MODAL_H100_USD_PER_SEC * 10_000) / 10_000;
+    return Math.round(Math.min(input.durationSec ?? 5, MODAL_MAX_CLIP_SEC) * MODAL_GEN_SEC_PER_CLIP_SEC[this.opts.model] * MODAL_CONTAINER_USD_PER_SEC * 10_000) / 10_000;
   }
   describeRequest(input: GenInput) {
-    return { model: this.opts.model, prompt: input.prompt, seconds: input.durationSec ?? 5, width: input.width, height: input.height, seed: input.seed };
+    return { model: this.opts.model, prompt: input.prompt, seconds: Math.min(input.durationSec ?? 5, MODAL_MAX_CLIP_SEC), width: input.width, height: input.height, seed: input.seed };
   }
 
   private async call(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
@@ -72,6 +78,6 @@ export class ModalVideoAdapter implements ProviderAdapter {
     const id = await createMockJob("modal");
     const file = mockPath(`${id}.mp4`);
     await writeFile(file, Buffer.from(String(r.video_b64), "base64"));
-    return { state: "succeeded", outputUrl: `file://${file}`, costUsd: Number(r.usd_gen ?? 0) };
+    return { state: "succeeded", outputUrl: `file://${file}`, costUsd: Number(r.usd_total ?? r.usd_gen ?? 0) }; // generation + its share of a cold start
   }
 }

@@ -1,6 +1,6 @@
 import { KAGGLE_MODEL_ID, nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { probeVideo } from "../media/frames";
-import { imageSizeFor, sizeFor } from "@frameloop/shared";
+import { imageSizeFor, videoSizeFor } from "@frameloop/shared";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
@@ -55,7 +55,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const refNodes = parents.filter((p) => p.outputKey?.endsWith(".png")).sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9));
   const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
   // stills at >= 1024px (imageSizeFor), clips at the film size (sizeFor)
-  const size = adapter.capabilities.kind === "video" ? sizeFor(project?.aspect) : imageSizeFor(project?.aspect, job.node.type);
+  const size = adapter.capabilities.kind === "video" ? videoSizeFor(project?.aspect, job.node.modelId) : imageSizeFor(project?.aspect, job.node.type);
   const buildInput = async () => buildGenInput(job.node, parents, await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!))), size);
 
   /** submit (with the exact request stored) -> poll -> download. */

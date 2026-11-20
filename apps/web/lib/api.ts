@@ -1,4 +1,4 @@
-import type { ChatMessage, OutputLimits, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
+import type { ChatMessage, OutputLimits, VideoChoice, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
 import type { ApiNode, ApiProject, ProjectSummary } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL!;
@@ -63,7 +63,7 @@ export const api = {
   usage: () => request<{ providerMode: string; cloudflare: { neuronsToday: number; neuronBudget: number }; kaggle?: { gpuMinutesThisWeek: number; gpuMinutesBudget: number; runInProgress: boolean } }>("GET", "/usage"),
   pipeline: (projectId: string) => request<{ runId: string | null; events: PublicPipelineEvent[]; stats: null | { elapsedSec: number; retries: number; kaggleMinutes: number; cloudflareImages: number; llmCalls: number; stages: Record<string, { first: string; last: string; count: number }> } }>("GET", `/projects/${projectId}/pipeline`),
   useCurrentModels: (projectId: string) => request<{ switched: number; staleNodeIds: string[]; estimatedCredits: number }>("POST", `/projects/${projectId}/use-current-models`),
-  createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true }) => request<Session>("POST", "/quickstart/sessions", b),
+  createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice }) => request<Session>("POST", "/quickstart/sessions", b),
   session: (id: string) => request<Session>("GET", `/quickstart/sessions/${id}`),
   projectSession: (projectId: string) => request<Session>("GET", `/projects/${projectId}/quickstart/session`),
   sendMessage: (id: string, text: string, attachmentIds: string[]) => request<Session>("POST", `/quickstart/sessions/${id}/messages`, { text, attachmentIds }),
@@ -86,5 +86,5 @@ export const api = {
   eventsUrl: (projectId: string) => `${API_URL}/projects/${projectId}/events?token=${encodeURIComponent(API_TOKEN)}`,
 };
 
-export interface Session { id: string; projectId: string; status: "planning" | "ready" | "generating" | "done" | "failed"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits; estimate?: PlanEstimate | null }
+export interface Session { id: string; projectId: string; status: "planning" | "ready" | "generating" | "done" | "failed"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits; estimate?: PlanEstimate | null; videoModel?: string }
 export interface HeroFilm { title: string; url: string; poster?: string; aspect: string; projectId?: string }

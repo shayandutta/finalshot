@@ -11,6 +11,13 @@ export const ASPECTS = {
 export type Aspect = keyof typeof ASPECTS;
 export const sizeFor = (aspect: string | null | undefined) => ASPECTS[(aspect ?? "16:9") as Aspect] ?? ASPECTS["16:9"];
 
+/** Modal (H100) renders clips at 720p, as in the bake-off; Kaggle and the rest stay at sizeFor(). */
+const HD: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1280, height: 720 }, "9:16": { width: 720, height: 1280 }, "1:1": { width: 960, height: 960 } };
+export function videoSizeFor(aspect: string | null | undefined, modelId?: string | null): { width: number; height: number } {
+  if (modelId?.startsWith("modal:")) return HD[(aspect ?? "16:9") as Aspect] ?? HD["16:9"];
+  return sizeFor(aspect);
+}
+
 /**
  * Still images are made at >= 1024px on the long side (realism: small renders look plastic);
  * the video stage scales them down to sizeFor(). Character references are a portrait full body.
@@ -77,11 +84,12 @@ export const SessionCreateBody = z.object({
   aspect: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
   durationSec: z.union([z.literal(10), z.literal(20), z.literal(30)]).default(20),
   attachmentIds: z.array(z.string()).max(4).default([]),
+  videoModel: z.enum(["modal:wan22", "modal:ltx2", "kaggle:wan2.2-ti2v-5b"]).optional(), // the picker; empty = the default
   // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true }).partial({ fictional: true });
 
 /** Credits the plan will cost once generated (same table the jobs use). */
 export function estimatePlanCredits(plan: ShotList): number {

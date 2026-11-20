@@ -11,6 +11,7 @@ import { api, type HeroFilm, type Session } from "@/lib/api";
 import { FLAGS } from "@/lib/flags";
 import { AgentStepCard } from "./AgentStepCard";
 import { Composer, type ComposerHandle } from "./Composer";
+import { DEFAULT_VIDEO_MODEL, VIDEO_CHOICES, type VideoChoice } from "@frameloop/shared";
 import { MovieCard } from "./MovieCard";
 import { PlanCard } from "./PlanCard";
 
@@ -73,6 +74,18 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const [loading, setLoading] = useState(!!projectId);
   const [aspect, setAspect] = useState("16:9");
   const [duration, setDuration] = useState(20);
+  // the video model pick is remembered on this device (default: Wan2.2 on Modal)
+  const [videoModel, setVideoModelState] = useState<string>(DEFAULT_VIDEO_MODEL);
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem("fl:videoModel");
+      if (v && VIDEO_CHOICES.some((c) => c.id === v)) setVideoModelState(v);
+    } catch { /* storage blocked: keep the default */ }
+  }, []);
+  const setVideoModel = (v: string) => {
+    setVideoModelState(v);
+    try { localStorage.setItem("fl:videoModel", v); } catch { /* ignore */ }
+  };
   const [balance, setBalance] = useState<number | null>(null);
   const [showJump, setShowJump] = useState(false);
   const [films, setFilms] = useState<HeroFilm[]>([]);
@@ -133,7 +146,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, attachmentIds, fictional: true });
+        const s = await api.createSession({ text, aspect, durationSec: duration, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));
@@ -158,7 +171,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 <button onClick={() => setTutorials(true)} className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#2A2A2A] bg-[#141414]"><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-[#8A8A8A]">Learn by making an example</span></span></button>
               </div>
               <div className="mx-auto mt-[21px] w-full max-w-[802px]">
-                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} onAspect={setAspect} onDuration={setDuration} onSend={send} />
+                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
               </div>
             </div>
           ) : (
@@ -194,7 +207,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
         {!empty && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/90 to-transparent pb-5 pt-16">
             <div className="pointer-events-auto mx-auto max-w-[820px] px-4">
-              <Composer ref={composer} hero={false} disabled={session?.status === "planning" || session?.status === "generating"} lockSettings aspect={session?.aspect ?? aspect} duration={session?.durationSec ?? duration} onAspect={setAspect} onDuration={setDuration} onSend={send} />
+              <Composer ref={composer} hero={false} disabled={session?.status === "planning" || session?.status === "generating"} lockSettings aspect={session?.aspect ?? aspect} duration={session?.durationSec ?? duration} videoModel={session?.videoModel ?? videoModel} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
             </div>
           </div>
         )}

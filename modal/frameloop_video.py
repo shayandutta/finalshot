@@ -23,6 +23,11 @@ import modal
 app = modal.App("frameloop-video")
 weights = modal.Volume.from_name("frameloop-weights", create_if_missing=True)
 H100_USD_PER_SEC = 0.001097  # modal.com/pricing, 2026-11-20
+# what a second of one of these containers really costs: H100 + 96 GB of memory (+ a little CPU),
+# from the billing report of the 2026-11-20 bake-off ($2.86 H100 + $0.32 memory)
+CONTAINER_USD_PER_SEC = 0.00123
+# a cold container also pays the boot (image + ~70 GB of weights read from the volume) before load
+BOOT_SECONDS = 45
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
@@ -85,38 +90,51 @@ def _image(b64: str, width: int, height: int):
     return img.crop((left, top, left + tw, top + th))
 
 
-@app.cls(image=image, gpu="H100", volumes={"/weights": weights}, timeout=1800, scaledown_window=300)
+# memory: CPU offload keeps the idle parts (text encoder, the other expert) in host RAM
+@app.cls(image=image, gpu="H100", volumes={"/weights": weights}, timeout=1800, scaledown_window=60, memory=98304, max_containers=1)
 class Ltx2:
     @modal.enter()
     def load(self):
         import torch
-        from diffusers import DiffusionPipeline
+        from diffusers import LTX2ImageToVideoPipeline
 
         t0 = time.time()
-        self.pipe = DiffusionPipeline.from_pretrained(LTX_REPO, torch_dtype=torch.bfloat16).to("cuda")
+        self.pipe = LTX2ImageToVideoPipeline.from_pretrained(LTX_REPO, torch_dtype=torch.bfloat16)
         self.pipe.load_lora_weights(LTX_REPO, weight_name="ltx-2-19b-distilled-lora-384.safetensors", adapter_name="distilled")
         self.pipe.set_adapters(["distilled"], adapter_weights=[1.0])
         if hasattr(self.pipe, "vae") and hasattr(self.pipe.vae, "enable_tiling"):
             self.pipe.vae.enable_tiling()
+        # 19B transformer + 12B Gemma text encoder don't both fit next to 720p activations on 80 GB:
+        # each part moves to the GPU only while it runs
+        self.pipe.enable_model_cpu_offload()
         self.load_seconds = time.time() - t0
+        self.cold = True  # the first clip in this container pays its start-up
+
+    def _take_cold(self) -> bool:
+        cold, self.cold = self.cold, False
+        return cold
 
     @modal.method()
     def generate(self, image_b64: str, prompt: str, seconds: float, width: int, height: int, seed: int) -> dict:
         import torch
+        from diffusers.pipelines.ltx2.utils import DISTILLED_SIGMA_VALUES
 
         t0 = time.time()
         w, h = width // 32 * 32, height // 32 * 32  # LTX-2: multiples of 32
         frames = int(round(seconds * 24 / 8)) * 8 + 1  # 8k + 1 frames at 24 fps
         out = self.pipe(image=_image(image_b64, w, h), prompt=prompt, width=w, height=h, num_frames=frames, frame_rate=24.0,
-                        num_inference_steps=8, guidance_scale=1.0, generator=torch.Generator("cuda").manual_seed(seed))
+                        # distilled: its own 8-step schedule, no CFG / STG / modality guidance
+                        sigmas=DISTILLED_SIGMA_VALUES, guidance_scale=1.0, stg_scale=0.0, modality_scale=1.0, guidance_rescale=0.0,
+                        audio_guidance_scale=1.0, audio_stg_scale=0.0, audio_modality_scale=1.0, audio_guidance_rescale=0.0,
+                        generator=torch.Generator("cuda").manual_seed(seed))
         video = out.frames[0]
         audio = getattr(out, "audio", None)
         mp4 = _encode(video, 24, audio, getattr(getattr(self.pipe, "vocoder", None), "config", None))
-        return {"video_b64": base64.b64encode(mp4).decode(), "gen_seconds": time.time() - t0, "load_seconds": self.load_seconds,
+        return {"video_b64": base64.b64encode(mp4).decode(), "gen_seconds": time.time() - t0, "load_seconds": self.load_seconds, "cold": self._take_cold(),
                 "model": "ltx2-distilled", "audio": audio is not None}
 
 
-@app.cls(image=image, gpu="H100", volumes={"/weights": weights}, timeout=1800, scaledown_window=300)
+@app.cls(image=image, gpu="H100", volumes={"/weights": weights}, timeout=1800, scaledown_window=60, memory=98304, max_containers=1)
 class Wan22:
     @modal.enter()
     def load(self):
@@ -124,13 +142,22 @@ class Wan22:
         from diffusers import WanImageToVideoPipeline
 
         t0 = time.time()
-        self.pipe = WanImageToVideoPipeline.from_pretrained(WAN_REPO, torch_dtype=torch.bfloat16).to("cuda")
+        self.pipe = WanImageToVideoPipeline.from_pretrained(WAN_REPO, torch_dtype=torch.bfloat16)
         # Lightning 4-step LoRA: one for the high-noise expert (transformer), one for the low-noise expert (transformer_2)
         self.pipe.load_lora_weights(LIGHTNING_REPO, weight_name=f"{LIGHTNING_DIR}/high_noise_model.safetensors", adapter_name="lightning")
         self.pipe.load_lora_weights(LIGHTNING_REPO, weight_name=f"{LIGHTNING_DIR}/low_noise_model.safetensors", adapter_name="lightning_2",
                                     load_into_transformer_2=True)
         self.pipe.set_adapters(["lightning", "lightning_2"], adapter_weights=[1.0, 1.0])
+        # both experts + UMT5 (~70 GB) left no room for 720p activations (OOM at 73 GB): the high- and
+        # low-noise experts run one after the other, so only the running one sits on the GPU
+        self.pipe.enable_model_cpu_offload()
+        self.pipe.vae.enable_tiling()
         self.load_seconds = time.time() - t0
+        self.cold = True  # the first clip in this container pays its start-up
+
+    def _take_cold(self) -> bool:
+        cold, self.cold = self.cold, False
+        return cold
 
     @modal.method()
     def generate(self, image_b64: str, prompt: str, seconds: float, width: int, height: int, seed: int) -> dict:
@@ -143,7 +170,7 @@ class Wan22:
                         num_inference_steps=4, guidance_scale=1.0, guidance_scale_2=1.0,
                         generator=torch.Generator("cuda").manual_seed(seed))
         mp4 = _encode(out.frames[0], 16, None, None)
-        return {"video_b64": base64.b64encode(mp4).decode(), "gen_seconds": time.time() - t0, "load_seconds": self.load_seconds,
+        return {"video_b64": base64.b64encode(mp4).decode(), "gen_seconds": time.time() - t0, "load_seconds": self.load_seconds, "cold": self._take_cold(),
                 "model": "wan22-lightning", "audio": False}
 
 
@@ -205,9 +232,11 @@ def api():
             return {"state": "running"}
         except Exception as e:  # noqa: BLE001
             return {"state": "failed", "error": str(e)[:500]}
-        # Modal $: the H100 time this clip used (load counted once per warm container, reported separately)
-        out["usd_gen"] = round(out["gen_seconds"] * H100_USD_PER_SEC, 4)
-        out["usd_load"] = round(out["load_seconds"] * H100_USD_PER_SEC, 4)
+        # Modal $ for this clip: its generation, plus the container start-up if it was the first clip
+        # (boot + model load). The 60 s idle minute after the last clip is in the plan estimate.
+        out["usd_gen"] = round(out["gen_seconds"] * CONTAINER_USD_PER_SEC, 4)
+        out["usd_load"] = round((out["load_seconds"] + BOOT_SECONDS) * CONTAINER_USD_PER_SEC, 4) if out.get("cold") else 0.0
+        out["usd_total"] = round(out["usd_gen"] + out["usd_load"], 4)
         return {"state": "succeeded", **out}
 
     return web

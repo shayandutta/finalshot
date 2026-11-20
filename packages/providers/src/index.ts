@@ -12,5 +12,5 @@ export * from "./kaggle/paths";
 export * from "./fal/queue";
 export { SeedanceAdapter } from "./fal/seedance";
 export { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";
-export { ModalVideoAdapter, MODAL_H100_USD_PER_SEC, type ModalOptions, type ModalVideoModel } from "./modal/modalVideo";
+export { ModalVideoAdapter, MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_H100_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalOptions, type ModalVideoModel } from "./modal/modalVideo";
 export { CloudflareVideoAdapter, CF_VIDEO, type CfVideoModel, type CfVideoOptions } from "./cloudflare/cfVideo";

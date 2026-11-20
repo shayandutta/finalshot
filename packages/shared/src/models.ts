@@ -48,12 +48,22 @@ export interface VideoModelInfo {
   defaultable: boolean;
 }
 
-/** Video models (Q8). Defaults wait for the Modal bake-off pick; unconfirmed licences never default. */
+/** Video models (Q8). Default: Wan2.2 on Modal (picked from the bake-off); unconfirmed licences never default. */
 export const VIDEO_MODELS: VideoModelInfo[] = [
   { id: "still:ffmpeg", provider: "local", label: "Living still (ambient shots)", usdPerSec: 0, licence: { name: "ours", commercial: true }, defaultable: true },
   { id: "kaggle:wan2.2-ti2v-5b", provider: "kaggle", label: "FastWan2.2-TI2V-5B, 3 steps (Kaggle T4 x2)", usdPerSec: null, licence: { name: "Apache-2.0", commercial: true }, defaultable: true },
-  { id: "modal:wan22", provider: "modal", label: "Wan2.2-I2V-A14B + Lightning 4-step (Modal H100)", usdPerSec: null, licence: { name: "Apache-2.0", commercial: true }, defaultable: false },
-  { id: "modal:ltx2", provider: "modal", label: "LTX-2 distilled, with audio (Modal H100)", usdPerSec: null, licence: { name: "LTX-2 Community License (weights); code Apache-2.0", commercial: null, note: "commercial terms unconfirmed: never a default until the licence is checked" }, defaultable: false },
+  // usdPerSec measured in the bake-off (2026-11-20, 720p on an H100): Wan ~$0.14 and LTX-2 ~$0.07 per 5 s clip
+  { id: "modal:wan22", provider: "modal", label: "Wan2.2-I2V-A14B + Lightning 4-step (Modal H100)", usdPerSec: 0.028, licence: { name: "Apache-2.0", commercial: true }, defaultable: true },
+  { id: "modal:ltx2", provider: "modal", label: "LTX-2 distilled, with audio (Modal H100)", usdPerSec: 0.014, licence: { name: "LTX-2 Community License (weights); code Apache-2.0", commercial: null, note: "commercial terms unconfirmed: never a default until the licence is checked" }, defaultable: false },
   { id: "cfv:lightricks/ltx-2-5-fast", provider: "cloudflare", label: "LTX-2.5 fast, 720p, audio (Cloudflare)", usdPerSec: 0.09, licence: { name: "Cloudflare third-party model terms", commercial: true }, defaultable: false },
   { id: "cfv:bytedance/seedance-2.0", provider: "cloudflare", label: "Seedance 2.0, 480p, audio (Cloudflare)", usdPerSec: 0.07, licence: { name: "Cloudflare third-party model terms", commercial: true }, defaultable: false },
 ];
+
+/** The video model picker in the composer: what the user can choose per film. */
+export const VIDEO_CHOICES = [
+  { id: "modal:wan22", label: "Wan2.2", note: "Best quality · 720p · ~$0.14 per 5s clip" },
+  { id: "modal:ltx2", label: "LTX-2", note: "Faster, with audio · ~$0.07 per 5s clip · licence not yet checked for commercial use" },
+  { id: "kaggle:wan2.2-ti2v-5b", label: "Kaggle (free)", note: "Free, slow · 480p · 3s clips" },
+] as const;
+export type VideoChoice = (typeof VIDEO_CHOICES)[number]["id"];
+export const DEFAULT_VIDEO_MODEL: VideoChoice = "modal:wan22";

@@ -1,24 +1,28 @@
 import type { Prisma } from "@frameloop/db";
+import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
 type Db = Prisma.TransactionClient;
-export type VideoFamily = "kaggle" | "fal" | "other";
+export type VideoFamily = "kaggle" | "fal" | "modal" | "other";
 
 /**
  * A film's wall time ~ fixed start-up + one "round" per batch of live shots rendered in parallel.
  * Kaggle FastWan, measured 2026-11-20: 4 shots in 7.3 min, 3 in 7.7, 1 in 7.4 on 2 T4s (setup ~3.5 min
  * + ~1.2 min per pair of clips), plus ~1 min of keyframes before Kaggle starts. Ambient shots are
  * living stills (seconds, local) and add nothing.
+ * Modal Wan2.2 (bake-off 2026-11-20): one warm H100 renders clips one after another (~2.2 min per
+ * 5 s clip at 720p), after ~1 min of keyframes and a ~2 min cold start.
  */
 const MODEL: Record<VideoFamily, { fixed: number; perRound: number; parallel: number }> = {
   kaggle: { fixed: 6, perRound: 1.2, parallel: 2 },
   fal: { fixed: 1.5, perRound: 1.2, parallel: 4 },
+  modal: { fixed: 3, perRound: 2.2, parallel: 1 },
   other: { fixed: 0.5, perRound: 0.2, parallel: 4 },
 };
 const rounds = (family: VideoFamily, liveShots: number) => Math.ceil(Math.max(0, liveShots) / MODEL[family].parallel);
 
 export function familyOf(modelId: string): VideoFamily {
-  return modelId.startsWith("kaggle:") ? "kaggle" : modelId.startsWith("fal:") ? "fal" : "other";
+  return modelId.startsWith("kaggle:") ? "kaggle" : modelId.startsWith("fal:") ? "fal" : modelId.startsWith("modal:") ? "modal" : "other";
 }
 
 /**
@@ -67,9 +71,23 @@ export function planUsd(plan: ShotList, aspect: string, paid: { draftModel: stri
   return round4(refs + keyframes + videos);
 }
 
-export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode: string, draftModel: string): Promise<PlanEstimate> {
-  const paid = mode === "paid";
+/**
+ * Modal $ for a plan, as billed: every live clip's generation (capped at 5 s) + one cold start +
+ * the idle minute after the last clip. Paid from the user's own Modal account.
+ */
+export function modalUsd(plan: ShotList, model: ModalVideoModel): number {
+  const live = plan.shots.filter((x) => x.motion !== "ambient");
+  if (!live.length) return 0;
+  const gen = live.reduce((s, x) => s + Math.min(x.durationSec, MODAL_MAX_CLIP_SEC) * MODAL_GEN_SEC_PER_CLIP_SEC[model], 0);
+  return round4((gen + MODAL_OVERHEAD_SEC[model]) * MODAL_CONTAINER_USD_PER_SEC);
+}
+
+/** `videoModelId`: the model the shot videos will use (defaultModel("shot_video", project pick)). */
+export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode: string, draftModel: string, videoModelId: string): Promise<PlanEstimate> {
   const live = plan.shots.filter((x) => x.motion !== "ambient").length; // ambient shots are living stills
-  const eta = await etaMinutes(db, paid ? "fal" : mode === "free" ? "kaggle" : "other", live);
+  const family = mode === "mock" ? "other" : familyOf(videoModelId);
+  const eta = await etaMinutes(db, family, live);
+  if (family === "modal") return { usd: modalUsd(plan, videoModelId.slice("modal:".length) as ModalVideoModel), free: false, ...eta };
+  const paid = family === "fal";
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
 }

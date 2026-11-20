@@ -8,7 +8,9 @@ import {
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
-import { etaMinutes, planEstimate } from "./estimate";
+import { etaMinutes, familyOf, planEstimate } from "./estimate";
+import { defaultModel } from "../graph/defaults";
+import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 
 const ROLLBACK = Symbol("rollback");
 import { Redis } from "ioredis";
@@ -55,9 +57,9 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[] }) {
+  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string }) {
     await this.assertConsent(userId, body.attachmentIds);
-    const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect } });
+    const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
     const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
@@ -85,6 +87,8 @@ export class QuickstartChatService implements OnModuleDestroy {
     if (s.status === "generating" && (await this.prisma.db.job.count({ where: { projectId: s.projectId, status: { in: ["queued", "running", "waiting_quota"] } } })) === 0) {
       s = await this.prisma.db.quickstartSession.update({ where: { id: s.id }, data: { status: "done" } });
     }
+    const project = await this.prisma.db.project.findUniqueOrThrow({ where: { id: s.projectId }, select: { videoModelId: true } });
+    const video = defaultModel("shot_video", project.videoModelId);
     const messages = s.messages as unknown as ChatMessage[];
     // attachments: short-lived URLs for thumbnails
     const ids = messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? []);
@@ -98,8 +102,8 @@ export class QuickstartChatService implements OnModuleDestroy {
     const plan = s.plan ? ShotListSchema.safeParse(s.plan) : null;
     const estimate = !plan?.success ? null
       : s.status === "ready" && (await this.hasGenerated(s.projectId)) ? await this.followUpEstimate(s.projectId, plan.data)
-      : await planEstimate(this.prisma.db, plan.data, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL);
-    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits(), estimate };
+      : await planEstimate(this.prisma.db, plan.data, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL, video.modelId);
+    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits(video.modelId), estimate, videoModel: video.modelId };
   }
 
   async latest(userId: string, projectId: string) {
@@ -189,10 +193,13 @@ export class QuickstartChatService implements OnModuleDestroy {
       const todo = nodes.filter((n) => n.type !== "final_film" && ["idle", "stale", "failed"].includes(n.status));
       let usdSum = 0, credits = 0;
       for (const n of todo) { const e = await this.jobs.estimate(tx, n); usdSum += e.usd; credits += e.credits; }
-      const videos = todo.filter((n) => n.type === "shot_video" && n.modelId !== "still:ffmpeg").length; // living stills take seconds
-      const family = env.PROVIDER_MODE === "paid" ? "fal" : env.PROVIDER_MODE === "free" ? "kaggle" : "other";
+      const live = todo.filter((n) => n.type === "shot_video" && n.modelId !== "still:ffmpeg"); // living stills take seconds
+      const videos = live.length;
+      const family = env.PROVIDER_MODE === "mock" || !live[0] ? "other" : familyOf(live[0].modelId);
+      // Modal: one cold start + the idle minute after the last clip, on top of each clip's generation
+      if (family === "modal") usdSum += MODAL_OVERHEAD_SEC[live[0]!.modelId.slice("modal:".length) as ModalVideoModel] * MODAL_CONTAINER_USD_PER_SEC;
       const eta = videos ? await etaMinutes(tx, family, videos) : { minutes: todo.length ? 1 : 0, basis: "default" as const, runs: 0 };
-      out = { usd: Math.round(usdSum * 10_000) / 10_000, free: env.PROVIDER_MODE !== "paid", ...eta, credits, regenerate: todo.length, reused: nodes.filter((n) => n.type !== "final_film").length - todo.length };
+      out = { usd: Math.round(usdSum * 10_000) / 10_000, free: family !== "fal" && family !== "modal", ...eta, credits, regenerate: todo.length, reused: nodes.filter((n) => n.type !== "final_film").length - todo.length };
       throw ROLLBACK; // nothing is saved: this was only a preview
     }).catch((e) => { if (e !== ROLLBACK) throw e; });
     return out!;
@@ -363,13 +370,13 @@ export class QuickstartChatService implements OnModuleDestroy {
 }
 
 /** What the configured video provider really delivers, so the plan card can say so up front. */
-export function outputLimits(): OutputLimits {
-  const free = env.PROVIDER_MODE === "free";
+export function outputLimits(videoModelId: string): OutputLimits {
+  const kaggle = env.PROVIDER_MODE !== "mock" && videoModelId.startsWith("kaggle:");
   return {
     mode: env.PROVIDER_MODE,
-    maxClipSec: free ? env.KAGGLE_MAX_CLIP_SECONDS : null,
-    smokeClipSec: free && env.KAGGLE_SMOKE ? 17 / 24 : null, // smoke test: 17 frames at 24fps
-    minClipSec: env.PROVIDER_MODE === "paid" ? 4 : 0, // Seedance clips are 4-15s
+    maxClipSec: kaggle ? env.KAGGLE_MAX_CLIP_SECONDS : videoModelId.startsWith("modal:") ? MODAL_MAX_CLIP_SEC : null,
+    smokeClipSec: kaggle && env.KAGGLE_SMOKE ? 17 / 24 : null, // smoke test: 17 frames at 24fps
+    minClipSec: videoModelId.startsWith("fal:") ? 4 : 0, // Seedance clips are 4-15s
   };
 }
 

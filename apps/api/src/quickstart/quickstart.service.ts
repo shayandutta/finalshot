@@ -120,7 +120,7 @@ async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number]) 
   const next: Record<string, unknown> = { ...(node.params as Record<string, unknown>), motionPrompt: shot.action, durationSec: shot.durationSec };
   if (shot.motion === "ambient") next.motion = "ambient"; else delete next.motion;
   if (JSON.stringify(next) !== JSON.stringify(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
-  const live = defaultModel("shot_video");
+  const live = defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId);
   const want = shot.motion === "ambient" ? { modelId: LIVING_STILL, provider: "still" } : node.modelId === LIVING_STILL ? live : null;
   if (want && want.modelId !== node.modelId) await tx.node.update({ where: { id: node.id }, data: want });
 }

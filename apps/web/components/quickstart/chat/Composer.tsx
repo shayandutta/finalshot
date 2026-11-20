@@ -1,5 +1,6 @@
 "use client";
-import { ArrowRight, ArrowUp, ChevronDown, Crop, Paperclip, Plus, Timer, X } from "lucide-react";
+import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, Paperclip, Plus, Timer, X } from "lucide-react";
+import { VIDEO_CHOICES } from "@frameloop/shared";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -8,15 +9,15 @@ export interface ComposerHandle { focus: () => void; fill: (text: string) => voi
 
 /** A select that looks like a pill (native select underneath: keyboard + screen readers just work). */
 function Pill({ icon, label, value, options, disabled, onChange }: {
-  icon: React.ReactNode; label: string; value: string; options: { value: string; label: string }[]; disabled?: boolean; onChange: (v: string) => void;
+  icon: React.ReactNode; label: string; value: string; options: { value: string; label: string; title?: string }[]; disabled?: boolean; onChange: (v: string) => void;
 }) {
   return (
-    <label className={`relative inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1A1A1A] pl-3 pr-8 text-[13px] text-[#CFCFCF] ${disabled ? "opacity-60" : "hover:bg-[#232323]"}`}>
+    <label title={options.find((o) => o.value === value)?.title} className={`relative inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1A1A1A] pl-3 pr-8 text-[13px] text-[#CFCFCF] ${disabled ? "opacity-60" : "hover:bg-[#232323]"}`}>
       {icon}
       <span aria-hidden>{options.find((o) => o.value === value)?.label ?? value}</span>
       <ChevronDown size={13} className="pointer-events-none absolute right-2.5 text-[#8A8A8A]" aria-hidden />
       <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default">
-        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        {options.map((o) => <option key={o.value} value={o.value} title={o.title}>{o.title ? `${o.label} · ${o.title}` : o.label}</option>)}
       </select>
     </label>
   );
@@ -27,10 +28,10 @@ function Pill({ icon, label, value, options, disabled, onChange }: {
  * ("Type your message..." + round send). "+" opens the attach menu (upload a reference image).
  */
 export const Composer = forwardRef<ComposerHandle, {
-  hero: boolean; disabled: boolean; aspect: string; duration: number; lockSettings?: boolean;
-  onAspect: (a: string) => void; onDuration: (d: number) => void;
+  hero: boolean; disabled: boolean; aspect: string; duration: number; videoModel: string; lockSettings?: boolean;
+  onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
   onSend: (text: string, attachmentIds: string[], fictional: boolean) => Promise<void>;
-}>(function Composer({ hero, disabled, aspect, duration, lockSettings, onAspect, onDuration, onSend }, ref) {
+}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
   const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
@@ -125,6 +126,8 @@ export const Composer = forwardRef<ComposerHandle, {
             className="grid h-9 w-9 place-items-center rounded-full bg-[#1A1A1A] text-[#EDEDED] hover:bg-[#262626]"><Plus size={17} /></button>
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
           <div className="ml-auto flex items-center gap-2">
+            <Pill icon={<Clapperboard size={14} aria-hidden />} label="Video model" value={videoModel} disabled={lockSettings} onChange={onVideoModel}
+              options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />
             <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
               options={["16:9", "9:16", "1:1"].map((a) => ({ value: a, label: a }))} />
             <Pill icon={<Timer size={14} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}

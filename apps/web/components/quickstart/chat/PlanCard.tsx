@@ -29,7 +29,7 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
   // never promise more than the video provider delivers (free Kaggle caps clips, smoke mode)
   const real = limits ? deliveredSeconds(plan, limits) : total;
   const shortBy = total - real >= 1;
-  const why = limits?.smokeClipSec ? `Test mode is on (KAGGLE_SMOKE=true): every clip is ~${limits.smokeClipSec.toFixed(1)}s.` : limits?.maxClipSec ? `The free tier caps each clip at ${limits.maxClipSec}s.` : "";
+  const why = limits?.smokeClipSec ? `Test mode is on (KAGGLE_SMOKE=true): every clip is ~${limits.smokeClipSec.toFixed(1)}s.` : limits?.maxClipSec ? `The video model makes clips of up to ${limits.maxClipSec}s.` : "";
   const approved = live && (status === "generating" || status === "done");
   const price = estimate ? (estimate.free ? "free" : `~${usd(estimate.usd)}`) : `~${credits} credits`;
   const time = estimate ? ` · ~${estimate.minutes} min` : "";
