@@ -47,7 +47,7 @@ async function media(source: string, ext: "png" | "mp4"): Promise<Buffer> {
 }
 
 /** char + location -> keyframe -> video, all with outputs in MinIO. Returns the video node id. */
-async function shot(action: string, videoSource: string) {
+async function shot(action: string, videoSource: string, keyframeSource = videoSource) {
   const project = await prisma.project.create({ data: { userId, title: "continuity" } });
   const node = async (type: "character_sheet" | "location_ref" | "shot_keyframe" | "shot_video", params: object, bytes: Buffer, ext: string) => {
     const n = await prisma.node.create({ data: { projectId: project.id, type, params, provider: "mock", modelId: "mock:x", seed: 1, status: "succeeded", outputHash: "h" } });
@@ -57,7 +57,8 @@ async function shot(action: string, videoSource: string) {
   };
   const char = await node("character_sheet", { description: "woman, red jacket" }, await media("color=c=red:s=320x240", "png"), "png");
   const loc = await node("location_ref", { description: "rooftop" }, await media("color=c=blue:s=320x240", "png"), "png");
-  const kf = await node("shot_keyframe", { action, camera: "wide" }, await media("color=c=green:s=320x240", "png"), "png");
+  // an i2v clip starts on its keyframe: by default the keyframe IS the clip's first frame
+  const kf = await node("shot_keyframe", { action, camera: "wide" }, await media(keyframeSource, "png"), "png");
   const vid = await node("shot_video", { motionPrompt: "push in", durationSec: 2 }, await media(videoSource, "mp4"), "mp4");
   await prisma.edge.createMany({
     data: [
@@ -138,4 +139,12 @@ describe("continuity checker", () => {
     expect(delayedUntil - before).toBeGreaterThanOrEqual(120_000);
     expect(delayedUntil - before).toBeLessThan(130_000);
   });
+
+  it("a clip that does not start from its keyframe is red without asking the LLM's opinion (programmatic check)", async () => {
+    const s = await shot("she looks over the edge", "rgbtestsrc=s=320x240:d=2", "color=c=green:s=320x240");
+    const { verdict } = await check(s);
+    expect(verdict?.score).toBe("red");
+    expect(verdict?.reason).toMatch(/^doesn't start from its keyframe \(first-frame match 0\.\d+\)/);
+  });
 });
+

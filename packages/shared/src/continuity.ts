@@ -60,6 +60,24 @@ export interface ShotVerdict {
   model?: string; // which model judged (a "-lite" fallback is a weaker judge)
 }
 
+/**
+ * Programmatic keyframe check (no LLM): SSIM of the clip's first / last frame vs its keyframe.
+ * Calibrated on FastWan clips (2026-11-20): own keyframe first ~0.986, a wrong keyframe 0.65;
+ * last frames 0.31-0.55 for clips that visibly drifted. An i2v clip must START on its keyframe.
+ */
+export const FIRST_FRAME_MIN = 0.85;
+export const LAST_FRAME_DRIFT = 0.4;
+export function applyKeyframeCheck(v: ShotVerdict, sim: { first: number; last: number }): ShotVerdict {
+  const criteria = { ...v.criteria, firstFrame: Math.round(sim.first * 1000) / 1000, lastFrame: Math.round(sim.last * 1000) / 1000 } as ShotVerdict["criteria"];
+  if (sim.first < FIRST_FRAME_MIN) {
+    return { ...v, criteria, score: "red", reason: `doesn't start from its keyframe (first-frame match ${sim.first.toFixed(2)}) · ${v.reason}`.slice(0, 200) };
+  }
+  if (sim.last < LAST_FRAME_DRIFT && v.score === "green") {
+    return { ...v, criteria, score: "amber", reason: `drifts from its keyframe (end match ${sim.last.toFixed(2)}) · ${v.reason}`.slice(0, 200) };
+  }
+  return { ...v, criteria };
+}
+
 /** flash-lite (the quota fallback) misses outfit changes: its verdicts are labelled weaker. */
 export const isWeakerJudge = (model?: string | null) => !!model && /lite/i.test(model);
 

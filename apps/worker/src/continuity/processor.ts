@@ -1,10 +1,10 @@
 import { CONTINUITY_PROMPT_VERSION, QuotaExceededError } from "@frameloop/llm";
-import type { ShotVerdict } from "@frameloop/shared";
+import { applyKeyframeCheck, type ShotVerdict } from "@frameloop/shared";
 import { sha256 } from "@frameloop/shared/hash";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
-import { extractFrames } from "../media/frames";
+import { extractFrames, keyframeSimilarity } from "../media/frames";
 import { JUDGE_FRAMES, judgeShot } from "./judge";
 import { loadReferences } from "./references";
 
@@ -73,6 +73,12 @@ export async function processContinuity(deps: Deps, jobId: string): Promise<Shot
       otherShots,
       projectId: job.projectId,
     });
+  }
+
+  // programmatic first/last-frame check against the keyframe (free, no LLM)
+  if (refs.keyframe.outputKey) {
+    const sim = await keyframeSimilarity(await storage.get(job.node.outputKey), await storage.get(refs.keyframe.outputKey)).catch(() => null);
+    if (sim) verdict = applyKeyframeCheck(verdict, sim);
   }
 
   await prisma.$transaction([

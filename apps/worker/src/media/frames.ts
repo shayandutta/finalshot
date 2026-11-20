@@ -59,3 +59,29 @@ export async function extractFrames(video: Buffer, fractions: number[]): Promise
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+/**
+ * How closely the clip follows its keyframe (QUICKSTART_MASTERPLAN §5.7 programmatic checks):
+ * SSIM (0..1) of the clip's first frame and of its last frame against the keyframe, at the clip's
+ * size. An image-to-video clip should START on its keyframe (first ~1); the last frame tells how
+ * far it wandered (motion lowers it naturally, a different scene lowers it a lot).
+ */
+export async function keyframeSimilarity(video: Buffer, keyframe: Buffer): Promise<{ first: number; last: number }> {
+  const dir = await mkdtemp(join(tmpdir(), "frameloop-ssim-"));
+  try {
+    const v = join(dir, "v.mp4"), k = join(dir, "k.png");
+    await writeFile(v, video);
+    await writeFile(k, keyframe);
+    const ssim = async (selector: string) => {
+      const { stderr } = await run("ffmpeg", [
+        "-hide_banner", "-i", v, "-i", k, "-lavfi",
+        `[0:v]${selector},scale=256:256,format=gray[a];[1:v]scale=256:256,format=gray[b];[a][b]ssim`, "-frames:v", "1", "-f", "null", "-",
+      ], { maxBuffer: 1 << 20 });
+      const m = /All:([\d.]+)/.exec(stderr);
+      return m ? Number(m[1]) : 0;
+    };
+    return { first: await ssim("select=eq(n\\,0)"), last: await ssim("reverse") };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
