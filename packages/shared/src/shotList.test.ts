@@ -153,6 +153,45 @@ describe("A2 gate fixes: variety, framing/emotion locks, scene light", () => {
   });
 });
 
+describe("A2.5 story & flow", () => {
+  const story = () => ShotListSchema.parse({
+    title: "t", realPeople: [],
+    characters: [{ id: "c1", name: "Tom", description: "a man", appearance: { face: "oval", hair: "short dark", build: "slim", outfit: "navy sweater", footwear: "black shoes" } }],
+    locations: [{ id: "l1", name: "Study", description: "a small study", interior: true, light: "dusk, cool blue window light" }],
+    beats: [{ id: "b1", kind: "hook", text: "A letter arrives.", importance: 1 }, { id: "b2", kind: "turn", text: "He reads it.", importance: 2 }, { id: "b3", kind: "payoff", text: "He tears up.", importance: 3 }],
+    shots: [
+      { id: "s1", order: 1, beatId: "b1", characterIds: ["c1"], locationId: "l1", action: "He opens the envelope.", firstFrame: "Wide shot. He sits at the desk, thumb under the flap.", camera: "wide", change: { kind: "info", text: "A handwritten letter has come." }, endState: "Letter unfolded in both hands." },
+      { id: "s2", order: 2, beatId: "b2", characterIds: ["c1"], locationId: "l1", action: "He reads.", firstFrame: "Medium shot. Letter unfolded in both hands, eyes on the page.", camera: "medium", change: { kind: "action", text: "He reads to the last line." }, endState: "Letter lowered to his lap." },
+      { id: "s3", order: 3, beatId: "b3", characterIds: ["c1"], locationId: "l1", action: "He tears up.", firstFrame: "Close shot. His face, eyes wet.", camera: "close", change: { kind: "emotion", text: "Grief shows on his face." } },
+    ],
+  });
+  it("a complete beat sheet passes", () => expect(checkShotList(story(), { story: true })).toEqual([]));
+  it("beats first: hook first, payoff last, every shot on a beat and changing something", () => {
+    const l = story();
+    l.beats[0]!.kind = "build";
+    l.shots[1]!.change = undefined;
+    l.shots[0]!.endState = undefined;
+    const errs = checkShotList(l, { story: true }).join(" | ");
+    expect(errs).toMatch(/first beat must be the "hook"/);
+    expect(errs).toMatch(/s2 needs "change"/);
+    expect(errs).toMatch(/s1 needs "endState"/);
+    expect(checkShotList(ShotListSchema.parse({ ...story(), beats: [] }), { story: true })[0]).toMatch(/plan the beat sheet first/);
+  });
+  it("pacing: the longest clips go to the most important beats", () => {
+    const l = story();
+    expect(assignDurations(l, 13, 5).shots.map((s) => s.durationSec)).toEqual([3, 5, 5]); // 5+5+3: the hook (importance 1) gets 3
+  });
+  it("coverage: the key moment with 3+ shots runs wide -> medium -> close", () => {
+    const l = story();
+    for (const s of l.shots) s.beatId = "b3";
+    const coverage = () => checkShotList(l, { story: true }).filter((e) => /wide -> medium -> close/.test(e));
+    expect(coverage()).toEqual([]);
+    l.shots[2]!.camera = "wide";
+    l.shots[1]!.camera = "close";
+    expect(coverage()).toHaveLength(1);
+  });
+});
+
 describe("films without people; identity only for recurring subjects (A2 step 2)", () => {
   const candle = () => ShotListSchema.parse({
     title: "Candle", realPeople: [], characters: [],

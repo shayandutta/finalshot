@@ -142,3 +142,23 @@ export function pickPrompt(input: { shotPlan: string; references: number }): str
   lines.push(`Image ${input.references + 1}: candidate A.`, `Image ${input.references + 2}: candidate B.`, "", "Which candidate matches the plan better?");
   return lines.join("\n");
 }
+
+/** A2.5 film-level judge (bump the version when the text changes). */
+export const FILM_PROMPT_VERSION = "film-v1";
+export const FILM_SYSTEM = `You are a film editor judging a storyboard before any video is made: the shot list and one
+keyframe per shot, in film order. Answer four questions "yes" or "no", each with a reason of at most
+15 words that names the shots involved. When in doubt, answer the way that flags a problem.
+- story: looking at the keyframes in order (with the shot list), can you tell what happens from start to end?
+- follows: does each shot follow from the one before (same people and place where they continue,
+  positions and light that carry over, a clear reason for every cut)?
+- removable: could any one shot be removed without losing anything (it repeats another or adds
+  nothing)? "yes" names that shot in "shot" (its id).
+- payoff: does the ending pay off the opening (the last shot answers or completes what the first set up)?
+Reply with JSON only:
+{"story": {"answer": "yes", "reason": "..."}, "follows": {...}, "removable": {"answer": "no", "reason": "...", "shot": "s2"}, "payoff": {...}}`;
+
+export function filmPrompt(input: { title: string; beats: { id: string; kind: string; text: string }[]; shots: { id: string; beatId?: string; action: string; camera: string }[] }): string {
+  const lines = [`Film: ${input.title}`, "", "Beats:", ...input.beats.map((b) => `- ${b.id} (${b.kind}): ${b.text}`), "", "Shots in order (Image N is shot N's keyframe):"];
+  input.shots.forEach((s, i) => lines.push(`Image ${i + 1} = shot ${s.id}${s.beatId ? ` [beat ${s.beatId}]` : ""}, ${s.camera}: ${s.action}`));
+  return lines.join("\n");
+}

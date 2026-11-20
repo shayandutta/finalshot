@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { CONTINUITY_SYSTEM, continuityPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
-import { checkContinuityReply, ContinuityReplySchema, scoreShot, type ShotVerdict } from "@frameloop/shared";
+import { CONTINUITY_SYSTEM, continuityPrompt, FILM_SYSTEM, filmPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
+import { checkContinuityReply, ContinuityReplySchema, filmProblems, FilmReplySchema, scoreShot, type FilmReply, type ShotVerdict } from "@frameloop/shared";
 
 export interface JudgeInput {
   frames: Buffer[]; // four frames of the shot (JUDGE_FRAMES)
@@ -74,4 +74,17 @@ export async function pickBetter(llm: LlmClient, input: { shotPlan: string; refe
     ...(input.model ? { model: input.model } : {}),
   });
   return { pick: value.pick === "A" ? 0 : 1, reason: value.reason, model };
+}
+
+/** A2.5 film-level judge: the shot list + every keyframe in film order -> four yes/no answers. */
+export async function judgeFilm(llm: LlmClient, input: { title: string; beats: { id: string; kind: string; text: string }[]; shots: { id: string; beatId?: string; action: string; camera: string }[]; keyframes: Buffer[]; projectId?: string; model?: string }): Promise<FilmReply & { model: string; problems: string[] }> {
+  const { value, model } = await llm.structured(FilmReplySchema, {
+    purpose: "continuity",
+    system: FILM_SYSTEM,
+    prompt: filmPrompt(input),
+    images: input.keyframes.map((data) => ({ mimeType: "image/png", data })),
+    projectId: input.projectId,
+    ...(input.model ? { model: input.model } : {}),
+  });
+  return { ...value, model, problems: filmProblems(value) };
 }

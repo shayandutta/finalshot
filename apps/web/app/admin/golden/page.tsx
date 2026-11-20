@@ -24,7 +24,7 @@ export default function AdminGolden() {
   }, []);
   useEffect(() => { void load(); }, [load]);
   const run = useMemo(() => runs.find((r) => r.runId === runId), [runs, runId]);
-  const rated = run?.ideas.filter((i) => i.rating).length ?? 0;
+  const rated = run?.ideas.filter((i) => i.rating?.rating).length ?? 0;
   const avg = run && rated ? (run.ideas.reduce((s, i) => s + (i.rating?.rating ?? 0), 0) / rated).toFixed(1) : "–";
 
   return (
@@ -48,18 +48,33 @@ function IdeaCard({ runId, idea, onRated }: { runId: string; idea: GoldenIdeaRun
   const rate = async (n: number) => {
     try { await adminApi.goldenRate(runId, idea.ideaId, n, notes); toast.success(`Rated ${n}`); onRated(); } catch (e) { toast.error((e as Error).message); }
   };
+  const flow = async (ok: boolean) => {
+    try { await adminApi.goldenFlow(runId, idea.ideaId, ok); toast.success(`Flow: ${ok ? "yes" : "no"}`); onRated(); } catch (e) { toast.error((e as Error).message); }
+  };
   const m = idea.metrics;
+  const board = idea.storyboard ?? [];
   return (
     <section className="rounded-[var(--radius)] border border-[var(--border)] p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-medium">{idea.title} <span className="text-sm font-normal text-text-muted">{idea.ideaId} · {idea.aspect} · {idea.durationSec}s · {idea.mode}{idea.kind === "gallery" ? " · compare with gallery" : ""}</span></h2>
-        {m && <span className="text-sm text-text-muted">{m.locksPassed}/{m.locksTotal} checks · dupes {m.duplicateKeyframes} · stills {m.mainSubjectStills} · ${m.costUsd.toFixed(2)} · {m.minutes} min</span>}
+        {m && <span className="text-sm text-text-muted">{m.locksPassed}/{m.locksTotal} checks · film {m.filmTotal ? `${m.filmPassed}/${m.filmTotal}` : "–"} · dupes {m.duplicateKeyframes} · stills {m.mainSubjectStills} · ${m.costUsd.toFixed(2)} · {m.minutes} min</span>}
       </div>
       <p className="mt-1 text-sm text-text-muted">{idea.text}</p>
       {idea.status !== "done" && <p className="mt-2 text-sm text-[#f66]">{idea.status}: {idea.error}</p>}
       {idea.diff.length > 0 && <p className="mt-2 text-sm text-[#fc6]">{idea.diff.join(" · ")}</p>}
       {idea.hasFilm && <video src={f("film.mp4")} controls preload="none" className="mt-4 max-h-[480px] rounded-[12px] bg-black" />}
-      {idea.keyframes.length > 0 && <img src={f("keyframes.png")} alt="keyframes" className="mt-4 w-full rounded-[8px]" />}
+      {idea.filmProblems && idea.filmProblems.length > 0 && <p className="mt-2 text-sm text-[#fc6]">Film: {idea.filmProblems.join(" · ")}</p>}
+      {board.some((b) => b.beat) ? (
+        // A2.5 storyboard: shots in film order, the beat label under each
+        <div className="mt-4 flex gap-3 overflow-x-auto pb-2">
+          {board.map((b) => (
+            <figure key={b.shotId} className="w-[220px] shrink-0">
+              {b.file ? <img src={f(b.file)} alt={b.shotId} className="w-full rounded-[8px]" /> : <div className="grid h-[124px] place-items-center rounded-[8px] bg-black/40 text-sm text-[#f66]">not made</div>}
+              <figcaption className="mt-1 text-xs text-text-muted"><b className="text-text">{(b.beat ?? "no beat").toUpperCase()}</b> · {b.shotId} · {b.camera} · {b.durationSec}s<br />{b.text}</figcaption>
+            </figure>
+          ))}
+        </div>
+      ) : idea.keyframes.length > 0 && <img src={f("keyframes.png")} alt="keyframes" className="mt-4 w-full rounded-[8px]" />}
       {idea.clips.map((c) => <img key={c.shotId} src={f(c.sheet)} alt={`${c.shotId} frames`} className="mt-2 w-full rounded-[8px]" />)}
       <button onClick={() => setOpen((o) => !o)} className="mt-3 text-sm underline underline-offset-4">{open ? "Hide" : "Show"} ledger ({idea.ledger.filter((x) => x.ok === false).length} failing)</button>
       {open && (
@@ -76,6 +91,10 @@ function IdeaCard({ runId, idea, onRated }: { runId: string; idea: GoldenIdeaRun
         <span className="text-sm text-text-muted">Would I post this?</span>
         {[1, 2, 3, 4, 5].map((n) => (
           <button key={n} onClick={() => void rate(n)} aria-pressed={idea.rating?.rating === n} className={`pill h-8 w-9 justify-center text-sm ${idea.rating?.rating === n ? "pill-solid" : "pill-glass"}`}>{n}</button>
+        ))}
+        <span className="ml-3 text-sm text-text-muted">Flow ok?</span>
+        {([true, false] as const).map((ok) => (
+          <button key={String(ok)} onClick={() => void flow(ok)} aria-pressed={idea.rating?.flowOk === ok} className={`pill h-8 w-10 justify-center text-sm ${idea.rating?.flowOk === ok ? "pill-solid" : "pill-glass"}`}>{ok ? "y" : "n"}</button>
         ))}
         <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="What's wrong / right (saved with the rating)" aria-label="Rating notes" className={`${input} min-w-[260px] flex-1`} />
       </div>

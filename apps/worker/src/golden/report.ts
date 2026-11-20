@@ -36,6 +36,19 @@ export async function writeLedger(r: IdeaResult, dir: string): Promise<void> {
   await writeFile(join(dir, "ledger.json"), JSON.stringify({ entries: r.entries, metrics: r.metrics, ssim: r.ssim, diff: r.diff }, null, 2));
 }
 
+/** A2.5 storyboard: the keyframes in film order, the beat label (and what changes) under each. */
+function storyboard(r: IdeaResult): string {
+  const plan = r.run.plan;
+  if (!plan || !r.run.keyframes.length) return "";
+  const beat = (id?: string) => plan.beats?.find((b) => b.id === id);
+  const cells = plan.shots.map((s) => {
+    const k = r.run.keyframes.find((x) => x.shotId === s.id);
+    const b = beat(s.beatId);
+    return `<figure>${k ? `<img src="${r.run.idea.id}/${k.file}" alt="${esc(s.id)}">` : `<div class="miss">not made</div>`}<figcaption><b>${esc(b ? b.kind.toUpperCase() : "no beat")}</b> · ${esc(s.id)} · ${esc(s.camera)} · ${s.durationSec}s<br>${esc(s.change?.text ?? s.action)}</figcaption></figure>`;
+  });
+  return `<div class="sb">${cells.join("")}</div>`;
+}
+
 /** index.html for the whole run (also listed in /admin/golden). */
 export async function writeIndex(results: IdeaResult[], runDir: string, title: string): Promise<void> {
   const card = (r: IdeaResult) => {
@@ -43,10 +56,10 @@ export async function writeIndex(results: IdeaResult[], runDir: string, title: s
     const m = r.metrics;
     return `<section><h2>${esc(r.run.idea.title)} <small>${esc(id)} · ${r.run.idea.aspect} · ${r.run.idea.durationSec}s · ${r.run.mode}</small></h2>
 <p class="t">${esc(r.run.idea.text)}</p>
-<p><b>${m.locksPassed}/${m.locksTotal}</b> checks · dupes ${m.duplicateKeyframes} · stills ${m.mainSubjectStills} · $${m.costUsd.toFixed(2)} · ${m.minutes} min${r.diff.length ? ` · <span class="d">${r.diff.map(esc).join(" · ")}</span>` : ""}</p>
+<p><b>${m.locksPassed}/${m.locksTotal}</b> checks · film <b>${m.filmTotal ? `${m.filmPassed}/${m.filmTotal}` : "-"}</b> · dupes ${m.duplicateKeyframes} · stills ${m.mainSubjectStills} · $${m.costUsd.toFixed(2)} · ${m.minutes} min${r.diff.length ? ` · <span class="d">${r.diff.map(esc).join(" · ")}</span>` : ""}</p>
 <table>${r.entries.map((x) => `<tr class="${x.ok === null ? "na" : x.ok ? "ok" : "bad"}"><td>${mark(x.ok)}</td><td>${esc(x.label)}</td><td>${esc(x.detail).slice(0, 240)}</td></tr>`).join("")}</table>
 ${r.run.refs.length ? `<img src="${id}/refs.png" alt="references">` : ""}
-${r.run.keyframes.length ? `<img src="${id}/keyframes.png" alt="keyframes">` : ""}
+${storyboard(r)}
 ${r.run.clips.map((c) => `<img src="${id}/clips/${c.shotId}.sheet.png" alt="${c.shotId}">`).join("")}
 ${r.run.film ? `<video src="${id}/film.mp4" controls preload="none"></video>` : ""}
 <p><a href="${id}/ledger.md">ledger.md</a> · <a href="${id}/run.json">run.json</a></p></section>`;
@@ -54,7 +67,10 @@ ${r.run.film ? `<video src="${id}/film.mp4" controls preload="none"></video>` : 
   const html = `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>
 <style>body{background:#0b0b0b;color:#ddd;font:14px/1.45 system-ui;margin:24px;max-width:1400px}h2{margin:28px 0 4px}small{color:#888;font-weight:400}.t{color:#aaa}
 table{border-collapse:collapse;margin:8px 0}td{border-bottom:1px solid #222;padding:3px 8px;vertical-align:top}tr.ok td:first-child{color:#5c5}tr.bad td:first-child{color:#f66}tr.na td{color:#777}
-img{display:block;max-width:100%;margin:6px 0;border-radius:6px}video{max-height:420px;border-radius:8px}.d{color:#fc6}a{color:#9cf}</style>
-<h1>${esc(title)}</h1>${results.map(card).join("\n")}`;
+img{display:block;max-width:100%;margin:6px 0;border-radius:6px}th{text-align:left;padding:3px 8px;color:#aaa}
+.sb{display:flex;gap:10px;overflow-x:auto}.sb figure{margin:0;flex:0 0 260px}.sb img{width:260px;height:auto}.sb figcaption{font-size:12px;color:#bbb}.miss{width:260px;height:146px;background:#222;display:grid;place-items:center;color:#f66}video{max-height:420px;border-radius:8px}.d{color:#fc6}a{color:#9cf}</style>
+<h1>${esc(title)}</h1>
+<table><tr><th>Idea</th><th>Shot checks</th><th>Film checks (A2.5)</th><th>Film problems</th></tr>${results.map((r) => `<tr><td>${esc(r.run.idea.title)}</td><td>${r.metrics.locksPassed}/${r.metrics.locksTotal}</td><td>${r.metrics.filmTotal ? `${r.metrics.filmPassed}/${r.metrics.filmTotal}` : "-"}</td><td>${esc((r.run.filmVerdict?.problems ?? []).join(" · "))}</td></tr>`).join("")}</table>
+${results.map(card).join("\n")}`;
   await writeFile(join(runDir, "index.html"), html);
 }

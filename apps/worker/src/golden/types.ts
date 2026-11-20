@@ -49,13 +49,17 @@ export interface RunRecord {
   film: { file: string; width: number; height: number; duration: number } | null;
   /** cached "indoor/outdoor" answers per image file (Gemini vision), so re-checks are free */
   settingVerdicts?: Record<string, "indoor" | "outdoor" | "unclear">;
+  /** A2.5 film-level judge on the shot list + the keyframes in order (cached) */
+  filmVerdict?: { story: FilmAnswer; follows: FilmAnswer; removable: FilmAnswer & { shot?: string }; payoff: FilmAnswer; model: string; problems: string[] };
 }
+export interface FilmAnswer { answer: "yes" | "no" | "n/a"; reason: string }
 
 export interface PlanLite {
   title: string;
+  beats?: { id: string; kind: string; text: string; importance?: number }[];
   characters: { id: string; name: string }[];
   locations: { id: string; name: string; description: string }[];
-  shots: { id: string; action: string; camera: string; durationSec: number; characterIds: string[]; locationId: string | null; motion?: string; cameraMove?: string; cameraMoveText?: string; framingText?: string; emotion?: string }[];
+  shots: { id: string; action: string; camera: string; durationSec: number; characterIds: string[]; locationId: string | null; motion?: string; cameraMove?: string; cameraMoveText?: string; framingText?: string; emotion?: string; beatId?: string; change?: { kind: string; text: string } }[];
 }
 
 export interface LedgerEntry { id: string; label: string; ok: boolean | null; detail: string }
@@ -70,6 +74,8 @@ export interface Metrics {
   cameraLocksTotal: number;
   judgeAmberOrRed: number;
   judgeFallbacks: number; // verdicts not by the strong judge (flash-lite quota fallback)
+  filmPassed?: number; // A2.5 film-level checks (own column, not counted in locksPassed)
+  filmTotal?: number;
   costUsd: number;
   minutes: number;
 }

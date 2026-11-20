@@ -294,7 +294,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           system: SHOTLIST_SYSTEM,
           prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange }),
           projectId,
-          check: (l) => [...checkShotList(l), ...lengthCheck(l, s.durationSec, clipSec)],
+          check: (l) => [...checkShotList(l, { story: true }), ...lengthCheck(l, s.durationSec, clipSec)],
         });
         return { value: r, note: `${r.value.characters.length} characters · ${r.value.locations.length} locations · ${r.value.shots.length} shots` };
       });
@@ -303,7 +303,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
-        const problems = [...checkShotList(planned), ...lengthCheck(planned, s.durationSec, clipSec)];
+        const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec)];
         if (problems.length) throw new Error(problems[0]);
         return { value: null, note: repairs ? `Fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : "schema and references valid" };
       });

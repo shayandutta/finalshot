@@ -1,4 +1,5 @@
 import { createPrisma, createStorage, loadEnv, type PrismaClient } from "@frameloop/db";
+import { judgeFilm } from "../continuity/judge";
 import { findUp, MODAL_KLEIN_GEN_SEC, MODAL_KLEIN_OVERHEAD_SEC, MODAL_L4_USD_PER_SEC } from "@frameloop/providers";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -138,6 +139,19 @@ function settingJudge() {
   };
 }
 
+/** A2.5 film-level judge: the plan's beats and shots + every keyframe in film order (pinned judge model). */
+function filmJudge(mode: "keyframes" | "full") {
+  if (process.env.LLM_PROVIDER !== "gemini" || has("no-judge")) return undefined;
+  const { llm } = evalLlm();
+  return async (r: RunRecord, dir: string) => {
+    const plan = r.plan!;
+    const shots = plan.shots.filter((s) => r.keyframes.some((k) => k.shotId === s.id));
+    const keyframes = await Promise.all(shots.map((s) => readFile(join(dir, r.keyframes.find((k) => k.shotId === s.id)!.file))));
+    const v = await judgeFilm(llm, { title: plan.title, beats: plan.beats ?? [], shots: shots.map((s) => ({ id: s.id, beatId: s.beatId, action: s.action, camera: s.camera })), keyframes, model: goldenJudge(mode) });
+    return { story: v.story, follows: v.follows, removable: v.removable, payoff: v.payoff, model: v.model, problems: v.problems };
+  };
+}
+
 type Baseline = Record<string, { date: string; ideas: Record<string, Metrics> }>;
 const BASELINE = join(GOLDEN_DIR, "baseline.json");
 async function loadBaseline(): Promise<Baseline> {
@@ -160,7 +174,7 @@ function diff(now: Metrics, before: Metrics | undefined): string[] {
 }
 
 async function check(r: RunRecord, dir: string, baseline: Baseline): Promise<IdeaResult> {
-  const { entries, metrics, ssim } = await ledger(r, dir, { settingOf: settingJudge(), judgeModel: goldenJudge(r.mode) });
+  const { entries, metrics, ssim } = await ledger(r, dir, { settingOf: settingJudge(), filmOf: filmJudge(r.mode), judgeModel: goldenJudge(r.mode) });
   await writeFile(join(dir, "run.json"), JSON.stringify(r, null, 2)); // includes cached setting verdicts
   await sheets(r, dir);
   const result: IdeaResult = { run: r, entries, metrics, ssim, diff: diff(metrics, baseline[r.mode]?.ideas[r.idea.id]) };

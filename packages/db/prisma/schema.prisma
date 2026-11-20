@@ -414,7 +414,8 @@ model GoldenRating {
   id        String   @id @default(cuid())
   runId     String // folder name under out/golden (or "fixtures")
   ideaId    String
-  rating    Int // 1-5
+  rating    Int? // 1-5 "would I post this?"
+  flowOk    Boolean? // A2.5: "flow ok?" y/n
   notes     String   @default("")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

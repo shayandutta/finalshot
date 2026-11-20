@@ -56,7 +56,8 @@ export class AdminGoldenController {
     for (const d of dirs) {
       const runFile = join(root, d.name, "run.json"), ledgerFile = join(root, d.name, "ledger.json");
       if (!existsSync(runFile)) continue;
-      const r = JSON.parse(await readFile(runFile, "utf8")) as { idea: { id: string; title: string; text: string; aspect: string; durationSec: number; kind?: string }; mode: string; status: string; error?: string; film: unknown; clips: { shotId: string; file: string }[]; keyframes: { shotId: string; file: string }[] };
+      const r = JSON.parse(await readFile(runFile, "utf8")) as { idea: { id: string; title: string; text: string; aspect: string; durationSec: number; kind?: string }; mode: string; status: string; error?: string; film: unknown; clips: { shotId: string; file: string }[]; keyframes: { shotId: string; file: string }[];
+        plan?: { beats?: { id: string; kind: string; text: string }[]; shots: { id: string; beatId?: string; camera: string; durationSec: number; action: string; change?: { text: string } }[] } | null; filmVerdict?: { problems: string[] } };
       const l = existsSync(ledgerFile) ? (JSON.parse(await readFile(ledgerFile, "utf8")) as { entries: unknown[]; metrics: unknown; diff: string[] }) : null;
       const rating = ratings.find((x) => x.ideaId === r.idea.id);
       out.push({
@@ -64,7 +65,10 @@ export class AdminGoldenController {
         mode: r.mode, status: r.status, error: r.error, hasFilm: !!r.film,
         keyframes: r.keyframes.map((k) => k.file), clips: r.clips.map((c) => ({ shotId: c.shotId, file: c.file, sheet: `clips/${c.shotId}.sheet.png` })),
         ledger: l?.entries ?? [], metrics: l?.metrics ?? null, diff: l?.diff ?? [],
-        rating: rating ? { rating: rating.rating, notes: rating.notes } : null,
+        rating: rating ? { rating: rating.rating, notes: rating.notes, flowOk: rating.flowOk } : null,
+        // A2.5 storyboard: shots in film order, the beat label under each
+        storyboard: (r.plan?.shots ?? []).map((s) => ({ shotId: s.id, file: r.keyframes.find((k) => k.shotId === s.id)?.file ?? null, beat: r.plan?.beats?.find((b) => b.id === s.beatId)?.kind ?? null, camera: s.camera, durationSec: s.durationSec, text: s.change?.text ?? s.action })),
+        filmProblems: r.filmVerdict?.problems ?? null,
       });
     }
     return out;
@@ -91,6 +95,18 @@ export class AdminGoldenController {
       create: b, update: { rating: b.rating, notes: b.notes },
     });
     await audit(this.prisma.db, admin.id, "golden.rate", "GoldenRating", row.id, { runId: b.runId, ideaId: b.ideaId, rating: b.rating });
+    return row;
+  }
+
+  /** A2.5: "flow ok?" y/n, independent of the 1-5 rating. */
+  @Put("flow")
+  async flow(@CurrentAdmin() admin: AdminUser, @Body() body: unknown) {
+    const b = validate(z.object({ runId: z.string().regex(RUN_ID), ideaId: z.string().min(1).max(80), flowOk: z.boolean() }), body);
+    const row = await this.prisma.db.goldenRating.upsert({
+      where: { runId_ideaId: { runId: b.runId, ideaId: b.ideaId } },
+      create: b, update: { flowOk: b.flowOk },
+    });
+    await audit(this.prisma.db, admin.id, "golden.flow", "GoldenRating", row.id, { runId: b.runId, ideaId: b.ideaId, flowOk: b.flowOk });
     return row;
   }
 

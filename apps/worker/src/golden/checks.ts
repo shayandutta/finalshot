@@ -22,6 +22,8 @@ const NATIVE_CLIP_SEC: Record<string, number> = { "modal:wan22": 5 };
 export interface CheckOptions {
   /** "indoor" / "outdoor" for an image file (Gemini vision), cached into run.settingVerdicts */
   settingOf?: (file: string) => Promise<"indoor" | "outdoor" | "unclear">;
+  /** A2.5 film-level judge (shot list + keyframes in order), cached into run.filmVerdict */
+  filmOf?: (run: RunRecord, dir: string) => Promise<NonNullable<RunRecord["filmVerdict"]>>;
   /** the strong judge (GEMINI_VISION_MODEL); verdicts by any other model are flagged */
   judgeModel?: string;
 }
@@ -162,7 +164,17 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
   add("judge.model", `Judged by ${opts.judgeModel ?? "the vision model"}`, verdicts.length > 0 && opts.judgeModel ? fallback.length === 0 : null,
     fallback.length ? `${fallback.length} verdicts by ${[...new Set(fallback.map((f) => f.model))].join(", ")}: re-judge with pnpm golden --rejudge-images after the quota resets` : `models: ${models || "-"}`);
 
-  const locks = e.filter((x) => x.ok !== null);
+  // A2.5 film-level checks: their own column (never mixed into the lock count)
+  if (opts.filmOf && run.plan && run.keyframes.length >= 1) run.filmVerdict ??= await opts.filmOf(run, dir).catch(() => undefined);
+  const f = run.filmVerdict;
+  const film: LedgerEntry[] = f ? [
+    { id: "film.story", label: "Film: can you tell what happens, start to end?", ok: f.story.answer !== "no", detail: f.story.reason },
+    { id: "film.follows", label: "Film: does each shot follow the one before?", ok: f.follows.answer !== "no", detail: f.follows.reason },
+    { id: "film.removable", label: "Film: no shot could be removed without losing anything", ok: f.removable.answer !== "yes", detail: `${f.removable.shot ? `${f.removable.shot}: ` : ""}${f.removable.reason}` },
+    { id: "film.payoff", label: "Film: does the ending pay off the opening?", ok: f.payoff.answer !== "no", detail: f.payoff.reason },
+  ] : [];
+  e.push(...film);
+  const locks = e.filter((x) => x.ok !== null && !x.id.startsWith("film."));
   const cost = run.jobs.reduce((s, j) => s + (j.costUsd ?? 0), 0);
   const minutes = (new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()) / 60_000;
   return {
@@ -175,6 +187,7 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
       cameraLocksCarried: cameraCarried, cameraLocksTotal: (idea.locks.camera ?? []).length,
       judgeAmberOrRed: weak.length,
       judgeFallbacks: fallback.length,
+      ...(film.length ? { filmPassed: film.filter((x) => x.ok).length, filmTotal: film.length } : {}),
       costUsd: Math.round(cost * 10000) / 10000, minutes: Math.round(minutes * 10) / 10,
     },
   };

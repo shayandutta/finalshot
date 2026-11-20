@@ -47,7 +47,19 @@ const Location = Entity.extend({
   light: z.string().max(300).optional(),
   // bystanders belong in this place (a busy market, a crowded street): they don't count as cast
   crowd: z.boolean().optional(),
+  // 180° rule: the line between the people here and the side the camera stays on
+  lineOfAction: z.string().max(300).optional(),
 });
+
+/** A2.5 story: hook -> build -> turn -> payoff. Shots map to beats; importance sets shot lengths (in code). */
+export const BEAT_KINDS = ["hook", "build", "turn", "payoff"] as const;
+export const BeatSchema = z.object({
+  id: z.string().min(1).max(40),
+  kind: z.enum(BEAT_KINDS),
+  text: z.string().min(1).max(400), // what happens in this beat
+  importance: z.number().int().min(1).max(3).default(2), // 3 = the key moment
+});
+export type Beat = z.infer<typeof BeatSchema>;
 
 /** One line for tooltips and prompts. */
 export function appearanceText(a: Appearance): string {
@@ -78,6 +90,10 @@ export const ShotSchema = z.object({
   cameraMoveText: z.string().max(300).optional(), // the user's own camera words, copied unchanged
   framingText: z.string().max(200).optional(), // the user's own size/lens/speed words ("macro", "slow motion"), unchanged
   emotion: z.string().max(200).optional(), // the user's own emotion words this shot's face shows ("tears up"), unchanged
+  beatId: z.string().max(40).optional(), // A2.5: the beat this shot belongs to
+  // what this shot changes: new information, the action moving on, or an emotion; a shot that changes nothing is cut
+  change: z.object({ kind: z.enum(["info", "action", "emotion"]), text: z.string().min(1).max(300) }).optional(),
+  endState: z.string().max(400).optional(), // where everyone/everything is at the shot's last instant (the next shot starts here)
   // lengths are assigned by code (assignDurations), never by the LLM: it only sets a relative weight
   weight: z.number().int().min(1).max(3).default(1),
   durationSec: z.number().int().min(1).max(8).default(5),
@@ -95,6 +111,7 @@ export const ShotListSchema = z.object({
   subjects: z.array(Subject).max(4).default([]),
   locations: z.array(Location).min(1).max(3),
   locks: z.array(LockSchema).max(12).default([]), // R1: the user's explicit instructions, verbatim
+  beats: z.array(BeatSchema).max(5).default([]), // A2.5: planned first; every shot maps to one
   // the user's reference photos and what each is for (set by code after planning, never by the LLM)
   references: z.array(z.object({
     assetId: z.string(), assetKey: z.string(), role: z.enum(["location", "character", "subject", "style"]),
@@ -114,8 +131,9 @@ export const MAX_FILM_SECONDS = 60;
  * means valid. These messages are fed back to the LLM in the repair loop,
  * so they are written as instructions it can act on.
  */
-export function checkShotList(list: ShotList): string[] {
+export function checkShotList(list: ShotList, opts: { story?: boolean } = {}): string[] {
   const errors: string[] = [];
+  if (opts.story) errors.push(...checkStory(list));
   const charIds = new Set(list.characters.map((c) => c.id));
   const subjectIds = new Set(list.subjects.map((x) => x.id));
   const locIds = new Set(list.locations.map((l) => l.id));
@@ -188,6 +206,52 @@ export function checkShotList(list: ShotList): string[] {
 
   const total = list.shots.reduce((sum, s) => sum + s.durationSec, 0);
   if (total > MAX_FILM_SECONDS) errors.push(`total duration is ${total}s; it must be at most ${MAX_FILM_SECONDS}s`);
+  return errors;
+}
+
+const SIZE_RANK: Record<string, number> = { wide: 0, medium: 1, over_shoulder: 2, close: 2 };
+
+/**
+ * A2.5 story & flow (the planner's repair loop): a beat sheet, every shot on a beat and changing
+ * something, end states that hand over to the next shot, a line of action for two-person places,
+ * and wide -> medium -> close coverage on the key moment.
+ */
+export function checkStory(list: ShotList): string[] {
+  const errors: string[] = [];
+  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  const beats = list.beats;
+  const want = Math.min(3, shots.length);
+  if (beats.length < want) errors.push(`plan the beat sheet first: ${want === 3 ? "3 to 5 beats (hook, build, turn, payoff)" : `${want} beat${want > 1 ? "s" : ""} (one per shot)`} in "beats"; you have ${beats.length}`);
+  if (beats.length >= 2) {
+    if (beats[0]!.kind !== "hook") errors.push(`the first beat must be the "hook" (it is "${beats[0]!.kind}")`);
+    if (beats[beats.length - 1]!.kind !== "payoff") errors.push(`the last beat must be the "payoff" (it is "${beats[beats.length - 1]!.kind}")`);
+  }
+  const beatIndex = new Map(beats.map((b, i) => [b.id, i]));
+  let last = -1;
+  for (const shot of shots) {
+    const i = shot.beatId ? beatIndex.get(shot.beatId) : undefined;
+    if (beats.length && i === undefined) errors.push(`shot ${shot.id} has no "beatId" from "beats"; every shot belongs to one beat`);
+    else if (i !== undefined && i < last) errors.push(`shot ${shot.id} goes back to beat ${shot.beatId}; shots follow the beats in order`);
+    if (i !== undefined) last = Math.max(last, i);
+    if (!shot.change?.text?.trim()) errors.push(`shot ${shot.id} needs "change": what it changes (new information, the action moving on, or an emotion); a shot that changes nothing is cut`);
+  }
+  for (const b of beats) if (!shots.some((s) => s.beatId === b.id)) errors.push(`beat ${b.id} has no shot; give it a shot or drop the beat`);
+  for (let i = 1; i < shots.length; i++) {
+    const a = shots[i - 1]!, b = shots[i]!;
+    if (!a.endState?.trim()) errors.push(`shot ${a.id} needs "endState": where everyone is at its last instant (shot ${b.id} starts there)`);
+    if (a.change?.text && b.change?.text && jaccard(a.change.text, b.change.text) > 0.8) errors.push(`shots ${a.id} and ${b.id} change the same thing; shot ${b.id} must move the story on or be cut`);
+  }
+  // 180° rule: a place where two or more people share a shot keeps one line of action
+  for (const l of list.locations) {
+    if (shots.some((s) => s.locationId === l.id && s.characterIds.length >= 2) && !l.lineOfAction?.trim()) errors.push(`location ${l.id} has two people in a shot: add "lineOfAction" (who is screen-left, who is screen-right; the camera stays on one side)`);
+  }
+  // coverage: the key moment (most important beat) with 3+ shots runs wide -> medium -> close
+  const key = [...beats].sort((a, b) => b.importance - a.importance)[0];
+  const keyShots = key ? shots.filter((s) => s.beatId === key.id) : [];
+  if (keyShots.length >= 3) {
+    const ranks = keyShots.map((s) => SIZE_RANK[s.camera] ?? 1);
+    if (ranks[0] !== 0 || ranks[ranks.length - 1] !== 2 || ranks.some((r, i) => i > 0 && r < ranks[i - 1]!)) errors.push(`the key moment (beat ${key!.id}) is covered wide -> medium -> close: its shots ${keyShots.map((s) => `${s.id} ${s.camera}`).join(", ")} must start wide and end close, never getting wider`);
+  }
   return errors;
 }
 
@@ -300,12 +364,16 @@ export function assignDurations(list: ShotList, targetSec: number, clipSec?: num
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
   if (clipSec) {
     // full-length clips first, the shorter one last (weights pick which shot gets the short clip later)
-    const lens = clipPlan(targetSec, clipSec);
-    const byId = new Map(shots.map((s, i) => [s.id, lens[Math.min(i, lens.length - 1)]!]));
+    // pacing (A2.5): the longest clips go to the shots of the most important beats
+    const lens = [...clipPlan(targetSec, clipSec)].sort((a, b) => b - a);
+    const importance = (s: Shot) => list.beats.find((b) => b.id === s.beatId)?.importance ?? s.weight ?? 1;
+    const ranked = shots.map((s, i) => ({ s, i })).sort((a, b) => importance(b.s) - importance(a.s) || a.i - b.i);
+    const byId = new Map(ranked.map(({ s }, k) => [s.id, lens[Math.min(k, lens.length - 1)]!]));
     return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: byId.get(s.id)! })) };
   }
-  const total = shots.reduce((s, x) => s + (x.weight ?? 1), 0);
-  const raw = shots.map((x) => (targetSec * (x.weight ?? 1)) / total);
+  const w = (x: Shot) => list.beats.find((b) => b.id === x.beatId)?.importance ?? x.weight ?? 1; // beat importance first
+  const total = shots.reduce((s, x) => s + w(x), 0);
+  const raw = shots.map((x) => (targetSec * w(x)) / total);
   const lens = raw.map((r) => Math.min(8, Math.max(3, Math.floor(r))));
   let left = targetSec - lens.reduce((a, b) => a + b, 0);
   const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac);

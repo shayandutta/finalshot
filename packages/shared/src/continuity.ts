@@ -157,3 +157,26 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
     ...(size && size !== "n/a" && act && act !== "n/a" ? { shotMatch: size === "yes" && act === "yes" } : {}),
   };
 }
+
+/**
+ * A2.5 film-level judge: the shot list (beats, actions) + every keyframe in film order, four yes/no
+ * questions. Pass = story yes, follows yes, removable NO, payoff yes.
+ */
+export const FILM_CHECKS = ["story", "follows", "removable", "payoff"] as const;
+export type FilmCheckName = (typeof FILM_CHECKS)[number];
+export const FilmReplySchema = z.object({
+  story: check, // can you tell what happens from start to end?
+  follows: check, // does each shot follow the one before?
+  removable: check.extend({ shot: z.string().max(40).optional() }), // could a shot be removed without losing anything? yes = fail
+  payoff: check, // does the ending pay off the opening?
+});
+export type FilmReply = z.infer<typeof FilmReplySchema>;
+/** The failed film checks, as short problems; [] = the film flows. */
+export function filmProblems(r: FilmReply): string[] {
+  const out: string[] = [];
+  if (r.story.answer === "no") out.push(`story unclear: ${r.story.reason}`);
+  if (r.follows.answer === "no") out.push(`a shot doesn't follow the one before: ${r.follows.reason}`);
+  if (r.removable.answer === "yes") out.push(`removable shot${r.removable.shot ? ` ${r.removable.shot}` : ""}: ${r.removable.reason}`);
+  if (r.payoff.answer === "no") out.push(`no payoff: ${r.payoff.reason}`);
+  return out;
+}

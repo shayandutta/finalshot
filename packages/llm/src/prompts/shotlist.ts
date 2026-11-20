@@ -11,10 +11,26 @@
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v9"; // v9: framing/emotion locks, scene light, shot variety, crowds
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v10"; // v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
+
+Story first (plan this before any shot):
+- "beats": the beat sheet, 3 to 5 beats in order: "hook" (what grabs us), "build", "turn" (what
+  changes), "payoff" (how it ends, answering the hook). The first is the hook, the last the payoff.
+  A film of 1 or 2 shots has one beat per shot (a 1-shot film has a single "payoff" beat). Each beat: "id" ("b1"), "kind", "text" (what
+  happens), "importance" (1 to 3; 3 = the key moment). Importance decides how long its shots run.
+- Every shot has a "beatId"; shots follow the beats in order and every beat has at least one shot.
+- Every shot has "change": what it changes ("info": we learn something new; "action": the action
+  moves on; "emotion": a feeling shows or shifts), one sentence. A shot that changes nothing is cut.
+- Every shot except the last has "endState": where every person and thing is at its last instant.
+  The next shot's firstFrame starts from that end state (same side of the frame, same pose or the
+  next moment of it), so the cut is continuous.
+- A place where two or more people share a shot gets "lineOfAction": who is screen-left, who is
+  screen-right; every shot there keeps that side (the 180-degree rule) and their eyelines meet.
+- Coverage: the key moment (the most important beat), when it has 3 or more shots, runs wide, then
+  medium, then close.
 
 Rules:
 - 0 to 4 characters (people only), 0 to 4 subjects, 1 to 3 locations, 1 to 10 shots.
