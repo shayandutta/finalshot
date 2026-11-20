@@ -111,15 +111,20 @@ describe("keyframe gate", () => {
 });
 
 describe("keyframeGateProblems", () => {
-  const v = (over: object = {}) => scoreShot({ medium: "photograph", mediumConsistent: true, people: 1, samePersonRepeated: false, identity: 9, outfit: 9, setting: 9, style: 9, realism: 9, anatomy: 9, artifacts: 9, reason: "ok", ...over });
+  const yes = { answer: "yes" as const, reason: "fine" };
+  const checks = { photograph: yes, peopleCount: yes, cameraSize: yes, action: yes, setting: yes, identity: yes, outfit: yes, anatomy: yes };
+  const v = (over: object = {}) => scoreShot({ medium: "photograph", mediumConsistent: true, people: 1, samePersonRepeated: false, interior: false, checks, reason: "ok", ...over });
   it("counts people against the plan", () => {
     expect(keyframeGateProblems(v(), 1)).toEqual([]);
     expect(keyframeGateProblems(v({ people: 2 }), 1)).toEqual(["2 people in frame, 1 planned"]);
     expect(keyframeGateProblems(v({ people: 2 }), 2)).toEqual([]);
     expect(keyframeGateProblems(v({ people: 0 }), 1)).toEqual(["0 people in frame, 1 planned"]);
   });
-  it("red for other reasons also blocks", () => {
-    expect(keyframeGateProblems(v({ outfit: 3, reason: "wrong jacket" }), 1)).toEqual(["outfit 3/10 · wrong jacket"]);
+  it("hard fails and a shot that misses its plan block; a soft no (outfit) is amber, not a block", () => {
+    expect(keyframeGateProblems(v({ medium: "anime" }), 1)).toEqual(["looks like anime, not a photograph"]);
+    expect(keyframeGateProblems(v({ checks: { ...checks, action: { answer: "no", reason: "faces the camera" } } }), 1)).toEqual(["action doesn't match the plan: faces the camera"]);
+    expect(keyframeGateProblems(v({ interior: true }), 1, { interior: false })).toEqual(["indoors, but the place is outdoors"]);
+    expect(keyframeGateProblems(v({ checks: { ...checks, outfit: { answer: "no", reason: "wrong jacket" } } }), 1)).toEqual([]);
   });
 });
 

@@ -1,4 +1,5 @@
-import { CONTINUITY_SYSTEM, continuityPrompt, type LlmClient } from "@frameloop/llm";
+import { z } from "zod";
+import { CONTINUITY_SYSTEM, continuityPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
 import { checkContinuityReply, ContinuityReplySchema, scoreShot, type ShotVerdict } from "@frameloop/shared";
 
 export interface JudgeInput {
@@ -10,7 +11,9 @@ export interface JudgeInput {
   action: string;
   otherShots?: Buffer[]; // keyframes of other shots in the same film (max 2): outfit/look must match across shots
   projectId?: string; // for LLM budget + logging; evals leave it empty
-  shotPlan?: string; // keyframes: the planned first frame -> shotMatch + interior
+  shotPlan?: string; // keyframes: the planned first frame -> camera size + action checks
+  plannedPeople?: number; // peopleCount check
+  interior?: boolean; // the place is planned indoors / outdoors
   model?: string; // judge with this model only (golden runs pin their judge)
 }
 
@@ -36,6 +39,8 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
       frames: input.frames.length,
       otherShots: others.length,
       shotPlan: input.shotPlan,
+      plannedPeople: input.plannedPeople,
+      interior: input.interior,
     }),
     images: images.map((data) => ({ mimeType: "image/png", data })),
     projectId: input.projectId,
@@ -43,4 +48,20 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
     check: checkContinuityReply,
   });
   return { ...scoreShot(value, { photographic: true }), model }; // Q4 adds the look lock; photographic is the default
+}
+
+/**
+ * Best-of-N, pairwise (ViMax BestImageSelector, adapted): two candidate keyframes for one shot;
+ * returns 0 (A) or 1 (B), the one that matches the plan better.
+ */
+export async function pickBetter(llm: LlmClient, input: { shotPlan: string; references: Buffer[]; a: Buffer; b: Buffer; projectId?: string; model?: string }): Promise<{ pick: 0 | 1; reason: string; model: string }> {
+  const { value, model } = await llm.structured(z.object({ pick: z.enum(["A", "B"]), reason: z.string().min(1).max(200) }), {
+    purpose: "continuity",
+    system: PICK_SYSTEM,
+    prompt: pickPrompt({ shotPlan: input.shotPlan, references: input.references.length }),
+    images: [...input.references, input.a, input.b].map((data) => ({ mimeType: "image/png", data })),
+    projectId: input.projectId,
+    ...(input.model ? { model: input.model } : {}),
+  });
+  return { pick: value.pick === "A" ? 0 : 1, reason: value.reason, model };
 }

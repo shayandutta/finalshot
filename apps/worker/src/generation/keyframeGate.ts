@@ -13,8 +13,10 @@ export interface GateResult {
   warnings: string[]; // shown, not blocking (e.g. one-colour light)
   hueShare: number;
   planned: number;
-  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "criteria" | "model" | "shotMatch" | "interior">;
+  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "checks" | "model" | "shotMatch" | "interior">;
   duplicateOf?: { nodeId: string; similarity: number };
+  /** a hard fail (wrong medium, people count, indoor/outdoor, duplicate): never picked */
+  hard: boolean;
 }
 
 /**
@@ -48,6 +50,8 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       locationText: location ? text(location) : undefined,
       action: String(params.action ?? ""),
       shotPlan: params.firstFrame, // R3: judged against its own planned first frame
+      plannedPeople: typeof params.people === "number" ? params.people : characters.length,
+      interior: location ? (location.params as { interior?: boolean }).interior : undefined,
       model: project?.judgeModel ?? undefined,
       projectId: args.projectId,
     });
@@ -62,7 +66,8 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   // R3 distinctness (programmatic): never the same picture as another shot of this film
   const duplicateOf = await duplicateOfOther(deps, args.node, args.image);
   if (duplicateOf) problems.push(`the same picture as another shot (composition ${duplicateOf.similarity.toFixed(2)}): change size, angle or placement`);
-  return { ...result(problems, planned, verdict, await hueWarnings(args.image)), ...(duplicateOf ? { duplicateOf } : {}) };
+  const r = result(problems, planned, verdict, await hueWarnings(args.image));
+  return { ...r, hard: r.hard || !!duplicateOf, ...(duplicateOf ? { duplicateOf } : {}) };
 }
 
 async function duplicateOfOther(deps: Deps, node: Node, image: Buffer): Promise<{ nodeId: string; similarity: number } | undefined> {
@@ -110,8 +115,9 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 }
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
-  const { score, medium, people, samePersonRepeated, reason, criteria, model, shotMatch, interior } = v;
-  return { ok: problems.length === 0, problems, ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, criteria, model, shotMatch, interior } };
+  const { score, medium, people, samePersonRepeated, reason, checks, model, shotMatch, interior } = v;
+  const soft = (p: string) => /^(camera size|action) doesn't match the plan/.test(p);
+  return { ok: problems.length === 0, problems, hard: problems.some((p) => !soft(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, model, shotMatch, interior } };
 }
 
 /** On with a real judge. Canned fixture replies cannot count people, so mock runs skip it unless KEYFRAME_GATE=1 (tests). */

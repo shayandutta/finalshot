@@ -3,12 +3,40 @@
   "mediumConsistent": true,
   "people": 3,
   "samePersonRepeated": true,
-  "identity": 9,
-  "outfit": 9,
-  "setting": 9,
-  "style": 8,
-  "realism": 8,
-  "anatomy": 8,
-  "artifacts": 8,
+  "interior": true,
+  "checks": {
+    "photograph": {
+      "answer": "yes",
+      "reason": "real skin, real light"
+    },
+    "peopleCount": {
+      "answer": "n/a",
+      "reason": "no planned number given"
+    },
+    "cameraSize": {
+      "answer": "n/a",
+      "reason": "no plan given"
+    },
+    "action": {
+      "answer": "n/a",
+      "reason": "no plan given"
+    },
+    "setting": {
+      "answer": "yes",
+      "reason": "same place as the reference"
+    },
+    "identity": {
+      "answer": "yes",
+      "reason": "same face as the reference"
+    },
+    "outfit": {
+      "answer": "yes",
+      "reason": "same clothes as the reference"
+    },
+    "anatomy": {
+      "answer": "yes",
+      "reason": "hands and faces correct"
+    }
+  },
   "reason": "three copies of the same man stand side by side"
 }

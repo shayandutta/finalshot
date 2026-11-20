@@ -14,6 +14,7 @@ describe("continuity prompt: the planned appearance is the source of truth", () 
 
   it("older plans without an appearance fall back to comparing shots", () => {
     expect(continuityPrompt({ characters: [{ description: "Leo: grey t-shirt" }], action: "eats" })).not.toContain("PLANNED APPEARANCE");
-    expect(CONTINUITY_SYSTEM).toMatch(/NEVER lower this shot's outfit score because another shot differs/);
+    expect(CONTINUITY_SYSTEM).toMatch(/never answer outfit "no" for this shot because another shot differs/);
+    expect(CONTINUITY_SYSTEM).toMatch(/the other shots ARE the reference/);
   });
 });

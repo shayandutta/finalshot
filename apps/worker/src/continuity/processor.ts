@@ -126,6 +126,7 @@ export async function handleContinuity(deps: Deps, bull: BullJob<{ jobId: string
 
 /** The verdict fields that have columns (people counts only matter to the keyframe gate). */
 function stored(v: ShotVerdict) {
-  const { people: _p, samePersonRepeated: _s, model, ...rest } = v;
-  return { ...rest, judgeModel: model ?? null };
+  const { people: _p, samePersonRepeated: _s, model, checks, interior: _i, shotMatch: _m, ...rest } = v;
+  // judge v3: the yes/no answers are kept with the derived criteria
+  return { ...rest, criteria: { ...rest.criteria, ...(checks ? { checks } : {}) } as never, judgeModel: model ?? null };
 }

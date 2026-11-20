@@ -98,7 +98,7 @@ describe("continuity checker", () => {
     expect(result.framesKeys).toHaveLength(4);
     expect(result.judgeVersion).toBe(CONTINUITY_PROMPT_VERSION);
     expect(result.medium).toBe("photograph");
-    expect(result.criteria).toMatchObject({ identity: 9, outfit: 9 });
+    expect(result.criteria).toMatchObject({ identity: 10, outfit: 10, checks: { identity: { answer: "yes" } } }); // judge v3: yes/no, stored with derived criteria
     expect((await prisma.job.findUniqueOrThrow({ where: { id: jobId } })).status).toBe("succeeded");
   });
 
@@ -111,11 +111,12 @@ describe("continuity checker", () => {
     expect(await prisma.continuityResult.count({ where: { nodeId: s.videoId } })).toBe(2);
   });
 
-  it("a drifted shot comes back red, naming the worst criterion", async () => {
+  it("a drifted shot (face and outfit wrong) is amber, naming the first failing check", async () => {
+    // judge v3: red is only for hard fails (medium, people count, indoor/outdoor, duplicates)
     const s = await shot("he turns [fixture:red]", "smptebars=s=320x240:d=2");
     const { verdict } = await check(s);
-    expect(verdict).toMatchObject({ score: "red", sameFace: 4, outfitMatches: false });
-    expect(verdict?.reason).toBe("outfit 3/10 · different face, raincoat missing");
+    expect(verdict).toMatchObject({ score: "amber", sameFace: 3, outfitMatches: false });
+    expect(verdict?.reason).toBe("face: different face, raincoat missing");
   });
 
   it("a mocked 429 that outlasts the retries parks the shot in waiting_quota (not failed) until the provider's retry time", async () => {

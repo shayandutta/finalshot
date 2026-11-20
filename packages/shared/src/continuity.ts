@@ -1,48 +1,44 @@
 import { z } from "zod";
 
 /**
- * Continuity judge v2 (QUICKSTART_MASTERPLAN §0 D6, §5.7, §5.10 item 8).
- * The vision model sees the character reference(s), the location reference and
- * FOUR frames of the shot (0%, 33%, 66%, 100%) in ONE call, and returns one
- * strict verdict for the whole shot: the medium it sees, plus 0-10 scores per
- * criterion. A judge that passes bad shots is worse than no judge, so:
- *   green  only if EVERY criterion >= 7
- *   red    if ANY criterion <= 4, or (photographic look) the medium is not a photograph,
- *          or the frames switch medium/style mid-shot
- *   amber  otherwise
+ * Judge v3 (ROADMAP A2, 2026-11-21): yes/no questions, each with a one-line reason, instead of
+ * 0-10 scores (calibration showed the scores were uninformative on both Gemini models: flash
+ * gave nearly everything 7, flash-lite everything 10).
+ *   green  every applicable check is "yes"
+ *   red    a HARD fail: not a photograph (photographic look), frames switch medium, wrong
+ *          people count / the same person repeated; the gate adds wrong indoor/outdoor and
+ *          duplicates of another shot
+ *   amber  any other "no" (camera size, action, setting, identity, outfit, anatomy)
  */
 export const MEDIUMS = ["photograph", "3d_render", "anime", "cartoon", "illustration", "painting"] as const;
 export type Medium = (typeof MEDIUMS)[number];
 
+/** The yes/no checks, in the order the judge answers them. */
+export const CHECKS = ["photograph", "peopleCount", "cameraSize", "action", "setting", "identity", "outfit", "anatomy"] as const;
+export type CheckName = (typeof CHECKS)[number];
+export type Answer = "yes" | "no" | "n/a";
+export type Checks = Record<CheckName, { answer: Answer; reason: string }>;
+
+/** Kept for older views (canvas badges, reports): derived from the answers (yes = 10, no = 3). */
 export const CRITERIA = ["identity", "outfit", "setting", "style", "realism", "anatomy", "artifacts"] as const;
 export type Criterion = (typeof CRITERIA)[number];
 export type Criteria = Record<Criterion, number>;
 
-const score = z.number().min(0).max(10);
+const check = z.object({ answer: z.enum(["yes", "no", "n/a"]), reason: z.string().min(1).max(160) });
 export const ContinuityReplySchema = z.object({
   medium: z.enum(MEDIUMS),
   mediumConsistent: z.boolean(), // false if any frame is drawn in a different medium/style than the others
   people: z.number().int().min(0).max(20), // human figures in the busiest frame; every visible copy counts
   samePersonRepeated: z.boolean(), // the same person appears more than once in one frame (copied front/side/back layout)
-  identity: score,
-  outfit: score,
-  setting: score,
-  style: score,
-  realism: score,
-  anatomy: score,
-  artifacts: score,
-  // keyframes only (ROADMAP R3): how well the frame matches its planned first frame, and indoor/outdoor
-  shotMatch: score.optional(),
-  interior: z.boolean().optional(),
+  interior: z.boolean(), // the frames show an indoor space (a room, even with a window to the outside)
+  checks: z.object(Object.fromEntries(CHECKS.map((c) => [c, check])) as Record<CheckName, typeof check>),
   reason: z.string().min(1).max(200),
 });
 export type ContinuityReply = z.infer<typeof ContinuityReplySchema>;
 
 export const MAX_REASON_WORDS = 15;
-export const GREEN_MIN = 7;
-export const RED_MAX = 4;
 
-/** Extra rule for the repair loop: the reason must be short (<= 15 words). */
+/** Extra rule for the repair loop: the overall reason must be short (<= 15 words). */
 export function checkContinuityReply(reply: ContinuityReply): string[] {
   const words = reply.reason.trim().split(/\s+/).length;
   return words > MAX_REASON_WORDS ? [`reason has ${words} words; use at most ${MAX_REASON_WORDS}`] : [];
@@ -57,11 +53,12 @@ export interface ShotVerdict {
   settingConsistent: boolean; // setting >= 7
   reason: string;
   medium: Medium;
-  criteria: Criteria;
+  criteria: Criteria; // derived from checks (yes = 10, no = 3), for older views
+  checks?: Checks; // judge v3: the yes/no answers with reasons
   people: number;
   samePersonRepeated: boolean;
   model?: string; // which model judged (a "-lite" fallback is a weaker judge)
-  shotMatch?: number; // keyframes: 0-10 vs the planned first frame
+  shotMatch?: boolean; // keyframes: camera size AND action match the planned first frame
   interior?: boolean; // keyframes: the frame shows an indoor space
 }
 
@@ -91,59 +88,53 @@ export const isWeakerJudge = (model?: string | null) => !!model && /lite/i.test(
  * the people planned for the shot (no copies of one person) and the judge does not call it red.
  * Returns the problems; empty = pass.
  */
-/** A keyframe below this shot-match score doesn't show the planned shot (R3). */
-export const MIN_SHOT_MATCH = 6;
-
 export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: { photographic?: boolean; interior?: boolean } = {}): string[] {
   const problems: string[] = [];
-  if (v.shotMatch !== undefined && v.shotMatch < MIN_SHOT_MATCH) problems.push(`doesn't match the planned shot (${v.shotMatch}/10): ${v.reason}`);
-  if (opts.interior !== undefined && v.interior !== undefined && v.interior !== opts.interior) problems.push(opts.interior ? "outdoors, but the place is indoors" : "indoors, but the place is outdoors");
+  // hard fails (red)
   if ((opts.photographic ?? true) && v.medium !== "photograph") problems.push(`looks like ${v.medium.replace("_", " ")}, not a photograph`);
   if (v.samePersonRepeated) problems.push(`the same person appears ${v.people > 1 ? `${v.people} times` : "more than once"} (copied the reference layout)`);
   else if (v.people !== plannedPeople) problems.push(`${v.people} ${v.people === 1 ? "person" : "people"} in frame, ${plannedPeople} planned`);
+  if (opts.interior !== undefined && v.interior !== undefined && v.interior !== opts.interior) problems.push(opts.interior ? "outdoors, but the place is indoors" : "indoors, but the place is outdoors");
+  // the planned shot (R3): camera size and action
+  for (const c of ["cameraSize", "action"] as const) {
+    const a = v.checks?.[c];
+    if (a?.answer === "no") problems.push(`${c === "cameraSize" ? "camera size" : "action"} doesn't match the plan: ${a.reason}`);
+  }
   if (v.score === "red" && problems.length === 0) problems.push(v.reason);
   return problems;
 }
 
-const LABEL: Record<Criterion, string> = {
-  identity: "face", outfit: "outfit", setting: "setting", style: "style", realism: "realism", anatomy: "anatomy", artifacts: "artifacts",
+const LABEL: Record<CheckName, string> = {
+  photograph: "medium", peopleCount: "people", cameraSize: "camera size", action: "action", setting: "setting", identity: "face", outfit: "outfit", anatomy: "anatomy",
 };
+const HARD: CheckName[] = ["photograph", "peopleCount"];
 
-/** Turn the judge's reply into green / amber / red. `photographic` = the film's look is photographic (the default). */
+/** Turn the judge's yes/no reply into green / amber / red. `photographic` = the film's look is photographic (the default). */
 export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean } = {}): ShotVerdict {
-  return { ...scoreCriteria(reply, opts), ...(reply.shotMatch !== undefined ? { shotMatch: reply.shotMatch } : {}), ...(reply.interior !== undefined ? { interior: reply.interior } : {}) };
-}
-
-function scoreCriteria(reply: ContinuityReply, opts: { photographic?: boolean } = {}): ShotVerdict {
   const photographic = opts.photographic ?? true;
-  const criteria = Object.fromEntries(CRITERIA.map((c) => [c, reply[c]])) as Criteria;
-  if (!reply.mediumConsistent) criteria.style = Math.min(criteria.style, RED_MAX); // a face drawn in another style mid-film
-  const worst = [...CRITERIA].sort((a, b) => criteria[a] - criteria[b])[0]!;
-  const min = criteria[worst];
-
-  let score: ContinuityScore;
-  let reason = reply.reason;
-  if (photographic && reply.medium !== "photograph") {
-    score = "red";
-    reason = `looks like ${reply.medium.replace("_", " ")}, not a photograph · ${reply.reason}`;
-  } else if (min <= RED_MAX) {
-    score = "red";
-    reason = `${LABEL[worst]} ${min}/10 · ${reply.reason}`;
-  } else if (min >= GREEN_MIN) {
-    score = "green";
-  } else {
-    score = "amber";
-    reason = `${LABEL[worst]} ${min}/10 · ${reply.reason}`;
-  }
+  const c = reply.checks as Checks;
+  const no = CHECKS.filter((k) => c[k]?.answer === "no");
+  const hard = (photographic && reply.medium !== "photograph") || !reply.mediumConsistent || reply.samePersonRepeated || no.some((k) => HARD.includes(k));
+  const first = no[0];
+  const score: ContinuityScore = hard ? "red" : no.length ? "amber" : "green";
+  const reason = photographic && reply.medium !== "photograph" ? `looks like ${reply.medium.replace("_", " ")}, not a photograph · ${reply.reason}`
+    : !reply.mediumConsistent ? `frames switch medium or style · ${reply.reason}`
+    : first ? `${LABEL[first]}: ${c[first].reason}` : reply.reason;
+  const pts = (k: CheckName) => (c[k]?.answer === "no" ? 3 : 10);
+  const criteria: Criteria = { identity: pts("identity"), outfit: pts("outfit"), setting: pts("setting"), style: reply.mediumConsistent ? 10 : 3, realism: pts("photograph"), anatomy: pts("anatomy"), artifacts: pts("anatomy") };
+  const size = c.cameraSize?.answer, act = c.action?.answer;
   return {
     score,
     sameFace: criteria.identity,
-    outfitMatches: criteria.outfit >= GREEN_MIN,
-    settingConsistent: criteria.setting >= GREEN_MIN,
+    outfitMatches: c.outfit?.answer !== "no",
+    settingConsistent: c.setting?.answer !== "no",
     reason: reason.slice(0, 200),
     medium: reply.medium,
     criteria,
+    checks: c,
     people: reply.people,
     samePersonRepeated: reply.samePersonRepeated,
+    interior: reply.interior,
+    ...(size && size !== "n/a" && act && act !== "n/a" ? { shotMatch: size === "yes" && act === "yes" } : {}),
   };
 }

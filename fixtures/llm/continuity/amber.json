@@ -3,12 +3,40 @@
   "mediumConsistent": true,
   "people": 1,
   "samePersonRepeated": false,
-  "identity": 8,
-  "outfit": 6,
-  "setting": 9,
-  "style": 8,
-  "realism": 8,
-  "anatomy": 8,
-  "artifacts": 8,
+  "interior": true,
+  "checks": {
+    "photograph": {
+      "answer": "yes",
+      "reason": "real skin, real light"
+    },
+    "peopleCount": {
+      "answer": "n/a",
+      "reason": "no planned number given"
+    },
+    "cameraSize": {
+      "answer": "n/a",
+      "reason": "no plan given"
+    },
+    "action": {
+      "answer": "n/a",
+      "reason": "no plan given"
+    },
+    "setting": {
+      "answer": "yes",
+      "reason": "same place as the reference"
+    },
+    "identity": {
+      "answer": "yes",
+      "reason": "same face as the reference"
+    },
+    "outfit": {
+      "answer": "no",
+      "reason": "jacket turns from yellow to orange"
+    },
+    "anatomy": {
+      "answer": "yes",
+      "reason": "hands and faces correct"
+    }
+  },
   "reason": "jacket turns from yellow to orange"
 }

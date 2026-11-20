@@ -3,12 +3,40 @@
   "mediumConsistent": true,
   "people": 1,
   "samePersonRepeated": false,
-  "identity": 4,
-  "outfit": 3,
-  "setting": 8,
-  "style": 7,
-  "realism": 7,
-  "anatomy": 8,
-  "artifacts": 8,
+  "interior": true,
+  "checks": {
+    "photograph": {
+      "answer": "yes",
+      "reason": "real skin, real light"
+    },
+    "peopleCount": {
+      "answer": "n/a",
+      "reason": "no planned number given"
+    },
+    "cameraSize": {
+      "answer": "n/a",
+      "reason": "no plan given"
+    },
+    "action": {
+      "answer": "n/a",
+      "reason": "no plan given"
+    },
+    "setting": {
+      "answer": "yes",
+      "reason": "same place as the reference"
+    },
+    "identity": {
+      "answer": "no",
+      "reason": "beard missing, coat is now red"
+    },
+    "outfit": {
+      "answer": "no",
+      "reason": "beard missing, coat is now red"
+    },
+    "anatomy": {
+      "answer": "yes",
+      "reason": "hands and faces correct"
+    }
+  },
   "reason": "beard missing, coat is now red"
 }

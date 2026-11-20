@@ -8,6 +8,7 @@ import { completeJob, failJob } from "./finalize";
 import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
 import { gateKeyframe, keyframeGateOn } from "./keyframeGate";
+import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
 import { transferKeys } from "@frameloop/db";
 
@@ -111,11 +112,25 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       const base = await buildInput();
       const people = gate.planned === 0 ? "Nobody in the frame" : gate.planned === 1 ? "Exactly one person in the frame, shown once" : `Exactly ${gate.planned} different people in the frame, each shown once`;
       const retry = { ...base, seed: (base.seed + 7919) % 2_147_483_647, prompt: `${base.prompt} ${people}. A real photograph taken with a camera, one single image, not several views.` };
+      const first = out;
       out = await generate(retry, { gateRetry: true });
       gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId });
       tries.push(gate);
+      // best-of-2, pairwise (ViMax): neither passed, but neither is a hard fail (only camera size /
+      // action off): the judge picks the one closer to the plan, shown as amber
+      const firstFrame = String((job.node.params as { firstFrame?: string }).firstFrame ?? "");
+      if (!gate.ok && !gate.hard && !tries[0]!.hard && firstFrame && job.node.type === "shot_keyframe") {
+        const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { judgeModel: true } });
+        const refs = await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!)));
+        const p = await pickBetter(deps.llm, { shotPlan: firstFrame, references: refs, a: first.bytes, b: out.bytes, projectId: job.projectId, model: project?.judgeModel ?? undefined }).catch(() => null);
+        if (p) {
+          if (p.pick === 0) { out = first; gate = tries[0]!; }
+          gate = { ...gate, ok: true, warnings: [...gate.warnings, `picked best of 2 (${p.reason}); ${gate.problems.join("; ")}`] };
+          tries.push({ ...gate, verdict: { ...gate.verdict, reason: `pairwise pick ${p.pick === 0 ? "A" : "B"}: ${p.reason}`, model: p.model } });
+        }
+      }
     }
-    await prisma.job.update({ where: { id: job.id }, data: { request: { ...((await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as object), gate: tries.map((t) => ({ ok: t.ok, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict })) } } });
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...((await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as object), gate: tries.map((t) => ({ ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict })) } } });
     if (!gate.ok) throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${gate.problems.join("; ")}`);
   }
 

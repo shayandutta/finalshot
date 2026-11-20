@@ -30,9 +30,10 @@ const OUT = join(findUp("out") ?? resolve(process.cwd(), "../../out"), "golden")
 const CAL = join(OUT, "calibration");
 const FLASH = process.env.GEMINI_VISION_MODEL || "gemini-3.5-flash";
 const LITE = process.env.GEMINI_JUDGE_FALLBACK_MODEL || "gemini-3.5-flash-lite";
-const CRITERIA = ["identity", "outfit", "setting", "realism", "anatomy", "artifacts", "style"] as const;
+// judge v3 (yes/no with reasons): the 0-10 criteria were uninformative on both models (2026-11-21)
+const V3_CHECKS = ["photograph", "peopleCount", "cameraSize", "action", "setting", "identity", "outfit", "anatomy"] as const;
 
-interface Verdict { model: string; score?: string; medium?: string; people?: number; samePersonRepeated?: boolean; reason?: string; criteria?: Record<string, number> }
+interface Verdict { model: string; score?: string; medium?: string; people?: number; samePersonRepeated?: boolean; reason?: string; interior?: boolean; checks?: Record<string, { answer: string; reason: string }> }
 interface Pair {
   key: string; // jobId, or "setting:<image path>"
   kind: "image" | "setting";
@@ -43,20 +44,22 @@ interface Pair {
 }
 interface Pending { key: string; kind: "image" | "setting"; type: string; image: string; jobId?: string; nodeId?: string; outputKey?: string; projectId?: string; lite: Verdict | { setting: string } }
 
-/** One check: does flash-lite say the same as flash? (criteria scores within +-1 count as agreeing) */
+/** One check: does flash-lite say the same as flash? v3 answers only count when both verdicts are v3 (have checks). */
 const CHECKS: { id: string; kinds: Pair["kind"][]; get: (v: Verdict & { setting?: string }) => unknown; same?: (a: unknown, b: unknown) => boolean }[] = [
   { id: "medium", kinds: ["image"], get: (v) => (v.medium === "photograph" ? "photograph" : v.medium ?? "?") },
   { id: "people", kinds: ["image"], get: (v) => v.people },
   { id: "samePersonRepeated", kinds: ["image"], get: (v) => v.samePersonRepeated ?? false },
   { id: "score", kinds: ["image"], get: (v) => v.score },
-  ...CRITERIA.map((c) => ({ id: `criteria.${c}`, kinds: ["image"] as Pair["kind"][], get: (v: Verdict) => v.criteria?.[c], same: (a: unknown, b: unknown) => typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= 1 })),
+  { id: "interior", kinds: ["image"], get: (v) => v.interior },
+  ...V3_CHECKS.map((c) => ({ id: `check.${c}`, kinds: ["image"] as Pair["kind"][], get: (v: Verdict) => v.checks?.[c]?.answer })),
+  { id: "shotMatch (cameraSize+action)", kinds: ["image"], get: (v) => (v.checks?.cameraSize && v.checks?.action ? `${v.checks.cameraSize.answer}/${v.checks.action.answer}` : undefined) },
   { id: "indoorOutdoor", kinds: ["setting"], get: (v) => v.setting },
-  // { id: "shotMatch", ... } — add when the shot-match judge lands (A2 step 2)
 ];
 
 const pick = (v: Record<string, unknown>): Verdict => ({
   model: String(v.model ?? "?"), score: v.score as string, medium: v.medium as string, people: v.people as number,
-  samePersonRepeated: v.samePersonRepeated as boolean, reason: v.reason as string, criteria: v.criteria as Record<string, number>,
+  samePersonRepeated: v.samePersonRepeated as boolean, reason: v.reason as string, interior: v.interior as boolean | undefined,
+  checks: v.checks as Verdict["checks"],
 });
 
 async function runFolders(): Promise<string[]> {
@@ -122,7 +125,7 @@ function report(pairs: Pair[]) {
   lines.push(`# Judge calibration: ${FLASH} vs ${LITE}`, "", `${pairs.filter((p) => p.flash && p.lite).length} complete pairs (${pairs.filter((p) => p.kind === "image" && p.flash && p.lite).length} images, ${pairs.filter((p) => p.kind === "setting" && p.flash && p.lite).length} indoor/outdoor).`, "",
     "| check | n | agree | % |", "|---|---|---|---|",
     ...rows.map((r) => `| ${r.id} | ${r.n} | ${r.agree} | ${r.n ? Math.round((r.agree / r.n) * 100) : "–"} |`),
-    "", "Criteria scores agree when within ±1. Shot match: not in the old verdicts; calibrate when the shot-match judge lands.",
+    "", "Judge v3: yes/no answers per check; a check counts only when both verdicts answered it (v3). Old 0-10 criteria are no longer compared.",
     "", "## Disagreements", "", ...(disagreements.length ? disagreements : ["(none)"]));
   return { md: lines.join("\n") + "\n", rows };
 }

@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v5"; // v5: keyframes also scored against their planned first frame (shotMatch, interior)
+export const CONTINUITY_PROMPT_VERSION = "continuity-v6"; // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -23,44 +23,43 @@ figure, even if several are copies of the same person. samePersonRepeated = true
 appears more than once in the same frame (for example front, side and back views of the same man
 standing side by side, as on a character sheet). The references never count.
 
-Step 2. Score each criterion 0-10 (10 = perfect, 7 = acceptable, 4 or less = clearly wrong):
-- identity: same person as the character reference (face shape, hair, glasses, age, build).
-  Glasses missing or a different face = 3 or less.
-- outfit: EVERY visible garment matches the reference/description and stays the same across all
-  four frames: top, trousers/shorts/skirt, footwear, accessories, colours.
-  Example: shorts in one frame and long trousers in another = 3. Wrong colour top = 4.
-  If the reference does not show the legs, use the written description; if neither says, compare
-  the frames to each other: any change between frames = 3.
-- setting: the place matches the location reference and stays the same.
-- style: one consistent look across all frames (lighting, colour grade, rendering style).
-- realism: natural skin texture, physically plausible light and shadows, real lens behaviour
-  (depth of field, perspective). Waxy skin, everything one colour, or a doll-like pose = 5 or less.
-- anatomy: hands, fingers, face, limbs, food/objects held correctly. Extra or melted fingers = 3.
-- artifacts: no warping, melting, flicker, smeared faces, text glitches.
+Step 2. Answer each check "yes", "no" or "n/a", each with a one-line reason (at most 15 words)
+that names what you see. "no" only when you can point to the problem; when in doubt, "no".
+- photograph: could this pass as a real camera photo (natural skin, real light, real lens)?
+- peopleCount: does the frame show exactly the PLANNED NUMBER OF PEOPLE given below, each once? "n/a" when no number is given.
+- cameraSize: is the shot size (wide / medium / close / over the shoulder) and camera angle the
+  planned one? "n/a" when no plan is given.
+- action: are the people or subjects doing what the plan says, in the planned pose, place in the
+  frame and facing? "n/a" when no plan or action is given.
+- setting: is it the planned place, indoors or outdoors as planned, the same in every frame?
+- identity: is each person the same as their reference (face, hair, glasses, age, build)?
+  "n/a" when there is no reference.
+- outfit: does every visible garment match the reference and the planned appearance, the same in
+  every frame (top, trousers or shorts, footwear, colours)? "n/a" when there is nothing to compare.
+- anatomy: are hands, fingers, faces, limbs and held objects correct, with no warping, melting,
+  smears or text glitches?
+interior: true if the frames show an indoor space (a room, even with a window to the outside).
 
 THE PLANNED APPEARANCE IS THE SOURCE OF TRUTH. When a character comes with a "PLANNED APPEARANCE"
-(face, hair, build, outfit, footwear), score identity and outfit by comparing THIS shot's frames
-with that written plan, garment by garment. Example: plan says "dark shorts", frames show khaki
-trousers = outfit 3; frames show dark shorts = outfit stays high.
+(face, hair, build, outfit, footwear), answer identity and outfit by comparing THIS shot's frames
+with that written plan, garment by garment.
 
-Frames from OTHER shots of the same film may be attached as context. Use them for face and style
-(a face drawn in a different style than in the other shots = style 3). With a planned appearance,
-NEVER lower this shot's outfit score because another shot differs: if this shot matches the plan,
-the other shot is the one that is wrong, not this one.
+Frames from OTHER shots of the same film may be attached as context. Use them for face and style.
+With a planned appearance, never answer outfit "no" for this shot because another shot differs:
+if this shot matches the plan, the other shot is the one that is wrong.
 
 WITHOUT a planned appearance (the reference text does not say what is worn below the waist or on
-the feet), the other shots ARE the reference: list every garment in this shot (top, trousers or
-shorts or skirt, footwear) and compare it with the other shots. Any difference, for example dark
-shorts in one and long khaki trousers in another = outfit 3 for this shot, because nobody can
-tell which shot is right.
+the feet), the other shots ARE the reference: list every garment in this shot and compare it with
+the other shots. Any difference (dark shorts in one, long khaki trousers in another) = outfit "no".
 
 The references may themselves be drawings: use them only for WHO and WHAT THEY WEAR, never as
-proof that a drawn style is acceptable. Do not judge the plot or composition.
+proof that a drawn style is acceptable.
 
-reason: at most 15 words, the single most important problem, or "consistent" if none.
+reason (overall): at most 15 words, the single most important problem, or "consistent" if none.
 Reply with JSON only:
-{"medium": "...", "mediumConsistent": true, "people": 1, "samePersonRepeated": false, "identity": 0, "outfit": 0, "setting": 0, "style": 0,
- "realism": 0, "anatomy": 0, "artifacts": 0, "reason": "..."}`;
+{"medium": "...", "mediumConsistent": true, "people": 1, "samePersonRepeated": false, "interior": false,
+ "checks": {"photograph": {"answer": "yes", "reason": "..."}, "peopleCount": {...}, "cameraSize": {...},
+ "action": {...}, "setting": {...}, "identity": {...}, "outfit": {...}, "anatomy": {...}}, "reason": "..."}`;
 
 export interface ContinuityPromptInput {
   characters: { description: string }[];
@@ -70,6 +69,10 @@ export interface ContinuityPromptInput {
   otherShots?: number; // keyframes of other shots of the same film
   /** keyframes: the planned first frame (ROADMAP R3, ViMax "description accuracy") */
   shotPlan?: string;
+  /** how many people the shot plans (peopleCount) */
+  plannedPeople?: number;
+  /** the place is planned indoors (true) / outdoors (false) */
+  interior?: boolean;
 }
 
 /** Explains which attached image is which. Images are sent in this exact order. */
@@ -86,12 +89,30 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
   const count = input.frames ?? 4;
   const at = count === 4 ? ["start", "one third in", "two thirds in", "end"] : count === 1 ? ["the keyframe, a still image"] : Array.from({ length: count }, (_, i) => `frame ${i + 1}`);
   for (let i = 0; i < count; i++) lines.push(`Image ${n++}: shot frame ${i + 1} (${at[i]}).`);
-  const plan = input.shotPlan ? [
-    "",
-    `THE PLANNED FIRST FRAME (source of truth for this keyframe's composition): ${input.shotPlan}`,
-    "For this keyframe, also judge the composition against that plan:",
-    "- shotMatch 0-10: shot size and camera angle as planned; each person or subject where the plan puts them (left/centre/right, near/far), facing the planned way, in the planned pose; the planned place. A frame that ignores the plan (for example a person standing centred facing the camera when the plan says she stands at a cliff edge looking away) = 3 or less.",
-    "- interior: true if the frame shows an indoor space (a room, even with a window to the outside), false for open air.",
-  ] : [];
+  const plan = [
+    ...(input.shotPlan ? [`THE PLANNED FIRST FRAME (source of truth for size, angle, placement, facing and pose): ${input.shotPlan}`] : []),
+    ...(input.plannedPeople !== undefined ? [`PLANNED NUMBER OF PEOPLE: ${input.plannedPeople}`] : []),
+    ...(input.interior !== undefined ? [`The place is planned ${input.interior ? "INDOORS" : "OUTDOORS, in the open air"}.`] : []),
+  ];
   return [`The shot: ${input.action}`, "The film's look: photographic, live action.", ...plan, "", ...lines, "", "Return one verdict for the whole shot."].join("\n");
+}
+
+/**
+ * Best-of-N, pairwise (adapted from ViMax's BestImageSelector, MIT; see THIRD_PARTY_NOTICES.md):
+ * two candidate keyframes for one shot, the plan, the references; which one matches better?
+ */
+export const PICK_SYSTEM = `You compare two candidate keyframes for one shot of a live-action film and pick the one that better
+matches the shot plan. Judge, in this order:
+1. Description accuracy: shot size, camera angle, where each person or subject is in the frame,
+   which way they face, their pose, the place, as the plan says.
+2. Consistency with the references: the same people (face, hair, clothes) and the same place.
+3. Spatial sense: positions and perspective that make physical sense.
+Prefer a frame without borders, black edges or extra framing. Reply with JSON only:
+{"pick": "A" | "B", "reason": "at most 15 words: why"}`;
+
+export function pickPrompt(input: { shotPlan: string; references: number }): string {
+  const lines = [`THE SHOT PLAN: ${input.shotPlan}`, ""];
+  for (let i = 1; i <= input.references; i++) lines.push(`Image ${i}: a reference (who or where).`);
+  lines.push(`Image ${input.references + 1}: candidate A.`, `Image ${input.references + 2}: candidate B.`, "", "Which candidate matches the plan better?");
+  return lines.join("\n");
 }
