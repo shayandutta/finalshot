@@ -14,7 +14,7 @@ export const MEDIUMS = ["photograph", "3d_render", "anime", "cartoon", "illustra
 export type Medium = (typeof MEDIUMS)[number];
 
 /** The yes/no checks, in the order the judge answers them. */
-export const CHECKS = ["photograph", "peopleCount", "cameraSize", "action", "setting", "identity", "outfit", "anatomy"] as const;
+export const CHECKS = ["photograph", "peopleCount", "cameraSize", "pose", "action", "setting", "identity", "outfit", "anatomy"] as const;
 export type CheckName = (typeof CHECKS)[number];
 export type Answer = "yes" | "no" | "n/a";
 export type Checks = Record<CheckName, { answer: Answer; reason: string }>;
@@ -32,6 +32,8 @@ export const ContinuityReplySchema = z.object({
   samePersonRepeated: z.boolean(), // the same person appears more than once in one frame (copied front/side/back layout)
   interior: z.boolean(), // the frames show an indoor space (a room, even with a window to the outside)
   checks: z.object(Object.fromEntries(CHECKS.map((c) => [c, check])) as Record<CheckName, typeof check>),
+  // one yes/no per named accessory the plan lists (glasses, a red scarf): a miss means regenerate
+  accessories: z.array(z.object({ item: z.string().min(1).max(120), answer: z.enum(["yes", "no"]), reason: z.string().min(1).max(160) })).optional(),
   reason: z.string().min(1).max(200),
 });
 export type ContinuityReply = z.infer<typeof ContinuityReplySchema>;
@@ -55,6 +57,7 @@ export interface ShotVerdict {
   medium: Medium;
   criteria: Criteria; // derived from checks (yes = 10, no = 3), for older views
   checks?: Checks; // judge v3: the yes/no answers with reasons
+  accessories?: { item: string; answer: "yes" | "no"; reason: string }[];
   people: number;
   samePersonRepeated: boolean;
   model?: string; // which model judged (a "-lite" fallback is a weaker judge)
@@ -95,17 +98,18 @@ export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts
   if (v.samePersonRepeated) problems.push(`the same person appears ${v.people > 1 ? `${v.people} times` : "more than once"} (copied the reference layout)`);
   else if (v.people !== plannedPeople) problems.push(`${v.people} ${v.people === 1 ? "person" : "people"} in frame, ${plannedPeople} planned`);
   if (opts.interior !== undefined && v.interior !== undefined && v.interior !== opts.interior) problems.push(opts.interior ? "outdoors, but the place is indoors" : "indoors, but the place is outdoors");
-  // the planned shot (R3): camera size and action
-  for (const c of ["cameraSize", "action"] as const) {
+  // the planned shot (R3): camera size, pose/facing, first moment of the action; named accessories
+  for (const c of ["cameraSize", "pose", "action"] as const) {
     const a = v.checks?.[c];
-    if (a?.answer === "no") problems.push(`${c === "cameraSize" ? "camera size" : "action"} doesn't match the plan: ${a.reason}`);
+    if (a?.answer === "no") problems.push(`${c === "cameraSize" ? "camera size" : c} doesn't match the plan: ${a.reason}`);
   }
+  for (const a of v.accessories ?? []) if (a.answer === "no") problems.push(`accessory missing: ${a.item}`);
   if (v.score === "red" && problems.length === 0) problems.push(v.reason);
   return problems;
 }
 
 const LABEL: Record<CheckName, string> = {
-  photograph: "medium", peopleCount: "people", cameraSize: "camera size", action: "action", setting: "setting", identity: "face", outfit: "outfit", anatomy: "anatomy",
+  photograph: "medium", peopleCount: "people", cameraSize: "camera size", pose: "pose", action: "action", setting: "setting", identity: "face", outfit: "outfit", anatomy: "anatomy",
 };
 const HARD: CheckName[] = ["photograph", "peopleCount"];
 
@@ -114,12 +118,13 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
   const photographic = opts.photographic ?? true;
   const c = reply.checks as Checks;
   const no = CHECKS.filter((k) => c[k]?.answer === "no");
+  const missing = (reply.accessories ?? []).filter((a) => a.answer === "no");
   const hard = (photographic && reply.medium !== "photograph") || !reply.mediumConsistent || reply.samePersonRepeated || no.some((k) => HARD.includes(k));
   const first = no[0];
-  const score: ContinuityScore = hard ? "red" : no.length ? "amber" : "green";
+  const score: ContinuityScore = hard ? "red" : no.length || missing.length ? "amber" : "green";
   const reason = photographic && reply.medium !== "photograph" ? `looks like ${reply.medium.replace("_", " ")}, not a photograph · ${reply.reason}`
     : !reply.mediumConsistent ? `frames switch medium or style · ${reply.reason}`
-    : first ? `${LABEL[first]}: ${c[first].reason}` : reply.reason;
+    : first ? `${LABEL[first]}: ${c[first].reason}` : missing[0] ? `missing ${missing[0].item}: ${missing[0].reason}` : reply.reason;
   const pts = (k: CheckName) => (c[k]?.answer === "no" ? 3 : 10);
   const criteria: Criteria = { identity: pts("identity"), outfit: pts("outfit"), setting: pts("setting"), style: reply.mediumConsistent ? 10 : 3, realism: pts("photograph"), anatomy: pts("anatomy"), artifacts: pts("anatomy") };
   const size = c.cameraSize?.answer, act = c.action?.answer;
@@ -132,6 +137,7 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
     medium: reply.medium,
     criteria,
     checks: c,
+    ...(reply.accessories ? { accessories: reply.accessories } : {}),
     people: reply.people,
     samePersonRepeated: reply.samePersonRepeated,
     interior: reply.interior,

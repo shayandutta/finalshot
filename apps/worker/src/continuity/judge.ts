@@ -14,6 +14,7 @@ export interface JudgeInput {
   shotPlan?: string; // keyframes: the planned first frame -> camera size + action checks
   plannedPeople?: number; // peopleCount check
   interior?: boolean; // the place is planned indoors / outdoors
+  accessories?: string[]; // "Name: item" to check one by one
   model?: string; // judge with this model only (golden runs pin their judge)
 }
 
@@ -41,6 +42,7 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
       shotPlan: input.shotPlan,
       plannedPeople: input.plannedPeople,
       interior: input.interior,
+      accessories: input.accessories,
     }),
     images: images.map((data) => ({ mimeType: "image/png", data })),
     projectId: input.projectId,

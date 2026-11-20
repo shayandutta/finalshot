@@ -1,4 +1,4 @@
-import { videoSizeFor } from "@frameloop/shared";
+import { clipPlan, videoSizeFor } from "@frameloop/shared";
 import { join } from "node:path";
 import { imageSsim } from "./media";
 import type { LedgerEntry, Metrics, RunRecord } from "./types";
@@ -32,6 +32,19 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
   const add = (id: string, label: string, ok: boolean | null, detail: string) => e.push({ id, label, ok, detail });
 
   if (run.status !== "done") add("run", "Run finished", false, run.error ?? run.status);
+
+  // every planned shot accounted for: never silently dropped (what happened to each one)
+  if (plan) {
+    const fate = plan.shots.map((s) => {
+      const kf = run.nodes.find((n) => n.type === "shot_keyframe" && n.planKey === s.id);
+      const clip = run.nodes.find((n) => n.type === "shot_video" && n.planKey === s.id);
+      const node = run.mode === "full" ? clip : kf;
+      const job = node ? [...run.jobs].reverse().find((j) => j.nodeId === node.id) : undefined;
+      const state = !node ? "no node in the graph" : node.status === "succeeded" ? "made" : `${node.status}${job?.error ? `: ${job.error.slice(0, 160)}` : ""}`;
+      return { id: s.id, ok: node?.status === "succeeded", state };
+    });
+    add("shots.accounted", `Every planned shot made (${fate.filter((f) => f.ok).length}/${fate.length})`, run.status === "blocked" ? null : fate.every((f) => f.ok), fate.map((f) => `${f.id} ${f.state}`).join(" | "));
+  }
 
   // aspect (locks + R5): keyframes and film in the requested aspect
   const want = ASPECT[idea.aspect]!;
@@ -71,10 +84,11 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
   add("live.mainSubject", "Main subject never a still", plan ? subjectStills.length === 0 : null,
     subjectStills.length ? `still: ${subjectStills.map((s) => `${s.id} (${s.characterIds.join(",")})`).join(", ")}` : "every character shot is live");
 
-  // R7 model-native shot lengths
-  const short = run.clips.filter((c) => NATIVE_CLIP_SEC[c.modelId] && c.duration < NATIVE_CLIP_SEC[c.modelId]! - 0.2);
-  const shortPlanned = plan ? plan.shots.filter((s) => s.motion !== "ambient" && s.durationSec < 5) : [];
-  add("native.length", "Live shots at the model's native length (5 s on Wan 2.2)", run.clips.length ? short.length === 0 : plan ? shortPlanned.length === 0 : null,
+  // R7 model-native shot lengths: full 5 s clips, at most one shorter clip for the remainder (clipPlan)
+  const wantLens = clipPlan(idea.durationSec, 5).sort().join(",");
+  const gotLens = plan ? plan.shots.map((s) => s.durationSec).sort().join(",") : "";
+  const short = run.clips.filter((c) => NATIVE_CLIP_SEC[c.modelId] && c.duration > NATIVE_CLIP_SEC[c.modelId]! + 0.2);
+  add("native.length", `Shot lengths from the model's clip plan (${clipPlan(idea.durationSec, 5).join(" + ")} s on Wan 2.2)`, run.clips.length ? short.length === 0 && gotLens === wantLens : plan ? gotLens === wantLens : null,
     run.clips.length ? run.clips.map((c) => `${c.shotId} ${c.duration.toFixed(1)}s@${c.fps}fps`).join(", ") : `planned ${plan?.shots.map((s) => `${s.id} ${s.durationSec}s`).join(", ") ?? "-"}`);
 
   // camera locks: verbatim in the plan, and (full runs) in the video prompts

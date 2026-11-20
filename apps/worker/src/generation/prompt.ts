@@ -56,19 +56,22 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
       for (const x of parents.filter((q) => q.type === "character_sheet")) {
         const kind = String(p(x).kind ?? "person");
         images.push(kind === "person"
-          ? `Image ${n++} shows who ${desc(x).split(":")[0]} is: keep their face, hair and clothes exactly; their pose and place in the frame come from the description below`
+          ? `Image ${n++} is a face reference for identity only: ${desc(x).split(":")[0]}'s face and hair; their pose, clothes and place in the frame come from the description below`
           : `Image ${n++} shows the ${kind} (${desc(x).split(":")[0]}): keep its exact look; its position comes from the description below`);
       }
       if (loc) {
+        const platePeople = Number(lp?.platePeople ?? 0);
         images.push(lp?.assetKey
-          ? `Image ${n++} is the real place: keep its terrain, layout, light, weather and colours, and set the scene in it`
+          ? `Image ${n++} is the real place: keep its terrain, layout, light, weather and colours, and set the scene in it${platePeople > 0 && Number(params.people ?? 0) > 0 ? `. The ${platePeople === 1 ? "figure" : "figures"} already in that photo ${platePeople === 1 ? "is" : "are"} the person described below, in the same spot and at the same scale` : ""}`
           : `Image ${n++} is the place: keep its layout, light and colours`);
       }
       if (params.styleAssetKey) images.push(`Image ${n++} sets the colour grade, light and mood to match`);
       const frame = String(params.firstFrame ?? `${camera.replace("_", " ")} shot. ${String(params.action ?? "")}`);
       const others = Array.isArray(params.others) ? (params.others as string[]) : [];
+      // the appearance lock of everyone shown, every time (identity drift until the A5 identity pack)
+      const looks = Array.isArray(params.appearances) ? (params.appearances as string[]).filter((a) => !others.includes(a)) : [];
       return realisticPrompt({
-        subject: [...images, frame, ...others.map((o) => `In the frame: ${o}`)].join(". "),
+        subject: [...images, frame, ...looks.map((a) => `The person: ${a}`), ...others.map((o) => `In the frame: ${o}`)].join(". "),
         setting: loc ? `Setting${lp?.interior === false ? ", outdoors in the open air" : ""}: ${desc(loc)}` : undefined,
         light: lp?.light ? String(lp.light) : undefined,
         camera,

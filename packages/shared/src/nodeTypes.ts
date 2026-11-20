@@ -25,6 +25,7 @@ export const ParamsSchemas = {
   location_ref: z.object({
     description: z.string().min(1).max(2000),
     assetKey: z.string().max(300).optional(), // the user's photo IS the location plate (role location)
+    platePeople: z.number().int().min(0).max(20).optional(), // people already in that photo (they become our subject)
     interior: z.boolean().optional(), // false = open air (no rooms, windows or ceilings)
     light: z.string().max(300).optional(), // this place's own light, written by the planner
   }),
@@ -34,6 +35,9 @@ export const ParamsSchemas = {
     firstFrame: z.string().max(1200).optional(), // the planned still of the shot's first instant (R3)
     angle: z.enum(["eye_level", "low", "high", "overhead"]).optional(),
     people: z.number().int().min(0).max(10).optional(), // planned people in frame (gate)
+    facing: z.enum(["camera", "side", "away"]).optional(), // away: no face reference image, appearance text only
+    appearances: z.array(z.string().max(900)).max(6).optional(), // the appearance lock of every person shown
+    accessories: z.array(z.string().max(80)).max(10).optional(), // the judge checks each one (a miss = regenerate)
     others: z.array(z.string().max(600)).max(6).optional(), // one-shot people/subjects: text only, no reference image
     styleAssetKey: z.string().max(300).optional(), // the user's photo as colour/mood reference (role style)
   }),

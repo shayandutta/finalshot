@@ -138,3 +138,21 @@ describe("films without people; identity only for recurring subjects (A2 step 2)
     expect([...identityIds(two)]).toEqual(["x1"]);
   });
 });
+
+describe("clip plan: any 4-30 s length in the model's clip lengths (Wan: 4n+1 frames, up to 81)", () => {
+  it("splits into full 5 s clips plus at most one shorter clip, summing exactly", async () => {
+    const { clipPlan } = await import("./shotList");
+    expect(clipPlan(15, 5)).toEqual([5, 5, 5]);
+    expect(clipPlan(8, 5)).toEqual([5, 3]);
+    expect(clipPlan(12, 5)).toEqual([5, 4, 3]);
+    expect(clipPlan(6, 5)).toEqual([3, 3]);
+    expect(clipPlan(4, 5)).toEqual([4]);
+    expect(clipPlan(30, 5)).toEqual([5, 5, 5, 5, 5, 5]);
+    for (let t = 4; t <= 30; t++) {
+      const p = clipPlan(t, 5);
+      expect(p.reduce((a, b) => a + b, 0)).toBe(t);
+      expect(p.every((x) => x >= 3 || p.length === 1)).toBe(true);
+      expect(p.every((x) => x <= 5)).toBe(true);
+    }
+  });
+});

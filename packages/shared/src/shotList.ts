@@ -18,6 +18,8 @@ export const AppearanceSchema = z.object({
   build: z.string().min(1).max(200),
   outfit: z.string().min(1).max(300), // exact clothes, colours included
   footwear: z.string().min(1).max(120), // "barefoot" if none
+  // things the person always wears or carries that must never disappear (glasses, a red scarf, a watch)
+  accessories: z.array(z.string().min(1).max(80)).max(5).default([]),
 });
 export type Appearance = z.infer<typeof AppearanceSchema>;
 
@@ -44,7 +46,7 @@ const Location = Entity.extend({
 
 /** One line for tooltips and prompts. */
 export function appearanceText(a: Appearance): string {
-  return `Face: ${a.face}. Hair: ${a.hair}. Build: ${a.build}. Outfit: ${a.outfit}. Footwear: ${a.footwear}.`;
+  return `Face: ${a.face}. Hair: ${a.hair}. Build: ${a.build}. Outfit: ${a.outfit}. Footwear: ${a.footwear}.${a.accessories?.length ? ` Always wearing: ${a.accessories.join(", ")}.` : ""}`;
 }
 
 /** What a character_sheet node is generated from: name, description, then the locked appearance. */
@@ -64,12 +66,14 @@ export const ShotSchema = z.object({
   action: z.string().min(1).max(600), // what happens during the shot (subject motion only)
   camera: z.enum(CAMERAS),
   angle: z.enum(["eye_level", "low", "high", "overhead"]).default("eye_level"),
+  // which way the main person faces at the first instant; "away" = seen from behind (no face reference is sent)
+  facing: z.enum(["camera", "side", "away"]).default("side"),
   // what the camera does, apart from what the people do (ViMax motion_desc split)
   cameraMove: z.enum(CAMERA_MOVES).default("static"),
   cameraMoveText: z.string().max(300).optional(), // the user's own camera words, copied unchanged
   // lengths are assigned by code (assignDurations), never by the LLM: it only sets a relative weight
   weight: z.number().int().min(1).max(3).default(1),
-  durationSec: z.number().int().min(3).max(8).default(5),
+  durationSec: z.number().int().min(1).max(8).default(5),
   // live = real action (walking, eating, handing over) -> video model; ambient = mood, establishing,
   // reaction, stillness -> a living still made in seconds for $0 (QUICKSTART_MASTERPLAN §5.5-5.6)
   motion: z.enum(["live", "ambient"]).default("live"),
@@ -88,6 +92,7 @@ export const ShotListSchema = z.object({
   references: z.array(z.object({
     assetId: z.string(), assetKey: z.string(), role: z.enum(["location", "character", "subject", "style"]),
     targetId: z.string().optional(), description: z.string().max(400).optional(),
+    people: z.number().int().min(0).max(20).optional(), // people already in the photo
   })).max(4).default([]),
   shots: z.array(ShotSchema).min(1).max(10),
 });
@@ -224,11 +229,27 @@ export function targetRange(targetSec: number): { min: number; max: number } {
 }
 
 /**
- * Shot count for a target length: with a native clip length (5 s on Wan 2.2) the film is exactly
- * round(target / clip) shots; otherwise any count whose shots can be 3-8 s each.
+ * Clip lengths for a film on a model with a native clip length (Wan 2.2: 4n+1 frames at 16 fps, up
+ * to 81 = 5 s): as many full-length clips as fit, the remainder as one shorter clip (>= 3 s);
+ * a remainder under 3 s is shared with the last full clip (6 s -> 3 + 3, 7 s -> 4 + 3).
+ * Lengths always sum exactly to the target. 15 s -> 5+5+5, 8 s -> 5+3, 12 s -> 5+4+3.
+ */
+export function clipPlan(targetSec: number, clipSec: number): number[] {
+  const t = Math.max(1, Math.round(targetSec));
+  if (t <= clipSec) return [t];
+  const full = Math.floor(t / clipSec), rest = t - full * clipSec;
+  if (rest === 0) return Array(full).fill(clipSec);
+  if (rest >= 3) return [...Array(full).fill(clipSec), rest];
+  const pair = clipSec + rest; // e.g. 5 + 1 = 6 -> 3 + 3
+  return [...Array(full - 1).fill(clipSec), Math.ceil(pair / 2), Math.floor(pair / 2)];
+}
+
+/**
+ * Shot count for a target length: with a native clip length the film is exactly clipPlan(...)
+ * shots; otherwise any count whose shots can be 3-8 s each.
  */
 export function shotCountRange(targetSec: number, clipSec?: number): { min: number; max: number } {
-  if (clipSec) { const n = Math.max(1, Math.round(targetSec / clipSec)); return { min: n, max: n }; }
+  if (clipSec) { const n = clipPlan(targetSec, clipSec).length; return { min: n, max: n }; }
   return { min: Math.max(1, Math.ceil(targetSec / 8)), max: Math.max(1, Math.floor(targetSec / 3)) };
 }
 
@@ -237,7 +258,7 @@ export function checkTargetLength(list: ShotList, targetSec: number, clipSec?: n
   const { min, max } = shotCountRange(targetSec, clipSec);
   const n = list.shots.length;
   if (n >= min && n <= max) return [];
-  return [min === max ? `plan exactly ${min} shot${min > 1 ? "s" : ""} for this ${targetSec}s film (${clipSec}s each)` : `plan between ${min} and ${max} shots for this ${targetSec}s film`];
+  return [min === max ? `plan exactly ${min} shot${min > 1 ? "s" : ""} for this ${targetSec}s film` : `plan between ${min} and ${max} shots for this ${targetSec}s film`];
 }
 
 /**
@@ -247,7 +268,12 @@ export function checkTargetLength(list: ShotList, targetSec: number, clipSec?: n
  */
 export function assignDurations(list: ShotList, targetSec: number, clipSec?: number): ShotList {
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
-  if (clipSec) return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: clipSec })) };
+  if (clipSec) {
+    // full-length clips first, the shorter one last (weights pick which shot gets the short clip later)
+    const lens = clipPlan(targetSec, clipSec);
+    const byId = new Map(shots.map((s, i) => [s.id, lens[Math.min(i, lens.length - 1)]!]));
+    return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: byId.get(s.id)! })) };
+  }
   const total = shots.reduce((s, x) => s + (x.weight ?? 1), 0);
   const raw = shots.map((x) => (targetSec * (x.weight ?? 1)) / total);
   const lens = raw.map((r) => Math.min(8, Math.max(3, Math.floor(r))));

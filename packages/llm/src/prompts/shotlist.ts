@@ -11,7 +11,7 @@
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v7";
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v8";
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -27,19 +27,26 @@ Rules:
 - Give every character and location a short id (like "c1", "l1") and a visual description.
   The description is reused in every shot, so describe what stays the same, not what happens.
 - Every character also gets a LOCKED "appearance": face, hair (colour + style), build,
-  outfit (every visible garment with colours), footwear (exact shoes, or "barefoot").
+  outfit (every visible garment with colours), footwear (exact shoes, or "barefoot"), and
+  "accessories": things they always wear or carry that must never disappear ("wire-rimmed
+  glasses", "a red wool scarf"); [] when none.
   It is the same in every shot: nobody changes clothes, takes shoes off or changes hair.
 - Shot actions must never contradict a character's appearance (no "bare feet" if they
   wear boots, no "blonde hair" if their hair is black, no taking off a coat).
   If the script needs a different look, put that look in the appearance itself.
 - Every shot lists the ids of the characters ("characterIds") and subjects ("subjectIds") visible
   in it ([] when none) and one location id (or null).
-- "firstFrame" is a still photograph of the shot's first instant, written so it can be drawn without
-  reading any other shot: the shot size and camera angle; where each person or subject is in the
-  frame (left third, centre, right third; near or far) and which way they face; their pose; what is
-  in the foreground, middle and background; the place and its light. No ongoing action: "standing at
-  the edge, head turned slightly left, weight on the right leg" is right, "slowly turns" is wrong.
+- "firstFrame" is a still photograph of the FIRST MOMENT OF THE PLANNED ACTION, frozen as a pose,
+  written so it can be drawn without reading any other shot: the shot size and camera angle; where
+  each person or subject is in the frame (left third, centre, right third; near or far) and which way
+  they face; the exact pose of that first moment; what is in the foreground, middle and background;
+  the place and its light. Show the action already under way, never a plain stand: for a climb,
+  "mid-step on the slope, left hand gripping the rock above, leaning into the climb"; for eating,
+  "lifting a torn piece of paratha towards his mouth with his right hand". No words for ongoing
+  motion ("slowly turns", "starts to"): describe the pose itself.
   Every shot has its own composition: two shots never share the same size, angle and placement.
+- "facing": which way the main person faces at that first moment: "camera", "side" (profile or
+  three-quarter) or "away" (seen from behind). Match the firstFrame.
 - "action" says only what the people or things do in that single shot, in one or two sentences,
   in visualizable terms (concrete poses, directions, colours). Camera movement never goes in "action".
 - "cameraMove" is only what the camera does: one of static, pan, tilt, dolly_in, dolly_out, truck,
@@ -111,12 +118,13 @@ Reply with JSON only: {"description": "..."}: one sentence, at most 40 words, co
  */
 export const CLASSIFY_REFERENCE_SYSTEM = `You look at one reference image a user attached to a short-film idea and decide what it is for.
 Reply with JSON only:
-{"role": "location" | "character" | "subject" | "style", "interior": true|false, "description": "..."}
+{"role": "location" | "character" | "subject" | "style", "interior": true|false, "people": 0, "description": "..."}
 - "location": the user wants the film set in a place like this (a landscape, a street, a room); people
   in it are small or incidental. Use this when the idea says "like this place", "a landscape like this",
   "a scene like this".
 - "character": the image is mainly one person whose look the user wants for a character.
 - "subject": the image is mainly an animal, product, vehicle or object to appear in the film.
 - "style": the user wants the colours, light and mood, not the content.
-"interior": true if the image shows an indoor space. "description": one sentence, at most 40 words,
+"interior": true if the image shows an indoor space. "people": how many people are visible in it.
+"description": one sentence, at most 40 words,
 of what should stay the same (for a place: terrain, layout, light, weather, colours). Never identify real people.`;

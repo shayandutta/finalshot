@@ -28,7 +28,10 @@ export function imageSizeFor(aspect: string | null | undefined, nodeType?: strin
   return IMAGE_SIZES[(aspect ?? "16:9") as Aspect] ?? IMAGE_SIZES["16:9"];
 }
 
-export const DURATIONS = [10, 20, 30] as const;
+/** Composer presets; the session accepts any whole length from 4 to 30 s (code splits it into clips). */
+export const DURATIONS = [5, 8, 10, 15, 20, 30] as const;
+export const MIN_FILM_SEC = 4;
+export const MAX_SESSION_SEC = 30;
 
 /** The agent's planning steps, in order (QUICKSTART_CHAT §3). */
 export const AGENT_STEPS = [
@@ -82,7 +85,7 @@ export type AgentEvent = z.infer<typeof AgentEventSchema>;
 export const SessionCreateBody = z.object({
   text: z.string().min(3).max(8000),
   aspect: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
-  durationSec: z.union([z.literal(10), z.literal(20), z.literal(30)]).default(20),
+  durationSec: z.number().int().min(4).max(30).default(20),
   attachmentIds: z.array(z.string()).max(4).default([]),
   videoModel: z.enum(["modal:wan22", "modal:ltx2", "kaggle:wan2.2-ti2v-5b"]).optional(), // the picker; empty = the default
   // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face

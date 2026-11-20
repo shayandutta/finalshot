@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v6"; // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v7"; // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -29,8 +29,11 @@ that names what you see. "no" only when you can point to the problem; when in do
 - peopleCount: does the frame show exactly the PLANNED NUMBER OF PEOPLE given below, each once? "n/a" when no number is given.
 - cameraSize: is the shot size (wide / medium / close / over the shoulder) and camera angle the
   planned one? "n/a" when no plan is given.
-- action: are the people or subjects doing what the plan says, in the planned pose, place in the
-  frame and facing? "n/a" when no plan or action is given.
+- pose: do each person's pose and facing (towards the camera, side-on, seen from behind) match the
+  plan? "n/a" when no plan is given.
+- action: is the pose the FIRST MOMENT OF THE PLANNED ACTION (mid-step for a climb, a piece of food
+  on its way to the mouth for eating)? A plain stand or a different action is "no". "n/a" when no
+  plan or action is given.
 - setting: is it the planned place, indoors or outdoors as planned, the same in every frame?
 - identity: is each person the same as their reference (face, hair, glasses, age, build)?
   "n/a" when there is no reference.
@@ -39,6 +42,8 @@ that names what you see. "no" only when you can point to the problem; when in do
 - anatomy: are hands, fingers, faces, limbs and held objects correct, with no warping, melting,
   smears or text glitches?
 interior: true if the frames show an indoor space (a room, even with a window to the outside).
+accessories: when ACCESSORIES TO CHECK are listed, one entry per item: {"item": "...", "answer":
+"yes" if it is clearly visible on that person, else "no", "reason": "..."}.
 
 THE PLANNED APPEARANCE IS THE SOURCE OF TRUTH. When a character comes with a "PLANNED APPEARANCE"
 (face, hair, build, outfit, footwear), answer identity and outfit by comparing THIS shot's frames
@@ -73,6 +78,8 @@ export interface ContinuityPromptInput {
   plannedPeople?: number;
   /** the place is planned indoors (true) / outdoors (false) */
   interior?: boolean;
+  /** named accessories to check, "Name: item" */
+  accessories?: string[];
 }
 
 /** Explains which attached image is which. Images are sent in this exact order. */
@@ -93,6 +100,7 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.shotPlan ? [`THE PLANNED FIRST FRAME (source of truth for size, angle, placement, facing and pose): ${input.shotPlan}`] : []),
     ...(input.plannedPeople !== undefined ? [`PLANNED NUMBER OF PEOPLE: ${input.plannedPeople}`] : []),
     ...(input.interior !== undefined ? [`The place is planned ${input.interior ? "INDOORS" : "OUTDOORS, in the open air"}.`] : []),
+    ...(input.accessories?.length ? [`ACCESSORIES TO CHECK: ${input.accessories.join("; ")}`] : []),
   ];
   return [`The shot: ${input.action}`, "The film's look: photographic, live action.", ...plan, "", ...lines, "", "Return one verdict for the whole shot."].join("\n");
 }

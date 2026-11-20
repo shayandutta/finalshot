@@ -5,7 +5,7 @@ const yes = (reason: string) => ({ answer: "yes" as const, reason });
 const r = (over: Partial<ContinuityReply> = {}): ContinuityReply => ({
   medium: "photograph", mediumConsistent: true, people: 1, samePersonRepeated: false, interior: false,
   checks: {
-    photograph: yes("real skin and light"), peopleCount: yes("one person as planned"), cameraSize: { answer: "n/a", reason: "no plan" },
+    photograph: yes("real skin and light"), peopleCount: yes("one person as planned"), cameraSize: { answer: "n/a", reason: "no plan" }, pose: { answer: "n/a", reason: "no plan" },
     action: { answer: "n/a", reason: "no plan" }, setting: yes("same cliff"), identity: yes("same face"), outfit: yes("same jacket"), anatomy: yes("hands correct"),
   },
   reason: "consistent", ...over,
@@ -56,5 +56,19 @@ describe("checkContinuityReply", () => {
     const long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen";
     expect(checkContinuityReply(r({ reason: long }))).toHaveLength(1);
     expect(checkContinuityReply(r())).toEqual([]);
+  });
+});
+
+describe("judge v3: pose and accessories (identity drift until A5)", () => {
+  it("a missing named accessory is amber and blocks the keyframe (regenerate)", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    const v = scoreShot(r({ accessories: [{ item: "Leo: wire-rimmed glasses", answer: "no", reason: "no glasses on his face" }] }));
+    expect(v.score).toBe("amber");
+    expect(keyframeGateProblems(v, 1)).toEqual(["accessory missing: Leo: wire-rimmed glasses"]);
+  });
+  it("a pose that doesn't match the plan blocks the keyframe", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    const v = scoreShot(r({ checks: { ...r().checks, pose: { answer: "no", reason: "faces the camera, plan says seen from behind" } } }));
+    expect(keyframeGateProblems(v, 1)).toEqual(["pose doesn't match the plan: faces the camera, plan says seen from behind"]);
   });
 });

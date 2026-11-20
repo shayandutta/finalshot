@@ -33,7 +33,7 @@ const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? 
 const has = (n: string) => argv.includes(`--${n}`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const OUT = join(findUp("out") ?? resolve(process.cwd(), "../../out"), "golden");
-const ALLOWED_DURATIONS = [10, 20, 30];
+
 /** Option 1 (2026-11-21): flash-lite judges keyframes-only runs (flash's free tier is 20 calls a day); flash judges phase-gate full runs. */
 const goldenJudge = (mode: "keyframes" | "full") => (mode === "full" ? process.env.GEMINI_VISION_MODEL : process.env.GEMINI_JUDGE_FALLBACK_MODEL) || undefined; // what the session API accepts today (a lock the product can't honour yet)
 
@@ -82,7 +82,7 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
   const base = () => ({ idea, mode, projectId, sessionId, startedAt, referenceAssetIds });
   try {
     referenceAssetIds = await uploadReference(call, idea);
-    const durationSec = ALLOWED_DURATIONS.reduce((b, d) => (Math.abs(d - idea.durationSec) < Math.abs(b - idea.durationSec) ? d : b), 10);
+    const durationSec = idea.durationSec; // the session takes any 4-30 s length (code splits it into clips)
     const s = await call<{ id: string; projectId: string }>("POST", "/quickstart/sessions", { text: idea.text, aspect: idea.aspect, durationSec, attachmentIds: referenceAssetIds, fictional: true });
     sessionId = s.id; projectId = s.projectId;
     // out of Recent projects and Films; the judge pinned per mode so runs compare like with like

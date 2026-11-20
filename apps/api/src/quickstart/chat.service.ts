@@ -335,7 +335,7 @@ export class QuickstartChatService implements OnModuleDestroy {
    * identity, or the colour/mood. The photo itself is then fed to the image model in that role;
    * the description only helps the planner write the shots.
    */
-  private async classifyReferences(projectId: string, ids: string[], idea: string): Promise<{ assetId: string; assetKey: string; role: "location" | "character" | "subject" | "style"; interior?: boolean; description: string }[]> {
+  private async classifyReferences(projectId: string, ids: string[], idea: string): Promise<{ assetId: string; assetKey: string; role: "location" | "character" | "subject" | "style"; interior?: boolean; people?: number; description: string }[]> {
     if (!ids.length) return [];
     const assets = await this.prisma.db.userAsset.findMany({ where: { id: { in: ids }, status: "ready" } });
     const out = [];
@@ -343,6 +343,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       const { value } = await this.llm.client.structured(z.object({
         role: z.enum(["location", "character", "subject", "style"]).default("character"),
         interior: z.boolean().optional(),
+        people: z.number().int().min(0).max(20).optional(),
         description: z.string().min(3).max(400),
       }), {
         purpose: "reference",
@@ -352,7 +353,7 @@ export class QuickstartChatService implements OnModuleDestroy {
         projectId,
       });
       if (a.description !== value.description) await this.prisma.db.userAsset.update({ where: { id: a.id }, data: { description: value.description } });
-      out.push({ assetId: a.id, assetKey: a.storageKey, role: value.role, interior: value.interior, description: value.description });
+      out.push({ assetId: a.id, assetKey: a.storageKey, role: value.role, interior: value.interior, people: value.people, description: value.description });
     }
     return out;
   }
@@ -398,9 +399,9 @@ export function outputLimits(videoModelId: string): OutputLimits {
 }
 
 /** The user's photos, by role, onto the plan (targets: the first location / character / subject). */
-function attachReferences(plan: ShotList, refs: { assetId: string; assetKey: string; role: "location" | "character" | "subject" | "style"; interior?: boolean; description: string }[]): ShotList {
+function attachReferences(plan: ShotList, refs: { assetId: string; assetKey: string; role: "location" | "character" | "subject" | "style"; interior?: boolean; people?: number; description: string }[]): ShotList {
   const target = (role: string) => role === "location" ? plan.locations[0]?.id : role === "character" ? plan.characters[0]?.id : role === "subject" ? plan.subjects[0]?.id : undefined;
-  const references = refs.map((r) => ({ assetId: r.assetId, assetKey: r.assetKey, role: r.role, description: r.description, ...(target(r.role) ? { targetId: target(r.role) } : {}) }));
+  const references = refs.map((r) => ({ assetId: r.assetId, assetKey: r.assetKey, role: r.role, description: r.description, ...(r.people ? { people: r.people } : {}), ...(target(r.role) ? { targetId: target(r.role) } : {}) }));
   const plate = refs.find((r) => r.role === "location" && r.interior !== undefined);
   const locations = plate && plan.locations[0] ? [{ ...plan.locations[0], interior: plate.interior }, ...plan.locations.slice(1)] : plan.locations;
   return { ...plan, references, locations };

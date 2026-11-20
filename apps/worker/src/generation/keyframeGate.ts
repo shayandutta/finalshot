@@ -13,7 +13,7 @@ export interface GateResult {
   warnings: string[]; // shown, not blocking (e.g. one-colour light)
   hueShare: number;
   planned: number;
-  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "checks" | "model" | "shotMatch" | "interior">;
+  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "checks" | "accessories" | "model" | "shotMatch" | "interior">;
   duplicateOf?: { nodeId: string; similarity: number };
   /** a hard fail (wrong medium, people count, indoor/outdoor, duplicate): never picked */
   hard: boolean;
@@ -38,7 +38,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   const location = args.parents.find((p) => p.type === "location_ref");
   const get = (n: Node) => deps.storage.get(n.outputKey!);
   const text = (n: Node) => String((n.params as { description?: string }).description ?? "");
-  const params = args.node.params as { action?: string; firstFrame?: string; people?: number };
+  const params = args.node.params as { action?: string; firstFrame?: string; people?: number; accessories?: string[] };
   const project = await deps.prisma.project.findUnique({ where: { id: args.projectId }, select: { judgeModel: true } });
   let verdict: ShotVerdict;
   try {
@@ -52,6 +52,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       shotPlan: params.firstFrame, // R3: judged against its own planned first frame
       plannedPeople: typeof params.people === "number" ? params.people : characters.length,
       interior: location ? (location.params as { interior?: boolean }).interior : undefined,
+      accessories: params.accessories,
       model: project?.judgeModel ?? undefined,
       projectId: args.projectId,
     });
@@ -115,9 +116,9 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 }
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
-  const { score, medium, people, samePersonRepeated, reason, checks, model, shotMatch, interior } = v;
-  const soft = (p: string) => /^(camera size|action) doesn't match the plan/.test(p);
-  return { ok: problems.length === 0, problems, hard: problems.some((p) => !soft(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, model, shotMatch, interior } };
+  const { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } = v;
+  const soft = (p: string) => /^(camera size|pose|action) doesn't match the plan|^accessory missing/.test(p);
+  return { ok: problems.length === 0, problems, hard: problems.some((p) => !soft(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } };
 }
 
 /** On with a real judge. Canned fixture replies cannot count people, so mock runs skip it unless KEYFRAME_GATE=1 (tests). */

@@ -112,7 +112,7 @@ describe("keyframe gate", () => {
 
 describe("keyframeGateProblems", () => {
   const yes = { answer: "yes" as const, reason: "fine" };
-  const checks = { photograph: yes, peopleCount: yes, cameraSize: yes, action: yes, setting: yes, identity: yes, outfit: yes, anatomy: yes };
+  const checks = { photograph: yes, peopleCount: yes, cameraSize: yes, pose: yes, action: yes, setting: yes, identity: yes, outfit: yes, anatomy: yes };
   const v = (over: object = {}) => scoreShot({ medium: "photograph", mediumConsistent: true, people: 1, samePersonRepeated: false, interior: false, checks, reason: "ok", ...over });
   it("counts people against the plan", () => {
     expect(keyframeGateProblems(v(), 1)).toEqual([]);

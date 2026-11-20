@@ -107,8 +107,13 @@ function keyframeParams(shot: ShotList["shots"][number], list: ShotList) {
     ...list.subjects.filter((x) => shot.subjectIds.includes(x.id) && !ids.has(x.id)).map((x) => `${x.name}: ${x.description}`),
   ];
   const style = list.references.find((r) => r.role === "style");
+  // identity drift until A5: every person shown carries their appearance lock in the prompt, and
+  // each named accessory is checked by the judge
+  const shown = list.characters.filter((c) => shot.characterIds.includes(c.id));
+  const accessories = shown.flatMap((c) => (c.appearance.accessories ?? []).map((a) => `${c.name}: ${a}`));
   return {
     action: shot.action, camera: shot.camera, firstFrame: shot.firstFrame, angle: shot.angle, people: shot.characterIds.length,
+    facing: shot.facing, ...(shown.length ? { appearances: shown.map((c) => characterDescription(c)) } : {}), ...(accessories.length ? { accessories } : {}),
     ...(others.length ? { others } : {}), ...(style ? { styleAssetKey: style.assetKey } : {}),
   };
 }
@@ -128,7 +133,10 @@ const videoParams = (shot: ShotList["shots"][number]) => ({
 /** A place: description + its own light + indoor/outdoor (ROADMAP R2: no fixed lighting phrase). */
 const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
   description: `${l.name}: ${l.description}`,
-  ...(list?.references.find((r) => r.role === "location" && r.targetId === l.id) ? { assetKey: list.references.find((r) => r.role === "location" && r.targetId === l.id)!.assetKey } : {}),
+  ...(() => {
+    const plate = list?.references.find((r) => r.role === "location" && r.targetId === l.id);
+    return plate ? { assetKey: plate.assetKey, ...(plate.people ? { platePeople: plate.people } : {}) } : {};
+  })(),
   ...(l.interior !== undefined ? { interior: l.interior } : {}),
   ...(l.light ? { light: l.light } : {}),
 });

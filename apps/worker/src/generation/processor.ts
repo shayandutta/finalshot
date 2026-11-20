@@ -71,12 +71,21 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const np = job.node.params as { referenceAssetKey?: string; styleAssetKey?: string };
   const assetKeys = [np.referenceAssetKey, np.styleAssetKey].filter((k): k is string => !!k);
   const uploadedParents = parents.filter((p) => p.modelId === "upload:reference").map((p) => String((p.params as { assetKey?: string }).assetKey ?? ""));
+  // pose leak fix: a keyframe never gets a person's full-body reference (its front-facing stand gets
+  // copied). Facing away -> no face reference at all (appearance text only); otherwise a face crop.
+  const kp = job.node.params as { facing?: string };
+  const isPerson = (p: { type: string; params: unknown }) => p.type === "character_sheet" && ((p.params as { kind?: string }).kind ?? "person") === "person";
+  const keyframe = job.node.type === "shot_keyframe";
+  const usedRefs = keyframe && kp.facing === "away" ? refNodes.filter((p) => !isPerson(p)) : refNodes;
   const buildInput = async () => {
-    const parentImages = await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!)));
+    const parentImages = await Promise.all(usedRefs.map(async (p) => {
+      const img = await deps.storage.get(p.outputKey!);
+      return keyframe && isPerson(p) ? cropFace(img) : img;
+    }));
     const extra = await Promise.all(assetKeys.map(async (k) => toPng(await deps.storage.get(k))));
     // order matters: the prompt's "Image N" lines follow it (identity photo first, style photo last)
     const images = np.referenceAssetKey ? [extra[0]!, ...parentImages, ...extra.slice(1)] : [...parentImages, ...extra];
-    return buildGenInput(job.node, refNodes, images, size);
+    return buildGenInput(job.node, usedRefs, images, size);
   };
 
   /** submit (with the exact request stored) -> poll -> download. */
@@ -226,5 +235,14 @@ async function toPng(bytes: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const p = execFile("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"], { encoding: "buffer", maxBuffer: 64 << 20 }, (err, stdout) => (err ? reject(err) : resolve(stdout as Buffer)));
     p.stdin?.end(bytes);
+  });
+}
+
+/** The head-and-shoulders top of a full-body identity photo (person centred, facing the camera). */
+async function cropFace(png: Buffer): Promise<Buffer> {
+  const { execFile } = await import("node:child_process");
+  return new Promise((resolve) => {
+    const p = execFile("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vf", "crop=iw*0.56:ih*0.3:iw*0.22:0", "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"], { encoding: "buffer", maxBuffer: 64 << 20 }, (err, stdout) => resolve(err ? png : (stdout as Buffer)));
+    p.stdin?.end(png);
   });
 }

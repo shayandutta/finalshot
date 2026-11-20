@@ -1,6 +1,6 @@
 "use client";
 import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, Paperclip, Plus, Timer, X } from "lucide-react";
-import { VIDEO_CHOICES } from "@frameloop/shared";
+import { DURATIONS, VIDEO_CHOICES } from "@frameloop/shared";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -156,7 +156,7 @@ export const Composer = forwardRef<ComposerHandle, {
             <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
               options={["16:9", "9:16", "1:1"].map((a) => ({ value: a, label: a }))} />
             <Pill icon={<Timer size={14} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
-              options={[10, 20, 30].map((d) => ({ value: String(d), label: `${d}s` }))} />
+              options={DURATIONS.map((d) => ({ value: String(d), label: `${d}s` }))} />
             {hero ? (
               <button onClick={() => void send()} disabled={!canSend}
                 className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[14px] font-medium transition-colors ${canSend ? "bg-[#EDEDED] text-black hover:bg-white" : "bg-[#222] text-[#5A5A5A]"}`}>
