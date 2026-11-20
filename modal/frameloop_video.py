@@ -47,14 +47,30 @@ def prefetch(which: str = "all"):
     """Download weights into the volume on a CPU container (no H100 time spent waiting on downloads)."""
     from huggingface_hub import snapshot_download
 
+    def fetch(repo, **kw):
+        # Modal's shared IPs hit Hugging Face's anonymous rate limit (429): wait and retry; already
+        # downloaded files are skipped on retry. Save to the volume after every repo.
+        for attempt in range(12):
+            try:
+                snapshot_download(repo, **kw)
+                weights.commit()
+                print(f"downloaded {repo}", flush=True)
+                return
+            except Exception as e:  # noqa: BLE001
+                if "429" not in str(e) and "rate limit" not in str(e).lower():
+                    raise
+                wait = 30 * (attempt + 1)
+                print(f"{repo}: Hugging Face rate limit, retrying in {wait}s", flush=True)
+                time.sleep(wait)
+        raise RuntimeError(f"{repo}: still rate limited after 12 tries")
+
     if which in ("all", "ltx2"):
-        snapshot_download(LTX_REPO, allow_patterns=["*.json", "*.txt", "*.model", "tokenizer/*", "text_encoder/*", "transformer/*",
-                                                   "vae/*", "audio_vae/*", "vocoder/*", "connectors/*", "scheduler/*",
-                                                   "ltx-2-19b-distilled-lora-384.safetensors"])
+        fetch(LTX_REPO, allow_patterns=["*.json", "*.txt", "*.model", "tokenizer/*", "text_encoder/*", "transformer/*",
+                                        "vae/*", "audio_vae/*", "vocoder/*", "connectors/*", "scheduler/*",
+                                        "ltx-2-19b-distilled-lora-384.safetensors"])
     if which in ("all", "wan22"):
-        snapshot_download(WAN_REPO)
-        snapshot_download(LIGHTNING_REPO, allow_patterns=[f"{LIGHTNING_DIR}/*.safetensors"])
-    weights.commit()
+        fetch(WAN_REPO)
+        fetch(LIGHTNING_REPO, allow_patterns=[f"{LIGHTNING_DIR}/*.safetensors"])
 
 
 def _image(b64: str, width: int, height: int):
