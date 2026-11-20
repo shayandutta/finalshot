@@ -23,6 +23,7 @@ import { GOLDEN_DIR, loadIdeas, type GoldenIdea, type Metrics, type RunRecord } 
  *
  *   pnpm golden                       keyframes only (default, $0: Cloudflare + Gemini free tiers)
  *   pnpm golden --only paratha,candle
+ *   pnpm golden --plan-only           plan every idea ($0, no images): story, beats, shots, references
  *   pnpm golden --full                prints the estimate + remaining Modal credit; needs --yes
  *   pnpm golden --analyze <projectId> --idea <id> [--fixture <name>]   check an existing film ($0)
  *   pnpm golden --save-baseline       store this run's metrics as the baseline for its mode
@@ -99,6 +100,8 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
       if (Date.now() - t0 > 10 * 60_000) throw new Error("planning took over 10 min");
       await sleep(4000);
     }
+    // --plan-only: check the planner (story, beats, shots, references) for $0, no images
+    if (has("plan-only")) return await collectRun(prisma, storage, dir, { ...base(), status: "done" });
     await call("POST", `/quickstart/sessions/${sessionId}/approve${mode === "keyframes" ? "?only=images" : ""}`);
     console.log(`  ${idea.id}: approved, generating ${mode === "keyframes" ? "references + keyframes" : "the film"}`);
     let quotaSince: number | null = null;
@@ -289,7 +292,7 @@ async function main() {
     console.log(spent === null ? "Modal credit left: unknown (billing report unavailable)" : `Modal this month: $${spent} spent of the $30 free credit → ~$${Math.max(0, 30 - spent).toFixed(2)} left.`);
     if (!has("yes")) { console.log("Paid run: re-run with --yes after Shayan says yes (ROADMAP §3)."); await prisma.$disconnect(); return; }
   }
-  if (mode === "keyframes" && (process.env.KEYFRAME_PROVIDER ?? "modal") === "modal" && process.env.MODAL_VIDEO_URL) {
+  if (mode === "keyframes" && !has("plan-only") && (process.env.KEYFRAME_PROVIDER ?? "modal") === "modal" && process.env.MODAL_VIDEO_URL) {
     // A3 step 1: keyframes on Modal (L4). Per idea: a cold start (boot + load), ~10 images, the warm
     // gaps while the judge runs (whole image phase, ~100 s in run 1) and the 30 s warm window after.
     const perIdea = MODAL_KLEIN_OVERHEAD_SEC + 10 * MODAL_KLEIN_GEN_SEC + 100;
@@ -299,7 +302,7 @@ async function main() {
     console.log(spent === null ? "Modal credit left: unknown (billing report unavailable)" : `Modal this month: $${spent} spent of the $30 free credit → ~$${Math.max(0, 30 - spent).toFixed(2)} left.`);
     if (estimate > KEYFRAMES_PREAPPROVED_USD && !has("yes")) { console.log("Above the pre-approved amount: ask Shayan, then re-run with --yes."); await prisma.$disconnect(); return; }
   }
-  const runDir = resumeDir ?? join(OUT, `${stamp}-${mode}`);
+  const runDir = resumeDir ?? join(OUT, `${stamp}-${has("plan-only") ? "plan" : mode}`);
   await mkdir(runDir, { recursive: true });
   console.log(`golden ${mode}${resumeDir ? " (resume)" : ""}: ${chosen.length} ideas → ${runDir}`);
   const results: IdeaResult[] = [];

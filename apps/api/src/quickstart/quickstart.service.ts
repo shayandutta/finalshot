@@ -93,8 +93,12 @@ async function buildGraph(tx: Prisma.TransactionClient, projectId: string, list:
 function identityItems(list: ShotList) {
   const ids = identityIds(list);
   const ref = (id: string) => list.references.find((r) => r.targetId === id && (r.role === "character" || r.role === "subject"));
+  // ViMax portraits: the front one for every recurring person, plus the side/back views the
+  // reference selector picked for some shot (made from the front one: same face and clothes)
+  const views = (id: string) => (["side", "back"] as const).filter((v) => list.shots.some((s) => s.refs?.views.some((x) => x.characterId === id && x.view === v)));
   return [
     ...list.characters.filter((c) => ids.has(c.id)).map((c) => ({ id: c.id, name: c.name, params: { description: characterDescription(c), style: "", kind: "person" as const, ...(ref(c.id) ? { referenceAssetKey: ref(c.id)!.assetKey } : {}) } })),
+    ...list.characters.filter((c) => ids.has(c.id)).flatMap((c) => views(c.id).map((v) => ({ id: `${c.id}:${v}`, name: `${c.name} (${v})`, front: c.id, params: { description: characterDescription(c), style: "", kind: "person" as const, view: v } }))),
     ...list.subjects.filter((x) => ids.has(x.id)).map((x) => ({ id: x.id, name: x.name, params: { description: `${x.name}: ${x.description}`, style: "", kind: x.kind, ...(ref(x.id) ? { referenceAssetKey: ref(x.id)!.assetKey } : {}) } })),
   ];
 }
@@ -184,7 +188,15 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     await remove(existing.filter((n) => !used.has(n.id)).map((n) => n.id));
     return map;
   };
-  const chars = await refs("character_sheet", identityItems(list));
+  const items = identityItems(list);
+  const chars = await refs("character_sheet", items);
+  // side/back portraits are made from the front one
+  for (const it of items) {
+    const front = (it as { front?: string }).front;
+    if (!front || !chars.has(front)) continue;
+    const from = chars.get(front)!, to = chars.get(it.id)!;
+    if (!edges.some((e) => e.fromNodeId === from.id && e.toNodeId === to.id)) await connectIn(tx, projectId, from, to);
+  }
   const locs = await refs("location_ref", list.locations.map((l) => ({ id: l.id, name: l.name, params: locationParams(l, list) })));
   // a user's photo as the location plate is used as it is: no generation ($0)
   for (const l of list.locations) {
@@ -225,7 +237,10 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
       await connectIn(tx, projectId, kf, video);
     }
     // the keyframe's inputs: exactly this shot's characters + place
-    const want = [...[...shot.characterIds, ...shot.subjectIds].filter((c) => chars.has(c)).map((c) => chars.get(c)!), ...(shot.locationId ? [locs.get(shot.locationId)!] : [])];
+    // the selector's portrait view per person (front when it chose none)
+    const viewOf = (c: string) => shot.refs?.views.find((v) => v.characterId === c)?.view ?? "front";
+    const sheetOf = (c: string) => (viewOf(c) !== "front" && chars.get(`${c}:${viewOf(c)}`)) || chars.get(c)!;
+    const want = [...[...shot.characterIds, ...shot.subjectIds].filter((c) => chars.has(c)).map(sheetOf), ...(shot.locationId ? [locs.get(shot.locationId)!] : [])];
     const into = await tx.edge.findMany({ where: { toNodeId: kf.id }, include: { from: { select: { type: true } } } });
     const stale = into.filter((e) => (e.from.type === "character_sheet" || e.from.type === "location_ref") && !want.some((w) => w.id === e.fromNodeId));
     if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale.map((e) => e.id) } } });

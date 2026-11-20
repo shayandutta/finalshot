@@ -46,7 +46,13 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
       const state = !node ? "no node in the graph" : node.status === "succeeded" ? `made${noPlate}` : `${node.status}${job?.error ? `: ${job.error.slice(0, 160)}` : ""}`;
       return { id: s.id, ok: node?.status === "succeeded", state };
     });
-    add("shots.accounted", `Every planned shot made (${fate.filter((f) => f.ok).length}/${fate.length})`, run.status === "blocked" ? null : fate.every((f) => f.ok), fate.map((f) => `${f.id} ${f.state}`).join(" | "));
+    const planOnly = !run.nodes.some((n) => n.type === "shot_keyframe"); // --plan-only: nothing generated yet
+    add("shots.accounted", `Every planned shot made (${fate.filter((f) => f.ok).length}/${fate.length})`, run.status === "blocked" || planOnly ? null : fate.every((f) => f.ok), planOnly ? "plan only" : fate.map((f) => `${f.id} ${f.state}`).join(" | "));
+  }
+
+  // ViMax reference selector: which portrait view and place each shot uses, and why (information)
+  if (plan?.shots.some((s) => s.refs)) {
+    add("refs.chosen", "References chosen per shot (ViMax selector)", null, plan.shots.map((s) => `${s.id}: ${s.refs ? `${s.refs.views.map((v) => `${v.characterId} ${v.view}`).join(", ") || "no person"}${s.refs.location ? " + place" : ""} (${s.refs.reason})` : "-"}`).join(" | "));
   }
 
   // aspect (locks + R5): keyframes and film in the requested aspect

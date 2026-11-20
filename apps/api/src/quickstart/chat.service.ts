@@ -1,9 +1,9 @@
 import { ConflictException, Injectable, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import type { Prisma } from "@frameloop/db";
-import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, developStoryPrompt, screenwriterRequirement, SHOTLIST_SYSTEM, WRITE_SCRIPT_SYSTEM, writeScriptPrompt } from "@frameloop/llm";
+import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, developStoryPrompt, screenwriterRequirement, REF_SELECT_SYSTEM, refSelectPrompt, SHOTLIST_SYSTEM, WRITE_SCRIPT_SYSTEM, writeScriptPrompt } from "@frameloop/llm";
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
-  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, shotCountRange, ScriptSchema, StorySchema } from "@frameloop/shared";
+  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -318,6 +318,34 @@ export class QuickstartChatService implements OnModuleDestroy {
         const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec)];
         if (problems.length) throw new Error(problems[0]);
         return { value: null, note: repairs ? `Fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : "schema and references valid" };
+      });
+      // ViMax per-shot reference selector: which portrait view (front / side / back) of each person and
+      // which place each keyframe uses, and why (kept on the plan; the ledger shows the reason)
+      await step("refs", async () => {
+        const ids = identityIds(planned);
+        const people = planned.characters.filter((c) => ids.has(c.id));
+        const refs: { kind: "view" | "location"; id: string; view?: "front" | "side" | "back"; text: string }[] = [
+          ...people.flatMap((c) => (["front", "side", "back"] as const).map((view) => ({ kind: "view" as const, id: c.id, view, text: `A full-body ${view}-view portrait of ${c.name}${view === "back" ? " (seen from behind: hair and clothes only)" : ""}.` }))),
+          ...planned.locations.map((l) => ({ kind: "location" as const, id: l.id, text: `The location image of ${l.name}: ${l.description}` })),
+        ];
+        if (!people.length) return { value: null, note: "no recurring people: places only" };
+        const picked = await this.llm.client.structured(RefSelectionSchema, { purpose: "refselect", system: REF_SELECT_SYSTEM, prompt: refSelectPrompt({ refs: refs.map((r) => r.text), shots: planned.shots.map((x) => ({ id: x.id, firstFrame: x.firstFrame })) }), projectId }).then((r) => r.value).catch(() => ({ shots: [] }));
+        let chosen = 0;
+        for (const shot of planned.shots) {
+          const answer = picked.shots.find((x) => x.shotId === shot.id);
+          const views: { characterId: string; view: "front" | "side" | "back" }[] = [];
+          for (const i of answer?.images ?? []) {
+            const r = refs[i];
+            // a portrait of someone who is in this shot, one view per person
+            if (r?.kind === "view" && shot.characterIds.includes(r.id) && !views.some((v) => v.characterId === r.id)) views.push({ characterId: r.id, view: r.view! });
+          }
+          // a person the selector skipped gets the view their facing calls for
+          for (const c of shot.characterIds) if (ids.has(c) && !views.some((v) => v.characterId === c)) views.push({ characterId: c, view: shot.facing === "away" ? "back" : shot.facing === "side" ? "side" : "front" });
+          const location = !!shot.locationId && (answer ? answer.images.some((i) => refs[i]?.kind === "location" && refs[i]!.id === shot.locationId) : true);
+          shot.refs = { views, location, reason: answer?.reason ?? `by facing (${shot.facing}): the selector gave no answer for this shot` };
+          if (answer) chosen++;
+        }
+        return { value: null, note: `${chosen}/${planned.shots.length} shots chosen by the selector` };
       });
       const estimate = await step("estimate", async () => {
         const credits = estimatePlanCredits(planned);

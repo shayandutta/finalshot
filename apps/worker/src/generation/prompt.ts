@@ -31,6 +31,15 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
           extra: [...fromPhoto, `Exactly one ${kind}, shown once, the only thing in the frame`],
         });
       }
+      // ViMax portraits: side and back views are made from the front one (Image 1), same person and clothes
+      if (params.view === "side" || params.view === "back") {
+        return realisticPrompt({
+          medium: `Full-body 35mm photograph of one person standing alone, ${params.view === "side" ? "in profile, facing left" : "seen from behind, the face turned away"}, centred`,
+          subject: [`Image 1 is this person from the front: the same person, the same face, hair, build and clothes`, desc(node)].join(". "),
+          setting: "Plain light-grey studio backdrop",
+          extra: ["The whole body is visible from head to shoes, arms relaxed at the sides", "Exactly one person, shown once, the only person in the frame"],
+        });
+      }
       return realisticPrompt({
         medium: "Full-body 35mm photograph of one person standing alone, facing the camera, centred",
         subject: [desc(node), params.style ? String(params.style) : ""].filter(Boolean).join(". "),
@@ -56,8 +65,11 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
       let n = 1;
       for (const x of parents.filter((q) => q.type === "character_sheet")) {
         const kind = String(p(x).kind ?? "person");
-        images.push(kind === "person"
-          ? `Image ${n++} is a face reference for identity only: ${desc(x).split(":")[0]}'s face and hair; their pose, clothes and place in the frame come from the description below`
+        const view = String(p(x).view ?? "front");
+        images.push(kind === "person" && view === "back"
+          ? `Image ${n++} shows ${desc(x).split(":")[0]} from behind, for hair and clothes only; their pose and place in the frame come from the description below`
+          : kind === "person"
+          ? `Image ${n++} is a ${view === "side" ? "profile " : ""}face reference for identity only: ${desc(x).split(":")[0]}'s face and hair; their pose, clothes and place in the frame come from the description below`
           : `Image ${n++} shows the ${kind} (${desc(x).split(":")[0]}): keep its exact look; its position comes from the description below`);
       }
       if (loc && !(loc as { textOnly?: boolean }).textOnly) {

@@ -94,6 +94,13 @@ export const ShotSchema = z.object({
   // what this shot changes: new information, the action moving on, or an emotion; a shot that changes nothing is cut
   change: z.object({ kind: z.enum(["info", "action", "emotion"]), text: z.string().min(1).max(300) }).optional(),
   endState: z.string().max(400).optional(), // where everyone/everything is at the shot's last instant (the next shot starts here)
+  // ViMax reference selector (set by code from its answer, never by the shot-list LLM): which
+  // portrait view of each person and whether the location image go into this keyframe, and why
+  refs: z.object({
+    views: z.array(z.object({ characterId: z.string(), view: z.enum(["front", "side", "back"]) })).max(4),
+    location: z.boolean(),
+    reason: z.string().max(400),
+  }).optional(),
   // lengths are assigned by code (assignDurations), never by the LLM: it only sets a relative weight
   weight: z.number().int().min(1).max(3).default(1),
   durationSec: z.number().int().min(1).max(8).default(5),
@@ -112,6 +119,10 @@ export const StorySchema = z.object({
   narrative: z.string().min(1).max(4000),
 });
 export type Story = z.infer<typeof StorySchema>;
+/** The reference selector's answer: per shot, the indices of the chosen reference descriptions and why. */
+export const RefSelectionSchema = z.object({
+  shots: z.array(z.object({ shotId: z.string().min(1).max(40), images: z.array(z.number().int().min(0).max(40)).max(8), reason: z.string().min(1).max(400) })).max(20),
+});
 export const ScriptSchema = z.object({ scenes: z.array(z.string().min(1).max(2000)).min(1).max(6) });
 
 export const ShotListSchema = z.object({

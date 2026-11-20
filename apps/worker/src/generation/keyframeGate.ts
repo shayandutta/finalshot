@@ -136,7 +136,7 @@ async function gateReference(deps: Deps, args: { node: Node; image: Buffer; proj
     verdict = await judgeShot(deps.llm, {
       frames: [args.image], sheets: [], characters: [],
       action: planned
-        ? `Reference photo of one person, full body, facing the camera, plain backdrop: ${String((args.node.params as { description?: string }).description ?? "")}`
+        ? `Reference photo of one person, full body, ${(args.node.params as { view?: string }).view === "side" ? "in profile" : (args.node.params as { view?: string }).view === "back" ? "seen from behind" : "facing the camera"}, plain backdrop: ${String((args.node.params as { description?: string }).description ?? "")}`
         : kind ? `Reference photo of the ${kind} alone on a plain backdrop, no people: ${String((args.node.params as { description?: string }).description ?? "")}`
         : lp.crowd ? `Reference photo of a place where bystanders belong: ${String((args.node.params as { description?: string }).description ?? "")}`
         : `Reference photo of an empty place, no people: ${String((args.node.params as { description?: string }).description ?? "")}`,

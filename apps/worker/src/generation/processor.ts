@@ -84,11 +84,14 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const kp = job.node.params as { facing?: string };
   const isPerson = (p: { type: string; params: unknown }) => p.type === "character_sheet" && ((p.params as { kind?: string }).kind ?? "person") === "person";
   const keyframe = job.node.type === "shot_keyframe";
-  const usedRefs = keyframe && kp.facing === "away" ? refNodes.filter((p) => !isPerson(p)) : refNodes;
+  // ViMax portraits: a back view (chosen for a shot seen from behind) goes in whole for hair and
+  // clothes; a front/side view only as a face crop; facing away never gets a face
+  const viewOf = (p: { params: unknown }) => String((p.params as { view?: string }).view ?? "front");
+  const usedRefs = keyframe && kp.facing === "away" ? refNodes.filter((p) => !isPerson(p) || viewOf(p) === "back") : refNodes;
   const buildInput = async () => {
     const parentImages = await Promise.all(usedRefs.map(async (p) => {
       const img = await deps.storage.get(p.outputKey!);
-      return keyframe && isPerson(p) ? cropFace(img) : img;
+      return keyframe && isPerson(p) && viewOf(p) !== "back" ? cropFace(img) : img;
     }));
     const extra = await Promise.all(assetKeys.map(async (k) => toPng(await deps.storage.get(k))));
     // order matters: the prompt's "Image N" lines follow it (identity photo first, style photo last)

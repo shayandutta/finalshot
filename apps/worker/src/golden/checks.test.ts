@@ -24,7 +24,7 @@ describe("golden ledger on the Mountain Wanderer fixture", () => {
     expect(ok("camera.helical")).toBe(false);
     // and the rest of what went wrong that day
     expect(ok("live.mainSubject")).toBe(false);
-    expect(ok("native.length")).toBe(false);
+    expect(ok("native.length")).toBe(true); // 4 + 3 + 3 s was wrong under the old 5 s rule; A2.5 allows 3-5 s shots
     expect(ok("reference.asImage")).toBe(false);
     expect(ok("aspect.film")).toBe(false);
   });

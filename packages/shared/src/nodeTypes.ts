@@ -21,6 +21,7 @@ export const ParamsSchemas = {
     // identity reference of a recurring person, animal or thing (never a pose or composition source)
     kind: z.enum(["person", "animal", "product", "vehicle", "object"]).optional(),
     referenceAssetKey: z.string().max(300).optional(), // made from the user's photo (role character/subject)
+    view: z.enum(["front", "side", "back"]).optional(), // ViMax portraits: side/back are made from the front one
   }),
   location_ref: z.object({
     description: z.string().min(1).max(2000),
@@ -70,7 +71,7 @@ export function parseParams(type: NodeType, params: unknown): Record<string, unk
  * min is checked before generating; max is checked when adding an edge.
  */
 export const INPUT_RULES: Record<NodeType, { from: NodeType; min: number; max: number }[]> = {
-  character_sheet: [],
+  character_sheet: [{ from: "character_sheet", min: 0, max: 1 }], // side/back portraits are made from the front one (ViMax)
   location_ref: [],
   shot_keyframe: [
     { from: "character_sheet", min: 0, max: Infinity }, // 0: places and things without people (a candle, a landscape)

@@ -73,3 +73,35 @@ export function developStoryPrompt(idea: string, requirement: string): string {
 export function writeScriptPrompt(story: string, requirement: string): string {
   return `<STORY>\n${story}\n</STORY>\n\n<USER_REQUIREMENT>\n${requirement}\n</USER_REQUIREMENT>`;
 }
+
+/**
+ * Per-shot reference selector, ported from ViMax agents/reference_image_selector.py (MIT), the
+ * text-only variant (no images: one call for the whole film saves the free quota). Adapted: all
+ * shots in one call, and we only pick reference images (our prompt builder writes the prompt).
+ */
+export const REF_SELECT_SYSTEM = `[Role]
+You are a professional visual creation assistant skilled in multimodal image analysis and reasoning.
+
+[Task]
+For each shot of a film, select the most suitable reference images from a provided set of reference image descriptions (character portraits from several views and location images), based on the shot's text description (describing its first frame), so that the generated keyframe keeps:
+- Character Consistency: the appearance (gender, age, face, hairstyle, body shape) and clothing of each character match the reference.
+- Environmental Consistency: the background, lighting, atmosphere and layout stay coherent with the location image.
+
+[Input]
+- The reference image descriptions are enclosed within <SEQ_DESC> and </SEQ_DESC>, each prefixed with its index, starting from 0.
+- The shots are enclosed within <SHOTS> and </SHOTS>, each with its id and its first-frame description.
+
+[Output]
+JSON only: {"shots": [{"shotId": "s1", "images": [0, 3], "reason": "..."}]}, one entry per shot, in order. "reason" (at most 25 words) says why each image was chosen.
+
+[Guidelines]
+- When a character appears in the shot, select their portrait. Pay attention to whether the character faces the camera from the front, the side, or the back. Choose the most suitable view.
+- For character portraits, you can only select at most one image from multiple views (front, side, back) of the same character. When depicting a character from the side, choose the side view; seen from behind, the back view.
+- Never select a portrait of a character who is not in the shot.
+- Select the location image of the place the shot happens in, if there is one.
+- Choose as few images as possible and avoid duplicate information.
+- Select at most **8** reference images per shot.`;
+
+export function refSelectPrompt(input: { refs: string[]; shots: { id: string; firstFrame: string }[] }): string {
+  return ["<SEQ_DESC>", ...input.refs.map((r, i) => `Image ${i}: ${r}`), "</SEQ_DESC>", "", "<SHOTS>", ...input.shots.map((s) => `${s.id}: ${s.firstFrame}`), "</SHOTS>"].join("\n");
+}

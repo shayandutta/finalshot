@@ -90,7 +90,7 @@ describe("stale marking", () => {
 
 describe("edge validation", () => {
   it("rejects an edge type not in the table", async () => {
-    await expect(edge("vid1", "charA")).rejects.toThrow(/takes no inputs/);
+    await expect(edge("vid1", "charA")).rejects.toThrow(/only accepts inputs from character_sheet/) // side/back portraits come from the front one;
     await expect(edge("charA", "vid1")).rejects.toThrow(/only accepts inputs from shot_keyframe/);
   });
 
