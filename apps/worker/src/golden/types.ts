@@ -68,6 +68,7 @@ export interface Metrics {
   cameraLocksCarried: number;
   cameraLocksTotal: number;
   judgeAmberOrRed: number;
+  judgeFallbacks: number; // verdicts not by the strong judge (flash-lite quota fallback)
   costUsd: number;
   minutes: number;
 }

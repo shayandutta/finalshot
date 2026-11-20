@@ -7,6 +7,9 @@ import { extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { evalLlm } from "../evals/common";
+import { gateKeyframe } from "../generation/keyframeGate";
+import { createWorkerLlm } from "../llm";
+import { logger } from "../logger";
 import { ledger } from "./checks";
 import { collectRun, ideaStub } from "./collect";
 import { sheets, writeIndex, writeLedger, type IdeaResult } from "./report";
@@ -80,6 +83,7 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
     const durationSec = ALLOWED_DURATIONS.reduce((b, d) => (Math.abs(d - idea.durationSec) < Math.abs(b - idea.durationSec) ? d : b), 10);
     const s = await call<{ id: string; projectId: string }>("POST", "/quickstart/sessions", { text: idea.text, aspect: idea.aspect, durationSec, attachmentIds: referenceAssetIds, fictional: true });
     sessionId = s.id; projectId = s.projectId;
+    await prisma.project.update({ where: { id: projectId }, data: { golden: true } }); // out of Recent projects and Films
     console.log(`  ${idea.id}: planning (project ${projectId})`);
     for (const t0 = Date.now(); ;) {
       const cur = await call<{ status: string }>("GET", `/quickstart/sessions/${sessionId}`);
@@ -150,12 +154,46 @@ function diff(now: Metrics, before: Metrics | undefined): string[] {
 }
 
 async function check(r: RunRecord, dir: string, baseline: Baseline): Promise<IdeaResult> {
-  const { entries, metrics, ssim } = await ledger(r, dir, { settingOf: settingJudge() });
+  const { entries, metrics, ssim } = await ledger(r, dir, { settingOf: settingJudge(), judgeModel: process.env.GEMINI_VISION_MODEL || undefined });
   await writeFile(join(dir, "run.json"), JSON.stringify(r, null, 2)); // includes cached setting verdicts
   await sheets(r, dir);
   const result: IdeaResult = { run: r, entries, metrics, ssim, diff: diff(metrics, baseline[r.mode]?.ideas[r.idea.id]) };
   await writeLedger(result, dir);
   return result;
+}
+
+/**
+ * Re-judge keyframes/references whose verdict came from the fallback judge, with the strong judge
+ * only (JUDGE_ON_QUOTA=wait: never falls back). The new verdict is appended to the job's gate list
+ * in run.json (marked rejudged); the DB is not changed.
+ */
+async function rejudgeFallbacks(prisma: PrismaClient, storage: ReturnType<typeof createStorage>, runDir: string, ideas: GoldenIdea[], baseline: Baseline) {
+  const strong = process.env.GEMINI_VISION_MODEL;
+  if (!strong || process.env.LLM_PROVIDER !== "gemini") throw new Error("needs LLM_PROVIDER=gemini and GEMINI_VISION_MODEL");
+  const llm = createWorkerLlm(prisma, { ...(process.env as Record<string, string>), LLM_PROVIDER: "gemini", JUDGE_ON_QUOTA: "wait", MAX_LLM_SPEND_USD: 100 } as never, logger);
+  const deps = { prisma, storage, llm, logger } as never;
+  const results: IdeaResult[] = [];
+  for (const idea of ideas) {
+    const dir = join(runDir, idea.id);
+    if (!existsSync(join(dir, "run.json"))) continue;
+    const r = JSON.parse(await readFile(join(dir, "run.json"), "utf8")) as RunRecord;
+    let changed = 0;
+    for (const j of r.jobs) {
+      const gate = (j.request?.gate as { model?: string }[] | undefined) ?? [];
+      if (!gate.length || gate[gate.length - 1]!.model === strong) continue;
+      const node = await prisma.node.findUnique({ where: { id: j.nodeId } });
+      if (!node?.outputKey) continue;
+      const parents = (await prisma.edge.findMany({ where: { toNodeId: node.id }, include: { from: true } })).map((e) => e.from);
+      const v = await gateKeyframe(deps, { node, parents, image: await storage.get(node.outputKey), projectId: node.projectId });
+      gate.push({ ...(v.verdict as object), ok: v.ok, problems: v.problems, warnings: v.warnings, rejudged: true } as never);
+      j.request = { ...j.request, gate };
+      changed++;
+    }
+    if (changed) console.log(`  ${idea.id}: re-judged ${changed} images with ${strong}`);
+    results.push(await check(r, dir, baseline));
+  }
+  await writeIndex(results, runDir, "golden (re-judged)");
+  console.log(`re-judged: ${join(runDir, "index.html")}. Save into the baseline with: pnpm golden --resume ${runDir} --save-baseline`);
 }
 
 async function main() {
@@ -185,6 +223,15 @@ async function main() {
     return;
   }
 
+  // re-judge images whose verdict came from the quota fallback, with the strong judge only ($0, free tier)
+  const rejudgeImages = flag("rejudge-images");
+  if (rejudgeImages) {
+    const runDir = resolve(process.env.INIT_CWD ?? process.cwd(), rejudgeImages);
+    await rejudgeFallbacks(prisma, storage, runDir, ideas, baseline);
+    await prisma.$disconnect();
+    return;
+  }
+
   // re-check a saved run folder ($0)
   const rejudge = flag("rejudge");
   if (rejudge) {
@@ -201,9 +248,18 @@ async function main() {
     return;
   }
 
-  const mode = has("full") ? "full" : "keyframes";
+  // --resume <runDir>: finish ideas that were blocked (free quota) or missing, with the same settings, into the same run
+  const resume = flag("resume");
+  const resumeDir = resume ? resolve(process.env.INIT_CWD ?? process.cwd(), resume) : null;
+  const resumeMode = resumeDir ? (resumeDir.endsWith("-full") ? "full" : "keyframes") : null;
+  const mode = resumeMode ?? (has("full") ? "full" : "keyframes");
   const only = flag("only")?.split(",");
-  const chosen = ideas.filter((i) => !only || only.includes(i.id));
+  const done = async (id: string) => {
+    if (!resumeDir || !existsSync(join(resumeDir, id, "run.json"))) return false;
+    return (JSON.parse(await readFile(join(resumeDir, id, "run.json"), "utf8")) as RunRecord).status === "done";
+  };
+  const chosen: GoldenIdea[] = [];
+  for (const i of ideas) if ((!only || only.includes(i.id)) && !(await done(i.id))) chosen.push(i);
   if (mode === "full") {
     const spent = await modalSpentThisMonth();
     const seconds = chosen.reduce((s, i) => s + i.durationSec, 0);
@@ -213,10 +269,17 @@ async function main() {
     console.log(spent === null ? "Modal credit left: unknown (billing report unavailable)" : `Modal this month: $${spent} spent of the $30 free credit → ~$${Math.max(0, 30 - spent).toFixed(2)} left.`);
     if (!has("yes")) { console.log("Paid run: re-run with --yes after Shayan says yes (ROADMAP §3)."); await prisma.$disconnect(); return; }
   }
-  const runDir = join(OUT, `${stamp}-${mode}`);
+  const runDir = resumeDir ?? join(OUT, `${stamp}-${mode}`);
   await mkdir(runDir, { recursive: true });
-  console.log(`golden ${mode}: ${chosen.length} ideas → ${runDir}`);
+  console.log(`golden ${mode}${resumeDir ? " (resume)" : ""}: ${chosen.length} ideas → ${runDir}`);
   const results: IdeaResult[] = [];
+  if (resumeDir) {
+    // keep the ideas that already finished; they're part of the same baseline
+    for (const i of ideas) {
+      if (chosen.some((c) => c.id === i.id) || !existsSync(join(runDir, i.id, "run.json"))) continue;
+      results.push(await check(JSON.parse(await readFile(join(runDir, i.id, "run.json"), "utf8")) as RunRecord, join(runDir, i.id), baseline));
+    }
+  }
   for (const idea of chosen) {
     const dir = join(runDir, idea.id);
     await mkdir(dir, { recursive: true });
@@ -227,8 +290,13 @@ async function main() {
     await writeIndex(results, runDir, `golden ${mode} ${stamp}`);
     console.log(`  ${idea.id}: ${res.metrics.locksPassed}/${res.metrics.locksTotal} checks · dupes ${res.metrics.duplicateKeyframes} · stills ${res.metrics.mainSubjectStills}${res.diff.length ? ` · ${res.diff.join(" · ")}` : ""}`);
   }
+  const blocked = results.filter((r) => r.run.status === "blocked").map((r) => r.run.idea.id);
+  if (blocked.length) console.log(`\nblocked by a free quota: ${blocked.join(", ")}. After the reset: pnpm golden --resume ${runDir}${has("save-baseline") ? " --save-baseline" : ""}`);
+  const fallbacks = results.filter((r) => r.metrics.judgeFallbacks > 0).map((r) => r.run.idea.id);
+  if (fallbacks.length) console.log(`judged by the fallback model: ${fallbacks.join(", ")}. After the quota resets: pnpm golden --rejudge-images ${runDir}`);
   if (has("save-baseline")) {
-    baseline[mode] = { date: stamp, ideas: Object.fromEntries(results.map((r) => [r.run.idea.id, r.metrics])) };
+    // keep metrics of ideas not in this run (a partial run never erases the rest of the baseline)
+    baseline[mode] = { date: baseline[mode]?.date && resumeDir ? baseline[mode]!.date : stamp, ideas: { ...(resumeDir ? baseline[mode]?.ideas : {}), ...Object.fromEntries(results.map((r) => [r.run.idea.id, r.metrics])) } };
     await writeFile(BASELINE, JSON.stringify(baseline, null, 2) + "\n");
     console.log(`baseline (${mode}) saved: ${BASELINE}`);
   }

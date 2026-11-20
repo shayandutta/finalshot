@@ -78,6 +78,7 @@ model Project {
   videoTier   String   @default("draft") // draft (Seedance Fast 480p) | final (Seedance 720p)
   imageProvider String @default("gpt-image-2") // gpt-image-2 | cloudflare
   videoModelId String? // the composer's video model pick (modal:wan22 | modal:ltx2 | kaggle:...); null = the default
+  golden      Boolean  @default(false) // made by pnpm golden: kept out of Recent projects and Films lists
   activeRunId String? // the run new pipeline events belong to
   createdAt   DateTime @default(now())
   user       User     @relation(fields: [userId], references: [id])

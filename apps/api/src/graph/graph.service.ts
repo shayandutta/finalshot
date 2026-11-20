@@ -32,7 +32,7 @@ export class GraphService {
   }
 
   listProjects(userId: string) {
-    return this.db.project.findMany({ where: { userId }, orderBy: { createdAt: "desc" } });
+    return this.db.project.findMany({ where: { userId, golden: false }, orderBy: { createdAt: "desc" } }); // golden test films live in /admin/golden
   }
 
   async getProject(userId: string, projectId: string) {

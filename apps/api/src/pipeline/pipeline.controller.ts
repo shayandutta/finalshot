@@ -87,7 +87,7 @@ export class AdminLiveController {
 
   @Get("projects")
   projects() {
-    return this.prisma.db.project.findMany({ orderBy: { createdAt: "desc" }, take: 100, select: { id: true, title: true, showcase: true, createdAt: true } });
+    return this.prisma.db.project.findMany({ where: { golden: false }, orderBy: { createdAt: "desc" }, take: 100, select: { id: true, title: true, showcase: true, createdAt: true } });
   }
 
   /** Start: mark the project as the (only) showcase, open a new run, generate everything not up to date. */

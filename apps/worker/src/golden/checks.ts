@@ -22,6 +22,8 @@ const NATIVE_CLIP_SEC: Record<string, number> = { "modal:wan22": 5 };
 export interface CheckOptions {
   /** "indoor" / "outdoor" for an image file (Gemini vision), cached into run.settingVerdicts */
   settingOf?: (file: string) => Promise<"indoor" | "outdoor" | "unclear">;
+  /** the strong judge (GEMINI_VISION_MODEL); verdicts by any other model are flagged */
+  judgeModel?: string;
 }
 
 export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {}): Promise<{ entries: LedgerEntry[]; metrics: Metrics; ssim: { a: string; b: string; ssim: number }[] }> {
@@ -110,10 +112,15 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
     add("setting", `Every location/keyframe ${idea.locks.setting}`, files.length ? wrong.length === 0 : null, wrong.join(", ") || `${files.length} images ok`);
   }
 
-  // judge (existing gate verdicts on images)
-  const verdicts = run.jobs.flatMap((j) => ((j.request?.gate as { score?: string; reason?: string }[] | undefined) ?? []).slice(-1).map((g) => ({ type: j.type, score: g.score ?? "?", reason: g.reason ?? "" })));
+  // judge (gate verdicts on images; a later --rejudge-images verdict replaces the original)
+  const verdicts = run.jobs.flatMap((j) => ((j.request?.gate as { score?: string; reason?: string; model?: string }[] | undefined) ?? []).slice(-1).map((g) => ({ type: j.type, score: g.score ?? "?", reason: g.reason ?? "", model: g.model ?? "?" })));
   const weak = verdicts.filter((v) => v.score === "amber" || v.score === "red");
   add("judge.images", "Image judge green", verdicts.length ? weak.length === 0 : null, weak.map((w) => `${w.type} ${w.score}: ${w.reason}`).join(" | ") || `${verdicts.length} green`);
+  // like with like: every verdict must come from the strong judge, not the quota fallback
+  const fallback = verdicts.filter((v) => opts.judgeModel && v.model !== opts.judgeModel);
+  const models = [...new Set(verdicts.map((v) => v.model))].join(", ");
+  add("judge.model", `Judged by ${opts.judgeModel ?? "the vision model"}`, verdicts.length > 0 && opts.judgeModel ? fallback.length === 0 : null,
+    fallback.length ? `${fallback.length} verdicts by ${[...new Set(fallback.map((f) => f.model))].join(", ")}: re-judge with pnpm golden --rejudge-images after the quota resets` : `models: ${models || "-"}`);
 
   const locks = e.filter((x) => x.ok !== null);
   const cost = run.jobs.reduce((s, j) => s + (j.costUsd ?? 0), 0);
@@ -127,6 +134,7 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
       resolutionOk, aspectOk: aspectFilm ?? aspectKf,
       cameraLocksCarried: cameraCarried, cameraLocksTotal: (idea.locks.camera ?? []).length,
       judgeAmberOrRed: weak.length,
+      judgeFallbacks: fallback.length,
       costUsd: Math.round(cost * 10000) / 10000, minutes: Math.round(minutes * 10) / 10,
     },
   };

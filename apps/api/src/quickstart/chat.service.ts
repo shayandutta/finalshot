@@ -232,7 +232,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     const mine = await this.prisma.db.node.findMany({
       // real films only: never mock/test outputs (their shots were "generated" by the mock provider)
-      where: { type: "final_film", status: "succeeded", outputKey: { not: null }, project: { userId, nodes: { none: { type: "shot_video", modelId: { startsWith: "mock:" } } } } },
+      where: { type: "final_film", status: "succeeded", outputKey: { not: null }, project: { userId, golden: false, nodes: { none: { type: "shot_video", modelId: { startsWith: "mock:" } } } } },
       orderBy: { updatedAt: "desc" }, take: 5 - out.length, include: { project: { select: { title: true, aspect: true } } },
     });
     for (const n of mine) out.push({ title: n.project.title, url: await this.storage.storage.presignedUrl(n.outputKey!, 3600), aspect: n.project.aspect, projectId: n.projectId });
