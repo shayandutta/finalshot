@@ -8,12 +8,15 @@ import { completeJob, failJob } from "./finalize";
 import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
 import { gateKeyframe, keyframeGateOn } from "./keyframeGate";
+import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
 import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
 import { transferKeys } from "@frameloop/db";
 import { env } from "../env";
 
 const PARENT_WAIT_MS = 2_000;
+type Gate = Awaited<ReturnType<typeof gateKeyframe>>;
+type Generated = { id: string; status: { state: "succeeded" | "failed" | "queued" | "running"; outputUrl?: string; costUsd?: number; error?: string }; bytes: Buffer };
 // generous: a parent may sit in waiting_quota until the next daily reset
 const MAX_PARENT_WAIT_MS = 48 * 60 * 60_000;
 const IN_FLIGHT = new Set(["queued", "running", "waiting_quota"]);
@@ -92,7 +95,8 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   /** submit (with the exact request stored) -> poll -> download. */
   const generate = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {
     const referenceAssetKeys = [...assetKeys, ...uploadedParents];
-    const request = { modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...adapter.describeRequest?.(input), ...extra };
+    const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
+    const request = { ...(kept ? { batch: kept } : {}), modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...adapter.describeRequest?.(input), ...extra };
     await prisma.job.update({ where: { id: job.id }, data: { request } });
     const { providerJobId: id } = await adapter.submit(input);
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });
@@ -106,42 +110,108 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     return { id, status, bytes: await fetchOutput(status.outputUrl) };
   };
 
+  const gated = (job.node.type === "shot_keyframe" || job.node.type === "character_sheet" || job.node.type === "location_ref") && keyframeGateOn(deps);
+  const what = job.node.type === "shot_keyframe" ? "keyframe" : "reference";
+  /** The retry prompt after a failed check: another seed + the planned head count spelled out. */
+  const retryInput = async (planned: number) => {
+    const base = await buildInput();
+    const people = planned === 0 ? "Nobody in the frame" : planned === 1 ? "Exactly one person in the frame, shown once" : `Exactly ${planned} different people in the frame, each shown once`;
+    return { ...base, seed: (base.seed + 7919) % 2_147_483_647, prompt: `${base.prompt} ${people}. A real photograph taken with a camera, one single image, not several views.` };
+  };
+  /** best-of-2, pairwise (ViMax): neither passed, but neither is a hard fail -> the judge picks the closer one (amber). */
+  const pickOfTwo = async (first: Generated, second: Generated, tries: Gate[]): Promise<{ out: Generated; gate: Gate }> => {
+    let out = second;
+    let gate = tries[tries.length - 1]!;
+    const firstFrame = String((job.node.params as { firstFrame?: string }).firstFrame ?? "");
+    if (!gate.ok && !gate.hard && !tries[0]!.hard && firstFrame && job.node.type === "shot_keyframe") {
+      const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { judgeModel: true } });
+      const refs = await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!)));
+      const p = await pickBetter(deps.llm, { shotPlan: firstFrame, references: refs, a: first.bytes, b: second.bytes, projectId: job.projectId, model: project?.judgeModel ?? undefined }).catch(() => null);
+      if (p) {
+        if (p.pick === 0) { out = first; gate = tries[0]!; }
+        gate = { ...gate, ok: true, warnings: [...gate.warnings, `picked best of 2 (${p.reason}); ${gate.problems.join("; ")}`] };
+        tries.push({ ...gate, verdict: { ...gate.verdict, reason: `pairwise pick ${p.pick === 0 ? "A" : "B"}: ${p.reason}`, model: p.model } });
+      }
+    }
+    return { out, gate };
+  };
+  const saveGates = async (tries: Gate[]) => {
+    const request = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as Record<string, unknown>;
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, gate: tries.map((t) => ({ ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict })) } } });
+  };
+
+  let out: Generated;
+  if (gated && batchedOnModal(job.node.modelId)) {
+    // Batched (Modal keyframes): generate every candidate first, let the GPU scale down, judge them,
+    // then regenerate only the failures in one more batch. The job re-enters here after each wait.
+    const b = await readBatch(prisma, job.id);
+    const wait = async (state: BatchState, message?: string) => {
+      await writeBatch(prisma, job.id, state);
+      if (message) await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message });
+      await bull.moveToDelayed(Date.now() + BATCH_POLL_MS, token);
+      throw new DelayedError();
+    };
+    const keep = async (n: number, o: Generated) => {
+      const key = candidateKey(job.projectId, job.nodeId, job.id, n);
+      await deps.storage.put(key, o.bytes, "image/png");
+      return { key, id: o.id, costUsd: o.status.costUsd ?? null, outputUrl: o.status.outputUrl ?? "" };
+    };
+    if (!b) {
+      const first = job.providerJobId ? await fetchFinished(job.providerJobId) : await generate(await buildInput());
+      await wait({ round: 1, phase: "wait", since: Date.now(), candidates: [await keep(0, first)], gates: [] }, "Image made · judging once the other images are done");
+    }
+    let state = b!;
+    if (state.phase === "gen") {
+      // crashed while generating the retry: the provider job (if any) is polled again, not paid twice
+      const second = job.providerJobId && job.providerJobId !== state.candidates[0]?.id ? await fetchFinished(job.providerJobId) : await generate(await retryInput(state.gates[0]?.planned ?? 1), { gateRetry: true });
+      await wait({ ...state, phase: "wait", since: Date.now(), candidates: [...state.candidates, await keep(1, second)] });
+    }
+    if (state.phase === "wait") {
+      if (!(await batchReleased(prisma, job, state.round)) && Date.now() - state.since < BATCH_MAX_WAIT_MS) await wait(state);
+      state = { ...state, phase: "judge" };
+      await writeBatch(prisma, job.id, state);
+    }
+    const cands: Generated[] = await Promise.all(state.candidates.map(async (c) => ({ id: c.id, status: { state: "succeeded" as const, outputUrl: c.outputUrl, ...(c.costUsd == null ? {} : { costUsd: c.costUsd }) }, bytes: await deps.storage.get(c.key) })));
+    if (state.round === 1) {
+      const gate = await gateKeyframe(deps, { node: job.node, parents, image: cands[0]!.bytes, projectId: job.projectId });
+      if (!gate.ok) {
+        log.warn({ problems: gate.problems, verdict: gate.verdict }, `${what} rejected, regenerating in the retry batch`);
+        const next: BatchState = { ...state, round: 2, phase: "gen", gates: [gate] };
+        await writeBatch(prisma, job.id, next);
+        await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${what[0]!.toUpperCase()}${what.slice(1)} check: ${gate.problems[0]}. Trying again.` });
+        const second = await generate(await retryInput(gate.planned), { gateRetry: true });
+        await wait({ ...next, phase: "wait", since: Date.now(), candidates: [...state.candidates, await keep(1, second)] });
+      }
+      await saveGates([gate]);
+      out = cands[0]!;
+    } else {
+      const tries = [...state.gates, await gateKeyframe(deps, { node: job.node, parents, image: cands[1]!.bytes, projectId: job.projectId })];
+      const picked = await pickOfTwo(cands[0]!, cands[1]!, tries);
+      await saveGates(tries);
+      if (!picked.gate.ok) throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${picked.gate.problems.join("; ")}`);
+      out = picked.out;
+    }
+  } else {
   // On a retry the provider job may already exist: poll it again instead of paying twice.
-  let out = job.providerJobId ? await fetchFinished(job.providerJobId) : await generate(await buildInput());
+  out = job.providerJobId ? await fetchFinished(job.providerJobId) : await generate(await buildInput());
 
   // HOTFIX keyframe gate: no keyframe goes to video unless it is a photograph with exactly the
   // planned people (no copies of one person) and not red. Fails -> regenerate once with another
   // seed; fails again -> this shot stops here (its video job fails: never sent to Kaggle).
-  if ((job.node.type === "shot_keyframe" || job.node.type === "character_sheet" || job.node.type === "location_ref") && keyframeGateOn(deps)) {
-    const what = job.node.type === "shot_keyframe" ? "keyframe" : "reference";
+  if (gated) {
     let gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId });
     const tries = [gate];
     if (!gate.ok) {
       log.warn({ problems: gate.problems, verdict: gate.verdict }, `${what} rejected, regenerating once`);
       await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${what[0]!.toUpperCase()}${what.slice(1)} check: ${gate.problems[0]}. Trying again.` });
-      const base = await buildInput();
-      const people = gate.planned === 0 ? "Nobody in the frame" : gate.planned === 1 ? "Exactly one person in the frame, shown once" : `Exactly ${gate.planned} different people in the frame, each shown once`;
-      const retry = { ...base, seed: (base.seed + 7919) % 2_147_483_647, prompt: `${base.prompt} ${people}. A real photograph taken with a camera, one single image, not several views.` };
       const first = out;
-      out = await generate(retry, { gateRetry: true });
-      gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId });
-      tries.push(gate);
-      // best-of-2, pairwise (ViMax): neither passed, but neither is a hard fail (only camera size /
-      // action off): the judge picks the one closer to the plan, shown as amber
-      const firstFrame = String((job.node.params as { firstFrame?: string }).firstFrame ?? "");
-      if (!gate.ok && !gate.hard && !tries[0]!.hard && firstFrame && job.node.type === "shot_keyframe") {
-        const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { judgeModel: true } });
-        const refs = await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!)));
-        const p = await pickBetter(deps.llm, { shotPlan: firstFrame, references: refs, a: first.bytes, b: out.bytes, projectId: job.projectId, model: project?.judgeModel ?? undefined }).catch(() => null);
-        if (p) {
-          if (p.pick === 0) { out = first; gate = tries[0]!; }
-          gate = { ...gate, ok: true, warnings: [...gate.warnings, `picked best of 2 (${p.reason}); ${gate.problems.join("; ")}`] };
-          tries.push({ ...gate, verdict: { ...gate.verdict, reason: `pairwise pick ${p.pick === 0 ? "A" : "B"}: ${p.reason}`, model: p.model } });
-        }
-      }
+      out = await generate(await retryInput(gate.planned), { gateRetry: true });
+      tries.push(await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId }));
+      ({ out, gate } = await pickOfTwo(first, out, tries));
     }
-    await prisma.job.update({ where: { id: job.id }, data: { request: { ...((await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as object), gate: tries.map((t) => ({ ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict })) } } });
+    await saveGates(tries);
     if (!gate.ok) throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${gate.problems.join("; ")}`);
+  }
   }
 
   const { status, bytes } = out;
