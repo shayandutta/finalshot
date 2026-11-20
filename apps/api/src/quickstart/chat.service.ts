@@ -189,7 +189,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       const todo = nodes.filter((n) => n.type !== "final_film" && ["idle", "stale", "failed"].includes(n.status));
       let usdSum = 0, credits = 0;
       for (const n of todo) { const e = await this.jobs.estimate(tx, n); usdSum += e.usd; credits += e.credits; }
-      const videos = todo.filter((n) => n.type === "shot_video").length;
+      const videos = todo.filter((n) => n.type === "shot_video" && n.modelId !== "still:ffmpeg").length; // living stills take seconds
       const family = env.PROVIDER_MODE === "paid" ? "fal" : env.PROVIDER_MODE === "free" ? "kaggle" : "other";
       const eta = videos ? await etaMinutes(tx, family, videos) : { minutes: todo.length ? 1 : 0, basis: "default" as const, runs: 0 };
       out = { usd: Math.round(usdSum * 10_000) / 10_000, free: env.PROVIDER_MODE !== "paid", ...eta, credits, regenerate: todo.length, reused: nodes.filter((n) => n.type !== "final_film").length - todo.length };

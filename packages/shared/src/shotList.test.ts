@@ -72,5 +72,10 @@ describe("target length and delivered length", () => {
     expect(deliveredSeconds(four, free)).toBe(12); // PlanCard: "Planned 20s, but the film will be about 12s"
     expect(20 - deliveredSeconds(four, free)).toBeGreaterThanOrEqual(1); // shortBy -> the warning shows
   });
+
+  it("ambient shots (living stills) are not capped by the free tier's clip length", () => {
+    const shots = [5, 5, 5, 5].map((d, i) => ({ ...base().shots[0]!, id: `s${i}`, order: i + 1, durationSec: d, motion: i < 2 ? ("ambient" as const) : ("live" as const) }));
+    expect(deliveredSeconds({ shots }, { mode: "free", maxClipSec: 3, smokeClipSec: null, minClipSec: 0 })).toBe(16); // 5 + 5 + 3 + 3
+  });
 });
 
