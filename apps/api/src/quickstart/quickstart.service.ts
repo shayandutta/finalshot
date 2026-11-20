@@ -88,7 +88,7 @@ async function buildGraph(tx: Prisma.TransactionClient, projectId: string, list:
   const chars = new Map<string, { id: string; type: string }>();
   const locs = new Map<string, { id: string; type: string }>();
   for (const c of list.characters) chars.set(c.id, await createNodeIn(tx, projectId, "character_sheet", { description: characterDescription(c), style: "" }, undefined, c.id));
-  for (const l of list.locations) locs.set(l.id, await createNodeIn(tx, projectId, "location_ref", { description: `${l.name}: ${l.description}` }, undefined, l.id));
+  for (const l of list.locations) locs.set(l.id, await createNodeIn(tx, projectId, "location_ref", locationParams(l), undefined, l.id));
 
   const videos: { id: string; type: string }[] = [];
   for (const shot of [...list.shots].sort((a, b) => a.order - b.order)) {
@@ -113,12 +113,25 @@ type Tx = Prisma.TransactionClient;
 
 /** Ambient shots are rendered by the living-still renderer instead of a video model. */
 const LIVING_STILL = "still:ffmpeg";
-const videoParams = (shot: ShotList["shots"][number]) => ({ motionPrompt: shot.action, durationSec: shot.durationSec, ...(shot.motion === "ambient" ? { motion: "ambient" as const } : {}) });
+const videoParams = (shot: ShotList["shots"][number]) => ({
+  motionPrompt: shot.action, durationSec: shot.durationSec,
+  ...(shot.motion === "ambient" ? { motion: "ambient" as const } : {}),
+  ...(shot.cameraMove && shot.cameraMove !== "static" ? { cameraMove: shot.cameraMove } : {}),
+  ...(shot.cameraMoveText ? { cameraMoveText: shot.cameraMoveText } : {}),
+});
+/** A place: description + its own light + indoor/outdoor (ROADMAP R2: no fixed lighting phrase). */
+const locationParams = (l: ShotList["locations"][number]) => ({
+  description: `${l.name}: ${l.description}`,
+  ...(l.interior !== undefined ? { interior: l.interior } : {}),
+  ...(l.light ? { light: l.light } : {}),
+});
 
 /** Follow-up: update a shot video's params and (live <-> ambient) its renderer; unchanged = same hash. */
 async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number]) {
   const next: Record<string, unknown> = { ...(node.params as Record<string, unknown>), motionPrompt: shot.action, durationSec: shot.durationSec };
   if (shot.motion === "ambient") next.motion = "ambient"; else delete next.motion;
+  for (const k of ["cameraMove", "cameraMoveText"] as const) delete next[k];
+  Object.assign(next, videoParams(shot));
   if (JSON.stringify(next) !== JSON.stringify(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
   const live = defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId);
   const want = shot.motion === "ambient" ? { modelId: LIVING_STILL, provider: "still" } : node.modelId === LIVING_STILL ? live : null;
@@ -154,7 +167,7 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     return map;
   };
   const chars = await refs("character_sheet", list.characters.map((c) => ({ id: c.id, name: c.name, params: { description: characterDescription(c), style: "" } })));
-  const locs = await refs("location_ref", list.locations.map((l) => ({ id: l.id, name: l.name, params: { description: `${l.name}: ${l.description}` } })));
+  const locs = await refs("location_ref", list.locations.map((l) => ({ id: l.id, name: l.name, params: locationParams(l) })));
 
   // shots: by plan id first (stable across edits: inserting a shot 1 moves nobody), then by
   // position among the shots that have no id match

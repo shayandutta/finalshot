@@ -158,8 +158,9 @@ describe("Quickstart session (Q2)", () => {
 
   it("ambient shots go to the living-still renderer; switching a shot to live brings the video model back", async () => {
     const s = await planned();
-    const plan = structuredClone(s.plan!) as NonNullable<typeof s.plan> & { shots: { order: number; motion?: string }[] };
-    plan.shots.find((x) => x.order === 1)!.motion = "ambient";
+    const plan = structuredClone(s.plan!) as NonNullable<typeof s.plan> & { shots: { order: number; motion?: string; characterIds: string[] }[] };
+    // R6: only a shot without people may be ambient (an empty place)
+    Object.assign(plan.shots.find((x) => x.order === 1)!, { motion: "ambient", characterIds: [] });
     await prisma.quickstartSession.update({ where: { id: s.id }, data: { plan: plan as never } });
     await chat.approve(user, s.id);
     const videos = await prisma.node.findMany({ where: { projectId: s.projectId, type: "shot_video" }, orderBy: { createdAt: "asc" } });

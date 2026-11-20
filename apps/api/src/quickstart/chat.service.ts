@@ -3,8 +3,7 @@ import type { Prisma } from "@frameloop/db";
 import { agentPlanPrompt, DESCRIBE_REFERENCE_SYSTEM, SHOTLIST_SYSTEM } from "@frameloop/llm";
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
-  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState,
-} from "@frameloop/shared";
+  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -282,18 +281,21 @@ export class QuickstartChatService implements OnModuleDestroy {
         const notes = await this.describeReferences(projectId, attachmentIds);
         return { value: notes, note: previous ? "revising the current plan" : notes.length ? `${notes.length} reference image(s)` : undefined };
       });
+      // R7: live shots at the video model's native clip length (5 s on Wan 2.2)
+      const project = await this.prisma.db.project.findUnique({ where: { id: projectId }, select: { videoModelId: true } });
+      const clipSec = nativeClipSec(defaultModel("shot_video", project?.videoModelId).modelId);
       const { value: planned, repairs } = await step("plan", async () => {
         const r = await this.llm.client.structured(ShotListSchema, {
           purpose: "shotlist",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references, previousPlan: previous }),
+          prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references, previousPlan: previous, clipSec }),
           projectId,
-          check: (l) => [...checkShotList(l), ...lengthCheck(l, s.durationSec)],
+          check: (l) => [...checkShotList(l), ...lengthCheck(l, s.durationSec, clipSec)],
         });
         return { value: r, note: `${r.value.characters.length} characters · ${r.value.locations.length} locations · ${r.value.shots.length} shots` };
       });
       await step("check", async () => {
-        const problems = [...checkShotList(planned), ...lengthCheck(planned, s.durationSec)];
+        const problems = [...checkShotList(planned), ...lengthCheck(planned, s.durationSec, clipSec)];
         if (problems.length) throw new Error(problems[0]);
         return { value: null, note: repairs ? `Fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : "schema and references valid" };
       });
@@ -383,6 +385,6 @@ export function outputLimits(videoModelId: string): OutputLimits {
 }
 
 /** Replayed fixtures (LLM_PROVIDER=fixture) are fixed 20s plans, so only real LLM plans are held to the chosen length. */
-function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: number): string[] {
-  return env.LLM_PROVIDER === "fixture" ? [] : checkTargetLength(list, target);
+function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: number, clipSec?: number): string[] {
+  return env.LLM_PROVIDER === "fixture" ? [] : checkTargetLength(list, target, clipSec);
 }

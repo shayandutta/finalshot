@@ -79,3 +79,34 @@ describe("target length and delivered length", () => {
   });
 });
 
+
+describe("A2 planner rules (ROADMAP R2, R6, R7)", () => {
+  const base = () => ({
+    title: "t", realPeople: [],
+    characters: [{ id: "c1", name: "Mara", description: "a hiker", appearance: { face: "oval", hair: "dark brown ponytail", build: "slim", outfit: "grey hooded jacket", footwear: "brown boots" } }],
+    locations: [{ id: "l1", name: "Cliff", description: "a rock ledge over a misty canyon", interior: false, light: "soft overcast morning light" }],
+    shots: [
+      { id: "s1", order: 1, characterIds: ["c1"], locationId: "l1", action: "She stands at the edge and looks around.", camera: "wide" as const, cameraMove: "helical" as const, cameraMoveText: "a helical motion around the subject", durationSec: 5, motion: "live" as const },
+      { id: "s2", order: 2, characterIds: ["c1"], locationId: "l1", action: "She turns her head left.", camera: "medium" as const, cameraMove: "static" as const, durationSec: 5, motion: "live" as const },
+    ],
+  });
+  it("a person is never an ambient still (R6)", () => {
+    const l = base();
+    l.shots[0]!.motion = "ambient" as never;
+    expect(checkShotList(ShotListSchema.parse(l)).join(" ")).toMatch(/s1 is "ambient" but shows c1/);
+    const empty = base();
+    Object.assign(empty.shots[0]!, { motion: "ambient", characterIds: [] });
+    expect(checkShotList(ShotListSchema.parse(empty))).toEqual([]);
+  });
+  it("an outdoor place has no indoor words (R2)", () => {
+    const l = base();
+    l.locations[0]!.light = "warm light from a window";
+    expect(checkShotList(ShotListSchema.parse(l)).join(" ")).toMatch(/l1 is outdoors .* "window"/);
+  });
+  it("live shots at the model's native length (R7)", () => {
+    const l = ShotListSchema.parse(base());
+    expect(checkTargetLength(l, 10, 5)).toEqual([]);
+    l.shots[1]!.durationSec = 3;
+    expect(checkTargetLength(l, 10, 5).join(" ")).toMatch(/s2 must each be exactly 5s/);
+  });
+});

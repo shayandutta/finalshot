@@ -54,7 +54,7 @@ export interface PlanLite {
   title: string;
   characters: { id: string; name: string }[];
   locations: { id: string; name: string; description: string }[];
-  shots: { id: string; action: string; camera: string; durationSec: number; characterIds: string[]; locationId: string | null; motion?: string }[];
+  shots: { id: string; action: string; camera: string; durationSec: number; characterIds: string[]; locationId: string | null; motion?: string; cameraMove?: string; cameraMoveText?: string }[];
 }
 
 export interface LedgerEntry { id: string; label: string; ok: boolean | null; detail: string }

@@ -73,6 +73,10 @@ export const NOT_SHIPPABLE = [
   { name: "HoloCine", licence: "CC BY-NC-SA 4.0 (non-commercial)", use: "internal study and bake-off experiments only" },
 ] as const;
 
+/** R7: the clip length a video model is trained on (Wan 2.2 A14B: 81 frames at 16 fps = 5 s). */
+export const NATIVE_CLIP_SEC: Record<string, number> = { "modal:wan22": 5 };
+export const nativeClipSec = (modelId: string | null | undefined): number | undefined => (modelId ? NATIVE_CLIP_SEC[modelId] : undefined);
+
 export const isShippableVideoModel = (id: string) => VIDEO_MODELS.find((m) => m.id === id)?.shippable !== false;
 
 /** The video model picker in the composer: what the user can choose per film. */

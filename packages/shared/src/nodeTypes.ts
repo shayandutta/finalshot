@@ -7,6 +7,13 @@ export type NodeType = z.infer<typeof NodeTypeSchema>;
 
 export const CAMERAS = ["wide", "medium", "close", "over_shoulder"] as const;
 
+/**
+ * What the camera does during a shot (ViMax: camera movement is described apart from what the
+ * people do). When the user named a move, their own words travel verbatim in cameraMoveText.
+ */
+export const CAMERA_MOVES = ["static", "pan", "tilt", "dolly_in", "dolly_out", "truck", "pedestal", "crane", "orbit", "helical", "tracking", "drone", "handheld"] as const;
+export type CameraMove = (typeof CAMERA_MOVES)[number];
+
 export const ParamsSchemas = {
   character_sheet: z.object({
     description: z.string().min(1).max(2000),
@@ -14,6 +21,8 @@ export const ParamsSchemas = {
   }),
   location_ref: z.object({
     description: z.string().min(1).max(2000),
+    interior: z.boolean().optional(), // false = open air (no rooms, windows or ceilings)
+    light: z.string().max(300).optional(), // this place's own light, written by the planner
   }),
   shot_keyframe: z.object({
     action: z.string().min(1).max(2000),
@@ -23,6 +32,8 @@ export const ParamsSchemas = {
     motionPrompt: z.string().min(1).max(2000),
     durationSec: z.number().int().min(1).max(10),
     motion: z.enum(["live", "ambient"]).optional(), // ambient -> living still (still:ffmpeg)
+    cameraMove: z.enum(CAMERA_MOVES).optional(),
+    cameraMoveText: z.string().max(300).optional(), // the user's own words for the move, verbatim
   }),
   final_film: z.object({
     // ordered shot_video node ids; empty means "use edge order"
@@ -45,7 +56,7 @@ export const INPUT_RULES: Record<NodeType, { from: NodeType; min: number; max: n
   character_sheet: [],
   location_ref: [],
   shot_keyframe: [
-    { from: "character_sheet", min: 1, max: Infinity },
+    { from: "character_sheet", min: 0, max: Infinity }, // 0: places and things without people (a candle, a landscape)
     { from: "location_ref", min: 0, max: 1 },
   ],
   shot_video: [{ from: "shot_keyframe", min: 1, max: 1 }],

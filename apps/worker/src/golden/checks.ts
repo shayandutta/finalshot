@@ -78,7 +78,7 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
     run.clips.length ? run.clips.map((c) => `${c.shotId} ${c.duration.toFixed(1)}s@${c.fps}fps`).join(", ") : `planned ${plan?.shots.map((s) => `${s.id} ${s.durationSec}s`).join(", ") ?? "-"}`);
 
   // camera locks: verbatim in the plan, and (full runs) in the video prompts
-  const planText = plan ? plan.shots.map((s) => `${s.camera} ${s.action}`).join(" ") : "";
+  const planText = plan ? plan.shots.map((s) => `${s.camera} ${s.cameraMove ?? ""} ${s.cameraMoveText ?? ""} ${s.action}`).join(" ") : "";
   const videoPrompts = run.jobs.filter((j) => j.type === "shot_video").map((j) => String(j.request?.prompt ?? "")).join(" ");
   let cameraCarried = 0;
   for (const word of idea.locks.camera ?? []) {

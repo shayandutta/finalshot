@@ -123,13 +123,12 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
     try {
       const shots = await Promise.all(
         batch.map(async ({ job, keyframe }): Promise<ManifestShot & { image?: Buffer }> => {
-          const params = job.node.params as { motionPrompt: string; durationSec: number };
-          const camera = (keyframe.params as { camera?: Camera }).camera;
+          const params = job.node.params as { motionPrompt: string; durationSec: number; cameraMove?: string; cameraMoveText?: string };
           return {
             shotId: job.id,
             keyframe: `${job.id}.png`,
             image: keyframe.status === "succeeded" && keyframe.outputKey ? await deps.storage.get(keyframe.outputKey) : undefined,
-            prompt: motionPrompt(params.motionPrompt, camera).slice(0, 800), // one simple motion + a camera move (Wan dialect)
+            prompt: motionPrompt(params.motionPrompt, params.cameraMove, params.cameraMoveText).slice(0, 800), // camera move (verbatim user words) + one simple motion (Wan dialect)
             seed: job.node.seed,
             width: size.width,
             height: size.height,

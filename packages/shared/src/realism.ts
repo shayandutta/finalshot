@@ -38,14 +38,16 @@ export function triggersIn(text: string): string[] {
 
 export type Camera = "wide" | "medium" | "close" | "over_shoulder";
 
-/** The default look: photographic, with real cinematography rules (not just "cinematic"). */
+/**
+ * The Look (ROADMAP R2): the medium and the photographic texture only. Light, framing and acting
+ * are NOT fixed phrases any more: light comes from each location's own "light" field, framing from
+ * the shot's camera size, behaviour from the shot itself. (A fixed "light from a window" sentence on
+ * every prompt turned an outdoor cliff into a room: Mountain Wanderer, 2026-11-20.)
+ */
 export const PHOTOGRAPHIC_LOOK = {
   id: "photographic",
   medium: "Candid 35mm film photograph",
-  light: "one motivated key light with a contrasting cooler fill from a window or ambient source, soft natural shadows",
-  framing: "off-centre framing on the rule of thirds with a slightly out-of-focus foreground element for depth",
-  texture: "natural skin texture with pores and small imperfections, stray hairs, fabric creases, a lived-in place with small everyday clutter, subtle film grain",
-  acting: "everyday behaviour as if filmed by a hidden camera, not looking into the lens",
+  texture: "natural skin texture with pores and small imperfections, stray hairs, fabric creases, subtle film grain",
 } as const;
 
 export const LENS: Record<Camera, string> = {
@@ -61,27 +63,45 @@ const sentence = (s: string) => {
 };
 
 /**
- * FLUX.2 dialect: natural-language sentences, MEDIUM FIRST (FLUX.2 has no negative prompt,
- * so "not cartoon" can backfire): medium -> subject/action -> setting -> light -> lens -> texture.
+ * FLUX.2 dialect: natural-language sentences, MEDIUM FIRST (FLUX.2 has no negative prompt, so
+ * every avoidance is phrased positively): medium -> subject/action -> setting -> its light -> lens -> texture.
  */
-export function realisticPrompt(parts: { medium?: string; subject: string; setting?: string; camera?: Camera; extra?: string[] }): string {
+export function realisticPrompt(parts: { medium?: string; subject: string; setting?: string; light?: string; camera?: Camera; extra?: string[] }): string {
   const L = PHOTOGRAPHIC_LOOK;
   return filterTriggers([
     sentence(parts.medium ?? L.medium),
     sentence(parts.subject),
     parts.setting ? sentence(parts.setting) : "",
-    sentence(L.light),
-    parts.camera ? sentence(`${LENS[parts.camera]}, ${L.framing}`) : "",
+    parts.light ? sentence(parts.light) : "",
+    parts.camera ? sentence(LENS[parts.camera]) : "",
     sentence(L.texture),
     ...(parts.extra ?? []).map(sentence),
   ].filter(Boolean).join(" "));
 }
 
+/** One plain phrase per camera move, used when the user didn't name the move in their own words. */
+export const CAMERA_MOVE_PHRASE: Record<string, string> = {
+  static: "a locked-off static camera",
+  pan: "a slow pan",
+  tilt: "a slow tilt",
+  dolly_in: "a slow dolly in towards the subject",
+  dolly_out: "a slow dolly out away from the subject",
+  truck: "a slow sideways tracking move",
+  pedestal: "the camera rises slowly",
+  crane: "a slow crane move rising over the scene",
+  orbit: "the camera orbits slowly around the subject",
+  helical: "the camera circles around the subject while slowly rising, a helical move",
+  tracking: "the camera tracks alongside the subject",
+  drone: "an aerial drone shot following from above",
+  handheld: "a handheld camera",
+};
+
 /**
- * Wan / FastWan dialect: ONE simple, physically clear motion plus a camera move, short.
- * (Video models fail on complex choreography.)
+ * Wan / FastWan dialect (ViMax motion_desc): the camera move, then ONE simple, physically clear
+ * subject motion. The user's own camera words go in unchanged (`moveText`); otherwise the plan's
+ * move. Never a stock camera phrase. Positive phrasing only (guidance 1.0: negatives do nothing).
  */
-export function motionPrompt(action: string, camera?: Camera): string {
-  const move = camera === "close" ? "slow subtle push-in" : camera === "wide" ? "slow steady dolly" : "gentle handheld drift";
-  return filterTriggers(`${sentence(action)} Natural, unhurried movement, realistic physics. Camera: ${move}. Live-action footage, natural light.`);
+export function motionPrompt(action: string, move?: string, moveText?: string): string {
+  const camera = moveText?.trim() ? moveText.trim() : CAMERA_MOVE_PHRASE[move ?? "static"] ?? CAMERA_MOVE_PHRASE.static!;
+  return filterTriggers(`Camera: ${sentence(camera)} ${sentence(action)} Natural, unhurried movement, realistic physics. Live-action footage.`);
 }

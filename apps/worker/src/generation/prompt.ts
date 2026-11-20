@@ -1,5 +1,5 @@
 import type { GenInput } from "@frameloop/providers";
-import { motionPrompt, PHOTOGRAPHIC_LOOK, realisticPrompt, type Camera, type NodeType } from "@frameloop/shared";
+import { motionPrompt, realisticPrompt, type Camera, type NodeType } from "@frameloop/shared";
 
 interface NodeLike {
   type: string;
@@ -8,7 +8,7 @@ interface NodeLike {
 }
 
 
-const p = (n: NodeLike) => n.params as Record<string, string | number | undefined>;
+const p = (n: NodeLike) => n.params as Record<string, string | number | boolean | undefined>;
 
 /**
  * Turn a node + its parents into a model prompt. Parent descriptions are
@@ -29,21 +29,26 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
         extra: ["The whole body is visible from head to shoes, arms relaxed at the sides", "Exactly one person, shown once. No text, no labels, no other views or poses"],
       });
     case "location_ref":
-      return realisticPrompt({ medium: "Candid 35mm film photograph of an empty place", subject: desc(node), camera: "wide", extra: ["No people in the frame"] });
+      // the place's own light; open-air places say so positively (no negative prompts on FLUX)
+      return realisticPrompt({
+        medium: `Candid 35mm film photograph of an empty ${params.interior === false ? "open-air place outdoors" : "place"}`,
+        subject: desc(node), light: params.light ? String(params.light) : undefined, camera: "wide",
+        extra: ["The place is empty of people"],
+      });
     case "shot_keyframe": {
       const chars = parents.filter((x) => x.type === "character_sheet").map(desc);
       const loc = parents.find((x) => x.type === "location_ref");
       const camera = String(params.camera ?? "medium") as Camera;
+      const lp = loc ? p(loc) : undefined;
       return realisticPrompt({
         subject: `${camera.replace("_", " ")} shot. ${String(params.action ?? "")}${chars.length ? ` The ${chars.length === 1 ? "person" : "people"}: ${chars.join("; ")}` : ""}`,
-        setting: loc ? `Setting: ${desc(loc)}` : undefined,
+        setting: loc ? `Setting${lp?.interior === false ? ", outdoors in the open air" : ""}: ${desc(loc)}` : undefined,
+        light: lp?.light ? String(lp.light) : undefined,
         camera,
-        extra: [PHOTOGRAPHIC_LOOK.acting],
       });
     }
     case "shot_video": {
-      const kf = parents.find((x) => x.type === "shot_keyframe");
-      return motionPrompt(String(params.motionPrompt ?? ""), (kf ? p(kf).camera : undefined) as Camera | undefined);
+      return motionPrompt(String(params.motionPrompt ?? ""), params.cameraMove ? String(params.cameraMove) : undefined, params.cameraMoveText ? String(params.cameraMoveText) : undefined);
     }
     default:
       return "";

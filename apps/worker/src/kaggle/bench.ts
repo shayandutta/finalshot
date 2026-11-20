@@ -36,7 +36,7 @@ async function main() {
   try {
     const list = await Promise.all(Array.from({ length: shots }, async (_, i) => ({
       shotId: `bench-${i + 1}`, keyframe: `bench-${i + 1}.png`, image: await readFile(join(paratha, `keyframe${(i % 3) + 1}.png`)),
-      prompt: motionPrompt(actions[i % actions.length]!, "medium"), seed: 100 + i, width: 480, height: 832, numFrames: framesFor(seconds, 24), fps: 24,
+      prompt: motionPrompt(actions[i % actions.length]!, "static"), seed: 100 + i, width: 480, height: 832, numFrames: framesFor(seconds, 24), fps: 24,
     })));
     const t0 = Date.now();
     await adapter.startRun(runId, out, list, 3);

@@ -20,14 +20,19 @@ describe("realism prompt adapter (§5.10)", () => {
     expect(p).toMatch(/^Candid 35mm film photograph\./);
     expect(p.indexOf("Leo tears")).toBeLessThan(p.indexOf("Setting:"));
     expect(p).toMatch(/85mm lens, shallow depth of field/);
-    expect(p).toMatch(/contrasting cooler fill/); // two light colours, not one amber
+    expect(p).not.toMatch(/window|cooler fill|clutter|out-of-focus foreground/); // R2: no fixed light/framing phrases
+    const lit = realisticPrompt({ subject: "wide shot. A woman stands on a cliff edge", setting: "Setting, outdoors in the open air: a misty canyon", light: "Soft overcast morning light, mist in the valley", camera: "wide" });
+    expect(lit).toContain("Soft overcast morning light, mist in the valley.");
     expect(p).toMatch(/natural skin texture with pores/);
     expect(p).not.toMatch(/\bnot (a )?cartoon\b/i);
     expect(triggersIn(p)).toEqual([]);
   });
 
   it("video prompts: one simple motion + a camera move, live action", () => {
-    const m = motionPrompt("Leo takes another bite.", "close");
-    expect(m).toBe("Leo takes another bite. Natural, unhurried movement, realistic physics. Camera: slow subtle push-in. Live-action footage, natural light.");
+    expect(motionPrompt("Leo takes another bite.", "dolly_in")).toBe("Camera: a slow dolly in towards the subject. Leo takes another bite. Natural, unhurried movement, realistic physics. Live-action footage.");
+    // the user's own camera words travel verbatim (Mountain Wanderer lost "helical" to "gentle handheld drift")
+    const m = motionPrompt("She shifts her weight and looks around.", "helical", "a helical motion around the subject");
+    expect(m).toContain("Camera: a helical motion around the subject.");
+    expect(m).not.toMatch(/handheld|drift/);
   });
 });

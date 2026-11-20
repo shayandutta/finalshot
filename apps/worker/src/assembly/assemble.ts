@@ -45,7 +45,7 @@ export async function assembleFilm(clips: Buffer[], size: { width: number; heigh
       inputs.push("-i", file);
       // tpad clones the last frame if the source is a few frames short; trim makes the count exact
       filters.push(
-        `[${v}:v]deflicker=mode=pm:size=5,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${FPS},format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${frames},setpts=PTS-STARTPTS[v${i}]`,
+        `[${v}:v]deflicker=mode=pm:size=5,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=${FPS},format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${frames},setpts=PTS-STARTPTS[v${i}]`,
       );
       if (hasAudio[i] ?? info.audio) {
         filters.push(`[${v}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=end=${seconds},asetpts=PTS-STARTPTS[a${i}]`);
