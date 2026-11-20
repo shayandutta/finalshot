@@ -9,6 +9,8 @@
     "build:packages": "pnpm -r --filter \"./packages/*\" build",
     "predev": "pnpm build:packages",
     "dev": "pnpm -r --parallel --filter \"./apps/*\" dev",
+    "dev:supervised": "node scripts/dev-supervised.mjs",
+    "health": "node scripts/health.mjs",
     "build": "pnpm -r build",
     "test": "pnpm -r --workspace-concurrency=1 test",
     "typecheck": "pnpm -r typecheck",
