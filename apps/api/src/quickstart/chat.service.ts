@@ -1,9 +1,9 @@
 import { ConflictException, Injectable, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import type { Prisma } from "@frameloop/db";
-import { agentPlanPrompt, DESCRIBE_REFERENCE_SYSTEM, SHOTLIST_SYSTEM } from "@frameloop/llm";
+import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, SHOTLIST_SYSTEM } from "@frameloop/llm";
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
-  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec } from "@frameloop/shared";
+  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, shotCountRange } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -278,22 +278,30 @@ export class QuickstartChatService implements OnModuleDestroy {
     try {
       await step("read", async () => ({ value: null, note: `${words(text)} words` }));
       const references = await step("understand", async () => {
-        const notes = await this.describeReferences(projectId, attachmentIds);
-        return { value: notes, note: previous ? "revising the current plan" : notes.length ? `${notes.length} reference image(s)` : undefined };
+        const refs = await this.classifyReferences(projectId, attachmentIds, text);
+        return { value: refs, note: previous ? "revising the current plan" : refs.length ? refs.map((r) => `reference: ${r.role}`).join(", ") : undefined };
       });
       // R7: live shots at the video model's native clip length (5 s on Wan 2.2)
       const project = await this.prisma.db.project.findUnique({ where: { id: projectId }, select: { videoModelId: true } });
       const clipSec = nativeClipSec(defaultModel("shot_video", project?.videoModelId).modelId);
+      const shotRange = shotCountRange(s.durationSec, clipSec);
+      const refNotes = references.map((r) => r.role === "location" ? `The user's photo of the PLACE (it becomes the location; set the film in it${r.interior === false ? ", outdoors" : ""}): ${r.description}`
+        : r.role === "style" ? `The user's photo for the COLOURS, LIGHT AND MOOD only: ${r.description}`
+        : `The user's photo of a ${r.role === "character" ? "PERSON (their look becomes a character's appearance)" : "SUBJECT (an animal or object to appear in the film)"}: ${r.description}`);
       const { value: planned, repairs } = await step("plan", async () => {
         const r = await this.llm.client.structured(ShotListSchema, {
           purpose: "shotlist",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references, previousPlan: previous, clipSec }),
+          prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange }),
           projectId,
           check: (l) => [...checkShotList(l), ...lengthCheck(l, s.durationSec, clipSec)],
         });
         return { value: r, note: `${r.value.characters.length} characters · ${r.value.locations.length} locations · ${r.value.shots.length} shots` };
       });
+      // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role
+      const timed = assignDurations(planned, s.durationSec, clipSec);
+      // a follow-up without new photos keeps the photos (and their roles) the plan already had
+      Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
         const problems = [...checkShotList(planned), ...lengthCheck(planned, s.durationSec, clipSec)];
         if (problems.length) throw new Error(problems[0]);
@@ -322,26 +330,31 @@ export class QuickstartChatService implements OnModuleDestroy {
     await this.emit({ type: "plan.ready", projectId, sessionId });
   }
 
-  /** Vision model turns each attached reference photo into a short look description (stored on the asset). */
-  private async describeReferences(projectId: string, ids: string[]): Promise<string[]> {
+  /**
+   * Each attached photo gets a ROLE (ROADMAP A2.4): the location plate, a person's or subject's
+   * identity, or the colour/mood. The photo itself is then fed to the image model in that role;
+   * the description only helps the planner write the shots.
+   */
+  private async classifyReferences(projectId: string, ids: string[], idea: string): Promise<{ assetId: string; assetKey: string; role: "location" | "character" | "subject" | "style"; interior?: boolean; description: string }[]> {
     if (!ids.length) return [];
     const assets = await this.prisma.db.userAsset.findMany({ where: { id: { in: ids }, status: "ready" } });
-    const notes: string[] = [];
+    const out = [];
     for (const a of assets) {
-      if (!a.description) {
-        const { value } = await this.llm.client.structured(z.object({ description: z.string().min(3).max(400) }), {
-          purpose: "reference",
-          system: DESCRIBE_REFERENCE_SYSTEM,
-          prompt: "Describe this reference image.",
-          images: [{ mimeType: a.mimeType, data: await this.storage.storage.get(a.storageKey) }],
-          projectId,
-        });
-        a.description = value.description;
-        await this.prisma.db.userAsset.update({ where: { id: a.id }, data: { description: value.description } });
-      }
-      notes.push(a.description);
+      const { value } = await this.llm.client.structured(z.object({
+        role: z.enum(["location", "character", "subject", "style"]).default("character"),
+        interior: z.boolean().optional(),
+        description: z.string().min(3).max(400),
+      }), {
+        purpose: "reference",
+        system: CLASSIFY_REFERENCE_SYSTEM,
+        prompt: `The user's idea: ${idea.slice(0, 1500)}\n\nWhat is this reference image for?`,
+        images: [{ mimeType: a.mimeType, data: await this.storage.storage.get(a.storageKey) }],
+        projectId,
+      });
+      if (a.description !== value.description) await this.prisma.db.userAsset.update({ where: { id: a.id }, data: { description: value.description } });
+      out.push({ assetId: a.id, assetKey: a.storageKey, role: value.role, interior: value.interior, description: value.description });
     }
-    return notes;
+    return out;
   }
 
   private async persistStep(sessionId: string, projectId: string, messages: ChatMessage[], st: StepState) {
@@ -382,6 +395,15 @@ export function outputLimits(videoModelId: string): OutputLimits {
     smokeClipSec: kaggle && env.KAGGLE_SMOKE ? 17 / 24 : null, // smoke test: 17 frames at 24fps
     minClipSec: videoModelId.startsWith("fal:") ? 4 : 0, // Seedance clips are 4-15s
   };
+}
+
+/** The user's photos, by role, onto the plan (targets: the first location / character / subject). */
+function attachReferences(plan: ShotList, refs: { assetId: string; assetKey: string; role: "location" | "character" | "subject" | "style"; interior?: boolean; description: string }[]): ShotList {
+  const target = (role: string) => role === "location" ? plan.locations[0]?.id : role === "character" ? plan.characters[0]?.id : role === "subject" ? plan.subjects[0]?.id : undefined;
+  const references = refs.map((r) => ({ assetId: r.assetId, assetKey: r.assetKey, role: r.role, description: r.description, ...(target(r.role) ? { targetId: target(r.role) } : {}) }));
+  const plate = refs.find((r) => r.role === "location" && r.interior !== undefined);
+  const locations = plate && plan.locations[0] ? [{ ...plan.locations[0], interior: plate.interior }, ...plan.locations.slice(1)] : plan.locations;
+  return { ...plan, references, locations };
 }
 
 /** Replayed fixtures (LLM_PROVIDER=fixture) are fixed 20s plans, so only real LLM plans are held to the chosen length. */

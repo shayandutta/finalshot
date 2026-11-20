@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appearanceText, characterDescription, checkShotList, checkTargetLength, deliveredSeconds, ShotListSchema, type ShotList } from "./shotList";
+import { appearanceText, assignDurations, characterDescription, checkShotList, checkTargetLength, deliveredSeconds, identityIds, ShotListSchema, type ShotList } from "./shotList";
 
 const base = (): ShotList =>
   ShotListSchema.parse(JSON.parse(readFileSync(join(__dirname, "../../../fixtures/llm/shotlist/default.json"), "utf8")));
@@ -54,11 +54,18 @@ describe("locked character appearance", () => {
 });
 
 describe("target length and delivered length", () => {
-  it("holds the plan to the chosen length +/- 10%", () => {
-    expect(checkTargetLength(base(), 20)).toEqual([]); // 5+4+5+6
-    expect(checkTargetLength(base(), 10)[0]).toMatch(/add up to 20s.*between 9 and 11s/);
-    expect(checkTargetLength(base(), 22)).toEqual([]); // 20 is within 19.8..24.2
-    expect(checkTargetLength(base(), 24)[0]).toMatch(/between 21 and 27s/);
+  it("the planner only picks the shot count; code assigns lengths that sum exactly (R7)", () => {
+    expect(checkTargetLength(base(), 20)).toEqual([]); // 4 shots, 20s: 3..6 shots allowed
+    expect(checkTargetLength(base(), 10)[0]).toMatch(/between 2 and 3 shots/); // 4 shots can't be 3s+ each in 10s
+    expect(checkTargetLength(base(), 60)[0]).toMatch(/between 8 and 20 shots/);
+    expect(checkTargetLength(base(), 20, 5)).toEqual([]); // Wan: exactly 4 x 5s
+    expect(checkTargetLength(base(), 10, 5)[0]).toMatch(/exactly 2 shots/);
+    const timed = assignDurations(base(), 20);
+    expect(timed.shots.reduce((t, x) => t + x.durationSec, 0)).toBe(20);
+    expect(timed.shots.every((x) => x.durationSec >= 3 && x.durationSec <= 8)).toBe(true);
+    const weighted = assignDurations({ ...base(), shots: base().shots.map((x, i) => ({ ...x, weight: i === 0 ? 3 : 1 })) }, 20);
+    expect(weighted.shots.find((x) => x.order === 1)!.durationSec).toBeGreaterThan(weighted.shots.find((x) => x.order === 2)!.durationSec);
+    expect(assignDurations(base(), 20, 5).shots.every((x) => x.durationSec === 5)).toBe(true);
   });
   it("reports what the provider really delivers", () => {
     expect(deliveredSeconds(base(), { mode: "free", maxClipSec: 3, smokeClipSec: null, minClipSec: 0 })).toBe(12);
@@ -86,8 +93,8 @@ describe("A2 planner rules (ROADMAP R2, R6, R7)", () => {
     characters: [{ id: "c1", name: "Mara", description: "a hiker", appearance: { face: "oval", hair: "dark brown ponytail", build: "slim", outfit: "grey hooded jacket", footwear: "brown boots" } }],
     locations: [{ id: "l1", name: "Cliff", description: "a rock ledge over a misty canyon", interior: false, light: "soft overcast morning light" }],
     shots: [
-      { id: "s1", order: 1, characterIds: ["c1"], locationId: "l1", action: "She stands at the edge and looks around.", camera: "wide" as const, cameraMove: "helical" as const, cameraMoveText: "a helical motion around the subject", durationSec: 5, motion: "live" as const },
-      { id: "s2", order: 2, characterIds: ["c1"], locationId: "l1", action: "She turns her head left.", camera: "medium" as const, cameraMove: "static" as const, durationSec: 5, motion: "live" as const },
+      { id: "s1", order: 1, characterIds: ["c1"], locationId: "l1", action: "She stands at the edge and looks around.", firstFrame: "Wide shot, eye level. She stands at the cliff edge in the right third, small, facing away towards the canyon.", camera: "wide" as const, cameraMove: "helical" as const, cameraMoveText: "a helical motion around the subject", durationSec: 5, motion: "live" as const },
+      { id: "s2", order: 2, characterIds: ["c1"], locationId: "l1", action: "She turns her head left.", firstFrame: "Medium shot, low angle. She stands in the centre, head turned slightly left, jacket hood down.", camera: "medium" as const, cameraMove: "static" as const, durationSec: 5, motion: "live" as const },
     ],
   });
   it("a person is never an ambient still (R6)", () => {
@@ -105,8 +112,29 @@ describe("A2 planner rules (ROADMAP R2, R6, R7)", () => {
   });
   it("live shots at the model's native length (R7)", () => {
     const l = ShotListSchema.parse(base());
-    expect(checkTargetLength(l, 10, 5)).toEqual([]);
-    l.shots[1]!.durationSec = 3;
-    expect(checkTargetLength(l, 10, 5).join(" ")).toMatch(/s2 must each be exactly 5s/);
+    expect(checkTargetLength(l, 10, 5)).toEqual([]); // 2 x 5s
+    expect(checkTargetLength({ ...l, shots: [...l.shots, { ...l.shots[1]!, id: "s3", order: 3 }] }, 10, 5)[0]).toMatch(/exactly 2 shots/);
+    expect(assignDurations({ ...l, shots: l.shots.map((x) => ({ ...x, durationSec: 3 })) }, 10, 5).shots.map((x) => x.durationSec)).toEqual([5, 5]);
+  });
+});
+
+describe("films without people; identity only for recurring subjects (A2 step 2)", () => {
+  const candle = () => ShotListSchema.parse({
+    title: "Candle", realPeople: [], characters: [],
+    subjects: [{ id: "x1", name: "Candle", kind: "object", description: "a white pillar candle on a dark wooden table" }],
+    locations: [{ id: "l1", name: "Dark room", description: "a dark room with a wooden table", interior: true, light: "a single candle flame, warm, the rest in shadow" }],
+    shots: [{ id: "s1", order: 1, characterIds: [], subjectIds: ["x1"], locationId: "l1", firstFrame: "Close shot, eye level. The candle stands in the centre, flame upright, background in shadow.", action: "The flame flickers.", camera: "close", durationSec: 5, motion: "live" }],
+  });
+  it("a film with zero people plans and checks clean; the subject is live, never a still", () => {
+    expect(checkShotList(candle())).toEqual([]);
+    const still = candle();
+    still.shots[0]!.motion = "ambient";
+    expect(checkShotList(still).join(" ")).toMatch(/ambient" but shows x1/);
+  });
+  it("an identity reference only for subjects/people in 2+ shots (or with a user photo)", () => {
+    const one = candle();
+    expect([...identityIds(one)]).toEqual([]);
+    const two = { ...one, shots: [...one.shots, { ...one.shots[0]!, id: "s2", order: 2, camera: "wide" as const, firstFrame: "Wide shot, high angle. The table in the lower third with the candle at its far end." }] };
+    expect([...identityIds(two)]).toEqual(["x1"]);
   });
 });

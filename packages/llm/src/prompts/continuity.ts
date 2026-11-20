@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v4";
+export const CONTINUITY_PROMPT_VERSION = "continuity-v5"; // v5: keyframes also scored against their planned first frame (shotMatch, interior)
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -68,6 +68,8 @@ export interface ContinuityPromptInput {
   action: string;
   frames?: number; // default 4
   otherShots?: number; // keyframes of other shots of the same film
+  /** keyframes: the planned first frame (ROADMAP R3, ViMax "description accuracy") */
+  shotPlan?: string;
 }
 
 /** Explains which attached image is which. Images are sent in this exact order. */
@@ -84,5 +86,12 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
   const count = input.frames ?? 4;
   const at = count === 4 ? ["start", "one third in", "two thirds in", "end"] : count === 1 ? ["the keyframe, a still image"] : Array.from({ length: count }, (_, i) => `frame ${i + 1}`);
   for (let i = 0; i < count; i++) lines.push(`Image ${n++}: shot frame ${i + 1} (${at[i]}).`);
-  return [`The shot: ${input.action}`, "The film's look: photographic, live action.", "", ...lines, "", "Return one verdict for the whole shot."].join("\n");
+  const plan = input.shotPlan ? [
+    "",
+    `THE PLANNED FIRST FRAME (source of truth for this keyframe's composition): ${input.shotPlan}`,
+    "For this keyframe, also judge the composition against that plan:",
+    "- shotMatch 0-10: shot size and camera angle as planned; each person or subject where the plan puts them (left/centre/right, near/far), facing the planned way, in the planned pose; the planned place. A frame that ignores the plan (for example a person standing centred facing the camera when the plan says she stands at a cliff edge looking away) = 3 or less.",
+    "- interior: true if the frame shows an indoor space (a room, even with a window to the outside), false for open air.",
+  ] : [];
+  return [`The shot: ${input.action}`, "The film's look: photographic, live action.", ...plan, "", ...lines, "", "Return one verdict for the whole shot."].join("\n");
 }

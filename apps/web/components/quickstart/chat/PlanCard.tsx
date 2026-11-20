@@ -49,6 +49,14 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
         </div>
       </div>
       <p className="mt-5 text-[15.5px] leading-[1.75] text-[#D0D0D0]">{paragraph}</p>
+      {(plan.locks?.length ?? 0) > 0 && (
+        <div className="mt-4" aria-label="Your instructions">
+          <p className="text-[13px] text-[#8A8A8A]">Your instructions, kept word for word</p>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {plan.locks!.map((l, i) => <li key={i} className="rounded-full border border-[#2A2A2A] px-3 py-1 text-[13px] text-[#CFCFCF]" title={l.kind.replace("_", " ")}>{l.text}</li>)}
+          </ul>
+        </div>
+      )}
       {(plan.realPeople?.length ?? 0) > 0 && live && !msg.superseded && (
         <div role="note" className="mt-4 flex flex-wrap items-center gap-3 rounded-[6px] border border-[#F5A524]/40 bg-[#F5A524]/10 px-3.5 py-3 text-[14px] text-[#F5C46B]">
           <span className="flex-1">We only make films with fictional people ({plan.realPeople!.join(", ")}). Want me to make them fictional?</span>

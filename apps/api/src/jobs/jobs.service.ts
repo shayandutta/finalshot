@@ -139,6 +139,7 @@ export class JobsService {
   async estimate(tx: Tx, node: Node, modelId = node.modelId): Promise<{ credits: number; usd: number }> {
     const params = node.params as Record<string, unknown>;
     if (node.type === "final_film") return { credits: estimateCredits("final_film", params), usd: 0 };
+    if (modelId === UPLOAD_MODEL) return { credits: 0, usd: 0 }; // the user's own photo, copied
     const adapter = this.registry.get(modelId);
     const project = await tx.project.findUnique({ where: { id: node.projectId }, select: { aspect: true } });
     const size = adapter.capabilities.kind === "video" ? videoSizeFor(project?.aspect, node.modelId) : imageSizeFor(project?.aspect, node.type);
@@ -237,7 +238,7 @@ export class JobsService {
    */
   private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string) {
     const assembly = node.type === "final_film";
-    const provider = assembly ? "ffmpeg" : this.registry.get(node.modelId).id;
+    const provider = assembly ? "ffmpeg" : node.modelId === UPLOAD_MODEL ? UPLOAD_MODEL : this.registry.get(node.modelId).id;
     const { credits: estimate, usd: estimateUsd } = await this.estimate(tx, node);
     await assertBudget(tx, node.projectId, estimateUsd); // refuses (402) above FILM_BUDGET_USD / DAILY_SPEND_USD
 
@@ -250,6 +251,9 @@ export class JobsService {
     return { jobId: job.id, estimate };
   }
 }
+
+/** A location plate that IS the user's photo (role "location"): copied by the worker, no provider. */
+const UPLOAD_MODEL = "upload:reference";
 
 const sum = (jobs: { costEstimate: number }[]) => jobs.reduce((s, j) => s + j.costEstimate, 0);
 

@@ -8,7 +8,7 @@ interface NodeLike {
 }
 
 
-const p = (n: NodeLike) => n.params as Record<string, string | number | boolean | undefined>;
+const p = (n: NodeLike) => n.params as Record<string, string | number | boolean | string[] | undefined>;
 
 /**
  * Turn a node + its parents into a model prompt. Parent descriptions are
@@ -19,15 +19,25 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
   const params = p(node);
   const desc = (n: NodeLike) => String(p(n).description ?? "").replace(/\.+$/, "");
   switch (node.type as NodeType) {
-    case "character_sheet":
-      // ONE front-facing full-body photo. Never a front/side/back sheet: image models copy the
-      // layout of reference images, so a 3-view sheet put 3 copies of the man into keyframes.
+    case "character_sheet": {
+      // ONE identity photo per recurring person/animal/thing. Never a front/side/back sheet: image
+      // models copy the layout of reference images, so a 3-view sheet put 3 copies into keyframes.
+      const kind = String(params.kind ?? "person");
+      const fromPhoto = params.referenceAssetKey ? [`Image 1 is the user's photo: keep this ${kind === "person" ? "person's face, hair, build and clothes" : `${kind}'s exact look, shape and colours`}`] : [];
+      if (kind !== "person") {
+        return realisticPrompt({
+          medium: kind === "product" ? "Studio product photograph of one object, centred" : `Photograph of one ${kind === "animal" ? "animal" : kind}, whole and centred`,
+          subject: desc(node), setting: "Plain light-grey studio backdrop",
+          extra: [...fromPhoto, `Exactly one ${kind}, shown once, the only thing in the frame`],
+        });
+      }
       return realisticPrompt({
         medium: "Full-body 35mm photograph of one person standing alone, facing the camera, centred",
         subject: [desc(node), params.style ? String(params.style) : ""].filter(Boolean).join(". "),
         setting: "Plain light-grey studio backdrop",
-        extra: ["The whole body is visible from head to shoes, arms relaxed at the sides", "Exactly one person, shown once. No text, no labels, no other views or poses"],
+        extra: [...fromPhoto, "The whole body is visible from head to shoes, arms relaxed at the sides", "Exactly one person, shown once, the only person in the frame"],
       });
+    }
     case "location_ref":
       // the place's own light; open-air places say so positively (no negative prompts on FLUX)
       return realisticPrompt({
@@ -36,20 +46,36 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
         extra: ["The place is empty of people"],
       });
     case "shot_keyframe": {
-      const chars = parents.filter((x) => x.type === "character_sheet").map(desc);
+      // ViMax "Image N" addressing: one line per input image, in the order they are sent. References
+      // give identity only; the composition, pose and placement come from the planned first frame.
       const loc = parents.find((x) => x.type === "location_ref");
-      const camera = String(params.camera ?? "medium") as Camera;
       const lp = loc ? p(loc) : undefined;
+      const camera = String(params.camera ?? "medium") as Camera;
+      const images: string[] = [];
+      let n = 1;
+      for (const x of parents.filter((q) => q.type === "character_sheet")) {
+        const kind = String(p(x).kind ?? "person");
+        images.push(kind === "person"
+          ? `Image ${n++} shows who ${desc(x).split(":")[0]} is: keep their face, hair and clothes exactly; their pose and place in the frame come from the description below`
+          : `Image ${n++} shows the ${kind} (${desc(x).split(":")[0]}): keep its exact look; its position comes from the description below`);
+      }
+      if (loc) {
+        images.push(lp?.assetKey
+          ? `Image ${n++} is the real place: keep its terrain, layout, light, weather and colours, and set the scene in it`
+          : `Image ${n++} is the place: keep its layout, light and colours`);
+      }
+      if (params.styleAssetKey) images.push(`Image ${n++} sets the colour grade, light and mood to match`);
+      const frame = String(params.firstFrame ?? `${camera.replace("_", " ")} shot. ${String(params.action ?? "")}`);
+      const others = Array.isArray(params.others) ? (params.others as string[]) : [];
       return realisticPrompt({
-        subject: `${camera.replace("_", " ")} shot. ${String(params.action ?? "")}${chars.length ? ` The ${chars.length === 1 ? "person" : "people"}: ${chars.join("; ")}` : ""}`,
+        subject: [...images, frame, ...others.map((o) => `In the frame: ${o}`)].join(". "),
         setting: loc ? `Setting${lp?.interior === false ? ", outdoors in the open air" : ""}: ${desc(loc)}` : undefined,
         light: lp?.light ? String(lp.light) : undefined,
         camera,
       });
     }
-    case "shot_video": {
+    case "shot_video":
       return motionPrompt(String(params.motionPrompt ?? ""), params.cameraMove ? String(params.cameraMove) : undefined, params.cameraMoveText ? String(params.cameraMoveText) : undefined);
-    }
     default:
       return "";
   }

@@ -54,6 +54,7 @@ export class GeminiTransport implements LlmTransport {
   private judgeBlockedUntil = 0;
 
   async complete(req: LlmRequest): Promise<LlmResponse> {
+    if (req.model) return this.call(req, req.model); // pinned: no fallback
     if (req.purpose !== "continuity") return this.call(req, this.opts.textModel);
     const now = this.opts.now?.() ?? Date.now();
     const fallback = this.opts.judgeOnQuota !== "wait" && this.opts.judgeFallbackModel && this.opts.judgeFallbackModel !== this.opts.visionModel ? this.opts.judgeFallbackModel : null;

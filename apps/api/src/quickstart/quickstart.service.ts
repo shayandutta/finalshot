@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { characterDescription, checkShotList, ShotListSchema, type ShotList } from "@frameloop/shared";
+import { characterDescription, checkShotList, identityIds, ShotListSchema, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -85,34 +85,40 @@ export class QuickstartService {
  * One transaction: either the whole graph appears or none of it.
  */
 async function buildGraph(tx: Prisma.TransactionClient, projectId: string, list: ShotList) {
-  const chars = new Map<string, { id: string; type: string }>();
-  const locs = new Map<string, { id: string; type: string }>();
-  for (const c of list.characters) chars.set(c.id, await createNodeIn(tx, projectId, "character_sheet", { description: characterDescription(c), style: "" }, undefined, c.id));
-  for (const l of list.locations) locs.set(l.id, await createNodeIn(tx, projectId, "location_ref", locationParams(l), undefined, l.id));
+  await syncGraph(tx, projectId, list); // one code path for new and revised plans
+  return { nodes: await tx.node.count({ where: { projectId } }), edges: await tx.edge.count({ where: { projectId } }) };
+}
 
-  const videos: { id: string; type: string }[] = [];
-  for (const shot of [...list.shots].sort((a, b) => a.order - b.order)) {
-    const kf = await createNodeIn(tx, projectId, "shot_keyframe", { action: shot.action, camera: shot.camera }, undefined, shot.id);
-    for (const cid of shot.characterIds) await connectIn(tx, projectId, chars.get(cid)!, kf);
-    if (shot.locationId) await connectIn(tx, projectId, locs.get(shot.locationId)!, kf);
+/** identity references (recurring people and subjects only), and the location plates from user photos */
+function identityItems(list: ShotList) {
+  const ids = identityIds(list);
+  const ref = (id: string) => list.references.find((r) => r.targetId === id && (r.role === "character" || r.role === "subject"));
+  return [
+    ...list.characters.filter((c) => ids.has(c.id)).map((c) => ({ id: c.id, name: c.name, params: { description: characterDescription(c), style: "", kind: "person" as const, ...(ref(c.id) ? { referenceAssetKey: ref(c.id)!.assetKey } : {}) } })),
+    ...list.subjects.filter((x) => ids.has(x.id)).map((x) => ({ id: x.id, name: x.name, params: { description: `${x.name}: ${x.description}`, style: "", kind: x.kind, ...(ref(x.id) ? { referenceAssetKey: ref(x.id)!.assetKey } : {}) } })),
+  ];
+}
 
-    const video = await createNodeIn(tx, projectId, "shot_video", videoParams(shot), undefined, shot.id);
-    if (shot.motion === "ambient") await tx.node.update({ where: { id: video.id }, data: { modelId: LIVING_STILL, provider: "still" } });
-    await connectIn(tx, projectId, kf, video);
-    videos.push(video);
-  }
-
-  const film = await createNodeIn(tx, projectId, "final_film", { shotOrder: videos.map((v) => v.id) });
-  for (const v of videos) await connectIn(tx, projectId, v, film);
-
-  await tx.project.update({ where: { id: projectId }, data: { title: list.title } });
-  return { nodes: chars.size + locs.size + videos.length * 2 + 1, edges: await tx.edge.count({ where: { projectId } }) };
+/** A keyframe: its planned first frame (R3), and one-shot people/subjects as text (no reference image). */
+function keyframeParams(shot: ShotList["shots"][number], list: ShotList) {
+  const ids = identityIds(list);
+  const others = [
+    ...list.characters.filter((c) => shot.characterIds.includes(c.id) && !ids.has(c.id)).map((c) => characterDescription(c)),
+    ...list.subjects.filter((x) => shot.subjectIds.includes(x.id) && !ids.has(x.id)).map((x) => `${x.name}: ${x.description}`),
+  ];
+  const style = list.references.find((r) => r.role === "style");
+  return {
+    action: shot.action, camera: shot.camera, firstFrame: shot.firstFrame, angle: shot.angle, people: shot.characterIds.length,
+    ...(others.length ? { others } : {}), ...(style ? { styleAssetKey: style.assetKey } : {}),
+  };
 }
 
 type Tx = Prisma.TransactionClient;
 
 /** Ambient shots are rendered by the living-still renderer instead of a video model. */
 const LIVING_STILL = "still:ffmpeg";
+/** A location whose image is the user's own photo (role "location"): copied, not generated. */
+const UPLOAD = "upload:reference";
 const videoParams = (shot: ShotList["shots"][number]) => ({
   motionPrompt: shot.action, durationSec: shot.durationSec,
   ...(shot.motion === "ambient" ? { motion: "ambient" as const } : {}),
@@ -120,8 +126,9 @@ const videoParams = (shot: ShotList["shots"][number]) => ({
   ...(shot.cameraMoveText ? { cameraMoveText: shot.cameraMoveText } : {}),
 });
 /** A place: description + its own light + indoor/outdoor (ROADMAP R2: no fixed lighting phrase). */
-const locationParams = (l: ShotList["locations"][number]) => ({
+const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
   description: `${l.name}: ${l.description}`,
+  ...(list?.references.find((r) => r.role === "location" && r.targetId === l.id) ? { assetKey: list.references.find((r) => r.role === "location" && r.targetId === l.id)!.assetKey } : {}),
   ...(l.interior !== undefined ? { interior: l.interior } : {}),
   ...(l.light ? { light: l.light } : {}),
 });
@@ -166,8 +173,14 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     await remove(existing.filter((n) => !used.has(n.id)).map((n) => n.id));
     return map;
   };
-  const chars = await refs("character_sheet", list.characters.map((c) => ({ id: c.id, name: c.name, params: { description: characterDescription(c), style: "" } })));
-  const locs = await refs("location_ref", list.locations.map((l) => ({ id: l.id, name: l.name, params: locationParams(l) })));
+  const chars = await refs("character_sheet", identityItems(list));
+  const locs = await refs("location_ref", list.locations.map((l) => ({ id: l.id, name: l.name, params: locationParams(l, list) })));
+  // a user's photo as the location plate is used as it is: no generation ($0)
+  for (const l of list.locations) {
+    const n = locs.get(l.id)!;
+    const uploaded = !!list.references.find((r) => r.role === "location" && r.targetId === l.id);
+    await tx.node.update({ where: { id: n.id }, data: uploaded ? { modelId: UPLOAD, provider: "upload" } : {} });
+  }
 
   // shots: by plan id first (stable across edits: inserting a shot 1 moves nobody), then by
   // position among the shots that have no id match
@@ -189,19 +202,19 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     const old = byId.get(shot.id);
     let kf: { id: string; type: string }, video: { id: string; type: string };
     if (old?.keyframe) {
-      await setParams(tx, old.keyframe, { action: shot.action, camera: shot.camera });
+      await setParams(tx, old.keyframe, keyframeParams(shot, list));
       await setVideo(tx, old.video, shot);
       if (old.video.planKey !== shot.id) await tx.node.updateMany({ where: { id: { in: [old.video.id, old.keyframe.id] } }, data: { planKey: shot.id } });
       kf = old.keyframe; video = old.video;
     } else {
       if (old) await remove([old.video.id]);
-      kf = await createNodeIn(tx, projectId, "shot_keyframe", { action: shot.action, camera: shot.camera }, undefined, shot.id);
+      kf = await createNodeIn(tx, projectId, "shot_keyframe", keyframeParams(shot, list), undefined, shot.id);
       video = await createNodeIn(tx, projectId, "shot_video", videoParams(shot), undefined, shot.id);
       if (shot.motion === "ambient") await tx.node.update({ where: { id: video.id }, data: { modelId: LIVING_STILL, provider: "still" } });
       await connectIn(tx, projectId, kf, video);
     }
     // the keyframe's inputs: exactly this shot's characters + place
-    const want = [...shot.characterIds.map((c) => chars.get(c)!), ...(shot.locationId ? [locs.get(shot.locationId)!] : [])];
+    const want = [...[...shot.characterIds, ...shot.subjectIds].filter((c) => chars.has(c)).map((c) => chars.get(c)!), ...(shot.locationId ? [locs.get(shot.locationId)!] : [])];
     const into = await tx.edge.findMany({ where: { toNodeId: kf.id }, include: { from: { select: { type: true } } } });
     const stale = into.filter((e) => (e.from.type === "character_sheet" || e.from.type === "location_ref") && !want.some((w) => w.id === e.fromNodeId));
     if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale.map((e) => e.id) } } });

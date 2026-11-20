@@ -33,7 +33,9 @@ const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? 
 const has = (n: string) => argv.includes(`--${n}`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const OUT = join(findUp("out") ?? resolve(process.cwd(), "../../out"), "golden");
-const ALLOWED_DURATIONS = [10, 20, 30]; // what the session API accepts today (a lock the product can't honour yet)
+const ALLOWED_DURATIONS = [10, 20, 30];
+/** Option 1 (2026-11-21): flash-lite judges keyframes-only runs (flash's free tier is 20 calls a day); flash judges phase-gate full runs. */
+const goldenJudge = (mode: "keyframes" | "full") => (mode === "full" ? process.env.GEMINI_VISION_MODEL : process.env.GEMINI_JUDGE_FALLBACK_MODEL) || undefined; // what the session API accepts today (a lock the product can't honour yet)
 
 function api() {
   const base = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? `http://localhost:${process.env.API_PORT ?? 4000}`;
@@ -83,7 +85,8 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
     const durationSec = ALLOWED_DURATIONS.reduce((b, d) => (Math.abs(d - idea.durationSec) < Math.abs(b - idea.durationSec) ? d : b), 10);
     const s = await call<{ id: string; projectId: string }>("POST", "/quickstart/sessions", { text: idea.text, aspect: idea.aspect, durationSec, attachmentIds: referenceAssetIds, fictional: true });
     sessionId = s.id; projectId = s.projectId;
-    await prisma.project.update({ where: { id: projectId }, data: { golden: true } }); // out of Recent projects and Films
+    // out of Recent projects and Films; the judge pinned per mode so runs compare like with like
+    await prisma.project.update({ where: { id: projectId }, data: { golden: true, judgeModel: goldenJudge(mode) } });
     console.log(`  ${idea.id}: planning (project ${projectId})`);
     for (const t0 = Date.now(); ;) {
       const cur = await call<{ status: string }>("GET", `/quickstart/sessions/${sessionId}`);
@@ -154,7 +157,7 @@ function diff(now: Metrics, before: Metrics | undefined): string[] {
 }
 
 async function check(r: RunRecord, dir: string, baseline: Baseline): Promise<IdeaResult> {
-  const { entries, metrics, ssim } = await ledger(r, dir, { settingOf: settingJudge(), judgeModel: process.env.GEMINI_VISION_MODEL || undefined });
+  const { entries, metrics, ssim } = await ledger(r, dir, { settingOf: settingJudge(), judgeModel: goldenJudge(r.mode) });
   await writeFile(join(dir, "run.json"), JSON.stringify(r, null, 2)); // includes cached setting verdicts
   await sheets(r, dir);
   const result: IdeaResult = { run: r, entries, metrics, ssim, diff: diff(metrics, baseline[r.mode]?.ideas[r.idea.id]) };
@@ -168,7 +171,7 @@ async function check(r: RunRecord, dir: string, baseline: Baseline): Promise<Ide
  * in run.json (marked rejudged); the DB is not changed.
  */
 async function rejudgeFallbacks(prisma: PrismaClient, storage: ReturnType<typeof createStorage>, runDir: string, ideas: GoldenIdea[], baseline: Baseline) {
-  const strong = process.env.GEMINI_VISION_MODEL;
+  const strong = flag("judge") ?? process.env.GEMINI_VISION_MODEL; // --judge <model>: re-judge with this model
   if (!strong || process.env.LLM_PROVIDER !== "gemini") throw new Error("needs LLM_PROVIDER=gemini and GEMINI_VISION_MODEL");
   const llm = createWorkerLlm(prisma, { ...(process.env as Record<string, string>), LLM_PROVIDER: "gemini", JUDGE_ON_QUOTA: "wait", MAX_LLM_SPEND_USD: 100 } as never, logger);
   const deps = { prisma, storage, llm, logger } as never;

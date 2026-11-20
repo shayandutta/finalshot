@@ -26,6 +26,7 @@ export interface StructuredRequest<T> {
   prompt: string;
   images?: LlmRequest["images"];
   projectId?: string;
+  model?: string; // pin the model (no fallback)
   /** Extra checks after Zod (e.g. references). Errors go into the repair prompt. */
   check?: (value: T) => string[];
 }
@@ -58,7 +59,7 @@ export class LlmClient {
 
     for (let attempt = 0; attempt <= MAX_REPAIRS; attempt++) {
       await this.hooks.beforeCall?.({ projectId: req.projectId, purpose: req.purpose });
-      const res = await this.transport.complete({ purpose: req.purpose, system: req.system, prompt, images: req.images, jsonSchema, attempt });
+      const res = await this.transport.complete({ purpose: req.purpose, system: req.system, prompt, images: req.images, jsonSchema, attempt, ...(req.model ? { model: req.model } : {}) });
 
       const result = validate(schema as z.ZodType<z.infer<S>>, res.text, req.check);
       errors = result.errors;

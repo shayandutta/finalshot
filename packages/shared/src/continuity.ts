@@ -31,6 +31,9 @@ export const ContinuityReplySchema = z.object({
   realism: score,
   anatomy: score,
   artifacts: score,
+  // keyframes only (ROADMAP R3): how well the frame matches its planned first frame, and indoor/outdoor
+  shotMatch: score.optional(),
+  interior: z.boolean().optional(),
   reason: z.string().min(1).max(200),
 });
 export type ContinuityReply = z.infer<typeof ContinuityReplySchema>;
@@ -58,6 +61,8 @@ export interface ShotVerdict {
   people: number;
   samePersonRepeated: boolean;
   model?: string; // which model judged (a "-lite" fallback is a weaker judge)
+  shotMatch?: number; // keyframes: 0-10 vs the planned first frame
+  interior?: boolean; // keyframes: the frame shows an indoor space
 }
 
 /**
@@ -86,8 +91,13 @@ export const isWeakerJudge = (model?: string | null) => !!model && /lite/i.test(
  * the people planned for the shot (no copies of one person) and the judge does not call it red.
  * Returns the problems; empty = pass.
  */
-export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: { photographic?: boolean } = {}): string[] {
+/** A keyframe below this shot-match score doesn't show the planned shot (R3). */
+export const MIN_SHOT_MATCH = 6;
+
+export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: { photographic?: boolean; interior?: boolean } = {}): string[] {
   const problems: string[] = [];
+  if (v.shotMatch !== undefined && v.shotMatch < MIN_SHOT_MATCH) problems.push(`doesn't match the planned shot (${v.shotMatch}/10): ${v.reason}`);
+  if (opts.interior !== undefined && v.interior !== undefined && v.interior !== opts.interior) problems.push(opts.interior ? "outdoors, but the place is indoors" : "indoors, but the place is outdoors");
   if ((opts.photographic ?? true) && v.medium !== "photograph") problems.push(`looks like ${v.medium.replace("_", " ")}, not a photograph`);
   if (v.samePersonRepeated) problems.push(`the same person appears ${v.people > 1 ? `${v.people} times` : "more than once"} (copied the reference layout)`);
   else if (v.people !== plannedPeople) problems.push(`${v.people} ${v.people === 1 ? "person" : "people"} in frame, ${plannedPeople} planned`);
@@ -101,6 +111,10 @@ const LABEL: Record<Criterion, string> = {
 
 /** Turn the judge's reply into green / amber / red. `photographic` = the film's look is photographic (the default). */
 export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean } = {}): ShotVerdict {
+  return { ...scoreCriteria(reply, opts), ...(reply.shotMatch !== undefined ? { shotMatch: reply.shotMatch } : {}), ...(reply.interior !== undefined ? { interior: reply.interior } : {}) };
+}
+
+function scoreCriteria(reply: ContinuityReply, opts: { photographic?: boolean } = {}): ShotVerdict {
   const photographic = opts.photographic ?? true;
   const criteria = Object.fromEntries(CRITERIA.map((c) => [c, reply[c]])) as Criteria;
   if (!reply.mediumConsistent) criteria.style = Math.min(criteria.style, RED_MAX); // a face drawn in another style mid-film

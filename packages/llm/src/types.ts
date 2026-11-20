@@ -6,6 +6,7 @@ export interface LlmRequest {
   images?: { mimeType: string; data: Buffer }[];
   jsonSchema?: unknown; // JSON Schema the reply must follow
   attempt: number; // 0 = first try, 1..2 = repairs
+  model?: string; // pin the model (no fallback): golden runs judge with one fixed model
 }
 
 export interface LlmResponse {

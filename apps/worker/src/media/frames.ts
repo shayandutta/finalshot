@@ -85,3 +85,25 @@ export async function keyframeSimilarity(video: Buffer, keyframe: Buffer): Promi
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+/**
+ * Composition similarity (0..1, ROADMAP R3): SSIM at 32x32 grayscale with a slight blur, so it
+ * compares layout (where the subject, horizon and big shapes are), not texture. Calibrated on
+ * golden fixtures: Mountain Wanderer's three near-identical keyframes 0.98-0.99, The Paratha's
+ * three distinct shots of one room 0.58-0.76.
+ */
+export const DUPLICATE_COMPOSITION = 0.9;
+export async function compositionSimilarity(a: Buffer, b: Buffer): Promise<number> {
+  const dir = await mkdtemp(join(tmpdir(), "frameloop-comp-"));
+  try {
+    const fa = join(dir, "a.png"), fb = join(dir, "b.png");
+    await writeFile(fa, a);
+    await writeFile(fb, b);
+    const f = "scale=32:32,gblur=sigma=1,format=gray";
+    const { stderr } = await run("ffmpeg", ["-hide_banner", "-i", fa, "-i", fb, "-lavfi", `[0:v]${f}[a];[1:v]${f}[b];[a][b]ssim`, "-frames:v", "1", "-f", "null", "-"], { maxBuffer: 1 << 20 });
+    const m = /All:([\d.]+)/.exec(stderr);
+    return m ? Number(m[1]) : 0;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}

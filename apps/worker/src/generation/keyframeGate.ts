@@ -5,6 +5,7 @@ import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { judgeShot } from "../continuity/judge";
 import { dominantHueShare } from "../media/hue";
+import { compositionSimilarity, DUPLICATE_COMPOSITION } from "../media/frames";
 
 export interface GateResult {
   ok: boolean;
@@ -12,7 +13,8 @@ export interface GateResult {
   warnings: string[]; // shown, not blocking (e.g. one-colour light)
   hueShare: number;
   planned: number;
-  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "criteria" | "model">;
+  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "criteria" | "model" | "shotMatch" | "interior">;
+  duplicateOf?: { nodeId: string; similarity: number };
 }
 
 /**
@@ -29,27 +31,47 @@ export const ONE_HUE_SHARE = 0.92;
 export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node[]; image: Buffer; projectId: string }): Promise<GateResult> {
   // references are checked on their own: photograph, and exactly one person (character) or none (place)
   if (args.node.type === "character_sheet" || args.node.type === "location_ref") return gateReference(deps, args);
-  const characters = args.parents.filter((p) => p.type === "character_sheet");
+  const sheets = args.parents.filter((p) => p.type === "character_sheet");
+  const characters = sheets.filter((p) => (p.params as { kind?: string }).kind === undefined || (p.params as { kind?: string }).kind === "person");
   const location = args.parents.find((p) => p.type === "location_ref");
   const get = (n: Node) => deps.storage.get(n.outputKey!);
   const text = (n: Node) => String((n.params as { description?: string }).description ?? "");
+  const params = args.node.params as { action?: string; firstFrame?: string; people?: number };
+  const project = await deps.prisma.project.findUnique({ where: { id: args.projectId }, select: { judgeModel: true } });
   let verdict: ShotVerdict;
   try {
     verdict = await judgeShot(deps.llm, {
       frames: [args.image],
-      sheets: await Promise.all(characters.filter((c) => c.outputKey).map(get)),
+      sheets: await Promise.all(sheets.filter((c) => c.outputKey).map(get)),
       location: location?.outputKey ? await get(location) : undefined,
-      characters: characters.map(text),
+      characters: sheets.map(text),
       locationText: location ? text(location) : undefined,
-      action: String((args.node.params as { action?: string }).action ?? ""),
+      action: String(params.action ?? ""),
+      shotPlan: params.firstFrame, // R3: judged against its own planned first frame
+      model: project?.judgeModel ?? undefined,
       projectId: args.projectId,
     });
   } catch (err) {
     if (err instanceof QuotaExceededError) throw new ProviderQuotaError(`keyframe check waiting for the judge's quota: ${err.message}`);
     throw err;
   }
-  const problems = keyframeGateProblems(verdict, characters.length);
-  return result(problems, characters.length, verdict, await hueWarnings(args.image));
+  // planned people: every person in the shot (recurring ones have a reference, one-shot ones only text)
+  const planned = typeof params.people === "number" ? params.people : characters.length;
+  const interior = location ? (location.params as { interior?: boolean }).interior : undefined;
+  const problems = keyframeGateProblems(verdict, planned, { interior });
+  // R3 distinctness (programmatic): never the same picture as another shot of this film
+  const duplicateOf = await duplicateOfOther(deps, args.node, args.image);
+  if (duplicateOf) problems.push(`the same picture as another shot (composition ${duplicateOf.similarity.toFixed(2)}): change size, angle or placement`);
+  return { ...result(problems, planned, verdict, await hueWarnings(args.image)), ...(duplicateOf ? { duplicateOf } : {}) };
+}
+
+async function duplicateOfOther(deps: Deps, node: Node, image: Buffer): Promise<{ nodeId: string; similarity: number } | undefined> {
+  const others = await deps.prisma.node.findMany({ where: { projectId: node.projectId, type: "shot_keyframe", status: "succeeded", outputKey: { not: null }, id: { not: node.id } } });
+  for (const o of others) {
+    const similarity = await compositionSimilarity(image, await deps.storage.get(o.outputKey!)).catch(() => 0);
+    if (similarity >= DUPLICATE_COMPOSITION) return { nodeId: o.id, similarity: Math.round(similarity * 1000) / 1000 };
+  }
+  return undefined;
 }
 
 /**
@@ -58,14 +80,18 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
  * with exactly one person (character) or nobody (place) before any keyframe may use it.
  */
 async function gateReference(deps: Deps, args: { node: Node; image: Buffer; projectId: string }): Promise<GateResult> {
-  const planned = args.node.type === "character_sheet" ? 1 : 0;
+  const kind = (args.node.params as { kind?: string }).kind;
+  const planned = args.node.type === "character_sheet" && (!kind || kind === "person") ? 1 : 0;
+  const project = await deps.prisma.project.findUnique({ where: { id: args.projectId }, select: { judgeModel: true } });
   let verdict: ShotVerdict;
   try {
     verdict = await judgeShot(deps.llm, {
       frames: [args.image], sheets: [], characters: [],
       action: planned
         ? `Reference photo of one person, full body, facing the camera, plain backdrop: ${String((args.node.params as { description?: string }).description ?? "")}`
+        : kind ? `Reference photo of the ${kind} alone on a plain backdrop, no people: ${String((args.node.params as { description?: string }).description ?? "")}`
         : `Reference photo of an empty place, no people: ${String((args.node.params as { description?: string }).description ?? "")}`,
+      model: project?.judgeModel ?? undefined,
       projectId: args.projectId,
     });
   } catch (err) {
@@ -84,8 +110,8 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 }
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
-  const { score, medium, people, samePersonRepeated, reason, criteria, model } = v;
-  return { ok: problems.length === 0, problems, ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, criteria, model } };
+  const { score, medium, people, samePersonRepeated, reason, criteria, model, shotMatch, interior } = v;
+  return { ok: problems.length === 0, problems, ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, criteria, model, shotMatch, interior } };
 }
 
 /** On with a real judge. Canned fixture replies cannot count people, so mock runs skip it unless KEYFRAME_GATE=1 (tests). */

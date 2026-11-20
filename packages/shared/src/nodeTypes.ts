@@ -18,15 +18,24 @@ export const ParamsSchemas = {
   character_sheet: z.object({
     description: z.string().min(1).max(2000),
     style: z.string().max(500).default(""),
+    // identity reference of a recurring person, animal or thing (never a pose or composition source)
+    kind: z.enum(["person", "animal", "product", "vehicle", "object"]).optional(),
+    referenceAssetKey: z.string().max(300).optional(), // made from the user's photo (role character/subject)
   }),
   location_ref: z.object({
     description: z.string().min(1).max(2000),
+    assetKey: z.string().max(300).optional(), // the user's photo IS the location plate (role location)
     interior: z.boolean().optional(), // false = open air (no rooms, windows or ceilings)
     light: z.string().max(300).optional(), // this place's own light, written by the planner
   }),
   shot_keyframe: z.object({
     action: z.string().min(1).max(2000),
     camera: z.enum(CAMERAS),
+    firstFrame: z.string().max(1200).optional(), // the planned still of the shot's first instant (R3)
+    angle: z.enum(["eye_level", "low", "high", "overhead"]).optional(),
+    people: z.number().int().min(0).max(10).optional(), // planned people in frame (gate)
+    others: z.array(z.string().max(600)).max(6).optional(), // one-shot people/subjects: text only, no reference image
+    styleAssetKey: z.string().max(300).optional(), // the user's photo as colour/mood reference (role style)
   }),
   shot_video: z.object({
     motionPrompt: z.string().min(1).max(2000),

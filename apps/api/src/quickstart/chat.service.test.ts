@@ -123,7 +123,8 @@ describe("Quickstart session (Q2)", () => {
     const plan = structuredClone(s.plan!) as Plan;
     const first = plan.shots.find((x) => x.order === 1)!;
     plan.shots = [
-      { ...first, id: "s-new", order: 1, action: "A gull lands on the railing outside the lighthouse at dusk.", durationSec: 3 },
+      // its own first frame: two shots may not describe the same frame (R3)
+      { ...first, id: "s-new", order: 1, action: "A gull lands on the railing outside the lighthouse at dusk.", firstFrame: "Close shot from below of a white gull perched on a rusted iron railing, dusk sky behind it.", durationSec: 3 } as Plan["shots"][number],
       ...plan.shots.map((x) => ({ ...x, order: x.order + 1 })), // every old shot moves down one place, same id
     ];
     await prisma.quickstartSession.update({ where: { id: s.id }, data: { plan: plan as never, status: "ready" } });

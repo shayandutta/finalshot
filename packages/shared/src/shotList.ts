@@ -23,6 +23,19 @@ export type Appearance = z.infer<typeof AppearanceSchema>;
 
 const Character = Entity.extend({ appearance: AppearanceSchema });
 
+/**
+ * Something that isn't a person but must look the same wherever it appears: an animal, a product,
+ * a vehicle, an object. Films may have no people at all (a perfume bottle, a dog on a beach).
+ */
+const Subject = Entity.extend({ kind: z.enum(["animal", "product", "vehicle", "object"]) });
+
+/** A user instruction the film must honour (R1 locks): the user's own words, verbatim. */
+export const LockSchema = z.object({
+  kind: z.enum(["camera_move", "style", "action", "wardrobe", "setting", "aspect", "duration", "reference"]),
+  text: z.string().min(1).max(300),
+});
+export type Lock = z.infer<typeof LockSchema>;
+
 /** A place, with its own light and whether it is indoors (no fixed lighting phrase: ROADMAP R2). */
 const Location = Entity.extend({
   interior: z.boolean().optional(),
@@ -43,13 +56,20 @@ export const ShotSchema = z.object({
   id: z.string().min(1).max(40),
   order: z.number().int().min(1),
   characterIds: z.array(z.string()),
+  subjectIds: z.array(z.string()).default([]), // animals, products, vehicles, objects in the shot
   locationId: z.string().nullable(),
-  action: z.string().min(1).max(600),
+  // ViMax ff_desc: a still photograph of the shot's first instant (size, angle, who is where and
+  // which way they face, foreground/middle/background, place, light). No ongoing action.
+  firstFrame: z.string().min(1).max(900),
+  action: z.string().min(1).max(600), // what happens during the shot (subject motion only)
   camera: z.enum(CAMERAS),
+  angle: z.enum(["eye_level", "low", "high", "overhead"]).default("eye_level"),
   // what the camera does, apart from what the people do (ViMax motion_desc split)
   cameraMove: z.enum(CAMERA_MOVES).default("static"),
   cameraMoveText: z.string().max(300).optional(), // the user's own camera words, copied unchanged
-  durationSec: z.number().int().min(3).max(8),
+  // lengths are assigned by code (assignDurations), never by the LLM: it only sets a relative weight
+  weight: z.number().int().min(1).max(3).default(1),
+  durationSec: z.number().int().min(3).max(8).default(5),
   // live = real action (walking, eating, handing over) -> video model; ambient = mood, establishing,
   // reaction, stillness -> a living still made in seconds for $0 (QUICKSTART_MASTERPLAN §5.5-5.6)
   motion: z.enum(["live", "ambient"]).default("live"),
@@ -60,8 +80,15 @@ export const ShotListSchema = z.object({
   logline: z.string().max(500).optional(), // one or two sentences for the plan card
   // real, identifiable people the idea asks to show (we only make films with fictional people)
   realPeople: z.array(z.string().min(1).max(80)).max(10).default([]),
-  characters: z.array(Character).min(1).max(4),
+  characters: z.array(Character).max(4).default([]), // people only; [] for films without people
+  subjects: z.array(Subject).max(4).default([]),
   locations: z.array(Location).min(1).max(3),
+  locks: z.array(LockSchema).max(12).default([]), // R1: the user's explicit instructions, verbatim
+  // the user's reference photos and what each is for (set by code after planning, never by the LLM)
+  references: z.array(z.object({
+    assetId: z.string(), assetKey: z.string(), role: z.enum(["location", "character", "subject", "style"]),
+    targetId: z.string().optional(), description: z.string().max(400).optional(),
+  })).max(4).default([]),
   shots: z.array(ShotSchema).min(1).max(10),
 });
 
@@ -78,16 +105,20 @@ export const MAX_FILM_SECONDS = 60;
 export function checkShotList(list: ShotList): string[] {
   const errors: string[] = [];
   const charIds = new Set(list.characters.map((c) => c.id));
+  const subjectIds = new Set(list.subjects.map((x) => x.id));
   const locIds = new Set(list.locations.map((l) => l.id));
 
   const dupes = (ids: string[]) => ids.filter((id, i) => ids.indexOf(id) !== i);
-  for (const [what, ids] of [["character", list.characters.map((c) => c.id)], ["location", list.locations.map((l) => l.id)], ["shot", list.shots.map((s) => s.id)]] as const) {
+  for (const [what, ids] of [["character/subject", [...list.characters.map((c) => c.id), ...list.subjects.map((x) => x.id)]], ["location", list.locations.map((l) => l.id)], ["shot", list.shots.map((s) => s.id)]] as const) {
     for (const d of new Set(dupes([...ids]))) errors.push(`${what} id "${d}" is used more than once; ids must be unique`);
   }
 
   for (const shot of list.shots) {
-    // R6: the main subject is never a still; ambient (living still) is only for shots without people
-    if (shot.motion === "ambient" && shot.characterIds.length > 0) errors.push(`shot ${shot.id} is "ambient" but shows ${shot.characterIds.join(", ")}; a shot with people must be "live" (ambient is only for places and things without people)`);
+    // R6: the main subject is never a still; ambient (living still) is only for empty places
+    const shown = [...shot.characterIds, ...shot.subjectIds];
+    if (shot.motion === "ambient" && shown.length > 0) errors.push(`shot ${shot.id} is "ambient" but shows ${shown.join(", ")}; a shot with a person, animal or object is "live" (ambient is only for empty places)`);
+    for (const id of shot.subjectIds) if (!subjectIds.has(id)) errors.push(`shot ${shot.id} uses subject id "${id}" which is not in subjects`);
+    if (/\b(is about to|starts? to|begins? to|slowly|gradually)\b/i.test(shot.firstFrame)) errors.push(`shot ${shot.id} "firstFrame" describes ongoing action; write a still photograph of the first instant (pose, position, facing)`);
     for (const c of shot.characterIds) {
       if (!charIds.has(c)) errors.push(`shot ${shot.id} uses character id "${c}" which is not in characters`);
     }
@@ -97,6 +128,18 @@ export function checkShotList(list: ShotList): string[] {
   }
 
   errors.push(...checkAppearance(list));
+
+  // R1: the user's camera words must reach a shot verbatim
+  for (const lock of list.locks.filter((l) => l.kind === "camera_move")) {
+    if (!list.shots.some((s) => (s.cameraMoveText ?? "").toLowerCase().includes(lock.text.toLowerCase()))) {
+      errors.push(`the user asked for the camera move "${lock.text}"; copy those exact words into "cameraMoveText" of the shot(s) it applies to`);
+    }
+  }
+  // distinct shots: two shots may not share size, angle and the same first frame
+  for (let i = 0; i < list.shots.length; i++) for (let j = i + 1; j < list.shots.length; j++) {
+    const a = list.shots[i]!, b = list.shots[j]!;
+    if (a.camera === b.camera && a.angle === b.angle && jaccard(a.firstFrame, b.firstFrame) > 0.8) errors.push(`shots ${a.id} and ${b.id} describe the same frame; change the size, angle or where the subject is`);
+  }
 
   // R2: an open-air place never gets indoor words (the old fixed "window light" turned a cliff into a room)
   for (const l of list.locations) {
@@ -164,6 +207,13 @@ export function checkAppearance(list: ShotList): string[] {
   return errors;
 }
 
+function jaccard(a: string, b: string): number {
+  const w = (t: string) => new Set(t.toLowerCase().match(/[a-z]+/g) ?? []);
+  const A = w(a), B = w(b);
+  const inter = [...A].filter((x) => B.has(x)).length;
+  return inter / Math.max(1, A.size + B.size - inter);
+}
+
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -174,19 +224,41 @@ export function targetRange(targetSec: number): { min: number; max: number } {
 }
 
 /**
- * Quickstart chat: the shots must add up to (about) the length the user chose. `clipSec` = the
- * video model's native clip length (R7: 5 s on Wan 2.2): every live shot must be exactly that long.
+ * Shot count for a target length: with a native clip length (5 s on Wan 2.2) the film is exactly
+ * round(target / clip) shots; otherwise any count whose shots can be 3-8 s each.
  */
+export function shotCountRange(targetSec: number, clipSec?: number): { min: number; max: number } {
+  if (clipSec) { const n = Math.max(1, Math.round(targetSec / clipSec)); return { min: n, max: n }; }
+  return { min: Math.max(1, Math.ceil(targetSec / 8)), max: Math.max(1, Math.floor(targetSec / 3)) };
+}
+
+/** Repair-loop check: only the shot COUNT is the planner's job (it never does arithmetic). */
 export function checkTargetLength(list: ShotList, targetSec: number, clipSec?: number): string[] {
-  const errors: string[] = [];
-  const total = list.shots.reduce((s, x) => s + x.durationSec, 0);
-  const { min, max } = targetRange(targetSec);
-  if (clipSec) {
-    const off = list.shots.filter((s) => s.motion !== "ambient" && s.durationSec !== clipSec);
-    if (off.length) errors.push(`live shots ${off.map((s) => s.id).join(", ")} must each be exactly ${clipSec}s (the video model's native clip length); use fewer, longer shots, e.g. ${Math.max(1, Math.round(targetSec / clipSec))} x ${clipSec}s for ${targetSec}s`);
+  const { min, max } = shotCountRange(targetSec, clipSec);
+  const n = list.shots.length;
+  if (n >= min && n <= max) return [];
+  return [min === max ? `plan exactly ${min} shot${min > 1 ? "s" : ""} for this ${targetSec}s film (${clipSec}s each)` : `plan between ${min} and ${max} shots for this ${targetSec}s film`];
+}
+
+/**
+ * Code assigns every shot's length (never the LLM): native clip length when the model has one,
+ * else the target split by each shot's weight (largest remainder), each kept within 3-8 s.
+ * Returns a copy whose durations sum exactly to the target when that is possible.
+ */
+export function assignDurations(list: ShotList, targetSec: number, clipSec?: number): ShotList {
+  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  if (clipSec) return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: clipSec })) };
+  const total = shots.reduce((s, x) => s + (x.weight ?? 1), 0);
+  const raw = shots.map((x) => (targetSec * (x.weight ?? 1)) / total);
+  const lens = raw.map((r) => Math.min(8, Math.max(3, Math.floor(r))));
+  let left = targetSec - lens.reduce((a, b) => a + b, 0);
+  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac);
+  for (let k = 0; left !== 0 && k < 100; k++) {
+    const { i } = order[k % order.length]!;
+    if (left > 0 && lens[i]! < 8) { lens[i]!++; left--; } else if (left < 0 && lens[i]! > 3) { lens[i]!--; left++; }
   }
-  if (total < min || total > max) errors.push(`the shots add up to ${total}s but the user asked for about ${targetSec}s; change the number of shots so the total is between ${min} and ${max}s`);
-  return errors;
+  const byId = new Map(shots.map((s, i) => [s.id, lens[i]!]));
+  return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: byId.get(s.id)! })) };
 }
 
 /** What the video provider will really deliver per clip (free Kaggle caps clips; Seedance needs 4-15s). */
@@ -218,3 +290,16 @@ export const QuickstartBody = z.object({
   fictional: z.literal(true, { error: "confirm that these characters are fictional" }),
 });
 export const ApproveBody = z.object({ shotList: ShotListSchema });
+
+/**
+ * Which people/subjects get an identity reference image: only RECURRING ones (in 2+ shots), or one
+ * the user gave a photo for. A one-shot character is written into its keyframe as text only.
+ * The reference is for identity only, never for pose or composition (that comes from firstFrame).
+ */
+export function identityIds(list: ShotList): Set<string> {
+  const count = new Map<string, number>();
+  for (const s of list.shots) for (const id of [...s.characterIds, ...s.subjectIds]) count.set(id, (count.get(id) ?? 0) + 1);
+  const ids = new Set([...count].filter(([, n]) => n >= 2).map(([id]) => id));
+  for (const r of list.references) if ((r.role === "character" || r.role === "subject") && r.targetId) ids.add(r.targetId);
+  return ids;
+}

@@ -76,6 +76,15 @@ export const Composer = forwardRef<ComposerHandle, {
       try {
         const a = await api.uploadReference(f);
         setFiles((x) => [...x, a]);
+        // the photo's aspect ratio becomes the film's (ROADMAP A2.4); the user can still change it
+        if (hero && !lockSettings) {
+          const bmp = await createImageBitmap(f).catch(() => null);
+          if (bmp) {
+            const r = bmp.width / bmp.height;
+            onAspect(r < 0.8 ? "9:16" : r > 1.25 ? "16:9" : "1:1");
+            bmp.close();
+          }
+        }
         if (a.hasFace) setAskFace(a); // one-time question for this photo
       } catch (e) { toast.error((e as Error).message); }
     }

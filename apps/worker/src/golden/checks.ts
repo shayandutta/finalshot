@@ -96,7 +96,8 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
 
   // reference photo used as an image (R1), not just text
   if (idea.reference) {
-    const used = run.jobs.some((j) => Array.isArray(j.request?.referenceAssetIds) && (j.request!.referenceAssetIds as string[]).some((id) => run.referenceAssetIds.includes(id)));
+    const keys = (j: RunRecord["jobs"][number]) => [...((j.request?.referenceAssetIds as string[] | undefined) ?? []), ...((j.request?.referenceAssetKeys as string[] | undefined) ?? [])];
+    const used = run.jobs.some((j) => keys(j).some((k) => run.referenceAssetIds.some((id) => k.includes(id))));
     add("reference.asImage", `Reference photo used as an image (${idea.reference.role})`, used, used ? "" : "reference reached the pipeline as text only");
   }
 

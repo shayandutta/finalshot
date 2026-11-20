@@ -2,19 +2,25 @@
  * Quickstart prompt (SPEC §6.2). Changing the text? Bump PROMPT_VERSION.
  * The system prompt never changes between calls, so it is cache friendly.
  *
+ * v7: first-frame snapshot per shot (ViMax ff_desc), subjects that aren't people, the user's
+ * instructions as verbatim locks, tagged input blocks (ViMax <USER_REQUIREMENT> style), and shot
+ * weights instead of seconds (code assigns lengths).
  * v6 (ROADMAP A2, docs/VIMAX_PORT.md): camera movement kept apart from what people do, the user's
  * camera words copied verbatim, places with their own light and indoor/outdoor, a small shot budget,
  * no stills of people, live shots at the model's native length. The camera/subject split and the
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v6";
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v7";
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
 
 Rules:
-- 1 to 4 characters, 1 to 3 locations, 1 to 10 shots.
+- 0 to 4 characters (people only), 0 to 4 subjects, 1 to 3 locations, 1 to 10 shots.
+- "characters" are people. Animals, products, vehicles and objects that matter (a dog, a perfume
+  bottle, a vintage car, a candle) go in "subjects" with a "kind" (animal, product, vehicle, object)
+  and a description of exactly how they look. A film may have no people at all: then "characters" is [].
 - Keep the shot count small. A single moment (one person, one place, one action, like "a woman
   stands on a cliff and looks around") is 1 or 2 shots in the same place. A short story is 3 to 5.
   Fewer, longer shots look better than many short ones.
@@ -26,8 +32,14 @@ Rules:
 - Shot actions must never contradict a character's appearance (no "bare feet" if they
   wear boots, no "blonde hair" if their hair is black, no taking off a coat).
   If the script needs a different look, put that look in the appearance itself.
-- Every shot lists the ids of the characters visible in it ([] for a shot with no people, like an
-  empty place or an object) and one location id (or null).
+- Every shot lists the ids of the characters ("characterIds") and subjects ("subjectIds") visible
+  in it ([] when none) and one location id (or null).
+- "firstFrame" is a still photograph of the shot's first instant, written so it can be drawn without
+  reading any other shot: the shot size and camera angle; where each person or subject is in the
+  frame (left third, centre, right third; near or far) and which way they face; their pose; what is
+  in the foreground, middle and background; the place and its light. No ongoing action: "standing at
+  the edge, head turned slightly left, weight on the right leg" is right, "slowly turns" is wrong.
+  Every shot has its own composition: two shots never share the same size, angle and placement.
 - "action" says only what the people or things do in that single shot, in one or two sentences,
   in visualizable terms (concrete poses, directions, colours). Camera movement never goes in "action".
 - "cameraMove" is only what the camera does: one of static, pan, tilt, dolly_in, dolly_out, truck,
@@ -49,7 +61,12 @@ Rules:
   "light": one sentence for this place's own light (time of day, sun or overcast, the light sources
   that are really there). An outdoor place mentions only open-air things: sky, weather, terrain.
 - Describe what is there, never what is absent: image and video models ignore "no" and "without".
-- "durationSec" is a whole number from 3 to 8. The whole film is at most 60 seconds.
+- Do not choose seconds. Give each shot a "weight" (1 = short, 2 = normal, 3 = long); the
+  lengths are worked out for you. Plan exactly the number of shots you are asked for.
+- "locks": every explicit instruction in the user's request, each in the user's own words: camera
+  moves ("a helical motion around the subject"), style ("cinematic"), named actions ("look around
+  like a wanderer"), wardrobe, setting ("misty landscape"). Kinds: camera_move, style, action,
+  wardrobe, setting. [] when there are none. Every lock must be honoured somewhere in the shots.
 - "order" numbers the shots 1, 2, 3 ... with no gaps.
 - "logline": one or two sentences that sell the film (no spoilers needed, no hype words).
 - All characters are fictional. Never describe a real person.
@@ -63,16 +80,19 @@ export function shotlistPrompt(script: string): string {
 }
 
 /** Quickstart chat: plan (or re-plan) with the user's settings, reference notes and the previous plan. */
-export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number }): string {
+export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number } }): string {
+  const count = input.shots ? (input.shots.min === input.shots.max ? `exactly ${input.shots.min}` : `${input.shots.min} to ${input.shots.max}`) : "1 to 10";
+  // tagged blocks keep the user's instructions apart from the idea (ViMax <USER_REQUIREMENT> style)
   const parts = [
-    `Target length: about ${input.durationSec} seconds in total: the shots' durationSec values must add up to between ${Math.floor(input.durationSec * 0.9)} and ${Math.ceil(input.durationSec * 1.1)} seconds. Aspect ratio: ${input.aspect}.`,
-    ...(input.clipSec ? [`The video model makes ${input.clipSec}-second clips: every live shot is exactly ${input.clipSec} seconds (so about ${Math.max(1, Math.round(input.durationSec / input.clipSec))} live shots for this length).`] : []),
-    ...(input.references.length ? ["Reference images the user attached (use these looks for the matching characters/locations):", ...input.references.map((r) => `- ${r}`)] : []),
+    "<FILM_SPEC>",
+    `Length: ${input.durationSec} seconds. Aspect ratio: ${input.aspect}. Shots: ${count}.${input.clipSec ? ` Every shot becomes a ${input.clipSec}-second clip.` : ""}`,
+    "</FILM_SPEC>",
+    ...(input.references.length ? ["<REFERENCES>", ...input.references.map((r) => `- ${r}`), "</REFERENCES>"] : []),
   ];
   if (input.previousPlan) {
     parts.push("", "Current plan (JSON):", JSON.stringify(input.previousPlan), "", `Revise the plan according to this instruction, keeping everything else the same: ${input.text}`, "Keep every character's appearance exactly as it is unless the instruction explicitly changes their look; if a character has no appearance yet, add one.", "Keep the id of every shot, character and location that still exists, even if its order changes; give anything new a new id that was never used before. Never reuse an id for something different.");
   } else {
-    parts.push("", "Break this script or idea into a shot list.", "", "Script:", "<<<", input.text, ">>>");
+    parts.push("", "Break this idea into a shot list. Put every explicit instruction it contains in \"locks\", in the user's own words.", "", "<IDEA>", input.text, "</IDEA>");
   }
   return parts.join("\n");
 }
@@ -84,3 +104,19 @@ Reply with JSON only: {"hasFace": true|false}. hasFace = true if a real-looking 
 export const DESCRIBE_REFERENCE_SYSTEM = `You describe a reference image of a FICTIONAL character or place for a film pre-production tool.
 Reply with JSON only: {"description": "..."}: one sentence, at most 40 words, covering what should stay consistent
 (age range, build, hair, clothing, colours; or for places: setting, architecture, light). Never identify real people.`;
+
+/**
+ * Reference photos get a ROLE (ROADMAP A2 item 4): what the user wants from the photo decides how
+ * the photo is used (as the location plate, as a person's identity, or as the colour/mood).
+ */
+export const CLASSIFY_REFERENCE_SYSTEM = `You look at one reference image a user attached to a short-film idea and decide what it is for.
+Reply with JSON only:
+{"role": "location" | "character" | "subject" | "style", "interior": true|false, "description": "..."}
+- "location": the user wants the film set in a place like this (a landscape, a street, a room); people
+  in it are small or incidental. Use this when the idea says "like this place", "a landscape like this",
+  "a scene like this".
+- "character": the image is mainly one person whose look the user wants for a character.
+- "subject": the image is mainly an animal, product, vehicle or object to appear in the film.
+- "style": the user wants the colours, light and mood, not the content.
+"interior": true if the image shows an indoor space. "description": one sentence, at most 40 words,
+of what should stay the same (for a place: terrain, layout, light, weather, colours). Never identify real people.`;

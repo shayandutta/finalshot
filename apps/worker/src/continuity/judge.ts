@@ -10,6 +10,8 @@ export interface JudgeInput {
   action: string;
   otherShots?: Buffer[]; // keyframes of other shots in the same film (max 2): outfit/look must match across shots
   projectId?: string; // for LLM budget + logging; evals leave it empty
+  shotPlan?: string; // keyframes: the planned first frame -> shotMatch + interior
+  model?: string; // judge with this model only (golden runs pin their judge)
 }
 
 /** Frames sampled per shot: start, one third, two thirds, end. */
@@ -33,9 +35,11 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
       action: input.action,
       frames: input.frames.length,
       otherShots: others.length,
+      shotPlan: input.shotPlan,
     }),
     images: images.map((data) => ({ mimeType: "image/png", data })),
     projectId: input.projectId,
+    ...(input.model ? { model: input.model } : {}),
     check: checkContinuityReply,
   });
   return { ...scoreShot(value, { photographic: true }), model }; // Q4 adds the look lock; photographic is the default

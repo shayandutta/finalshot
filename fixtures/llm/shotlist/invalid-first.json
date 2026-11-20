@@ -50,7 +50,8 @@
           "locationId": "l1",
           "action": "Mara climbs the last steps of the cliff path, rain whipping her coat.",
           "camera": "wide",
-          "durationSec": 5
+          "durationSec": 5,
+          "firstFrame": "Wide shot, eye level. Mara climbs the last steps of the cliff path, rain whipping her coat, seen at the first instant."
         },
         {
           "id": "s2",
@@ -61,7 +62,8 @@
           "locationId": "l1",
           "action": "Old Tomas waits in the lighthouse doorway, lantern raised.",
           "camera": "medium",
-          "durationSec": 4
+          "durationSec": 4,
+          "firstFrame": "Medium shot, eye level. Old Tomas waits in the lighthouse doorway, lantern raised, seen at the first instant."
         },
         {
           "id": "s3",
@@ -73,7 +75,8 @@
           "locationId": "l2",
           "action": "They stand by the dark lens; Tomas hands Mara the lantern.",
           "camera": "over_shoulder",
-          "durationSec": 5
+          "durationSec": 5,
+          "firstFrame": "Over-the-shoulder shot, eye level. They stand by the dark lens; Tomas hands Mara the lantern, seen at the first instant."
         },
         {
           "id": "s4",
@@ -84,7 +87,8 @@
           "locationId": "l2",
           "action": "Mara lights the lamp and the lens begins to turn, light sweeping her face.",
           "camera": "close",
-          "durationSec": 6
+          "durationSec": 6,
+          "firstFrame": "Close shot, eye level. Mara lights the lamp and the lens turn, light sweeping her face, seen at the first instant."
         }
       ]
     },
@@ -138,7 +142,8 @@
           "locationId": "l1",
           "action": "Mara climbs the last steps of the cliff path, rain whipping her coat.",
           "camera": "wide",
-          "durationSec": 5
+          "durationSec": 5,
+          "firstFrame": "Wide shot, eye level. Mara climbs the last steps of the cliff path, rain whipping her coat, seen at the first instant."
         },
         {
           "id": "s2",
@@ -149,7 +154,8 @@
           "locationId": "l1",
           "action": "Old Tomas waits in the lighthouse doorway, lantern raised.",
           "camera": "medium",
-          "durationSec": 4
+          "durationSec": 4,
+          "firstFrame": "Medium shot, eye level. Old Tomas waits in the lighthouse doorway, lantern raised, seen at the first instant."
         },
         {
           "id": "s3",
@@ -161,7 +167,8 @@
           "locationId": "l2",
           "action": "They stand by the dark lens; Tomas hands Mara the lantern.",
           "camera": "over_shoulder",
-          "durationSec": 5
+          "durationSec": 5,
+          "firstFrame": "Over-the-shoulder shot, eye level. They stand by the dark lens; Tomas hands Mara the lantern, seen at the first instant."
         },
         {
           "id": "s4",
@@ -172,7 +179,8 @@
           "locationId": "l2",
           "action": "Mara lights the lamp and the lens begins to turn, light sweeping her face.",
           "camera": "close",
-          "durationSec": 6
+          "durationSec": 6,
+          "firstFrame": "Close shot, eye level. Mara lights the lamp and the lens turn, light sweeping her face, seen at the first instant."
         }
       ]
     }

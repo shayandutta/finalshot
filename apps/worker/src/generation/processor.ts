@@ -40,6 +40,16 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     throw new DelayedError(); // tells BullMQ "moved to delayed", not a failure
   }
 
+  // the user's own photo as the location plate (role "location"): copied as it is, $0, no judge
+  if (job.node.modelId === "upload:reference") {
+    const key = String((job.node.params as { assetKey?: string }).assetKey ?? "");
+    await prisma.job.update({ where: { id: job.id }, data: { status: "running", startedAt: new Date(), attempts: { increment: 1 }, request: { modelId: job.node.modelId, referenceAssetKeys: [key] } } });
+    const bytes = await deps.storage.get(key);
+    const png = await toPng(bytes);
+    await completeJob(deps, job.id, { bytes: png, ext: "png", contentType: "image/png", costUsd: 0 });
+    return;
+  }
+
   const adapter = deps.registry.get(job.node.modelId);
   if (adapter.capabilities.batch) {
     // Kaggle video: inputs are ready; the Kaggle batcher picks this job up in its next run
@@ -56,11 +66,22 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
   // stills at >= 1024px (imageSizeFor), clips at the film size (sizeFor)
   const size = adapter.capabilities.kind === "video" ? videoSizeFor(project?.aspect, job.node.modelId) : imageSizeFor(project?.aspect, job.node.type);
-  const buildInput = async () => buildGenInput(job.node, parents, await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!))), size);
+  // the user's photos as real input images (R1): identity photo for a reference, style photo for keyframes
+  const np = job.node.params as { referenceAssetKey?: string; styleAssetKey?: string };
+  const assetKeys = [np.referenceAssetKey, np.styleAssetKey].filter((k): k is string => !!k);
+  const uploadedParents = parents.filter((p) => p.modelId === "upload:reference").map((p) => String((p.params as { assetKey?: string }).assetKey ?? ""));
+  const buildInput = async () => {
+    const parentImages = await Promise.all(refNodes.map((p) => deps.storage.get(p.outputKey!)));
+    const extra = await Promise.all(assetKeys.map(async (k) => toPng(await deps.storage.get(k))));
+    // order matters: the prompt's "Image N" lines follow it (identity photo first, style photo last)
+    const images = np.referenceAssetKey ? [extra[0]!, ...parentImages, ...extra.slice(1)] : [...parentImages, ...extra];
+    return buildGenInput(job.node, refNodes, images, size);
+  };
 
   /** submit (with the exact request stored) -> poll -> download. */
   const generate = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {
-    const request = { modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...adapter.describeRequest?.(input), ...extra };
+    const referenceAssetKeys = [...assetKeys, ...uploadedParents];
+    const request = { modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...adapter.describeRequest?.(input), ...extra };
     await prisma.job.update({ where: { id: job.id }, data: { request } });
     const { providerJobId: id } = await adapter.submit(input);
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });
@@ -181,4 +202,14 @@ async function fallBackToKaggle(deps: Deps, jobId: string, reason: string): Prom
   deps.logger.warn({ jobId, reason }, "Modal credit used up: falling back to Kaggle");
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId, status: "queued", message: "Modal credit used up · continuing on the free Kaggle GPU" });
   return true;
+}
+
+/** Any uploaded image (jpg/webp/png) -> png bytes (image adapters and the gate expect png). */
+async function toPng(bytes: Buffer): Promise<Buffer> {
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return bytes;
+  const { execFile } = await import("node:child_process");
+  return new Promise((resolve, reject) => {
+    const p = execFile("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"], { encoding: "buffer", maxBuffer: 64 << 20 }, (err, stdout) => (err ? reject(err) : resolve(stdout as Buffer)));
+    p.stdin?.end(bytes);
+  });
 }
