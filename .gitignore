@@ -28,3 +28,6 @@ evals/compare/
 out/
 .venv-modal/
 __pycache__/
+
+# third-party code for internal study only (never shipped; ROADMAP / docs/VIMAX_PORT.md)
+vendor-study/

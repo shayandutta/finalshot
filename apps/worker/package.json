@@ -16,7 +16,8 @@
     "bakeoff:video": "tsx src/evals/bakeoffVideo.ts",
     "kaggle:weights": "tsx src/kaggle/pushWeights.ts",
     "r2:setup": "tsx src/kaggle/r2Setup.ts",
-    "kaggle:bench": "tsx src/kaggle/bench.ts"
+    "kaggle:bench": "tsx src/kaggle/bench.ts",
+    "golden": "tsx src/golden/golden.ts"
   },
   "dependencies": {
     "@frameloop/db": "workspace:*",

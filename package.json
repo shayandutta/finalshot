@@ -27,7 +27,8 @@
     "bakeoff:video": "pnpm --filter @frameloop/worker bakeoff:video --",
     "kaggle:weights": "pnpm --filter @frameloop/worker kaggle:weights",
     "r2:setup": "pnpm --filter @frameloop/worker r2:setup",
-    "kaggle:bench": "pnpm --filter @frameloop/worker kaggle:bench --"
+    "kaggle:bench": "pnpm --filter @frameloop/worker kaggle:bench --",
+    "golden": "pnpm --filter @frameloop/worker golden --"
   },
   "devDependencies": {
     "@prisma/client": "6.19.3",

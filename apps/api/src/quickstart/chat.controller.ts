@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put } from "@nestjs/common";
+import { Query, BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put } from "@nestjs/common";
 import { FACE_CHECK_SYSTEM } from "@frameloop/llm";
 import { LlmService } from "../llm/llm.service";
 import { checkUpload, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
@@ -33,7 +33,7 @@ export class QuickstartChatController {
     return this.chat.editPlan(u, id, (body as { plan?: unknown })?.plan);
   }
 
-  @Post("quickstart/sessions/:id/approve") approve(@UserId() u: string, @Param("id") id: string) { return this.chat.approve(u, id); }
+  @Post("quickstart/sessions/:id/approve") approve(@UserId() u: string, @Param("id") id: string, @Query("only") only?: string) { return this.chat.approve(u, id, only === "images" ? "images" : undefined); }
   /** New video takes from the same approved plan and images (no re-plan, no new images). */
   @Post("quickstart/sessions/:id/remake") remake(@UserId() u: string, @Param("id") id: string) { return this.chat.remake(u, id); }
   /** { url, filename }: the final mp4, saved as "<film title>.mp4". */

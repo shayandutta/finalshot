@@ -1,0 +1,239 @@
+import { createPrisma, createStorage, loadEnv, type PrismaClient } from "@frameloop/db";
+import { findUp } from "@frameloop/providers";
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { z } from "zod";
+import { evalLlm } from "../evals/common";
+import { ledger } from "./checks";
+import { collectRun, ideaStub } from "./collect";
+import { sheets, writeIndex, writeLedger, type IdeaResult } from "./report";
+import { GOLDEN_DIR, loadIdeas, type GoldenIdea, type Metrics, type RunRecord } from "./types";
+
+/**
+ * pnpm golden (ROADMAP.md §3): run the golden ideas through the real pipeline (the running API +
+ * worker), collect every keyframe/clip/prompt, check the locks, write contact sheets + a report,
+ * and diff against the stored baseline.
+ *
+ *   pnpm golden                       keyframes only (default, $0: Cloudflare + Gemini free tiers)
+ *   pnpm golden --only paratha,candle
+ *   pnpm golden --full                prints the estimate + remaining Modal credit; needs --yes
+ *   pnpm golden --analyze <projectId> --idea <id> [--fixture <name>]   check an existing film ($0)
+ *   pnpm golden --save-baseline       store this run's metrics as the baseline for its mode
+ *   pnpm golden --rejudge <runDir>    re-run the checks on a saved run folder ($0)
+ */
+const run = promisify(execFile);
+const argv = process.argv.slice(2);
+const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
+const has = (n: string) => argv.includes(`--${n}`);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const OUT = join(findUp("out") ?? resolve(process.cwd(), "../../out"), "golden");
+const ALLOWED_DURATIONS = [10, 20, 30]; // what the session API accepts today (a lock the product can't honour yet)
+
+function api() {
+  const base = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? `http://localhost:${process.env.API_PORT ?? 4000}`;
+  const token = process.env.DEV_API_TOKEN ?? "";
+  return async <T = any>(method: string, path: string, body?: unknown): Promise<T> => {
+    const res = await fetch(`${base}${path}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
+    return (text ? JSON.parse(text) : null) as T;
+  };
+}
+
+/** Modal: what this month cost so far (billing report), so a paid run shows the credit left. */
+async function modalSpentThisMonth(): Promise<number | null> {
+  const cli = findUp(".venv-modal/bin/modal");
+  if (!cli || !process.env.MODAL_TOKEN_ID) return null;
+  try {
+    const { stdout } = await run(cli, ["billing", "report", "--for", "this month", "--json"], { env: { ...process.env }, maxBuffer: 10 << 20 });
+    const rows = JSON.parse(stdout) as { cost?: string | number }[];
+    return Math.round(rows.reduce((s, r) => s + Number(r.cost ?? 0), 0) * 100) / 100;
+  } catch {
+    return null;
+  }
+}
+
+async function uploadReference(call: ReturnType<typeof api>, idea: GoldenIdea): Promise<string[]> {
+  if (!idea.reference) return [];
+  const file = join(GOLDEN_DIR, idea.reference.file);
+  const bytes = await readFile(file);
+  const mimeType = extname(file) === ".png" ? "image/png" : "image/jpeg";
+  const up = await call<{ id: string; uploadUrl: string; contentType: string }>("POST", "/assets/uploads", { filename: idea.reference.file, mimeType, sizeBytes: bytes.length });
+  const put = await fetch(up.uploadUrl, { method: "PUT", headers: { "Content-Type": up.contentType }, body: bytes });
+  if (!put.ok) throw new Error(`reference upload failed (${put.status})`);
+  const done = await call<{ id: string; hasFace: boolean }>("POST", `/assets/${up.id}/complete`);
+  if (done.hasFace) await call("PATCH", `/assets/${up.id}/consent`); // golden references are stock photos of fictional/unnamed people
+  return [up.id];
+}
+
+/** One idea through the pipeline. Never throws: a failure is recorded in the run. */
+async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createStorage>, idea: GoldenIdea, dir: string, mode: "keyframes" | "full"): Promise<RunRecord> {
+  const call = api();
+  const startedAt = new Date().toISOString();
+  let projectId: string | null = null, sessionId: string | null = null, referenceAssetIds: string[] = [];
+  const base = () => ({ idea, mode, projectId, sessionId, startedAt, referenceAssetIds });
+  try {
+    referenceAssetIds = await uploadReference(call, idea);
+    const durationSec = ALLOWED_DURATIONS.reduce((b, d) => (Math.abs(d - idea.durationSec) < Math.abs(b - idea.durationSec) ? d : b), 10);
+    const s = await call<{ id: string; projectId: string }>("POST", "/quickstart/sessions", { text: idea.text, aspect: idea.aspect, durationSec, attachmentIds: referenceAssetIds, fictional: true });
+    sessionId = s.id; projectId = s.projectId;
+    console.log(`  ${idea.id}: planning (project ${projectId})`);
+    for (const t0 = Date.now(); ;) {
+      const cur = await call<{ status: string }>("GET", `/quickstart/sessions/${sessionId}`);
+      if (cur.status === "ready") break;
+      if (cur.status === "failed") throw new Error("planning failed (see the session in the app)");
+      if (Date.now() - t0 > 10 * 60_000) throw new Error("planning took over 10 min");
+      await sleep(4000);
+    }
+    await call("POST", `/quickstart/sessions/${sessionId}/approve${mode === "keyframes" ? "?only=images" : ""}`);
+    console.log(`  ${idea.id}: approved, generating ${mode === "keyframes" ? "references + keyframes" : "the film"}`);
+    let quotaSince: number | null = null;
+    for (const t0 = Date.now(); ;) {
+      const active = await prisma.job.findMany({ where: { projectId, status: { in: ["queued", "running", "waiting_quota"] } }, select: { status: true, error: true } });
+      if (active.length === 0) break;
+      if (active.some((j) => j.status === "waiting_quota")) {
+        quotaSince ??= Date.now();
+        if (Date.now() - quotaSince > 3 * 60_000) {
+          const why = active.find((j) => j.status === "waiting_quota")?.error ?? "free daily limit reached";
+          return { ...(await collectRun(prisma, storage, dir, { ...base(), status: "blocked", error: `waiting for a free quota reset: ${why}` })) };
+        }
+      } else quotaSince = null;
+      if (Date.now() - t0 > (mode === "full" ? 90 : 30) * 60_000) throw new Error("generation took too long");
+      await sleep(5000);
+    }
+    return await collectRun(prisma, storage, dir, { ...base(), status: "done" });
+  } catch (err) {
+    const error = (err as Error).message;
+    console.log(`  ${idea.id}: FAILED ${error}`);
+    if (projectId) return collectRun(prisma, storage, dir, { ...base(), status: "failed", error });
+    return { ...base(), status: "failed", error, finishedAt: new Date().toISOString(), plan: null, nodes: [], jobs: [], keyframes: [], refs: [], clips: [], film: null };
+  }
+}
+
+/** Gemini vision: is this place indoors or outdoors? (free tier; answers are cached in run.json) */
+function settingJudge() {
+  if (process.env.LLM_PROVIDER !== "gemini" || has("no-judge")) return undefined;
+  const { llm } = evalLlm();
+  return async (file: string) => {
+    const { value } = await llm.structured(z.object({ setting: z.enum(["indoor", "outdoor", "unclear"]) }), {
+      purpose: "golden-setting",
+      system: "You classify photographs. Answer only from what is visible.",
+      prompt: "Is this scene indoors (inside a room, building or vehicle, even if a window shows the outside) or outdoors (open air)? Answer indoor, outdoor or unclear.",
+      images: [{ mimeType: "image/png", data: await readFile(file) }],
+    });
+    return value.setting;
+  };
+}
+
+type Baseline = Record<string, { date: string; ideas: Record<string, Metrics> }>;
+const BASELINE = join(GOLDEN_DIR, "baseline.json");
+async function loadBaseline(): Promise<Baseline> {
+  return existsSync(BASELINE) ? (JSON.parse(await readFile(BASELINE, "utf8")) as Baseline) : {};
+}
+function diff(now: Metrics, before: Metrics | undefined): string[] {
+  if (!before) return [];
+  const out: string[] = [];
+  const cmp = (label: string, a: number, b: number, higherIsBetter: boolean) => {
+    if (a === b) return;
+    const better = higherIsBetter ? a > b : a < b;
+    out.push(`${better ? "better" : "WORSE"}: ${label} ${b} → ${a}`);
+  };
+  cmp("checks passed", now.locksPassed, before.locksPassed, true);
+  cmp("duplicate keyframes", now.duplicateKeyframes, before.duplicateKeyframes, false);
+  cmp("main-subject stills", now.mainSubjectStills, before.mainSubjectStills, false);
+  cmp("camera locks carried", now.cameraLocksCarried, before.cameraLocksCarried, true);
+  cmp("judge amber/red", now.judgeAmberOrRed, before.judgeAmberOrRed, false);
+  return out;
+}
+
+async function check(r: RunRecord, dir: string, baseline: Baseline): Promise<IdeaResult> {
+  const { entries, metrics, ssim } = await ledger(r, dir, { settingOf: settingJudge() });
+  await writeFile(join(dir, "run.json"), JSON.stringify(r, null, 2)); // includes cached setting verdicts
+  await sheets(r, dir);
+  const result: IdeaResult = { run: r, entries, metrics, ssim, diff: diff(metrics, baseline[r.mode]?.ideas[r.idea.id]) };
+  await writeLedger(result, dir);
+  return result;
+}
+
+async function main() {
+  loadEnv();
+  const ideas = await loadIdeas();
+  const baseline = await loadBaseline();
+  const prisma = createPrisma();
+  const storage = createStorage(process.env as never);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+
+  // check an existing film ($0), optionally saving it as a regression fixture
+  const analyze = flag("analyze");
+  if (analyze) {
+    const idea = ideaStub(flag("idea") ?? "", ideas);
+    const session = await prisma.quickstartSession.findFirst({ where: { projectId: analyze }, orderBy: { createdAt: "desc" } });
+    const fixture = flag("fixture");
+    const dir = fixture ? join(GOLDEN_DIR, "fixtures", fixture) : join(OUT, `analyze-${stamp}`, idea.id);
+    const assets = (session?.messages as { attachments?: { id: string }[] }[] | undefined)?.flatMap((m) => m.attachments?.map((a) => a.id) ?? []) ?? [];
+    const first = await prisma.job.findFirst({ where: { projectId: analyze }, orderBy: { createdAt: "asc" } });
+    const r = await collectRun(prisma, storage, dir, { idea, mode: "full", projectId: analyze, sessionId: session?.id ?? null, status: "done", startedAt: (first?.createdAt ?? new Date()).toISOString(), referenceAssetIds: assets });
+    const last = await prisma.job.findFirst({ where: { projectId: analyze }, orderBy: { finishedAt: "desc" } });
+    r.finishedAt = (last?.finishedAt ?? new Date()).toISOString();
+    const res = await check(r, dir, baseline);
+    await writeIndex([res], fixture ? dir : join(dir, ".."), `${idea.title} (analysis)`);
+    console.log(await readFile(join(dir, "ledger.md"), "utf8"));
+    await prisma.$disconnect();
+    return;
+  }
+
+  // re-check a saved run folder ($0)
+  const rejudge = flag("rejudge");
+  if (rejudge) {
+    const runDir = resolve(process.env.INIT_CWD ?? process.cwd(), rejudge); // pnpm runs us inside apps/worker
+    const results: IdeaResult[] = [];
+    for (const idea of ideas) {
+      const dir = join(runDir, idea.id);
+      if (!existsSync(join(dir, "run.json"))) continue;
+      results.push(await check(JSON.parse(await readFile(join(dir, "run.json"), "utf8")) as RunRecord, dir, baseline));
+    }
+    await writeIndex(results, runDir, `golden (re-checked)`);
+    console.log(`re-checked ${results.length} ideas: ${join(runDir, "index.html")}`);
+    await prisma.$disconnect();
+    return;
+  }
+
+  const mode = has("full") ? "full" : "keyframes";
+  const only = flag("only")?.split(",");
+  const chosen = ideas.filter((i) => !only || only.includes(i.id));
+  if (mode === "full") {
+    const spent = await modalSpentThisMonth();
+    const seconds = chosen.reduce((s, i) => s + i.durationSec, 0);
+    // Wan2.2 720p: ~25 s of H100 per second of video + per film ~3 min of cold start and idle (bake-off billing)
+    const estimate = Math.round((seconds * 25 + chosen.length * 180) * 0.00123 * 100) / 100;
+    console.log(`Full golden run: ${chosen.length} films, ${seconds}s of video. Estimated Modal cost ~$${estimate}.`);
+    console.log(spent === null ? "Modal credit left: unknown (billing report unavailable)" : `Modal this month: $${spent} spent of the $30 free credit → ~$${Math.max(0, 30 - spent).toFixed(2)} left.`);
+    if (!has("yes")) { console.log("Paid run: re-run with --yes after Shayan says yes (ROADMAP §3)."); await prisma.$disconnect(); return; }
+  }
+  const runDir = join(OUT, `${stamp}-${mode}`);
+  await mkdir(runDir, { recursive: true });
+  console.log(`golden ${mode}: ${chosen.length} ideas → ${runDir}`);
+  const results: IdeaResult[] = [];
+  for (const idea of chosen) {
+    const dir = join(runDir, idea.id);
+    await mkdir(dir, { recursive: true });
+    if (idea.reference) await cp(join(GOLDEN_DIR, idea.reference.file), join(dir, `reference${extname(idea.reference.file)}`));
+    const r = await runIdea(prisma, storage, idea, dir, mode);
+    const res = await check(r, dir, baseline);
+    results.push(res);
+    await writeIndex(results, runDir, `golden ${mode} ${stamp}`);
+    console.log(`  ${idea.id}: ${res.metrics.locksPassed}/${res.metrics.locksTotal} checks · dupes ${res.metrics.duplicateKeyframes} · stills ${res.metrics.mainSubjectStills}${res.diff.length ? ` · ${res.diff.join(" · ")}` : ""}`);
+  }
+  if (has("save-baseline")) {
+    baseline[mode] = { date: stamp, ideas: Object.fromEntries(results.map((r) => [r.run.idea.id, r.metrics])) };
+    await writeFile(BASELINE, JSON.stringify(baseline, null, 2) + "\n");
+    console.log(`baseline (${mode}) saved: ${BASELINE}`);
+  }
+  console.log(`\nreport: ${join(runDir, "index.html")}`);
+  await prisma.$disconnect();
+}
+
+main().catch((err) => { console.error((err as Error).message); process.exitCode = 1; });

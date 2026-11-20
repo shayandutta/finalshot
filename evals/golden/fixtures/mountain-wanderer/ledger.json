@@ -1,0 +1,113 @@
+{
+  "entries": [
+    {
+      "id": "aspect.keyframes",
+      "label": "Keyframes are 9:16",
+      "ok": false,
+      "detail": "s1 1024x576, s2 1024x576, s3 1024x576"
+    },
+    {
+      "id": "aspect.film",
+      "label": "Film is 9:16",
+      "ok": false,
+      "detail": "832x480"
+    },
+    {
+      "id": "resolution.film",
+      "label": "Film at 720x1280 (modal:wan22)",
+      "ok": false,
+      "detail": "film 832x480; clips s1 832x480, s2 1280x720, s3 1280x720"
+    },
+    {
+      "id": "duration.plan",
+      "label": "Plan is 10s",
+      "ok": true,
+      "detail": "10s planned"
+    },
+    {
+      "id": "duration.film",
+      "label": "Film is 10s",
+      "ok": true,
+      "detail": "10.17s"
+    },
+    {
+      "id": "distinct.keyframes",
+      "label": "No duplicate keyframes",
+      "ok": false,
+      "detail": "s1~s2 0.98 DUPLICATE, s1~s3 0.98 DUPLICATE, s2~s3 0.99 DUPLICATE"
+    },
+    {
+      "id": "live.mainSubject",
+      "label": "Main subject never a still",
+      "ok": false,
+      "detail": "still: s1 (c1)"
+    },
+    {
+      "id": "native.length",
+      "label": "Live shots at the model's native length (5 s on Wan 2.2)",
+      "ok": false,
+      "detail": "s1 4.0s@24fps, s2 3.1s@16fps, s3 3.1s@16fps"
+    },
+    {
+      "id": "camera.helical",
+      "label": "Camera \"helical\" carried verbatim",
+      "ok": false,
+      "detail": "plan: no; video prompt: no"
+    },
+    {
+      "id": "action.look around",
+      "label": "Action \"look around\" in the plan",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "reference.asImage",
+      "label": "Reference photo used as an image (location-composition)",
+      "ok": false,
+      "detail": "reference reached the pipeline as text only"
+    },
+    {
+      "id": "setting",
+      "label": "Every location/keyframe outdoor",
+      "ok": false,
+      "detail": "refs/location_ref-l1.png: indoor, keyframes/s1.png: indoor, keyframes/s2.png: indoor, keyframes/s3.png: indoor"
+    },
+    {
+      "id": "judge.images",
+      "label": "Image judge green",
+      "ok": false,
+      "detail": "shot_keyframe amber: realism 5/10 · Character is awkwardly composited onto windowsill instead of looking into canyon"
+    }
+  ],
+  "metrics": {
+    "locksPassed": 3,
+    "locksTotal": 13,
+    "duplicateKeyframes": 3,
+    "mainSubjectStills": 1,
+    "resolutionOk": false,
+    "aspectOk": false,
+    "cameraLocksCarried": 0,
+    "cameraLocksTotal": 1,
+    "judgeAmberOrRed": 1,
+    "costUsd": 0.3692,
+    "minutes": 9.8
+  },
+  "ssim": [
+    {
+      "a": "s1",
+      "b": "s2",
+      "ssim": 0.976
+    },
+    {
+      "a": "s1",
+      "b": "s3",
+      "ssim": 0.981
+    },
+    {
+      "a": "s2",
+      "b": "s3",
+      "ssim": 0.994
+    }
+  ],
+  "diff": []
+}

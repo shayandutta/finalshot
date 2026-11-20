@@ -1,0 +1,73 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { EVALS } from "../evals/common";
+
+/** ROADMAP.md §3: one golden idea (evals/golden/ideas.json). */
+export interface GoldenIdea {
+  id: string;
+  title: string;
+  kind: "golden" | "gallery";
+  text: string;
+  aspect: "16:9" | "9:16" | "1:1";
+  durationSec: number;
+  reference?: { file: string; role: "character" | "location-composition" | "style" };
+  /** "compare with gallery": the private gallery upload this idea mirrors */
+  galleryId?: string;
+  locks: {
+    camera?: string[]; // words that must reach the plan and the video prompts verbatim
+    setting?: "indoor" | "outdoor";
+    actions?: string[];
+    wardrobe?: string[];
+    mainSubjectLive?: boolean; // R6: the main subject is never a still
+  };
+}
+
+export const GOLDEN_DIR = join(EVALS, "golden");
+
+export async function loadIdeas(): Promise<GoldenIdea[]> {
+  return JSON.parse(await readFile(join(GOLDEN_DIR, "ideas.json"), "utf8")) as GoldenIdea[];
+}
+
+/** What one idea's run folder holds (run.json); files sit next to it. */
+export interface RunRecord {
+  idea: GoldenIdea;
+  mode: "keyframes" | "full";
+  projectId: string | null;
+  sessionId: string | null;
+  status: "done" | "failed" | "blocked";
+  error?: string;
+  startedAt: string;
+  finishedAt: string;
+  plan: PlanLite | null;
+  referenceAssetIds: string[];
+  nodes: { id: string; type: string; modelId: string; status: string; planKey: string | null; params: Record<string, unknown>; file?: string }[];
+  jobs: { id: string; nodeId: string; type: string; provider: string; status: string; costUsd: number | null; estimateUsd: number; request: Record<string, unknown> | null; error: string | null; createdAt: string; finishedAt: string | null }[];
+  keyframes: { shotId: string; file: string; width: number; height: number }[];
+  refs: { planKey: string; type: string; file: string }[];
+  clips: { shotId: string; file: string; modelId: string; width: number; height: number; duration: number; fps: number }[];
+  film: { file: string; width: number; height: number; duration: number } | null;
+  /** cached "indoor/outdoor" answers per image file (Gemini vision), so re-checks are free */
+  settingVerdicts?: Record<string, "indoor" | "outdoor" | "unclear">;
+}
+
+export interface PlanLite {
+  title: string;
+  characters: { id: string; name: string }[];
+  locations: { id: string; name: string; description: string }[];
+  shots: { id: string; action: string; camera: string; durationSec: number; characterIds: string[]; locationId: string | null; motion?: string }[];
+}
+
+export interface LedgerEntry { id: string; label: string; ok: boolean | null; detail: string }
+export interface Metrics {
+  locksPassed: number;
+  locksTotal: number;
+  duplicateKeyframes: number;
+  mainSubjectStills: number;
+  resolutionOk: boolean | null;
+  aspectOk: boolean | null;
+  cameraLocksCarried: number;
+  cameraLocksTotal: number;
+  judgeAmberOrRed: number;
+  costUsd: number;
+  minutes: number;
+}

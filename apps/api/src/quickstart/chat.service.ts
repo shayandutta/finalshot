@@ -127,7 +127,9 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** Approve: build the graph (same path as the canvas), then generate everything. */
-  async approve(userId: string, sessionId: string) {
+  /** `only: "images"`: golden --keyframes-only (dev): build the graph, make references + keyframes, no videos. */
+  async approve(userId: string, sessionId: string, only?: "images") {
+    if (only && process.env.NODE_ENV === "production") throw new ConflictException("not available");
     const s = await this.own(userId, sessionId);
     if (s.status !== "ready" || !s.plan) throw new ConflictException("nothing to approve yet");
     const parsed = ShotListSchema.safeParse(s.plan);
@@ -145,7 +147,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     } else {
       await this.quickstart.approve(userId, s.projectId, plan);
     }
-    const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, "all");
+    const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, only ?? "all");
     const messages = s.messages as unknown as ChatMessage[];
     messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Generating your movie." }, { id: msgId(), role: "assistant", kind: "progress", ts: now() });
     await this.save(sessionId, { messages, status: "generating" });

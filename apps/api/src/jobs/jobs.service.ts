@@ -65,7 +65,8 @@ export class JobsService {
    * topological order; children of nodes in this batch wait in the worker until
    * their parents finish. Each job's key is `<Idempotency-Key>:<nodeId>`.
    */
-  async generateProject(userId: string, projectId: string, key: string, scope: "stale" | "all") {
+  /** scope "images": references + keyframes only, no videos or film (golden --keyframes-only, dev). */
+  async generateProject(userId: string, projectId: string, key: string, scope: "stale" | "all" | "images") {
     const project = await this.prisma.db.project.findFirst({ where: { id: projectId, userId } });
     if (!project) throw new NotFoundException("project not found");
     await this.pipeline?.ensureRun(projectId);
@@ -78,7 +79,8 @@ export class JobsService {
         if (replay.length > 0) return { jobIds: replay.map((j) => j.id), skipped: [], estimatedCredits: sum(replay) };
 
         const wanted = new Set(scope === "stale" ? ["stale"] : ["idle", "stale", "failed"]);
-        return this.createJobsIn(tx, userId, projectId, key, (node) => wanted.has(node.status));
+        const images = (node: Node) => scope !== "images" || (node.type !== "shot_video" && node.type !== "final_film");
+        return this.createJobsIn(tx, userId, projectId, key, (node) => wanted.has(node.status) && images(node));
       }),
     );
   }

@@ -1,0 +1,619 @@
+{
+  "idea": {
+    "id": "mountain-wanderer",
+    "title": "Mountain Wanderer",
+    "text": "make a girl stand in the middle of a misty landscape like this reference image uploaded. and a helical motion around the subject, where the subject would move slightly to look around like a wanderer. make it cinematic.",
+    "aspect": "9:16",
+    "durationSec": 10,
+    "reference": {
+      "file": "mountain-wanderer.jpg",
+      "role": "location-composition"
+    },
+    "locks": {
+      "camera": [
+        "helical"
+      ],
+      "setting": "outdoor",
+      "actions": [
+        "look around"
+      ],
+      "mainSubjectLive": true
+    },
+    "kind": "golden"
+  },
+  "mode": "full",
+  "projectId": "cmwp9jqsa0003unov3p1ofvqt",
+  "sessionId": "cmwp9jqso0005unovpduhyjw4",
+  "status": "done",
+  "startedAt": "2026-11-20T17:40:48.333Z",
+  "referenceAssetIds": [
+    "cmwp9ieiq0000unov2aptxgx4"
+  ],
+  "finishedAt": "2026-11-20T17:50:35.937Z",
+  "plan": {
+    "shots": [
+      {
+        "id": "s1",
+        "order": 1,
+        "action": "The traveler stands motionless in the center of the frame, gazing out over the foggy expanse.",
+        "camera": "wide",
+        "motion": "ambient",
+        "locationId": "l1",
+        "durationSec": 4,
+        "characterIds": [
+          "c1"
+        ]
+      },
+      {
+        "id": "s2",
+        "order": 2,
+        "action": "The traveler slowly turns her head to the left to inspect the distant ridge.",
+        "camera": "medium",
+        "motion": "live",
+        "locationId": "l1",
+        "durationSec": 3,
+        "characterIds": [
+          "c1"
+        ]
+      },
+      {
+        "id": "s3",
+        "order": 3,
+        "action": "The traveler shifts her weight and looks down into the deep canyon below.",
+        "camera": "close",
+        "motion": "live",
+        "locationId": "l1",
+        "durationSec": 3,
+        "characterIds": [
+          "c1"
+        ]
+      }
+    ],
+    "title": "Mountain Wanderer",
+    "logline": "A lone traveler surveys a vast, misty mountain canyon from a high rocky cliff edge.",
+    "locations": [
+      {
+        "id": "l1",
+        "name": "Rocky Cliff",
+        "description": "A high, jagged rock formation overlooking a vast, misty mountain canyon under an overcast, cool-toned sky."
+      }
+    ],
+    "characters": [
+      {
+        "id": "c1",
+        "name": "Wanderer",
+        "appearance": {
+          "face": "Oval face with sharp features and a neutral expression.",
+          "hair": "Dark brown hair tied back in a messy low ponytail.",
+          "build": "Slim build, medium height.",
+          "outfit": "Dark grey waterproof hooded jacket zipped to the collar, black cargo trousers.",
+          "footwear": "Brown leather hiking boots with thick rubber soles."
+        },
+        "description": "A young female traveler standing on a cliff edge."
+      }
+    ],
+    "realPeople": []
+  },
+  "nodes": [
+    {
+      "id": "cmwp9m4lr000junovudugctis",
+      "type": "character_sheet",
+      "modelId": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+      "status": "succeeded",
+      "planKey": "c1",
+      "params": {
+        "style": "",
+        "description": "Wanderer: A young female traveler standing on a cliff edge. Face: Oval face with sharp features and a neutral expression.. Hair: Dark brown hair tied back in a messy low ponytail.. Build: Slim build, medium height.. Outfit: Dark grey waterproof hooded jacket zipped to the collar, black cargo trousers.. Footwear: Brown leather hiking boots with thick rubber soles.."
+      },
+      "file": "refs/character_sheet-c1.png"
+    },
+    {
+      "id": "cmwp9m4ly000lunov2gwufarp",
+      "type": "location_ref",
+      "modelId": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+      "status": "succeeded",
+      "planKey": "l1",
+      "params": {
+        "description": "Rocky Cliff: A high, jagged rock formation overlooking a vast, misty mountain canyon under an overcast, cool-toned sky."
+      },
+      "file": "refs/location_ref-l1.png"
+    },
+    {
+      "id": "cmwp9m4m1000nunovz5uo5f55",
+      "type": "shot_keyframe",
+      "modelId": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+      "status": "succeeded",
+      "planKey": "s1",
+      "params": {
+        "action": "The traveler stands motionless in the center of the frame, gazing out over the foggy expanse.",
+        "camera": "wide"
+      },
+      "file": "keyframes/s1.png"
+    },
+    {
+      "id": "cmwp9m4mn000tunov8eik57bp",
+      "type": "shot_video",
+      "modelId": "still:ffmpeg",
+      "status": "succeeded",
+      "planKey": "s1",
+      "params": {
+        "motion": "ambient",
+        "durationSec": 4,
+        "motionPrompt": "The traveler stands motionless in the center of the frame, gazing out over the foggy expanse."
+      },
+      "file": "clips/s1.mp4"
+    },
+    {
+      "id": "cmwp9m4mv000xunovprb3vbn6",
+      "type": "shot_keyframe",
+      "modelId": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+      "status": "succeeded",
+      "planKey": "s2",
+      "params": {
+        "action": "The traveler slowly turns her head to the left to inspect the distant ridge.",
+        "camera": "medium"
+      },
+      "file": "keyframes/s2.png"
+    },
+    {
+      "id": "cmwp9m4n60013unovdgbkwus8",
+      "type": "shot_video",
+      "modelId": "modal:wan22",
+      "status": "succeeded",
+      "planKey": "s2",
+      "params": {
+        "durationSec": 3,
+        "motionPrompt": "The traveler slowly turns her head to the left to inspect the distant ridge."
+      },
+      "file": "clips/s2.mp4"
+    },
+    {
+      "id": "cmwp9m4nf0017unovtotydgti",
+      "type": "shot_keyframe",
+      "modelId": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+      "status": "succeeded",
+      "planKey": "s3",
+      "params": {
+        "action": "The traveler shifts her weight and looks down into the deep canyon below.",
+        "camera": "close"
+      },
+      "file": "keyframes/s3.png"
+    },
+    {
+      "id": "cmwp9m4nn001dunovf4y5uryd",
+      "type": "shot_video",
+      "modelId": "modal:wan22",
+      "status": "succeeded",
+      "planKey": "s3",
+      "params": {
+        "durationSec": 3,
+        "motionPrompt": "The traveler shifts her weight and looks down into the deep canyon below."
+      },
+      "file": "clips/s3.mp4"
+    },
+    {
+      "id": "cmwp9m4ns001hunovn4uofyre",
+      "type": "final_film",
+      "modelId": "ffmpeg:concat",
+      "status": "succeeded",
+      "planKey": null,
+      "params": {
+        "shotOrder": [
+          "cmwp9m4mn000tunov8eik57bp",
+          "cmwp9m4n60013unovdgbkwus8",
+          "cmwp9m4nn001dunovf4y5uryd"
+        ]
+      },
+      "file": "film.mp4"
+    }
+  ],
+  "jobs": [
+    {
+      "id": "cmwp9m4p9001punovq561czj2",
+      "nodeId": "cmwp9m4lr000junovudugctis",
+      "type": "character_sheet",
+      "provider": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+      "status": "succeeded",
+      "costUsd": 0,
+      "estimateUsd": 0,
+      "request": {
+        "gate": [
+          {
+            "ok": true,
+            "model": "gemini-3.5-flash",
+            "score": "green",
+            "medium": "photograph",
+            "people": 1,
+            "reason": "consistent",
+            "criteria": {
+              "style": 10,
+              "outfit": 10,
+              "anatomy": 10,
+              "realism": 10,
+              "setting": 10,
+              "identity": 10,
+              "artifacts": 10
+            },
+            "hueShare": 0.473,
+            "problems": [],
+            "warnings": [],
+            "samePersonRepeated": false
+          }
+        ],
+        "seed": 1954415642,
+        "width": 768,
+        "height": 1024,
+        "prompt": "Full-body 35mm photograph of one person standing alone, facing the camera, centred. Wanderer: A young female traveler standing on a cliff edge. Face: Oval face with sharp features and a neutral expression. Hair: Dark brown hair tied back in a messy low ponytail. Build: Slim build, medium height. Outfit: Dark grey waterproof hooded jacket zipped to the collar, black cargo trousers. Footwear: Brown leather hiking boots with thick rubber soles. Plain light-grey studio backdrop. one motivated key light with a contrasting cooler fill from a window or ambient source, soft natural shadows. natural skin texture with pores and small imperfections, stray hairs, fabric creases, a lived-in place with small everyday clutter, subtle film grain. The whole body is visible from head to shoes, arms relaxed at the sides. Exactly one person, shown once. No text, no labels, no other views or poses.",
+        "modelId": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+        "refImages": 0
+      },
+      "error": null,
+      "createdAt": "2026-11-20T17:40:48.333Z",
+      "finishedAt": "2026-11-20T17:41:56.916Z"
+    },
+    {
+      "id": "cmwp9m4q9001vunovok2jwoem",
+      "nodeId": "cmwp9m4ly000lunov2gwufarp",
+      "type": "location_ref",
+      "provider": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+      "status": "succeeded",
+      "costUsd": 0,
+      "estimateUsd": 0,
+      "request": {
+        "gate": [
+          {
+            "ok": true,
+            "model": "gemini-3.5-flash",
+            "score": "green",
+            "medium": "photograph",
+            "people": 0,
+            "reason": "consistent",
+            "criteria": {
+              "style": 7,
+              "outfit": 7,
+              "anatomy": 7,
+              "realism": 7,
+              "setting": 7,
+              "identity": 7,
+              "artifacts": 7
+            },
+            "hueShare": 0.731,
+            "problems": [],
+            "warnings": [],
+            "samePersonRepeated": false
+          }
+        ],
+        "seed": 144060420,
+        "width": 1024,
+        "height": 576,
+        "prompt": "Candid 35mm film photograph of an empty place. Rocky Cliff: A high, jagged rock formation overlooking a vast, misty mountain canyon under an overcast, cool-toned sky. one motivated key light with a contrasting cooler fill from a window or ambient source, soft natural shadows. 35mm lens, deep but natural depth of field, off-centre framing on the rule of thirds with a slightly out-of-focus foreground element for depth. natural skin texture with pores and small imperfections, stray hairs, fabric creases, a lived-in place with small everyday clutter, subtle film grain. No people in the frame.",
+        "modelId": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+        "refImages": 0
+      },
+      "error": null,
+      "createdAt": "2026-11-20T17:40:48.369Z",
+      "finishedAt": "2026-11-20T17:41:54.097Z"
+    },
+    {
+      "id": "cmwp9m4qs0021unovz2bduyeh",
+      "nodeId": "cmwp9m4m1000nunovz5uo5f55",
+      "type": "shot_keyframe",
+      "provider": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+      "status": "succeeded",
+      "costUsd": 0,
+      "estimateUsd": 0,
+      "request": {
+        "gate": [
+          {
+            "ok": true,
+            "model": "gemini-3.5-flash",
+            "score": "green",
+            "medium": "photograph",
+            "people": 1,
+            "reason": "consistent",
+            "criteria": {
+              "style": 9,
+              "outfit": 10,
+              "anatomy": 9,
+              "realism": 8,
+              "setting": 9,
+              "identity": 9,
+              "artifacts": 9
+            },
+            "hueShare": 0.623,
+            "problems": [],
+            "warnings": [],
+            "samePersonRepeated": false
+          }
+        ],
+        "seed": 1144394837,
+        "width": 1024,
+        "height": 576,
+        "prompt": "Candid 35mm film photograph. wide shot. The traveler stands motionless in the center of the frame, gazing out over the foggy expanse. The person: Wanderer: A young female traveler standing on a cliff edge. Face: Oval face with sharp features and a neutral expression. Hair: Dark brown hair tied back in a messy low ponytail. Build: Slim build, medium height. Outfit: Dark grey waterproof hooded jacket zipped to the collar, black cargo trousers. Footwear: Brown leather hiking boots with thick rubber soles. Setting: Rocky Cliff: A high, jagged rock formation overlooking a vast, misty mountain canyon under an overcast, cool-toned sky. one motivated key light with a contrasting cooler fill from a window or ambient source, soft natural shadows. 35mm lens, deep but natural depth of field, off-centre framing on the rule of thirds with a slightly out-of-focus foreground element for depth. natural skin texture with pores and small imperfections, stray hairs, fabric creases, a lived-in place with small everyday clutter, subtle film grain. everyday behaviour as if filmed by a hidden camera, not looking into the lens.",
+        "modelId": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+        "refImages": 2
+      },
+      "error": null,
+      "createdAt": "2026-11-20T17:40:48.388Z",
+      "finishedAt": "2026-11-20T17:42:34.278Z"
+    },
+    {
+      "id": "cmwp9m4r50027unovpy6i7lea",
+      "nodeId": "cmwp9m4mv000xunovprb3vbn6",
+      "type": "shot_keyframe",
+      "provider": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+      "status": "succeeded",
+      "costUsd": 0,
+      "estimateUsd": 0,
+      "request": {
+        "gate": [
+          {
+            "ok": true,
+            "model": "gemini-3.5-flash",
+            "score": "green",
+            "medium": "photograph",
+            "people": 1,
+            "reason": "consistent",
+            "criteria": {
+              "style": 10,
+              "outfit": 10,
+              "anatomy": 9,
+              "realism": 9,
+              "setting": 10,
+              "identity": 10,
+              "artifacts": 9
+            },
+            "hueShare": 0.691,
+            "problems": [],
+            "warnings": [],
+            "samePersonRepeated": false
+          }
+        ],
+        "seed": 1064253640,
+        "width": 1024,
+        "height": 576,
+        "prompt": "Candid 35mm film photograph. medium shot. The traveler slowly turns her head to the left to inspect the distant ridge. The person: Wanderer: A young female traveler standing on a cliff edge. Face: Oval face with sharp features and a neutral expression. Hair: Dark brown hair tied back in a messy low ponytail. Build: Slim build, medium height. Outfit: Dark grey waterproof hooded jacket zipped to the collar, black cargo trousers. Footwear: Brown leather hiking boots with thick rubber soles. Setting: Rocky Cliff: A high, jagged rock formation overlooking a vast, misty mountain canyon under an overcast, cool-toned sky. one motivated key light with a contrasting cooler fill from a window or ambient source, soft natural shadows. 50mm lens, shallow depth of field, off-centre framing on the rule of thirds with a slightly out-of-focus foreground element for depth. natural skin texture with pores and small imperfections, stray hairs, fabric creases, a lived-in place with small everyday clutter, subtle film grain. everyday behaviour as if filmed by a hidden camera, not looking into the lens.",
+        "modelId": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+        "refImages": 2
+      },
+      "error": null,
+      "createdAt": "2026-11-20T17:40:48.402Z",
+      "finishedAt": "2026-11-20T17:43:25.458Z"
+    },
+    {
+      "id": "cmwp9m4ri002dunoviifeucl7",
+      "nodeId": "cmwp9m4nf0017unovtotydgti",
+      "type": "shot_keyframe",
+      "provider": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+      "status": "succeeded",
+      "costUsd": 0,
+      "estimateUsd": 0,
+      "request": {
+        "gate": [
+          {
+            "ok": true,
+            "model": "gemini-3.5-flash",
+            "score": "amber",
+            "medium": "photograph",
+            "people": 1,
+            "reason": "realism 5/10 · Character is awkwardly composited onto windowsill instead of looking into canyon",
+            "criteria": {
+              "style": 8,
+              "outfit": 10,
+              "anatomy": 9,
+              "realism": 5,
+              "setting": 9,
+              "identity": 10,
+              "artifacts": 6
+            },
+            "hueShare": 0.615,
+            "problems": [],
+            "warnings": [],
+            "samePersonRepeated": false
+          }
+        ],
+        "seed": 353718272,
+        "width": 1024,
+        "height": 576,
+        "prompt": "Candid 35mm film photograph. close shot. The traveler shifts her weight and looks down into the deep canyon below. The person: Wanderer: A young female traveler standing on a cliff edge. Face: Oval face with sharp features and a neutral expression. Hair: Dark brown hair tied back in a messy low ponytail. Build: Slim build, medium height. Outfit: Dark grey waterproof hooded jacket zipped to the collar, black cargo trousers. Footwear: Brown leather hiking boots with thick rubber soles. Setting: Rocky Cliff: A high, jagged rock formation overlooking a vast, misty mountain canyon under an overcast, cool-toned sky. one motivated key light with a contrasting cooler fill from a window or ambient source, soft natural shadows. 85mm lens, shallow depth of field, eyes in focus, off-centre framing on the rule of thirds with a slightly out-of-focus foreground element for depth. natural skin texture with pores and small imperfections, stray hairs, fabric creases, a lived-in place with small everyday clutter, subtle film grain. everyday behaviour as if filmed by a hidden camera, not looking into the lens.",
+        "modelId": "cf:@cf/black-forest-labs/flux-2-klein-4b",
+        "refImages": 2
+      },
+      "error": null,
+      "createdAt": "2026-11-20T17:40:48.414Z",
+      "finishedAt": "2026-11-20T17:42:27.190Z"
+    },
+    {
+      "id": "cmwp9m4s3002junovib45ujpw",
+      "nodeId": "cmwp9m4mn000tunov8eik57bp",
+      "type": "shot_video",
+      "provider": "still:ffmpeg",
+      "status": "succeeded",
+      "costUsd": 0,
+      "estimateUsd": 0,
+      "request": {
+        "seed": 1190068250,
+        "width": 832,
+        "height": 480,
+        "prompt": "The traveler stands motionless in the center of the frame, gazing out over the foggy expanse. Natural, unhurried movement, realistic physics. Camera: slow steady dolly. Live-action footage, natural light.",
+        "modelId": "still:ffmpeg",
+        "refImages": 1,
+        "durationSec": 4
+      },
+      "error": null,
+      "createdAt": "2026-11-20T17:40:48.435Z",
+      "finishedAt": "2026-11-20T17:42:36.332Z"
+    },
+    {
+      "id": "cmwp9m4sr002punovqybdnuye",
+      "nodeId": "cmwp9m4n60013unovdgbkwus8",
+      "type": "shot_video",
+      "provider": "modal:wan22",
+      "status": "succeeded",
+      "costUsd": 0.1038,
+      "estimateUsd": 0.0923,
+      "request": {
+        "seed": 1952622984,
+        "model": "wan22",
+        "width": 1280,
+        "height": 720,
+        "prompt": "The traveler slowly turns her head to the left to inspect the distant ridge. Natural, unhurried movement, realistic physics. Camera: gentle handheld drift. Live-action footage, natural light.",
+        "modelId": "modal:wan22",
+        "seconds": 3,
+        "refImages": 1,
+        "durationSec": 3
+      },
+      "error": null,
+      "createdAt": "2026-11-20T17:40:48.459Z",
+      "finishedAt": "2026-11-20T17:47:15.908Z"
+    },
+    {
+      "id": "cmwp9m4t7002vunovss24jry7",
+      "nodeId": "cmwp9m4nn001dunovf4y5uryd",
+      "type": "shot_video",
+      "provider": "modal:wan22",
+      "status": "succeeded",
+      "costUsd": 0.2654,
+      "estimateUsd": 0.0923,
+      "request": {
+        "seed": 1124330755,
+        "model": "wan22",
+        "width": 1280,
+        "height": 720,
+        "prompt": "The traveler shifts her weight and looks down into the deep canyon below. Natural, unhurried movement, realistic physics. Camera: slow subtle push-in. Live-action footage, natural light.",
+        "modelId": "modal:wan22",
+        "seconds": 3,
+        "refImages": 1,
+        "durationSec": 3
+      },
+      "error": null,
+      "createdAt": "2026-11-20T17:40:48.475Z",
+      "finishedAt": "2026-11-20T17:45:51.799Z"
+    },
+    {
+      "id": "cmwp9m4tf0031unovni1ivh79",
+      "nodeId": "cmwp9m4ns001hunovn4uofyre",
+      "type": "final_film",
+      "provider": "ffmpeg",
+      "status": "succeeded",
+      "costUsd": 0,
+      "estimateUsd": 0,
+      "request": null,
+      "error": null,
+      "createdAt": "2026-11-20T17:40:48.483Z",
+      "finishedAt": "2026-11-20T17:47:22.039Z"
+    },
+    {
+      "id": "cmwp9og1g0019unmh73p9lwp0",
+      "nodeId": "cmwp9m4mn000tunov8eik57bp",
+      "type": "shot_video",
+      "provider": "gemini",
+      "status": "succeeded",
+      "costUsd": null,
+      "estimateUsd": 0,
+      "request": null,
+      "error": null,
+      "createdAt": "2026-11-20T17:42:36.340Z",
+      "finishedAt": "2026-11-20T17:43:29.992Z"
+    },
+    {
+      "id": "cmwp9smv9001xunmhkwjvoiih",
+      "nodeId": "cmwp9m4nn001dunovf4y5uryd",
+      "type": "shot_video",
+      "provider": "gemini",
+      "status": "succeeded",
+      "costUsd": null,
+      "estimateUsd": 0,
+      "request": null,
+      "error": null,
+      "createdAt": "2026-11-20T17:45:51.813Z",
+      "finishedAt": "2026-11-20T17:50:28.923Z"
+    },
+    {
+      "id": "cmwp9ufs50025unmhqncscwtg",
+      "nodeId": "cmwp9m4n60013unovdgbkwus8",
+      "type": "shot_video",
+      "provider": "gemini",
+      "status": "succeeded",
+      "costUsd": null,
+      "estimateUsd": 0,
+      "request": null,
+      "error": null,
+      "createdAt": "2026-11-20T17:47:15.941Z",
+      "finishedAt": "2026-11-20T17:50:35.937Z"
+    }
+  ],
+  "keyframes": [
+    {
+      "shotId": "s1",
+      "file": "keyframes/s1.png",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "shotId": "s2",
+      "file": "keyframes/s2.png",
+      "width": 1024,
+      "height": 576
+    },
+    {
+      "shotId": "s3",
+      "file": "keyframes/s3.png",
+      "width": 1024,
+      "height": 576
+    }
+  ],
+  "refs": [
+    {
+      "planKey": "c1",
+      "type": "character_sheet",
+      "file": "refs/character_sheet-c1.png"
+    },
+    {
+      "planKey": "l1",
+      "type": "location_ref",
+      "file": "refs/location_ref-l1.png"
+    }
+  ],
+  "clips": [
+    {
+      "shotId": "s1",
+      "file": "clips/s1.mp4",
+      "modelId": "still:ffmpeg",
+      "width": 832,
+      "height": 480,
+      "duration": 4,
+      "fps": 24
+    },
+    {
+      "shotId": "s2",
+      "file": "clips/s2.mp4",
+      "modelId": "modal:wan22",
+      "width": 1280,
+      "height": 720,
+      "duration": 3.0625,
+      "fps": 16
+    },
+    {
+      "shotId": "s3",
+      "file": "clips/s3.mp4",
+      "modelId": "modal:wan22",
+      "width": 1280,
+      "height": 720,
+      "duration": 3.0625,
+      "fps": 16
+    }
+  ],
+  "film": {
+    "file": "film.mp4",
+    "width": 832,
+    "height": 480,
+    "duration": 10.166667
+  },
+  "settingVerdicts": {
+    "refs/location_ref-l1.png": "indoor",
+    "keyframes/s1.png": "indoor",
+    "keyframes/s2.png": "indoor",
+    "keyframes/s3.png": "indoor"
+  }
+}

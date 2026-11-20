@@ -1,0 +1,133 @@
+import { videoSizeFor } from "@frameloop/shared";
+import { join } from "node:path";
+import { imageSsim } from "./media";
+import type { LedgerEntry, Metrics, RunRecord } from "./types";
+
+/**
+ * The lock ledger (ROADMAP §2 R1-R7, §3): one pass/fail line per rule, computed from a run folder.
+ * Programmatic wherever possible; indoor/outdoor uses a cached vision answer (`settingOf`).
+ * ok: true = pass, false = fail, null = not applicable / not measured in this mode.
+ */
+// calibrated 2026-11-20 at 32px+blur: Mountain Wanderer's 3 near-identical keyframes 0.98-0.99;
+// The Paratha's 3 distinct shots of one room 0.58-0.76
+export const DUPLICATE_SSIM = 0.9;
+
+const ratio = (w: number, h: number) => w / h;
+const ASPECT: Record<string, number> = { "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1 };
+const near = (a: number, b: number, tol = 0.03) => Math.abs(a - b) / b <= tol;
+const has = (text: string, word: string) => text.toLowerCase().includes(word.toLowerCase());
+/** Wan 2.2 is trained on 81 frames at 16 fps (5 s) (R7). */
+const NATIVE_CLIP_SEC: Record<string, number> = { "modal:wan22": 5 };
+
+export interface CheckOptions {
+  /** "indoor" / "outdoor" for an image file (Gemini vision), cached into run.settingVerdicts */
+  settingOf?: (file: string) => Promise<"indoor" | "outdoor" | "unclear">;
+}
+
+export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {}): Promise<{ entries: LedgerEntry[]; metrics: Metrics; ssim: { a: string; b: string; ssim: number }[] }> {
+  const e: LedgerEntry[] = [];
+  const { idea, plan } = run;
+  const add = (id: string, label: string, ok: boolean | null, detail: string) => e.push({ id, label, ok, detail });
+
+  if (run.status !== "done") add("run", "Run finished", false, run.error ?? run.status);
+
+  // aspect (locks + R5): keyframes and film in the requested aspect
+  const want = ASPECT[idea.aspect]!;
+  const kfBad = run.keyframes.filter((k) => !near(ratio(k.width, k.height), want));
+  const aspectKf = run.keyframes.length ? kfBad.length === 0 : null;
+  add("aspect.keyframes", `Keyframes are ${idea.aspect}`, aspectKf, run.keyframes.length ? (kfBad.length ? `${kfBad.map((k) => `${k.shotId} ${k.width}x${k.height}`).join(", ")}` : `${run.keyframes.length} keyframes ok`) : "no keyframes");
+  const aspectFilm = run.film ? near(ratio(run.film.width, run.film.height), want) : null;
+  add("aspect.film", `Film is ${idea.aspect}`, aspectFilm, run.film ? `${run.film.width}x${run.film.height}` : "keyframes-only run");
+
+  // R5 resolution: the film at the size the plan's video model makes, never a clip's size
+  const liveModel = run.clips.find((c) => c.modelId !== "still:ffmpeg")?.modelId ?? null;
+  const filmSize = videoSizeFor(idea.aspect, liveModel);
+  const resolutionOk = run.film ? run.film.width === filmSize.width && run.film.height === filmSize.height : null;
+  add("resolution.film", `Film at ${filmSize.width}x${filmSize.height} (${liveModel ?? "plan"})`, resolutionOk,
+    run.film ? `film ${run.film.width}x${run.film.height}; clips ${run.clips.map((c) => `${c.shotId} ${c.width}x${c.height}`).join(", ")}` : "keyframes-only run");
+
+  // duration lock
+  const planned = plan ? plan.shots.reduce((s, x) => s + x.durationSec, 0) : 0;
+  add("duration.plan", `Plan is ${idea.durationSec}s`, plan ? Math.abs(planned - idea.durationSec) <= 1 : false, plan ? `${planned}s planned` : "no plan");
+  if (run.film) add("duration.film", `Film is ${idea.durationSec}s`, Math.abs(run.film.duration - idea.durationSec) <= 0.6, `${run.film.duration.toFixed(2)}s`);
+
+  // R3 distinctness: no two keyframes the same picture
+  const ssim: { a: string; b: string; ssim: number }[] = [];
+  for (let i = 0; i < run.keyframes.length; i++) {
+    for (let j = i + 1; j < run.keyframes.length; j++) {
+      const a = run.keyframes[i]!, b = run.keyframes[j]!;
+      ssim.push({ a: a.shotId, b: b.shotId, ssim: Math.round((await imageSsim(join(dir, a.file), join(dir, b.file))) * 1000) / 1000 });
+    }
+  }
+  const dupes = ssim.filter((s) => s.ssim >= DUPLICATE_SSIM);
+  add("distinct.keyframes", "No duplicate keyframes", run.keyframes.length > 1 ? dupes.length === 0 : null,
+    ssim.length ? ssim.map((s) => `${s.a}~${s.b} ${s.ssim.toFixed(2)}${s.ssim >= DUPLICATE_SSIM ? " DUPLICATE" : ""}`).join(", ") : "fewer than 2 keyframes");
+
+  // R6 the main subject is never a still
+  const stillNodes = new Set(run.nodes.filter((n) => n.type === "shot_video" && n.modelId === "still:ffmpeg").map((n) => n.planKey));
+  const subjectStills = plan ? plan.shots.filter((s) => s.characterIds.length > 0 && (stillNodes.has(s.id) || s.motion === "ambient")) : [];
+  add("live.mainSubject", "Main subject never a still", plan ? subjectStills.length === 0 : null,
+    subjectStills.length ? `still: ${subjectStills.map((s) => `${s.id} (${s.characterIds.join(",")})`).join(", ")}` : "every character shot is live");
+
+  // R7 model-native shot lengths
+  const short = run.clips.filter((c) => NATIVE_CLIP_SEC[c.modelId] && c.duration < NATIVE_CLIP_SEC[c.modelId]! - 0.2);
+  const shortPlanned = plan ? plan.shots.filter((s) => s.motion !== "ambient" && s.durationSec < 5) : [];
+  add("native.length", "Live shots at the model's native length (5 s on Wan 2.2)", run.clips.length ? short.length === 0 : plan ? shortPlanned.length === 0 : null,
+    run.clips.length ? run.clips.map((c) => `${c.shotId} ${c.duration.toFixed(1)}s@${c.fps}fps`).join(", ") : `planned ${plan?.shots.map((s) => `${s.id} ${s.durationSec}s`).join(", ") ?? "-"}`);
+
+  // camera locks: verbatim in the plan, and (full runs) in the video prompts
+  const planText = plan ? plan.shots.map((s) => `${s.camera} ${s.action}`).join(" ") : "";
+  const videoPrompts = run.jobs.filter((j) => j.type === "shot_video").map((j) => String(j.request?.prompt ?? "")).join(" ");
+  let cameraCarried = 0;
+  for (const word of idea.locks.camera ?? []) {
+    const inPlan = has(planText, word);
+    const inVideo = run.mode === "full" ? has(videoPrompts, word) : null;
+    const ok = inPlan && inVideo !== false;
+    if (ok) cameraCarried++;
+    add(`camera.${word}`, `Camera "${word}" carried verbatim`, ok, `plan: ${inPlan ? "yes" : "no"}${inVideo === null ? "" : `; video prompt: ${inVideo ? "yes" : "no"}`}`);
+  }
+
+  // actions / wardrobe locks: present in the plan text (keyframe prompts for wardrobe)
+  for (const a of idea.locks.actions ?? []) add(`action.${a}`, `Action "${a}" in the plan`, plan ? has(planText, a.split(" ")[0]!) : false, plan ? "" : "no plan");
+  const kfPrompts = run.jobs.filter((j) => j.type === "shot_keyframe" || j.type === "character_sheet").map((j) => String(j.request?.prompt ?? "")).join(" ");
+  for (const w of idea.locks.wardrobe ?? []) add(`wardrobe.${w}`, `Wardrobe "${w}" in the image prompts`, kfPrompts ? has(kfPrompts, w) : null, "");
+
+  // reference photo used as an image (R1), not just text
+  if (idea.reference) {
+    const used = run.jobs.some((j) => Array.isArray(j.request?.referenceAssetIds) && (j.request!.referenceAssetIds as string[]).some((id) => run.referenceAssetIds.includes(id)));
+    add("reference.asImage", `Reference photo used as an image (${idea.reference.role})`, used, used ? "" : "reference reached the pipeline as text only");
+  }
+
+  // setting lock: locations and keyframes indoor/outdoor as asked
+  if (idea.locks.setting && opts.settingOf) {
+    run.settingVerdicts ??= {};
+    const files = [...run.refs.filter((r) => r.type === "location_ref").map((r) => r.file), ...run.keyframes.map((k) => k.file)];
+    const wrong: string[] = [];
+    for (const f of files) {
+      const v = (run.settingVerdicts[f] ??= await opts.settingOf(join(dir, f)));
+      if (v !== "unclear" && v !== idea.locks.setting) wrong.push(`${f}: ${v}`);
+    }
+    add("setting", `Every location/keyframe ${idea.locks.setting}`, files.length ? wrong.length === 0 : null, wrong.join(", ") || `${files.length} images ok`);
+  }
+
+  // judge (existing gate verdicts on images)
+  const verdicts = run.jobs.flatMap((j) => ((j.request?.gate as { score?: string; reason?: string }[] | undefined) ?? []).slice(-1).map((g) => ({ type: j.type, score: g.score ?? "?", reason: g.reason ?? "" })));
+  const weak = verdicts.filter((v) => v.score === "amber" || v.score === "red");
+  add("judge.images", "Image judge green", verdicts.length ? weak.length === 0 : null, weak.map((w) => `${w.type} ${w.score}: ${w.reason}`).join(" | ") || `${verdicts.length} green`);
+
+  const locks = e.filter((x) => x.ok !== null);
+  const cost = run.jobs.reduce((s, j) => s + (j.costUsd ?? 0), 0);
+  const minutes = (new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()) / 60_000;
+  return {
+    entries: e,
+    ssim,
+    metrics: {
+      locksPassed: locks.filter((x) => x.ok).length, locksTotal: locks.length,
+      duplicateKeyframes: dupes.length, mainSubjectStills: subjectStills.length,
+      resolutionOk, aspectOk: aspectFilm ?? aspectKf,
+      cameraLocksCarried: cameraCarried, cameraLocksTotal: (idea.locks.camera ?? []).length,
+      judgeAmberOrRed: weak.length,
+      costUsd: Math.round(cost * 10000) / 10000, minutes: Math.round(minutes * 10) / 10,
+    },
+  };
+}

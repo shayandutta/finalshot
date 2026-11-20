@@ -1,0 +1,205 @@
+[
+  {
+    "id": "mountain-wanderer",
+    "title": "Mountain Wanderer",
+    "text": "make a girl stand in the middle of a misty landscape like this reference image uploaded. and a helical motion around the subject, where the subject would move slightly to look around like a wanderer. make it cinematic.",
+    "aspect": "9:16",
+    "durationSec": 10,
+    "reference": {
+      "file": "mountain-wanderer.jpg",
+      "role": "location-composition"
+    },
+    "locks": {
+      "camera": [
+        "helical"
+      ],
+      "setting": "outdoor",
+      "actions": [
+        "look around"
+      ],
+      "mainSubjectLive": true
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "paratha",
+    "title": "The Paratha",
+    "text": "A man with glasses eating a paratha at night, indoors, at a small kitchen table. Warm, quiet, cinematic.",
+    "aspect": "9:16",
+    "durationSec": 10,
+    "locks": {
+      "setting": "indoor",
+      "actions": [
+        "eating"
+      ],
+      "wardrobe": [
+        "glasses"
+      ],
+      "mainSubjectLive": true
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "ocean-runner",
+    "title": "Ocean Runner",
+    "text": "A man running across the surface of the ocean, water splashing under his feet, cinematic and epic.",
+    "aspect": "9:16",
+    "durationSec": 8,
+    "locks": {
+      "setting": "outdoor",
+      "actions": [
+        "running"
+      ],
+      "mainSubjectLive": true
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "ridge-dawn",
+    "title": "Ridge at dawn",
+    "text": "A hiker climbs a rocky ridge at dawn. Start wide on the landscape, then a medium shot of the climb, then a close-up of her face as she reaches the top.",
+    "aspect": "16:9",
+    "durationSec": 15,
+    "locks": {
+      "camera": [
+        "wide",
+        "medium",
+        "close-up"
+      ],
+      "setting": "outdoor",
+      "actions": [
+        "climbs"
+      ],
+      "mainSubjectLive": true
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "cafe-news",
+    "title": "Caf\u00e9 news",
+    "text": "Two friends sit at a caf\u00e9 table. One of them shares big news; the other reacts. Dialogue close-ups on each face.",
+    "aspect": "16:9",
+    "durationSec": 15,
+    "locks": {
+      "camera": [
+        "close-up"
+      ],
+      "setting": "indoor",
+      "actions": [
+        "shares news",
+        "reacts"
+      ],
+      "mainSubjectLive": true
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "perfume",
+    "title": "Perfume",
+    "text": "A glass perfume bottle on wet black stone, droplets on the glass. Slow orbit around the bottle, macro.",
+    "aspect": "9:16",
+    "durationSec": 8,
+    "locks": {
+      "camera": [
+        "orbit",
+        "macro"
+      ]
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "neon-rain",
+    "title": "Neon rain",
+    "text": "A woman walks down a neon-lit city street in the rain at night. Tracking shot alongside her.",
+    "aspect": "16:9",
+    "durationSec": 10,
+    "locks": {
+      "camera": [
+        "tracking"
+      ],
+      "setting": "outdoor",
+      "actions": [
+        "walks"
+      ],
+      "mainSubjectLive": true
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "the-letter",
+    "title": "The letter",
+    "text": "A man reads a handwritten letter by a window at dusk and slowly tears up.",
+    "aspect": "9:16",
+    "durationSec": 8,
+    "locks": {
+      "setting": "indoor",
+      "actions": [
+        "reads a letter",
+        "tears up"
+      ],
+      "mainSubjectLive": true
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "beach-dog",
+    "title": "Beach dog",
+    "text": "A golden retriever runs across a beach at sunset, slow motion.",
+    "aspect": "16:9",
+    "durationSec": 6,
+    "locks": {
+      "camera": [
+        "slow motion"
+      ],
+      "setting": "outdoor",
+      "actions": [
+        "runs"
+      ],
+      "mainSubjectLive": true
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "spice-market",
+    "title": "Spice market",
+    "text": "A busy spice market. A cook haggles with a vendor over a sack of saffron.",
+    "aspect": "16:9",
+    "durationSec": 12,
+    "locks": {
+      "setting": "outdoor",
+      "actions": [
+        "haggles"
+      ],
+      "mainSubjectLive": true
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "coastal-drive",
+    "title": "Coastal drive",
+    "text": "A vintage car drives along a winding coastal road. Drone follow shot from behind and above.",
+    "aspect": "16:9",
+    "durationSec": 10,
+    "locks": {
+      "camera": [
+        "drone"
+      ],
+      "setting": "outdoor",
+      "actions": [
+        "drives"
+      ]
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "candle",
+    "title": "Candle",
+    "text": "a candle flickers in a dark room",
+    "aspect": "1:1",
+    "durationSec": 5,
+    "locks": {
+      "setting": "indoor"
+    },
+    "kind": "golden"
+  }
+]
