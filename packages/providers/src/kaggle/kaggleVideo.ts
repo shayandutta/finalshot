@@ -27,6 +27,7 @@ export interface ManifestShot {
   fps: number;
   keyframeUrl?: string; // R2: presigned GET; the notebook waits for the keyframe to appear (early start)
   clipPutUrl?: string; // R2: presigned PUT; the notebook uploads the clip the moment it is done
+  previewPutUrl?: string; // R2: presigned PUT for the fast TAEHV preview (never used in the final film)
 }
 
 export const ResultsSchema = z.object({

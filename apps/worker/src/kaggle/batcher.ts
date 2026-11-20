@@ -24,6 +24,7 @@ interface RunStateRecord {
   startedAt: number;
   dir: string;
   imported?: string[]; // clips already imported from R2 while the run was going
+  previews?: string[]; // TAEHV previews already shown
 }
 
 const FPS = 24;
@@ -143,6 +144,7 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
           if (s.image) await deps.transfer.put(transferKeys.keyframe(s.shotId), s.image, "image/png");
           s.keyframeUrl = await deps.transfer.getUrl(transferKeys.keyframe(s.shotId), 13 * 3600);
           s.clipPutUrl = await deps.transfer.putUrl(transferKeys.clip(s.shotId), "video/mp4", 13 * 3600);
+          s.previewPutUrl = await deps.transfer.putUrl(transferKeys.preview(s.shotId), "video/mp4", 13 * 3600);
         }
       }
       // the exact request per shot (prompt, frames, steps, size), like every other provider
@@ -175,6 +177,21 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
   /** R2: import every clip the moment Kaggle uploads it (the UI shows it while the run goes on). */
   async function importFinished(state: RunStateRecord): Promise<void> {
     if (!deps.transfer) return;
+    // fast TAEHV previews replace the living-still preview the moment they land (final film never uses them)
+    const previews = new Set(state.previews ?? []);
+    for (const jobId of state.jobIds) {
+      if (previews.has(jobId) || (state.imported ?? []).includes(jobId)) continue;
+      const bytes = await deps.transfer.get(transferKeys.preview(jobId)).catch(() => null);
+      if (!bytes) continue;
+      const job = await deps.prisma.job.findUnique({ where: { id: jobId } });
+      if (job) {
+        const key = `projects/${job.projectId}/nodes/${job.nodeId}/preview-taehv.mp4`;
+        await deps.storage.put(key, bytes, "video/mp4");
+        await deps.prisma.node.update({ where: { id: job.nodeId }, data: { previewKey: key } });
+        await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId, status: "running", message: "fast preview ready" });
+      }
+      previews.add(jobId);
+    }
     const imported = new Set(state.imported ?? []);
     for (const jobId of state.jobIds) {
       if (imported.has(jobId)) continue;
@@ -185,8 +202,9 @@ export function createKaggleBatcher(deps: Deps, cfg: BatcherConfig) {
       imported.add(jobId);
       log.info({ runId: state.runId, jobId }, "clip imported from R2 while the run continues");
     }
-    if (imported.size !== (state.imported ?? []).length) {
+    if (imported.size !== (state.imported ?? []).length || previews.size !== (state.previews ?? []).length) {
       state.imported = [...imported];
+      state.previews = [...previews];
       await deps.redis.set(stateKey, JSON.stringify(state), "KEEPTTL");
     }
   }

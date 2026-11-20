@@ -76,4 +76,5 @@ export function createTransfer(env: TransferEnv): Transfer {
 export const transferKeys = {
   keyframe: (videoJobId: string) => `kf/${videoJobId}.png`,
   clip: (videoJobId: string) => `clip/${videoJobId}.mp4`,
+  preview: (videoJobId: string) => `preview/${videoJobId}.mp4`,
 };

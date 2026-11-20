@@ -54,10 +54,10 @@ async function main() {
     const { results, outputDir, logTail } = await adapter.fetchResults(out);
     console.log(`\n\nKaggle status: ${status} · wall ${(wall / 60).toFixed(1)} min (push ${pushed.toFixed(0)}s)`);
     if (!results) { console.log("no results.json; log tail:\n", logTail.slice(-1500)); return; }
-    const raw = JSON.parse(await readFile(join(outputDir, "outputs", "results.json"), "utf8")) as { gpus?: number; seconds?: number; shots: { shotId: string; ok: boolean; seconds?: number; gpu?: number; error?: string }[] };
-    console.log(`notebook: ${raw.gpus ?? "?"} GPU(s), ${raw.seconds ?? "?"}s inside the notebook`);
+    const raw = JSON.parse(await readFile(join(outputDir, "outputs", "results.json"), "utf8")) as { gpus?: number; seconds?: number; vaeFallbacks?: number; shots: { shotId: string; ok: boolean; seconds?: number; gpu?: number; error?: string; decodeSeconds?: number; previewSeconds?: number; vaeDecode?: string }[] };
+    console.log(`notebook: ${raw.gpus ?? "?"} GPU(s), ${raw.seconds ?? "?"}s inside the notebook, fp16->fp32 decode fallbacks: ${raw.vaeFallbacks ?? "?"}`);
     for (const s of raw.shots) {
-      console.log(`  ${s.shotId}  ${s.ok ? "ok" : "FAILED"}  ${s.seconds ?? "?"}s  gpu ${s.gpu ?? "?"}${s.error ? `  ${s.error}` : ""}`);
+      console.log(`  ${s.shotId}  ${s.ok ? "ok" : "FAILED"}  ${s.seconds ?? "?"}s  gpu ${s.gpu ?? "?"}  decode ${s.decodeSeconds ?? "?"}s ${s.vaeDecode ?? ""}  preview ${s.previewSeconds ?? "-"}s${s.error ? `  ${s.error.slice(0, 160)}` : ""}`);
       if (s.ok) await cp(join(outputDir, "outputs", `${s.shotId}.mp4`), join(out, `${s.shotId}.mp4`)).catch(() => undefined);
     }
     await writeFile(join(out, "bench.json"), JSON.stringify({ shots, seconds, status, wallSeconds: wall, pushSeconds: pushed, notebook: raw }, null, 2));
