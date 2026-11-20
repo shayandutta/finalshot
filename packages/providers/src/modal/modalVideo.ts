@@ -23,6 +23,25 @@ export const MODAL_OVERHEAD_SEC: Record<ModalVideoModel, number> = { ltx2: 45 + 
 /** Longest clip we ask for: Wan2.2 A14B is trained on 81 frames at 16 fps. */
 export const MODAL_MAX_CLIP_SEC = 5;
 
+/** One authenticated call to the deployed Modal endpoint; credit/limit errors become ProviderQuotaError. */
+export async function modalCall(opts: Pick<ModalOptions, "url" | "proxyKey" | "proxySecret" | "fetchFn">, path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+  let res: Response;
+  try {
+    res = await (opts.fetchFn ?? fetch)(`${opts.url.replace(/\/$/, "")}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", "Modal-Key": opts.proxyKey, "Modal-Secret": opts.proxySecret, ...init.headers },
+    });
+  } catch (err) {
+    throw new TransientError(`Modal request failed: ${(err as Error).message}`);
+  }
+  const text = await res.text();
+  if (res.status === 402 || /insufficient|out of credit|billing|spend limit/i.test(text)) throw new ProviderQuotaError(`Modal credit used up: ${text.slice(0, 200)}`);
+  if (res.status === 429) throw new ProviderQuotaError("Modal rate limit");
+  if (res.status >= 500) throw new TransientError(`Modal ${res.status}: ${text.slice(0, 200)}`);
+  if (!res.ok) throw new PermanentError(`Modal ${res.status}: ${text.slice(0, 200)}`);
+  return JSON.parse(text) as Record<string, unknown>;
+}
+
 /**
  * Image-to-video on the user's own Modal account (modal/frameloop_video.py). The keyframe goes in
  * the request, the mp4 comes back in the response: no public storage needed. Proxy-auth headers
@@ -47,28 +66,15 @@ export class ModalVideoAdapter implements ProviderAdapter {
     return { model: this.opts.model, prompt: input.prompt, seconds: Math.min(input.durationSec ?? 5, MODAL_MAX_CLIP_SEC), width: input.width, height: input.height, seed: input.seed };
   }
 
-  private async call(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
-    const res = await (this.opts.fetchFn ?? fetch)(`${this.opts.url.replace(/\/$/, "")}${path}`, {
-      ...init,
-      headers: { "Content-Type": "application/json", "Modal-Key": this.opts.proxyKey, "Modal-Secret": this.opts.proxySecret, ...init.headers },
-    });
-    const text = await res.text();
-    if (res.status === 402 || /insufficient|out of credit|billing|spend limit/i.test(text)) throw new ProviderQuotaError(`Modal credit used up: ${text.slice(0, 200)}`);
-    if (res.status === 429) throw new ProviderQuotaError("Modal rate limit");
-    if (res.status >= 500) throw new TransientError(`Modal ${res.status}: ${text.slice(0, 200)}`);
-    if (!res.ok) throw new PermanentError(`Modal ${res.status}: ${text.slice(0, 200)}`);
-    return JSON.parse(text) as Record<string, unknown>;
-  }
-
   async submit(input: GenInput): Promise<{ providerJobId: string }> {
     const keyframe = input.refImages[0];
     if (!keyframe) throw new PermanentError("image-to-video needs the keyframe");
-    const r = await this.call("/submit", { method: "POST", body: JSON.stringify({ ...this.describeRequest(input), image_b64: keyframe.toString("base64") }) });
+    const r = await modalCall(this.opts, "/submit", { method: "POST", body: JSON.stringify({ ...this.describeRequest(input), image_b64: keyframe.toString("base64") }) });
     return { providerJobId: String(r.call_id) };
   }
 
   async getStatus(providerJobId: string): Promise<ProviderStatus> {
-    const r = await this.call(`/result/${encodeURIComponent(providerJobId)}`);
+    const r = await modalCall(this.opts, `/result/${encodeURIComponent(providerJobId)}`);
     if (r.state === "running") return { state: "running" };
     if (r.state === "failed") {
       const error = String(r.error ?? "Modal job failed");

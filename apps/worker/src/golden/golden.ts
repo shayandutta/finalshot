@@ -1,5 +1,5 @@
 import { createPrisma, createStorage, loadEnv, type PrismaClient } from "@frameloop/db";
-import { findUp } from "@frameloop/providers";
+import { findUp, MODAL_KLEIN_GEN_SEC, MODAL_KLEIN_OVERHEAD_SEC, MODAL_L4_USD_PER_SEC } from "@frameloop/providers";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -47,6 +47,9 @@ function api() {
     return (text ? JSON.parse(text) : null) as T;
   };
 }
+
+/** Shayan pre-approved up to $1 of Modal credit for a keyframes-only run (2026-11-21); above it, ask. */
+const KEYFRAMES_PREAPPROVED_USD = Number(process.env.GOLDEN_KEYFRAMES_MAX_USD ?? 1);
 
 /** Modal: what this month cost so far (billing report), so a paid run shows the credit left. */
 async function modalSpentThisMonth(): Promise<number | null> {
@@ -272,6 +275,16 @@ async function main() {
     console.log(spent === null ? "Modal credit left: unknown (billing report unavailable)" : `Modal this month: $${spent} spent of the $30 free credit → ~$${Math.max(0, 30 - spent).toFixed(2)} left.`);
     if (!has("yes")) { console.log("Paid run: re-run with --yes after Shayan says yes (ROADMAP §3)."); await prisma.$disconnect(); return; }
   }
+  if (mode === "keyframes" && (process.env.KEYFRAME_PROVIDER ?? "modal") === "modal" && process.env.MODAL_VIDEO_URL) {
+    // A3 step 1: keyframes on Modal (L4). Per idea: a cold start (boot + load), ~10 images, the warm
+    // gaps while the judge runs (whole image phase, ~100 s in run 1) and the 30 s warm window after.
+    const perIdea = MODAL_KLEIN_OVERHEAD_SEC + 10 * MODAL_KLEIN_GEN_SEC + 100;
+    const estimate = Math.round(chosen.length * perIdea * MODAL_L4_USD_PER_SEC * 100) / 100;
+    const spent = await modalSpentThisMonth();
+    console.log(`Keyframes on Modal: ${chosen.length} ideas, estimated ~$${estimate} (pre-approved up to $${KEYFRAMES_PREAPPROVED_USD}).`);
+    console.log(spent === null ? "Modal credit left: unknown (billing report unavailable)" : `Modal this month: $${spent} spent of the $30 free credit → ~$${Math.max(0, 30 - spent).toFixed(2)} left.`);
+    if (estimate > KEYFRAMES_PREAPPROVED_USD && !has("yes")) { console.log("Above the pre-approved amount: ask Shayan, then re-run with --yes."); await prisma.$disconnect(); return; }
+  }
   const runDir = resumeDir ?? join(OUT, `${stamp}-${mode}`);
   await mkdir(runDir, { recursive: true });
   console.log(`golden ${mode}${resumeDir ? " (resume)" : ""}: ${chosen.length} ideas → ${runDir}`);
@@ -293,6 +306,8 @@ async function main() {
     await writeIndex(results, runDir, `golden ${mode} ${stamp}`);
     console.log(`  ${idea.id}: ${res.metrics.locksPassed}/${res.metrics.locksTotal} checks · dupes ${res.metrics.duplicateKeyframes} · stills ${res.metrics.mainSubjectStills}${res.diff.length ? ` · ${res.diff.join(" · ")}` : ""}`);
   }
+  const modalUsd = results.flatMap((r) => r.run.jobs).filter((j) => j.provider.startsWith("modal:")).reduce((sum, j) => sum + (j.costUsd ?? 0), 0);
+  if (modalUsd) console.log(`Modal cost reported by the jobs: ~$${modalUsd.toFixed(3)} (warm gaps between images are billed too: check pnpm modal:spent)`);
   const blocked = results.filter((r) => r.run.status === "blocked").map((r) => r.run.idea.id);
   if (blocked.length) console.log(`\nblocked by a free quota: ${blocked.join(", ")}. After the reset: pnpm golden --resume ${runDir}${has("save-baseline") ? " --save-baseline" : ""}`);
   const fallbacks = results.filter((r) => r.metrics.judgeFallbacks > 0).map((r) => r.run.idea.id);

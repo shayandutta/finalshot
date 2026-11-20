@@ -4,7 +4,7 @@
  */
 export interface ImageModelInfo {
   id: string; // adapter id
-  provider: "cloudflare" | "openai" | "mock";
+  provider: "cloudflare" | "openai" | "modal" | "mock";
   label: string;
   quality: "basic" | "good" | "high";
   speed: "fast" | "medium" | "slow";
@@ -17,6 +17,11 @@ export const IMAGE_MODELS: ImageModelInfo[] = [
   {
     id: "cf:@cf/black-forest-labs/flux-2-klein-4b", provider: "cloudflare", label: "FLUX.2 klein 4B", quality: "basic", speed: "fast",
     costNote: "~115 neurons per 1024px keyframe (~85/day on the free 10k)",
+    licence: { name: "Apache-2.0 (open weights)", commercial: true }, defaultable: true,
+  },
+  {
+    id: "modal:flux2-klein-4b", provider: "modal", label: "FLUX.2 klein 4B (Modal L4)", quality: "basic", speed: "fast",
+    costNote: "~$0.002 per keyframe on your Modal credit; same model and settings as Cloudflare, no daily cap",
     licence: { name: "Apache-2.0 (open weights)", commercial: true }, defaultable: true,
   },
   {

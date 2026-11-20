@@ -1,4 +1,5 @@
 import { DEFAULT_VIDEO_MODEL, VIDEO_CHOICES, type NodeType } from "@frameloop/shared";
+import { MODAL_IMAGE_MODEL_ID } from "@frameloop/providers";
 import { randomInt } from "node:crypto";
 import { env } from "../env";
 
@@ -18,7 +19,11 @@ export function defaultModel(type: NodeType, videoModelId?: string | null): { pr
     return env.MODAL_VIDEO_URL ? { provider: "modal", modelId: DEFAULT_VIDEO_MODEL } : { provider: "kaggle", modelId: "kaggle:wan2.2-ti2v-5b" };
   }
   if (env.PROVIDER_MODE === "paid") return { provider: "openai", modelId: `openai:${env.OPENAI_IMAGE_MODEL}` };
-  if (env.PROVIDER_MODE === "free") return { provider: "cloudflare", modelId: `cf:${env.CF_IMAGE_MODEL}` };
+  if (env.PROVIDER_MODE === "free") {
+    // A3 step 1: same model as Cloudflare on the user's Modal (no daily cap); Cloudflare is the fallback
+    if (env.KEYFRAME_PROVIDER === "modal" && env.MODAL_VIDEO_URL) return { provider: "modal", modelId: MODAL_IMAGE_MODEL_ID };
+    return { provider: "cloudflare", modelId: `cf:${env.CF_IMAGE_MODEL}` };
+  }
   return { provider: "mock", modelId: "mock:image" };
 }
 

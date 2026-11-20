@@ -2,6 +2,7 @@ import { CloudflareImageAdapter, type CloudflareOptions } from "./cloudflare/cfI
 import { LivingStillAdapter } from "./local/livingStill";
 import { CF_VIDEO, CloudflareVideoAdapter, type CfVideoModel } from "./cloudflare/cfVideo";
 import { ModalVideoAdapter, type ModalOptions } from "./modal/modalVideo";
+import { ModalImageAdapter } from "./modal/modalImage";
 
 /** Extra Cloudflare image models (QUICKSTART_MASTERPLAN §5.10 item 6). */
 export const CF_EXTRA_MODELS = ["@cf/black-forest-labs/flux-2-klein-9b", "@cf/black-forest-labs/flux-2-dev"];
@@ -41,6 +42,7 @@ export class ProviderRegistry {
     // the user's own Modal account (both bake-off models selectable; the default waits for the bake-off pick)
     if (opts.modal?.url && opts.modal.proxyKey && opts.modal.proxySecret) {
       for (const model of ["ltx2", "wan22"] as const) this.register(new ModalVideoAdapter({ ...opts.modal, model }));
+      this.register(new ModalImageAdapter(opts.modal)); // keyframes without Cloudflare's daily cap (A3 step 1)
     }
     if (mode === "free" && opts.cloudflare) {
       this.register(new CloudflareImageAdapter(opts.cloudflare));

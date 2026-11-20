@@ -1,4 +1,4 @@
-import { KAGGLE_MODEL_ID, nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
+import { KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { probeVideo } from "../media/frames";
 import { imageSizeFor, videoSizeFor } from "@frameloop/shared";
 import { DelayedError, type Job as BullJob } from "bullmq";
@@ -11,6 +11,7 @@ import { gateKeyframe, keyframeGateOn } from "./keyframeGate";
 import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
 import { transferKeys } from "@frameloop/db";
+import { env } from "../env";
 
 const PARENT_WAIT_MS = 2_000;
 // generous: a parent may sit in waiting_quota until the next daily reset
@@ -174,6 +175,7 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
     if (err instanceof ProviderQuotaError) {
       // Modal credit used up: the shot moves to the free Kaggle tier instead of waiting for next month
       if (await fallBackToKaggle(deps, bull.data.jobId, message)) return;
+      if (await fallBackToCloudflare(deps, bull, message, token)) throw new DelayedError();
       await waitForQuota(deps, bull, message, token);
       throw new DelayedError();
     }
@@ -225,6 +227,24 @@ async function fallBackToKaggle(deps: Deps, jobId: string, reason: string): Prom
   ]);
   deps.logger.warn({ jobId, reason }, "Modal credit used up: falling back to Kaggle");
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId, status: "queued", message: "Modal credit used up · continuing on the free Kaggle GPU" });
+  return true;
+}
+
+/**
+ * Keyframes on Modal (A3 step 1) fall back to the same model on Cloudflare's free tier when the
+ * Modal credit runs out: the node switches model and the job runs again right away.
+ */
+async function fallBackToCloudflare(deps: Deps, bull: BullJob<{ jobId: string }>, reason: string, token?: string): Promise<boolean> {
+  const cf = `cf:${env.CF_IMAGE_MODEL}`;
+  const job = await deps.prisma.job.findUnique({ where: { id: bull.data.jobId }, include: { node: true } });
+  if (!job || job.node.modelId !== MODAL_IMAGE_MODEL_ID || !deps.registry.has(cf)) return false;
+  await deps.prisma.$transaction([
+    deps.prisma.node.update({ where: { id: job.nodeId }, data: { modelId: cf, provider: "cloudflare", status: "queued" } }),
+    deps.prisma.job.update({ where: { id: job.id }, data: { provider: cf, providerJobId: null, status: "queued", error: `fell back to Cloudflare: ${reason.slice(0, 200)}` } }),
+  ]);
+  deps.logger.warn({ jobId: job.id, reason }, "Modal credit used up: keyframes fall back to Cloudflare");
+  await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "queued", message: "Modal credit used up · continuing on Cloudflare's free tier" });
+  await bull.moveToDelayed(Date.now() + 1000, token);
   return true;
 }
 

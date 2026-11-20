@@ -9,6 +9,8 @@ the last clip (a film's clips land in that window) and then scale to zero.
             licence: code Apache-2.0; weights "LTX-2 Community License" (commercial terms unconfirmed)
   b) wan22  Wan2.2-I2V-A14B + Wan2.2-Lightning 4-step LoRA (high/low noise), Apache-2.0
 
+and keyframes on an L4: klein4b  FLUX.2 [klein] 4B, Apache-2.0, Cloudflare's settings (A3 step 1)
+
 Deploy:   modal deploy modal/frameloop_video.py            (pnpm modal:deploy)
 Prefetch: modal run modal/frameloop_video.py::prefetch     (downloads weights on a cheap CPU box)
 """
@@ -45,6 +47,10 @@ LTX_REPO = "Lightricks/LTX-2"
 WAN_REPO = "Wan-AI/Wan2.2-I2V-A14B-Diffusers"
 LIGHTNING_REPO = "lightx2v/Wan2.2-Lightning"
 LIGHTNING_DIR = "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1"
+KLEIN_REPO = "black-forest-labs/FLUX.2-klein-4B"  # Apache-2.0, the same model Cloudflare serves as flux-2-klein-4b
+# an L4 container second: GPU $0.000222 + 24 GiB x $0.00000222 + 2 cores x $0.0000131 (modal.com/pricing, 2026-11-21)
+KLEIN_USD_PER_SEC = 0.000222 + 24 * 0.00000222 + 2 * 0.0000131
+KLEIN_BOOT_SECONDS = 20  # smaller image boot + ~16 GB of weights (measured in the smoke test)
 
 
 @app.function(image=image, volumes={"/weights": weights}, timeout=3 * 3600, cpu=4, memory=16384)
@@ -73,6 +79,8 @@ def prefetch(which: str = "all"):
         fetch(LTX_REPO, allow_patterns=["*.json", "*.txt", "*.model", "tokenizer/*", "text_encoder/*", "transformer/*",
                                         "vae/*", "audio_vae/*", "vocoder/*", "connectors/*", "scheduler/*",
                                         "ltx-2-19b-distilled-lora-384.safetensors"])
+    if which in ("all", "klein4b"):
+        fetch(KLEIN_REPO)
     if which in ("all", "wan22"):
         fetch(WAN_REPO)
         fetch(LIGHTNING_REPO, allow_patterns=[f"{LIGHTNING_DIR}/*.safetensors"])
@@ -174,6 +182,39 @@ class Wan22:
                 "model": "wan22-lightning", "audio": False}
 
 
+@app.cls(image=image, gpu="L4", volumes={"/weights": weights}, timeout=600, scaledown_window=30, memory=24576, cpu=2, max_containers=1)
+class Klein4b:
+    """Keyframes: FLUX.2 [klein] 4B with Cloudflare's settings (fixed 4 steps, guidance 1.0, the worker's
+    size and seed, up to 4 reference images <= 512 px), so results compare with the Cloudflare baseline.
+    4B transformer + Qwen3 text encoder (~17 GB bf16) fit an L4's 24 GB without offload."""
+
+    @modal.enter()
+    def load(self):
+        import torch
+        from diffusers import Flux2KleinPipeline
+
+        t0 = time.time()
+        self.pipe = Flux2KleinPipeline.from_pretrained(KLEIN_REPO, torch_dtype=torch.bfloat16).to("cuda")
+        self.load_seconds = time.time() - t0
+        self.cold = True
+
+    @modal.method()
+    def generate(self, images_b64: list, prompt: str, width: int, height: int, seed: int) -> dict:
+        import torch
+        from PIL import Image
+
+        t0 = time.time()
+        refs = [Image.open(io.BytesIO(base64.b64decode(b))).convert("RGB") for b in images_b64[:4]]
+        w, h = width // 16 * 16, height // 16 * 16
+        out = self.pipe(prompt=prompt, image=refs or None, width=w, height=h, num_inference_steps=4, guidance_scale=1.0,
+                        generator=torch.Generator("cuda").manual_seed(seed))
+        buf = io.BytesIO()
+        out.images[0].save(buf, format="PNG")
+        cold, self.cold = self.cold, False
+        return {"image_b64": base64.b64encode(buf.getvalue()).decode(), "gen_seconds": time.time() - t0, "load_seconds": self.load_seconds,
+                "cold": cold, "model": "flux2-klein-4b", "usd_per_sec": KLEIN_USD_PER_SEC, "boot_seconds": KLEIN_BOOT_SECONDS}
+
+
 def _encode(frames, fps: int, audio, vocoder_config) -> bytes:
     """Frames (+ optional audio) -> H.264/AAC mp4 bytes."""
     from diffusers.utils import export_to_video
@@ -195,6 +236,7 @@ def _encode(frames, fps: int, audio, vocoder_config) -> bytes:
 
 
 MODELS = {"ltx2": Ltx2, "wan22": Wan22}
+IMAGE_MODELS = {"klein4b": Klein4b}
 
 
 @app.function(image=image, timeout=600)
@@ -208,7 +250,8 @@ def api():
 
     class Job(BaseModel):
         model: str
-        image_b64: str
+        image_b64: str = ""
+        images_b64: list[str] = []
         prompt: str
         seconds: float = 5
         width: int = 1280
@@ -217,6 +260,9 @@ def api():
 
     @web.post("/submit")
     def submit(job: Job):
+        if job.model in IMAGE_MODELS:
+            call = IMAGE_MODELS[job.model]().generate.spawn(job.images_b64, job.prompt, job.width, job.height, job.seed)
+            return {"call_id": call.object_id, "submitted_at": time.time()}
         cls = MODELS.get(job.model)
         if not cls:
             raise HTTPException(400, f"unknown model {job.model}")
@@ -234,9 +280,30 @@ def api():
             return {"state": "failed", "error": str(e)[:500]}
         # Modal $ for this clip: its generation, plus the container start-up if it was the first clip
         # (boot + model load). The 60 s idle minute after the last clip is in the plan estimate.
-        out["usd_gen"] = round(out["gen_seconds"] * CONTAINER_USD_PER_SEC, 4)
-        out["usd_load"] = round((out["load_seconds"] + BOOT_SECONDS) * CONTAINER_USD_PER_SEC, 4) if out.get("cold") else 0.0
-        out["usd_total"] = round(out["usd_gen"] + out["usd_load"], 4)
+        rate, boot = out.get("usd_per_sec", CONTAINER_USD_PER_SEC), out.get("boot_seconds", BOOT_SECONDS)
+        out["usd_gen"] = round(out["gen_seconds"] * rate, 5)
+        out["usd_load"] = round((out["load_seconds"] + boot) * rate, 5) if out.get("cold") else 0.0
+        out["usd_total"] = round(out["usd_gen"] + out["usd_load"], 5)
         return {"state": "succeeded", **out}
 
     return web
+
+
+@app.local_entrypoint()
+def smoke_klein(n: int = 3):
+    """modal run modal/frameloop_video.py::smoke_klein  -> n keyframes, timings and $ (A3 step 1 check)."""
+    import json
+
+    k = Klein4b()
+    total = 0.0
+    for i in range(n):
+        out = k.generate.remote([], "Photograph of a woman in a red raincoat mid-step on a wet neon-lit street at night, 35mm film look",
+                                1024, 1024, i)
+        rate = out["usd_per_sec"]
+        usd = out["gen_seconds"] * rate + ((out["load_seconds"] + out["boot_seconds"]) * rate if out["cold"] else 0)
+        total += usd
+        os.makedirs("out/klein-smoke", exist_ok=True)
+        with open(f"out/klein-smoke/{i}.png", "wb") as f:
+            f.write(base64.b64decode(out["image_b64"]))
+        print(json.dumps({"i": i, "gen_s": round(out["gen_seconds"], 2), "load_s": round(out["load_seconds"], 1), "cold": out["cold"], "usd": round(usd, 5)}))
+    print(f"total ~${total:.4f} (+ {30} s warm window)")
