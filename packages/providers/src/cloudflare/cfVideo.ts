@@ -64,7 +64,8 @@ export class CloudflareVideoAdapter implements ProviderAdapter {
     }
     const id = await createMockJob("cfv");
     const usd = this.estimateUsd(input);
-    void this.run(id, { ...this.describeRequest(input), ...imageField, ...(model === "bytedance/seedance-2.0" ? { seed: input.seed } : { fps: 24 }) }, usd);
+    const { model: _model, ...fields } = this.describeRequest(input); // `model` goes next to `input`, never inside it
+    void this.run(id, { ...fields, ...imageField, ...(model === "bytedance/seedance-2.0" ? { seed: input.seed } : { fps: 24 }) }, usd);
     return { providerJobId: id };
   }
 

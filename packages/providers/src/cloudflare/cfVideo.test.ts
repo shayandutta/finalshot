@@ -27,6 +27,7 @@ describe("Cloudflare AI video (Budget)", () => {
     expect(body.model).toBe("bytedance/seedance-2.0");
     expect(body.input).toMatchObject({ duration: 4, resolution: "480p", generate_audio: true, seed: 7 });
     expect(String(body.input.image)).toMatch(/^data:image\/png;base64,/);
+    expect(body.input).not.toHaveProperty("model"); // the real API rejects it: "Unsupported field passed: model"
   });
 
   it("LTX-2.5 needs an HTTPS image link (R2); without it the shot fails with a clear message", async () => {

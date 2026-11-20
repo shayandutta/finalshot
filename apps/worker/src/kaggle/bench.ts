@@ -51,6 +51,7 @@ async function main() {
       process.stdout.write(`\r${((Date.now() - t0) / 60_000).toFixed(1)} min · ${status}   `);
     }
     const wall = (Date.now() - t0) / 1000;
+    await budget.addMinutes(Math.round((wall / 60) * 10) / 10); // bench runs use the same weekly GPU quota as films
     const { results, outputDir, logTail } = await adapter.fetchResults(out);
     console.log(`\n\nKaggle status: ${status} · wall ${(wall / 60).toFixed(1)} min (push ${pushed.toFixed(0)}s)`);
     if (!results) { console.log("no results.json; log tail:\n", logTail.slice(-1500)); return; }
