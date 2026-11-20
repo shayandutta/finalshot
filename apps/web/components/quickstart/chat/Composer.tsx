@@ -5,6 +5,15 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 
+/** Drag-and-drop and paste accept the same images as the Upload button. */
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const onlyImages = (list: FileList | null): File[] => {
+  const all = Array.from(list ?? []);
+  const ok = all.filter((f) => IMAGE_TYPES.includes(f.type));
+  if (all.length > ok.length) toast.error("Only PNG, JPG or WebP images can be attached");
+  return ok;
+};
+
 export interface ComposerHandle { focus: () => void; fill: (text: string) => void }
 
 /** A select that looks like a pill (native select underneath: keyboard + screen readers just work). */
@@ -61,7 +70,8 @@ export const Composer = forwardRef<ComposerHandle, {
       if (area.current) area.current.style.height = "auto";
     } finally { setSending(false); }
   };
-  const attach = async (list: FileList | null) => {
+  const [dragging, setDragging] = useState(false);
+  const attach = async (list: FileList | File[] | null) => {
     for (const f of Array.from(list ?? [])) {
       try {
         const a = await api.uploadReference(f);
@@ -104,7 +114,13 @@ export const Composer = forwardRef<ComposerHandle, {
           </button>
         </div>
       )}
-      <div className={`border border-[#262626] bg-[#111111]/95 transition-colors focus-within:border-[#3A3A3A] ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
+      <div
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
+        onDrop={(e) => { e.preventDefault(); setDragging(false); void attach(onlyImages(e.dataTransfer.files)); }}
+        onPaste={(e) => { const imgs = onlyImages(e.clipboardData.files); if (imgs.length) { e.preventDefault(); void attach(imgs); } }}
+        className={`border bg-[#111111]/95 transition-colors focus-within:border-[#3A3A3A] ${dragging ? "border-[#8A8A8A] bg-[#161616]" : "border-[#262626]"} ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
+        {dragging && <p className="mb-2 px-2 text-[13px] text-[#BDBDBD]">Drop the image to attach it</p>}
         {files.length > 0 && (
           <div className="mb-3 flex gap-2">{files.map((f) => (
             <div key={f.id} className="relative">
