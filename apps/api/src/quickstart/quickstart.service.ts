@@ -157,7 +157,9 @@ async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number]) 
   Object.assign(next, videoParams(shot));
   if (JSON.stringify(next) !== JSON.stringify(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
   const live = defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId);
-  const want = shot.motion === "ambient" ? { modelId: LIVING_STILL, provider: "still" } : node.modelId === LIVING_STILL ? live : null;
+  // every shot is a video-model clip (supervisor review P0.2: the living still jittered and moved off its
+  // keyframe); a node left on the still from an older plan goes back to the live model
+  const want = node.modelId === LIVING_STILL ? live : null;
   if (want && want.modelId !== node.modelId) await tx.node.update({ where: { id: node.id }, data: want });
 }
 type NodeRow = Awaited<ReturnType<Tx["node"]["findMany"]>>[number];
@@ -234,7 +236,6 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
       if (old) await remove([old.video.id]);
       kf = await createNodeIn(tx, projectId, "shot_keyframe", keyframeParams(shot, list), undefined, shot.id);
       video = await createNodeIn(tx, projectId, "shot_video", videoParams(shot), undefined, shot.id);
-      if (shot.motion === "ambient") await tx.node.update({ where: { id: video.id }, data: { modelId: LIVING_STILL, provider: "still" } });
       await connectIn(tx, projectId, kf, video);
     }
     // the keyframe's inputs: exactly this shot's characters + place

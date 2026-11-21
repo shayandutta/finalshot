@@ -4,6 +4,10 @@ import { ffmpeg } from "../mock/ffmpeg";
 import { createMockJob, mockPath, readState, runInBackground } from "./jobStore";
 
 const FPS = 24;
+/** zoompan works on a 4x upscale, then back down (no whole-pixel stepping). */
+export const SUPERSAMPLE = 4;
+/** total push-in over the shot (5%) */
+const PUSH_IN = 0.05;
 
 export type Ambience = "room" | "sea" | "wind" | "rain" | "city";
 
@@ -35,28 +39,26 @@ export interface LivingStillOptions {
 }
 
 /**
- * Living still (QUICKSTART_MASTERPLAN §5.6): a keyframe made to breathe in seconds, for $0.
- * Eased push-in (<= 8%) or lateral drift, a sub-pixel handheld micro-shake, film grain, a
- * gentle vignette, optional lamp flicker, and a quiet ambience bed. Exact frame count at 24 fps.
+ * Living still (QUICKSTART_MASTERPLAN §5.6), now only the fallback when the GPU fails on a shot.
+ * Supervisor review P0.2 (Ridge at Dawn s1 shook and started off its keyframe, match 0.57):
+ *  - no added shake; the move is a slow eased push-in from zoom 1.0, so frame 1 IS the keyframe
+ *    (first-frame match >= 0.95); a "drift" request is a push-in too
+ *  - zoompan runs on a 4x upscale and outputs 4x, then scales down: its whole-pixel rounding becomes
+ *    a quarter pixel, so there is no stepping
+ *  - light grain only (no vignette: it changed the first frame)
  */
 export async function renderLivingStill(image: Buffer, out: string, o: LivingStillOptions): Promise<void> {
   const frames = Math.max(1, Math.round(o.seconds * FPS));
   const still = `${out}.in.png`;
   await writeFile(still, image);
-  const N = frames;
-  const ease = `(0.5-0.5*cos(PI*on/${N}))`; // 0 -> 1, eased in and out
-  const sx = 1.7 + (o.seed % 5) / 10, sy = 2.3 + (o.seed % 7) / 10; // de-synced shake frequencies per shot
-  const shakeX = `sin(on/${sx.toFixed(2)})*1.2+sin(on/${(sx * 2.7).toFixed(2)})*0.6`;
-  const shakeY = `cos(on/${sy.toFixed(2)})*1.0+sin(on/${(sy * 3.1).toFixed(2)})*0.5`;
-  const move = o.move === "drift"
-    ? `zoompan=z='1.06':x='(iw-iw/zoom)*(0.15+0.7*${ease})+${shakeX}':y='ih/2-(ih/zoom/2)+${shakeY}'`
-    : `zoompan=z='1+0.08*${ease}':x='iw/2-(iw/zoom/2)+${shakeX}':y='ih/2-(ih/zoom/2)+${shakeY}'`;
-  // upscale first so the sub-pixel motion does not jitter; then move, grain, vignette, flicker
+  const N = Math.max(1, frames - 1);
+  const ease = `(0.5-0.5*cos(PI*on/${N}))`; // 0 at frame 0 -> 1 at the last frame
+  const W = o.width * SUPERSAMPLE, H = o.height * SUPERSAMPLE;
   const vf = [
-    `scale=${o.width * 3}:${o.height * 3}:force_original_aspect_ratio=increase,crop=${o.width * 3}:${o.height * 3}`,
-    `${move}:d=${N}:s=${o.width}x${o.height}:fps=${FPS}`,
-    "noise=alls=7:allf=t+u",
-    "vignette=PI/5",
+    `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}`,
+    `zoompan=z='1+${PUSH_IN}*${ease}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=${FPS}`,
+    `scale=${o.width}:${o.height}:flags=lanczos`,
+    "noise=alls=3:allf=t",
     ...(o.flicker ? ["eq=brightness='0.012*sin(2*PI*t*1.3)+0.008*sin(2*PI*t*3.7)':eval=frame"] : []),
     "format=yuv420p",
   ].join(",");

@@ -444,8 +444,8 @@ export interface OutputLimits { mode: "mock" | "free" | "paid"; maxClipSec: numb
 
 export function deliveredSeconds(list: Pick<ShotList, "shots">, limits: OutputLimits): number {
   const clip = (d: number) => limits.smokeClipSec ?? Math.max(limits.minClipSec, limits.maxClipSec ? Math.min(d, limits.maxClipSec) : d);
-  // ambient shots are living stills, rendered locally at full length: no provider cap applies
-  return Math.round(list.shots.reduce((s, x) => s + ((x as { motion?: string }).motion === "ambient" ? x.durationSec : clip(x.durationSec)), 0) * 10) / 10;
+  // every shot is a video-model clip now (ambient included): the provider's cap applies to all
+  return Math.round(list.shots.reduce((s, x) => s + clip(x.durationSec), 0) * 10) / 10;
 }
 
 /** Plan card numbers: estimated $ (0 on free tiers) and minutes, from our own past runs when we have them. */

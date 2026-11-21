@@ -259,6 +259,8 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
     }
     const lastAttempt = bull.attemptsMade + 1 >= (bull.opts.attempts ?? 1);
     if (err instanceof PermanentError || lastAttempt) {
+      // a video clip the GPU could not make becomes a living still of its keyframe (never a missing shot)
+      if (await fallBackToStill(deps, bull, message, token)) throw new DelayedError();
       await failJob(deps, bull.data.jobId, message);
       return;
     }
@@ -325,6 +327,24 @@ async function fallBackToCloudflare(deps: Deps, bull: BullJob<{ jobId: string }>
   await bull.moveToDelayed(Date.now() + 1000, token);
   return true;
 }
+
+/**
+ * The living still is only a fallback now (supervisor review P0.2): a shot video whose GPU job failed
+ * for good is rendered from its keyframe by ffmpeg instead, so the film keeps every shot.
+ */
+async function fallBackToStill(deps: Deps, bull: BullJob<{ jobId: string }>, reason: string, token?: string): Promise<boolean> {
+  const job = await deps.prisma.job.findUnique({ where: { id: bull.data.jobId }, include: { node: true } });
+  if (!job || job.node.type !== "shot_video" || !job.node.modelId.startsWith("modal:") || !deps.registry.has(STILL_MODEL_ID)) return false;
+  await deps.prisma.$transaction([
+    deps.prisma.node.update({ where: { id: job.nodeId }, data: { modelId: STILL_MODEL_ID, provider: "still", status: "queued" } }),
+    deps.prisma.job.update({ where: { id: job.id }, data: { provider: STILL_MODEL_ID, providerJobId: null, status: "queued", error: `fell back to a living still: ${reason.slice(0, 300)}` } }),
+  ]);
+  deps.logger.warn({ jobId: job.id, reason }, "video model failed: falling back to a living still");
+  await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "queued", message: "The video model failed on this shot · using a still of its keyframe instead" });
+  await bull.moveToDelayed(Date.now() + 1000, token);
+  return true;
+}
+const STILL_MODEL_ID = "still:ffmpeg";
 
 /** Any uploaded image (jpg/webp/png) -> png bytes (image adapters and the gate expect png). */
 async function toPng(bytes: Buffer): Promise<Buffer> {

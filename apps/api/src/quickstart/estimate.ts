@@ -76,7 +76,7 @@ export function planUsd(plan: ShotList, aspect: string, paid: { draftModel: stri
  * the idle minute after the last clip. Paid from the user's own Modal account.
  */
 export function modalUsd(plan: ShotList, model: ModalVideoModel): number {
-  const live = plan.shots.filter((x) => x.motion !== "ambient");
+  const live = plan.shots; // every shot is a video clip (ambient included)
   if (!live.length) return 0;
   const gen = live.reduce((s, x) => s + Math.min(x.durationSec, MODAL_MAX_CLIP_SEC) * MODAL_GEN_SEC_PER_CLIP_SEC[model], 0);
   return round4((gen + MODAL_OVERHEAD_SEC[model]) * MODAL_CONTAINER_USD_PER_SEC);
@@ -84,7 +84,7 @@ export function modalUsd(plan: ShotList, model: ModalVideoModel): number {
 
 /** `videoModelId`: the model the shot videos will use (defaultModel("shot_video", project pick)). */
 export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode: string, draftModel: string, videoModelId: string): Promise<PlanEstimate> {
-  const live = plan.shots.filter((x) => x.motion !== "ambient").length; // ambient shots are living stills
+  const live = plan.shots.length; // every shot is a video clip (ambient included)
   const family = mode === "mock" ? "other" : familyOf(videoModelId);
   const eta = await etaMinutes(db, family, live);
   if (family === "modal") return { usd: modalUsd(plan, videoModelId.slice("modal:".length) as ModalVideoModel), free: false, ...eta };

@@ -7,6 +7,7 @@ import { publish } from "../events";
 import { extractFrames, keyframeSimilarity } from "../media/frames";
 import { JUDGE_FRAMES, judgeShot } from "./judge";
 import { loadReferences } from "./references";
+import { fullError } from "../generation/finalize";
 
 /** How long to wait before retrying when the free LLM quota is used up. */
 export const QUOTA_RETRY_MS = 30 * 60_000;
@@ -116,7 +117,7 @@ export async function handleContinuity(deps: Deps, bull: BullJob<{ jobId: string
     }
     const last = bull.attemptsMade + 1 >= (bull.opts.attempts ?? 1);
     if (last && job) {
-      await deps.prisma.job.update({ where: { id: jobId }, data: { status: "failed", finishedAt: new Date(), error: (err as Error).message.slice(0, 2000) } });
+      await deps.prisma.job.update({ where: { id: jobId }, data: { status: "failed", finishedAt: new Date(), error: fullError((err as Error).message) } });
       deps.logger.warn({ jobId, err: (err as Error).message }, "continuity check failed");
       return;
     }
@@ -126,7 +127,8 @@ export async function handleContinuity(deps: Deps, bull: BullJob<{ jobId: string
 
 /** The verdict fields that have columns (people counts only matter to the keyframe gate). */
 function stored(v: ShotVerdict) {
-  const { people: _p, samePersonRepeated: _s, model, checks, interior: _i, shotMatch: _m, ...rest } = v;
-  // judge v3: the yes/no answers are kept with the derived criteria
-  return { ...rest, criteria: { ...rest.criteria, ...(checks ? { checks } : {}) } as never, judgeModel: model ?? null };
+  // only real columns go to Prisma: accessories (and any other verdict extra) live in the criteria JSON.
+  // (Ridge at Dawn, 2026-11-21: "Unknown argument `accessories`" lost 2 of 3 clip checks)
+  const { people: _p, samePersonRepeated: _s, model, checks, interior: _i, shotMatch: _m, accessories, ...rest } = v;
+  return { ...rest, criteria: { ...rest.criteria, ...(checks ? { checks } : {}), ...(accessories ? { accessories } : {}) } as never, judgeModel: model ?? null };
 }

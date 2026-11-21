@@ -60,7 +60,7 @@ export async function failJob(deps: Deps, jobId: string, error: string): Promise
     if (!open) return null;
 
     await releaseCredits(tx, { jobId });
-    await tx.job.update({ where: { id: jobId }, data: { status: "failed", finishedAt: new Date(), error: error.slice(0, 2000), costUsd: 0 } }); // failures never count toward spend
+    await tx.job.update({ where: { id: jobId }, data: { status: "failed", finishedAt: new Date(), error: fullError(error), costUsd: 0 } }); // failures never count toward spend
     await tx.node.update({ where: { id: open.nodeId }, data: { status: "failed" } });
     return open;
   });
@@ -69,4 +69,9 @@ export async function failJob(deps: Deps, jobId: string, error: string): Promise
     deps.logger.warn({ jobId, nodeId: job.nodeId, projectId: job.projectId, error }, "job failed, credits released");
     await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId, status: "failed", message: error.slice(0, 200) });
   }
+}
+
+/** Keep a failure's whole text (the cause of a Prisma error is at its END): up to 20k chars, else head + tail. */
+export function fullError(error: string): string {
+  return error.length <= 20_000 ? error : `${error.slice(0, 4_000)}\n…[${error.length - 20_000} chars cut]…\n${error.slice(-16_000)}`;
 }

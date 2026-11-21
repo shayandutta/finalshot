@@ -172,7 +172,7 @@ describe("Quickstart session (Q2)", () => {
     await prisma.userAsset.delete({ where: { id: asset.id } });
   });
 
-  it("ambient shots go to the living-still renderer; switching a shot to live brings the video model back", async () => {
+  it("ambient shots are video clips too (no living stills in films; the still is only the GPU fallback)", async () => {
     const s = await planned();
     const plan = structuredClone(s.plan!) as NonNullable<typeof s.plan> & { shots: { order: number; motion?: string; characterIds: string[] }[] };
     // R6: only a shot without people may be ambient (an empty place)
@@ -180,11 +180,11 @@ describe("Quickstart session (Q2)", () => {
     await prisma.quickstartSession.update({ where: { id: s.id }, data: { plan: plan as never } });
     await chat.approve(user, s.id);
     const videos = await prisma.node.findMany({ where: { projectId: s.projectId, type: "shot_video" }, orderBy: { createdAt: "asc" } });
-    expect(videos[0]!.modelId).toBe("still:ffmpeg");
-    expect((videos[0]!.params as { motion?: string }).motion).toBe("ambient");
-    expect(videos.slice(1).every((v) => v.modelId !== "still:ffmpeg")).toBe(true);
-    const job = await prisma.job.findFirstOrThrow({ where: { nodeId: videos[0]!.id } });
-    expect(Number(job.estimateUsd)).toBe(0);
+    expect(videos.every((v) => v.modelId !== "still:ffmpeg")).toBe(true);
+    expect((videos[0]!.params as { motion?: string }).motion).toBe("ambient"); // kept as a plan note
+    // priced like any other clip (the mock model is free here, so compare with a live shot)
+    const [amb, live] = await Promise.all([0, 1].map((i) => prisma.job.findFirstOrThrow({ where: { nodeId: videos[i]!.id } })));
+    expect(amb!.provider).toBe(live!.provider);
   });
 
   it("film file names", () => {

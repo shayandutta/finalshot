@@ -81,9 +81,9 @@ describe("target length and delivered length", () => {
     expect(20 - deliveredSeconds(four, free)).toBeGreaterThanOrEqual(1); // shortBy -> the warning shows
   });
 
-  it("ambient shots (living stills) are not capped by the free tier's clip length", () => {
+  it("ambient shots are video clips too now (no living stills in films): the clip cap applies to every shot", () => {
     const shots = [5, 5, 5, 5].map((d, i) => ({ ...base().shots[0]!, id: `s${i}`, order: i + 1, durationSec: d, motion: i < 2 ? ("ambient" as const) : ("live" as const) }));
-    expect(deliveredSeconds({ shots }, { mode: "free", maxClipSec: 3, smokeClipSec: null, minClipSec: 0 })).toBe(16); // 5 + 5 + 3 + 3
+    expect(deliveredSeconds({ shots }, { mode: "free", maxClipSec: 3, smokeClipSec: null, minClipSec: 0 })).toBe(12); // 3 + 3 + 3 + 3
   });
 });
 
