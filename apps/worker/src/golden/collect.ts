@@ -56,6 +56,9 @@ export async function collectRun(
       const p = await probe(join(dir, rel));
       run.film = { file: rel, width: p.width, height: p.height, duration: p.duration };
       node.file = rel;
+      // A7: finishing keeps the raw film too; save it so the report shows raw | finished side by side
+      const rawKey = run.jobs.map((j) => (j.request as { finish?: { rawKey?: string } } | null)?.finish?.rawKey).find(Boolean);
+      if (rawKey) run.film.raw = await save(rawKey, "film.raw.mp4");
     }
   }
   const order = new Map((plan?.shots ?? []).map((s, i) => [s.id, i]));
