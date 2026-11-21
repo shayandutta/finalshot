@@ -66,6 +66,16 @@ describe("GeminiTransport: 429 / quota handling", () => {
     expect(events.at(-1)!.final).toBe(true);
   });
 
+  it("a network failure (fetch failed, no status) is retried, 3 tries in all, then passed through", async () => {
+    const net = { status: 0, message: "fetch failed" };
+    const ok = transport([net, net]);
+    await expect(ok.t.complete(req())).resolves.toMatchObject({ text: '{"ok":true}' });
+    expect(ok.slept).toHaveLength(2);
+    const down = transport([net, net, net, net]);
+    await expect(down.t.complete(req())).rejects.toThrow("fetch failed");
+    expect(down.calls).toHaveLength(3);
+  });
+
   it("other errors are logged once and passed through, with the API key redacted", async () => {
     const { t, events } = transport([{ status: 400, message: "API key AIza-secret-key not valid" }]);
     await expect(t.complete(req())).rejects.toThrow();

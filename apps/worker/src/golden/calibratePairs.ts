@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { gateKeyframe } from "../generation/keyframeGate";
 import { createWorkerLlm } from "../llm";
 import { logger } from "../logger";
+import { keepAwake } from "./net";
 
 /**
  * pnpm golden:calibrate-pairs [--n 14] (A2.5, quota): before judging 2 keyframes per call, judge
@@ -20,6 +21,7 @@ const FIELDS = ["photograph", "peopleCount", "cameraSize", "pose", "action", "se
 
 async function main() {
   loadEnv();
+  keepAwake();
   const prisma = createPrisma();
   const storage = createStorage(process.env as never);
   const llm = createWorkerLlm(prisma, { ...(process.env as Record<string, string>), MAX_LLM_SPEND_USD: 100 } as never, logger);

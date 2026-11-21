@@ -17,6 +17,7 @@ import { ledger } from "./checks";
 import { collectRun, ideaStub } from "./collect";
 import { sheets, writeIndex, writeLedger, type IdeaResult } from "./report";
 import { GOLDEN_DIR, loadIdeas, type GoldenIdea, type Metrics, type RunRecord } from "./types";
+import { HttpError, RETRY_DELAYS_MS, isTransient, keepAwake, statusWriter, withRetry } from "./net";
 
 /**
  * pnpm golden (ROADMAP.md §3): run the golden ideas through the real pipeline (the running API +
@@ -45,12 +46,13 @@ const goldenJudge = (mode: "keyframes" | "full") => (mode === "full" ? process.e
 function api() {
   const base = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? `http://localhost:${process.env.API_PORT ?? 4000}`;
   const token = process.env.DEV_API_TOKEN ?? "";
-  return async <T = any>(method: string, path: string, body?: unknown): Promise<T> => {
+  // network blips and 5xx: 3 tries with backoff (outage-proofing, 2026-11-21)
+  return <T = any>(method: string, path: string, body?: unknown): Promise<T> => withRetry(`${method} ${path}`, async () => {
     const res = await fetch(`${base}${path}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
     const text = await res.text();
-    if (!res.ok) throw new Error(`${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
+    if (!res.ok) throw new HttpError(`${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`, res.status, text);
     return (text ? JSON.parse(text) : null) as T;
-  };
+  });
 }
 
 /** Shayan pre-approved up to $1.50 for the A2.5 storyboard run (keyframes only, 2026-11-21); above it, ask. */
@@ -89,24 +91,33 @@ async function plannedSession(idea: GoldenIdea): Promise<{ sessionId: string; pr
 
 /** A2.5: upload a reference video through the API (it analyzes it in the background). */
 async function uploadReferenceVideo(call: ReturnType<typeof api>, rel: string): Promise<string> {
+  return withRetry(`upload ${rel}`, () => uploadReferenceVideoOnce(call, rel));
+}
+
+async function uploadReferenceVideoOnce(call: ReturnType<typeof api>, rel: string): Promise<string> {
   const file = join(GOLDEN_DIR, rel);
   const bytes = await readFile(file);
   const mimeType = extname(file) === ".mov" ? "video/quicktime" : "video/mp4";
   const up = await call<{ id: string; uploadUrl: string; contentType: string }>("POST", "/assets/uploads", { filename: basename(file), mimeType, sizeBytes: bytes.length });
   const put = await fetch(up.uploadUrl, { method: "PUT", headers: { "Content-Type": up.contentType }, body: bytes });
-  if (!put.ok) throw new Error(`reference video upload failed (${put.status})`);
+  if (!put.ok) throw new HttpError(`reference video upload failed (${put.status})`, put.status, await put.text().catch(() => ""));
   await call("POST", `/assets/${up.id}/complete`);
   return up.id;
 }
 
 async function uploadReference(call: ReturnType<typeof api>, idea: GoldenIdea): Promise<string[]> {
   if (!idea.reference) return [];
+  return withRetry(`upload ${idea.reference.file}`, () => uploadReferenceOnce(call, idea));
+}
+
+async function uploadReferenceOnce(call: ReturnType<typeof api>, idea: GoldenIdea): Promise<string[]> {
+  if (!idea.reference) return [];
   const file = join(GOLDEN_DIR, idea.reference.file);
   const bytes = await readFile(file);
   const mimeType = extname(file) === ".png" ? "image/png" : "image/jpeg";
   const up = await call<{ id: string; uploadUrl: string; contentType: string }>("POST", "/assets/uploads", { filename: idea.reference.file, mimeType, sizeBytes: bytes.length });
   const put = await fetch(up.uploadUrl, { method: "PUT", headers: { "Content-Type": up.contentType }, body: bytes });
-  if (!put.ok) throw new Error(`reference upload failed (${put.status})`);
+  if (!put.ok) throw new HttpError(`reference upload failed (${put.status})`, put.status, await put.text().catch(() => ""));
   const done = await call<{ id: string; hasFace: boolean }>("POST", `/assets/${up.id}/complete`);
   if (done.hasFace) await call("PATCH", `/assets/${up.id}/consent`); // golden references are stock photos of fictional/unnamed people
   return [up.id];
@@ -284,6 +295,7 @@ async function rejudgeFallbacks(prisma: PrismaClient, storage: ReturnType<typeof
 
 async function main() {
   loadEnv();
+  keepAwake(); // the Mac can't sleep mid-run (caffeinate -dimsu, tied to this process)
   const ideas = await loadIdeas();
   const baseline = await loadBaseline();
   const prisma = createPrisma();
@@ -381,6 +393,9 @@ async function main() {
   await mkdir(runDir, { recursive: true });
   console.log(`golden ${mode}${resumeDir ? " (resume)" : ""}: ${chosen.length} ideas → ${runDir}`);
   const results: IdeaResult[] = [];
+  const keyframesRun = mode === "keyframes" && !has("plan-only");
+  const status = statusWriter(runDir, { mode: has("plan-only") ? "plan" : mode, total: chosen.length, modalCapUsd: keyframesRun ? KEYFRAMES_PREAPPROVED_USD : null });
+  await status.update({ step: "starting" });
   if (resumeDir) {
     // keep the ideas that already finished; they're part of the same baseline
     for (const i of ideas) {
@@ -400,6 +415,7 @@ async function main() {
       const billed = modalStart === null ? 0 : Math.max(0, ((await modalSpentThisMonth()) ?? modalStart) - modalStart);
       const spent = Math.max(billed, generations() * USD_PER_IMAGE);
       const next = keyframeImages(idea) * USD_PER_IMAGE;
+      await status.update({ modalSpentUsd: Math.round(spent * 1000) / 1000 });
       if (spent + next > KEYFRAMES_PREAPPROVED_USD) {
         stopped = `Modal hard stop: ~$${spent.toFixed(2)} spent, ${idea.id} would need ~$${next.toFixed(2)} more (cap $${KEYFRAMES_PREAPPROVED_USD})`;
         console.log(`\n${stopped}. Remaining ideas not started.`);
@@ -408,13 +424,25 @@ async function main() {
     }
     await mkdir(dir, { recursive: true });
     if (idea.reference) await cp(join(GOLDEN_DIR, idea.reference.file), join(dir, `reference${extname(idea.reference.file)}`));
-    const r = await runIdea(prisma, storage, idea, dir, mode);
+    await status.update({ step: has("plan-only") ? "planning" : mode === "keyframes" ? "planning + keyframes" : "planning + film", idea: idea.id });
+    // a failure caused by the network (planning "fetch failed", a 5xx, a clock-skew 403) gets 2 more
+    // tries with backoff; finished steps are cached, so a retry only redoes what failed
+    let r = await runIdea(prisma, storage, idea, dir, mode);
+    for (let attempt = 1; attempt < 3 && r.status === "failed" && isTransient(new Error(r.error ?? "")); attempt++) {
+      const wait = RETRY_DELAYS_MS[attempt]!;
+      console.log(`  ${idea.id}: network failure (${(r.error ?? "").slice(0, 80)}) — retry ${attempt + 1}/3 in ${wait / 1000}s`);
+      await status.update({ step: `retrying after a network failure (${attempt + 1}/3)` });
+      await sleep(wait);
+      r = await runIdea(prisma, storage, idea, dir, mode);
+    }
     const res = await check(r, dir, baseline);
     results.push(res);
+    await status.update({ done: chosen.filter((c) => results.some((x) => x.run.idea.id === c.id)).length, modalSpentUsd: keyframesRun ? Math.round(generations() * USD_PER_IMAGE * 1000) / 1000 : null });
     await writeIndex(results, runDir, `golden ${mode} ${stamp}`);
     console.log(`  ${idea.id}: ${res.metrics.locksPassed}/${res.metrics.locksTotal} checks · dupes ${res.metrics.duplicateKeyframes} · stills ${res.metrics.mainSubjectStills}${res.diff.length ? ` · ${res.diff.join(" · ")}` : ""}`);
   }
   if (stopped) console.log(stopped);
+  await status.update({ step: stopped ? "stopped" : "finished", idea: null, stopped, finished: true });
   const modalUsd = results.flatMap((r) => r.run.jobs).filter((j) => j.provider.startsWith("modal:")).reduce((sum, j) => sum + (j.costUsd ?? 0), 0);
   if (modalUsd) console.log(`Modal cost reported by the jobs: ~$${modalUsd.toFixed(3)} (warm gaps between images are billed too: check pnpm modal:spent)`);
   const blocked = results.filter((r) => r.run.status === "blocked").map((r) => r.run.idea.id);

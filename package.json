@@ -34,7 +34,9 @@
     "kaggle:bench": "pnpm --filter @frameloop/worker kaggle:bench --",
     "golden": "pnpm --filter @frameloop/worker golden --",
     "golden:calibrate": "pnpm --filter @frameloop/worker golden:calibrate --",
-    "golden:calibrate-pairs": "pnpm --filter @frameloop/worker golden:calibrate-pairs --"
+    "golden:calibrate-pairs": "pnpm --filter @frameloop/worker golden:calibrate-pairs --",
+    "preflight": "node scripts/preflight.mjs",
+    "auto-resume": "scripts/auto-resume.sh"
   },
   "devDependencies": {
     "@prisma/client": "6.19.3",

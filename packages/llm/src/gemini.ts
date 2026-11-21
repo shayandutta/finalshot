@@ -109,7 +109,9 @@ export class GeminiTransport implements LlmTransport {
         const status = typeof (err as { status?: unknown }).status === "number" ? (err as { status: number }).status : 0;
         const message = String((err as Error).message ?? err).replaceAll(this.opts.apiKey, "***");
         const quota = status === 429 || /RESOURCE_EXHAUSTED/.test(message);
-        const retryable = quota || status >= 500;
+        // no answer at all (DNS down, connection reset, "fetch failed"): 3 tries with backoff, then fail (2026-11-21 outage)
+        const network = !status && /fetch failed|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_|socket hang up/i.test(`${message} ${String((err as { cause?: { code?: string } }).cause?.code ?? "")}`);
+        const retryable = quota || status >= 500 || network;
         const report = (e: Partial<LlmErrorEvent>) => this.opts.onError?.({ purpose: req.purpose, model, attempt, status: status || undefined, message, final: true, ...e });
         if (!retryable) { report({}); throw err; }
 
@@ -118,7 +120,7 @@ export class GeminiTransport implements LlmTransport {
           report({}); // a daily limit: no point waiting here
           throw new QuotaExceededError(`Gemini quota reached (${model}), resumes in ~${Math.ceil(asked / 60_000)} min`, asked);
         }
-        if (attempt >= maxRetries) {
+        if (attempt >= (network ? Math.min(maxRetries, 2) : maxRetries)) {
           report({});
           if (quota) throw new QuotaExceededError(`Gemini rate limit (${model}) after ${attempt + 1} tries`, asked);
           throw err;
