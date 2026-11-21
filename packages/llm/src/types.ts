@@ -14,6 +14,8 @@ export interface LlmResponse {
   inputTokens: number;
   outputTokens: number;
   model: string;
+  /** a paid transport reports its own $ (Claude: from the API's usage); free ones leave it out */
+  costUsd?: number;
 }
 
 export interface LlmTransport {

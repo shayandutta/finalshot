@@ -1,5 +1,6 @@
 import { QuotaExceededError } from "./types";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { CLAUDE_PLANNING_PURPOSES, ClaudeTransport, RoutedTransport, type ClaudeSpend } from "./claude";
 import { dirname, join } from "node:path";
 import { FixtureTransport } from "./fixture";
 import { GeminiTransport } from "./gemini";
@@ -13,15 +14,53 @@ export interface LlmConfig {
   GEMINI_VISION_MODEL: string;
   JUDGE_ON_QUOTA?: "fallback" | "wait";
   GEMINI_JUDGE_FALLBACK_MODEL?: string;
+  /** "claude": story, script, shot list and reference selector go to Claude (ANTHROPIC_API_KEY from the env) */
+  LLM_PLANNER?: "gemini" | "claude";
+  CLAUDE_PLANNER_MODEL?: string;
+  /** hard cap on all Claude spend in the ledger ($) */
+  CLAUDE_MAX_USD?: number;
 }
 
 /** Same choice in the API and the worker: Gemini, or saved fixtures (zero calls). */
 export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEvent) => void } = {}): LlmTransport {
   if (cfg.LLM_PROVIDER === "gemini") {
-    return new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError,
+    const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError,
       judgeOnQuota: cfg.JUDGE_ON_QUOTA ?? "fallback", judgeFallbackModel: cfg.GEMINI_JUDGE_FALLBACK_MODEL || cfg.GEMINI_TEXT_MODEL });
+    if (cfg.LLM_PLANNER !== "claude") return gemini;
+    // planning on Claude, judging stays on Gemini; every Claude call is written to the spend ledger
+    const claude = new ClaudeTransport({
+      model: cfg.CLAUDE_PLANNER_MODEL || "claude-sonnet-5-5",
+      onSpend: appendClaudeSpend,
+      capUsd: cfg.CLAUDE_MAX_USD ?? 5,
+      spentUsd: claudeSpentUsd,
+    });
+    return new RoutedTransport(gemini, Object.fromEntries(CLAUDE_PLANNING_PURPOSES.map((p) => [p, claude])));
   }
   return new FixtureTransport(findFixtures());
+}
+
+/** The repo's spend ledger (out/spend/ledger.jsonl at the repo root, next to pnpm-workspace.yaml). */
+export function ledgerPath(dir = process.cwd()): string {
+  if (existsSync(join(dir, "pnpm-workspace.yaml"))) return join(dir, "out", "spend", "ledger.jsonl");
+  const parent = dirname(dir);
+  if (parent === dir) throw new Error("repo root (pnpm-workspace.yaml) not found for the spend ledger");
+  return ledgerPath(parent);
+}
+
+/** One ledger line per Claude call: tokens and $ from the API's usage (CLAUDE.md spend ledger). */
+export function appendClaudeSpend(s: ClaudeSpend, file = ledgerPath()): void {
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, JSON.stringify({
+    time: new Date().toISOString(), app: "anthropic", item: `${s.purpose} (${s.model})`, guardUsd: null, jobUsd: Math.round(s.costUsd * 1e6) / 1e6,
+    source: "Claude API usage", tokens: { input: s.inputTokens, output: s.outputTokens, cacheRead: s.cacheReadTokens, cacheWrite: s.cacheWriteTokens }, schemaFallback: s.schemaFallback,
+  }) + "\n");
+}
+
+/** All Claude $ so far, from the ledger (the cap is checked against this before every call). */
+export function claudeSpentUsd(file = ledgerPath()): number {
+  if (!existsSync(file)) return 0;
+  return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { app?: string; jobUsd?: number | null })
+    .filter((r) => r.app === "anthropic").reduce((sum, r) => sum + (r.jobUsd ?? 0), 0);
 }
 
 /** fixtures/llm lives at the repo root; walk up from wherever the process runs. */
@@ -88,7 +127,8 @@ export function prismaCallStore(prisma: {
   return {
     spentUsd: async (projectId) => (await prisma.llmCall.aggregate({ where: { projectId }, _sum: { costUsd: true } }))._sum.costUsd ?? 0,
     record: async (call) => { await prisma.llmCall.create({ data: call }); onRecord?.(call); },
-    callsSince: (since) => prisma.llmCall.count({ where: { createdAt: { gte: since }, model: { not: "cache" } } }),
+    // the free Gemini quota guard counts Gemini calls only (not cache hits, not paid Claude calls)
+    callsSince: (since) => prisma.llmCall.count({ where: { createdAt: { gte: since }, model: { startsWith: "gemini" } } }),
     cacheGet: async (key) => (await prisma.llmCache.findUnique({ where: { key } }))?.text ?? null,
     cachePut: async (key, purpose, text) => { await prisma.llmCache.upsert({ where: { key }, create: { key, purpose, text }, update: {} }); },
   };

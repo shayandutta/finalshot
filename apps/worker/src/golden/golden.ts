@@ -139,7 +139,9 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
       referenceAssetIds = await uploadReference(call, idea);
       const referenceVideo = idea.referenceVideo ? { assetId: await uploadReferenceVideo(call, idea.referenceVideo.file), role: idea.referenceVideo.role } : undefined;
       const durationSec = idea.durationSec; // the session takes any 4-60 s length (code splits it into clips)
-      const s = await call<{ id: string; projectId: string }>("POST", "/quickstart/sessions", { text: idea.text, aspect: idea.aspect, durationSec, attachmentIds: referenceAssetIds, fictional: true, ...(referenceVideo ? { referenceVideo } : {}) });
+      // --planner claude: this session plans on Claude (the A/B); everything else stays on the default planner
+      const planner = flag("planner");
+      const s = await call<{ id: string; projectId: string }>("POST", "/quickstart/sessions", { text: idea.text, aspect: idea.aspect, durationSec, attachmentIds: referenceAssetIds, fictional: true, ...(referenceVideo ? { referenceVideo } : {}), ...(planner ? { planner } : {}) });
       sessionId = s.id; projectId = s.projectId;
     }
     // out of Recent projects and Films; the judge pinned per mode so runs compare like with like

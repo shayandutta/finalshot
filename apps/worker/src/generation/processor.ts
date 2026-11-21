@@ -11,7 +11,7 @@ import { gateKeyframe, keyframeGateOn, priorStateFor } from "./keyframeGate";
 import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
 import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
-import { transferKeys } from "@frameloop/db";
+import { projectHashes, transferKeys } from "@frameloop/db";
 import { env } from "../env";
 
 const PARENT_WAIT_MS = 2_000;
@@ -290,8 +290,10 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
     }
     const lastAttempt = bull.attemptsMade + 1 >= (bull.opts.attempts ?? 1);
     if (err instanceof PermanentError || lastAttempt) {
-      // a video clip the GPU could not make becomes a living still of its keyframe (never a missing shot)
-      if (await fallBackToStill(deps, bull, message, token)) throw new DelayedError();
+      // a video clip the GPU could not make becomes a living still of its keyframe (never a missing shot).
+      // Only when the provider reported the job FAILED: a network outage on our side is not a GPU failure
+      // (Ridge at Dawn 2026-11-22: s3 fell back during Shayan's internet drop)
+      if (err instanceof PermanentError && (await fallBackToStill(deps, bull, message, token))) throw new DelayedError();
       await failJob(deps, bull.data.jobId, message);
       return;
     }
@@ -366,10 +368,18 @@ async function fallBackToCloudflare(deps: Deps, bull: BullJob<{ jobId: string }>
 async function fallBackToStill(deps: Deps, bull: BullJob<{ jobId: string }>, reason: string, token?: string): Promise<boolean> {
   const job = await deps.prisma.job.findUnique({ where: { id: bull.data.jobId }, include: { node: true } });
   if (!job || job.node.type !== "shot_video" || !job.node.modelId.startsWith("modal:") || !deps.registry.has(STILL_MODEL_ID)) return false;
-  await deps.prisma.$transaction([
-    deps.prisma.node.update({ where: { id: job.nodeId }, data: { modelId: STILL_MODEL_ID, provider: "still", status: "queued" } }),
-    deps.prisma.job.update({ where: { id: job.id }, data: { provider: STILL_MODEL_ID, providerJobId: null, status: "queued", error: `fell back to a living still: ${reason.slice(0, 300)}` } }),
-  ]);
+  await deps.prisma.$transaction(async (tx) => {
+    await tx.node.update({ where: { id: job.nodeId }, data: { modelId: STILL_MODEL_ID, provider: "still", status: "queued" } });
+    await tx.job.update({ where: { id: job.id }, data: { provider: STILL_MODEL_ID, providerJobId: null, status: "queued", error: `fell back to a living still: ${reason.slice(0, 300)}` } });
+    // the model is part of the content hash: every open job in the project (this one, the film's assembly)
+    // must expect the NEW hashes, or the still and the film come out "stale" and assembly refuses them
+    const { hashes } = await projectHashes(tx, job.projectId);
+    const open = await tx.job.findMany({ where: { projectId: job.projectId, status: { in: ["queued", "running", "waiting_quota"] } }, select: { id: true, nodeId: true, inputHash: true } });
+    for (const o of open) {
+      const h = hashes.get(o.nodeId);
+      if (h && h !== o.inputHash) await tx.job.update({ where: { id: o.id }, data: { inputHash: h } });
+    }
+  });
   deps.logger.warn({ jobId: job.id, reason }, "video model failed: falling back to a living still");
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "queued", message: "The video model failed on this shot · using a still of its keyframe instead" });
   await bull.moveToDelayed(Date.now() + 1000, token);

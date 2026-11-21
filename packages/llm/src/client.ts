@@ -96,7 +96,7 @@ export class LlmClient {
         model: res.model,
         inputTokens: res.inputTokens,
         outputTokens: res.outputTokens,
-        costUsd: (res.inputTokens * this.pricing.inputPerMTok + res.outputTokens * this.pricing.outputPerMTok) / 1e6,
+        costUsd: res.costUsd ?? (res.inputTokens * this.pricing.inputPerMTok + res.outputTokens * this.pricing.outputPerMTok) / 1e6,
         ok: errors.length === 0,
       });
       if (errors.length === 0) {

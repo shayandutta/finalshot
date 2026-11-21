@@ -9,3 +9,4 @@ export * from "./prompts/continuity";
 export * from "./prompts/fixplan";
 export * from "./prompts/screenwriter";
 export * from "./refVideo";
+export * from "./claude";
