@@ -117,6 +117,7 @@ function keyframeParams(shot: ShotList["shots"][number], list: ShotList) {
   const accessories = shown.flatMap((c) => (c.appearance.accessories ?? []).map((a) => `${c.name}: ${a}`));
   return {
     action: shot.action, camera: shot.camera, firstFrame: shot.firstFrame, angle: shot.angle, people: shot.characterIds.length,
+    ...(shot.cameraMoveText ? { cameraMoveText: shot.cameraMoveText } : {}), // the user's camera words reach the keyframe too
     ...(shot.framingText ? { framingText: shot.framingText } : {}), ...(shot.emotion ? { emotion: shot.emotion } : {}),
     facing: shot.facing, ...(shown.length ? { appearances: shown.map((c) => characterDescription(c)) } : {}), ...(accessories.length ? { accessories } : {}),
     ...(others.length ? { others } : {}), ...(style ? { styleAssetKey: style.assetKey } : {}),

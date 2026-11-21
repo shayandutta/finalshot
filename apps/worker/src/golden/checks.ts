@@ -106,13 +106,16 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
   // camera locks: verbatim in the plan, and (full runs) in the video prompts
   const planText = plan ? plan.shots.map((s) => `${s.camera} ${s.cameraMove ?? ""} ${s.cameraMoveText ?? ""} ${s.framingText ?? ""} ${s.action}`).join(" ") : "";
   const videoPrompts = run.jobs.filter((j) => j.type === "shot_video").map((j) => String(j.request?.prompt ?? "")).join(" ");
+  const keyframePrompts = run.jobs.filter((j) => j.type === "shot_keyframe").map((j) => String(j.request?.prompt ?? "")).join(" ");
   let cameraCarried = 0;
   for (const word of idea.locks.camera ?? []) {
     const inPlan = has(planText, word);
+    // the keyframe is the first instant of the move: the user's camera words reach its prompt too
+    const inKeyframe = keyframePrompts ? has(keyframePrompts, word) : null;
     const inVideo = run.mode === "full" ? has(videoPrompts, word) : null;
-    const ok = inPlan && inVideo !== false;
+    const ok = inPlan && inKeyframe !== false && inVideo !== false;
     if (ok) cameraCarried++;
-    add(`camera.${word}`, `Camera "${word}" carried verbatim`, ok, `plan: ${inPlan ? "yes" : "no"}${inVideo === null ? "" : `; video prompt: ${inVideo ? "yes" : "no"}`}`);
+    add(`camera.${word}`, `Camera "${word}" carried verbatim`, ok, `plan: ${inPlan ? "yes" : "no"}${inKeyframe === null ? "" : `; keyframe prompt: ${inKeyframe ? "yes" : "no"}`}${inVideo === null ? "" : `; video prompt: ${inVideo ? "yes" : "no"}`}`);
   }
 
   // action locks: kept as a lock in the user's words (or the verb in the plan), and the judge said
@@ -125,7 +128,7 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
   const planLocks = (plan as { locks?: { kind: string; text: string }[] } | null)?.locks ?? [];
   for (const a of idea.locks.actions ?? []) {
     // the verb by word stem over every shot's action and first frame ("walks" = "walking"), not a substring
-    const inPlan = !!plan && (planLocks.some((l) => has(l.text, a)) || verbInText(a, plan.shots.map((x) => `${x.action} ${x.firstFrame}`).join(" ")));
+    const inPlan = !!plan && (planLocks.some((l) => has(l.text, a)) || verbInText(a, plan.shots.map((x) => `${x.action} ${x.firstFrame ?? ""}`).join(" ")));
     const noes = kfJobs.map((j) => finalGate(j)?.action).filter((c) => c?.answer === "no");
     add(`action.${a}`, `Action "${a}" planned and posed`, plan ? inPlan && noes.length === 0 : false,
       plan ? `plan: ${inPlan ? "yes" : "no"}; judge: ${kfJobs.length ? (noes.length ? `no (${noes.map((c) => c!.reason).join("; ").slice(0, 160)})` : "yes") : "no keyframes"}` : "no plan");

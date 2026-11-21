@@ -84,7 +84,8 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
       // the appearance lock of everyone shown, every time (identity drift until the A5 identity pack)
       const looks = Array.isArray(params.appearances) ? (params.appearances as string[]).filter((a) => !others.includes(a)) : [];
       return realisticPrompt({
-        subject: [...images, ...(params.framingText ? [`Framing: ${String(params.framingText)}`] : []), frame,
+        // the user's own camera words, verbatim: the keyframe is the first instant of that move (Wan gets them too)
+        subject: [...images, ...(params.framingText ? [`Framing: ${String(params.framingText)}`] : []), ...(params.cameraMoveText ? [`Camera: ${String(params.cameraMoveText)}, at its first instant`] : []), frame,
           ...(params.emotion ? [`Expression: ${String(params.emotion)}, clearly visible on the face`] : []),
           ...looks.map((a) => `The person: ${a}`), ...others.map((o) => `In the frame: ${o}`)].join(". "),
         setting: loc ? `Setting${lp?.interior === false ? ", outdoors in the open air" : ""}: ${desc(loc)}${lp?.crowd ? ". Bystanders in the background" : ""}` : undefined,

@@ -70,7 +70,7 @@ export interface PlanLite {
   beats?: { id: string; kind: string; text: string; importance?: number }[];
   characters: { id: string; name: string }[];
   locations: { id: string; name: string; description: string }[];
-  shots: { id: string; action: string; camera: string; durationSec: number; characterIds: string[]; locationId: string | null; motion?: string; cameraMove?: string; cameraMoveText?: string; framingText?: string; emotion?: string; beatId?: string; change?: { kind: string; text: string }; refs?: { views: { characterId: string; view: string }[]; location: boolean; reason: string } }[];
+  shots: { id: string; action: string; firstFrame?: string; camera: string; durationSec: number; characterIds: string[]; locationId: string | null; motion?: string; cameraMove?: string; cameraMoveText?: string; framingText?: string; emotion?: string; beatId?: string; change?: { kind: string; text: string }; refs?: { views: { characterId: string; view: string }[]; location: boolean; reason: string } }[];
 }
 
 export interface LedgerEntry { id: string; label: string; ok: boolean | null; detail: string }
