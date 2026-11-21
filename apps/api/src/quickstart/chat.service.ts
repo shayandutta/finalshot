@@ -4,7 +4,7 @@ import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, devel
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
-  durationsFromPacing, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
+  durationsFromPacing, normalizePlan, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -320,8 +320,10 @@ export class QuickstartChatService implements OnModuleDestroy {
           system: SHOTLIST_SYSTEM,
           prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
-          check: (l) => [...checkShotList(l, { story: true }), ...lengthCheck(l, s.durationSec, clipSec)],
+          check: (l) => [...checkShotList(normalizePlan(l), { story: true }), ...lengthCheck(l, s.durationSec, clipSec)],
+          maxRepairs: 4,
         });
+        r.value = normalizePlan(r.value);
         return { value: r, note: `${r.value.characters.length} characters · ${r.value.locations.length} locations · ${r.value.shots.length} shots` };
       });
       // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role

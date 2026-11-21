@@ -103,7 +103,7 @@ export const ShotSchema = z.object({
   }).optional(),
   // lengths are assigned by code (assignDurations), never by the LLM: it only sets a relative weight
   weight: z.number().int().min(1).max(3).default(1),
-  durationSec: z.number().int().min(1).max(8).default(5),
+  durationSec: z.number().int().min(1).max(60).default(5), // assigned by code; the LLM's value is ignored
   // live = real action (walking, eating, handing over) -> video model; ambient = mood, establishing,
   // reaction, stillness -> a living still made in seconds for $0 (QUICKSTART_MASTERPLAN §5.5-5.6)
   motion: z.enum(["live", "ambient"]).default("live"),
@@ -278,8 +278,10 @@ export function checkStory(list: ShotList): string[] {
   const key = [...beats].sort((a, b) => b.importance - a.importance)[0];
   const keyShots = key ? shots.filter((s) => s.beatId === key.id) : [];
   if (keyShots.length >= 3) {
+    // a wider shot (wide or medium) comes before the close-up of the key moment
     const ranks = keyShots.map((s) => SIZE_RANK[s.camera] ?? 1);
-    if (ranks[0] !== 0 || ranks[ranks.length - 1] !== 2 || ranks.some((r, i) => i > 0 && r < ranks[i - 1]!)) errors.push(`the key moment (beat ${key!.id}) is covered wide -> medium -> close: its shots ${keyShots.map((s) => `${s.id} ${s.camera}`).join(", ")} must start wide and end close, never getting wider`);
+    const firstWide = ranks.findIndex((r) => r <= 1), lastClose = ranks.lastIndexOf(2);
+    if (firstWide < 0 || lastClose < 0 || firstWide > lastClose) errors.push(`the key moment (beat ${key!.id}) is covered wide -> medium -> close: its shots ${keyShots.map((s) => `${s.id} ${s.camera}`).join(", ")} need a wide or medium shot before a close shot`);
   }
   return errors;
 }
@@ -491,4 +493,12 @@ export function durationsFromPacing(refSec: number[], targetSec: number, clipSec
 /** STRUCTURE: the shot count for a film copying a reference with refShots shots. */
 export function structureShotCount(refShots: number, targetSec: number, clipSec: number): number {
   return Math.min(MAX_SHOTS, Math.max(Math.ceil(targetSec / clipSec), Math.min(refShots, Math.floor(targetSec))));
+}
+
+/**
+ * Fixes the planner's mechanical slips in code instead of spending repairs on them: a shot that
+ * shows a person, animal or object is "live" (R6: never an ambient still of the main subject).
+ */
+export function normalizePlan<T extends Pick<ShotList, "shots">>(list: T): T {
+  return { ...list, shots: list.shots.map((s) => (s.motion === "ambient" && (s.characterIds.length || s.subjectIds.length) ? { ...s, motion: "live" as const } : s)) };
 }

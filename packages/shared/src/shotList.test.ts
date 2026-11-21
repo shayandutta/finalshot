@@ -188,9 +188,10 @@ describe("A2.5 story & flow", () => {
     for (const s of l.shots) s.beatId = "b3";
     const coverage = () => checkShotList(l, { story: true }).filter((e) => /wide -> medium -> close/.test(e));
     expect(coverage()).toEqual([]);
-    l.shots[2]!.camera = "wide";
+    l.shots[0]!.camera = "close";
     l.shots[1]!.camera = "close";
-    expect(coverage()).toHaveLength(1);
+    l.shots[2]!.camera = "wide";
+    expect(coverage()).toHaveLength(1); // the close-up comes before any wider shot
   });
 });
 

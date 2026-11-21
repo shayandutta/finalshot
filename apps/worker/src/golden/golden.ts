@@ -2,7 +2,7 @@ import { createPrisma, createStorage, loadEnv, type PrismaClient } from "@framel
 import { judgeFilm } from "../continuity/judge";
 import { GALLERY_DIR, galleryIdeas, importGallery } from "./gallery";
 import type { ReferenceVideoAnalysis } from "@frameloop/shared";
-import { findUp, MODAL_KLEIN_GEN_SEC, MODAL_KLEIN_OVERHEAD_SEC, MODAL_L4_USD_PER_SEC } from "@frameloop/providers";
+import { findUp } from "@frameloop/providers";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -52,8 +52,10 @@ function api() {
   };
 }
 
-/** Shayan pre-approved up to $1 of Modal credit for a keyframes-only run (2026-11-21); above it, ask. */
-const KEYFRAMES_PREAPPROVED_USD = Number(process.env.GOLDEN_KEYFRAMES_MAX_USD ?? 1);
+/** Shayan pre-approved up to $1.50 for the A2.5 storyboard run (keyframes only, 2026-11-21); above it, ask. */
+const KEYFRAMES_PREAPPROVED_USD = Number(process.env.GOLDEN_KEYFRAMES_MAX_USD ?? 1.5);
+/** Measured all-in cost of one generated image on Modal (L4), 2026-11-21. */
+const USD_PER_IMAGE = 0.0056;
 
 /** Modal: what this month cost so far (billing report), so a paid run shows the credit left. */
 async function modalSpentThisMonth(): Promise<number | null> {
@@ -336,12 +338,14 @@ async function main() {
     if (!has("yes")) { console.log("Paid run: re-run with --yes after Shayan says yes (ROADMAP §3)."); await prisma.$disconnect(); return; }
   }
   if (mode === "keyframes" && !has("plan-only") && (process.env.KEYFRAME_PROVIDER ?? "modal") === "modal" && process.env.MODAL_VIDEO_URL) {
-    // A3 step 1: keyframes on Modal (L4). Per idea: a cold start (boot + load), ~10 images, the warm
-    // gaps while the judge runs (whole image phase, ~100 s in run 1) and the 30 s warm window after.
-    const perIdea = MODAL_KLEIN_OVERHEAD_SEC + 10 * MODAL_KLEIN_GEN_SEC + 100;
-    const estimate = Math.round(chosen.length * perIdea * MODAL_L4_USD_PER_SEC * 100) / 100;
+    // Measured 2026-11-21: $0.0056 per generated image on the L4, idle and cold starts included
+    // (12 ideas, 54 images, $0.30). Images per idea: ~1 keyframe per 4 s (or the reference's shot
+    // count), ~3 references (portraits, places), +20% regenerated after the checks.
+    const images = (i: GoldenIdea) => Math.ceil(((i.referenceVideo ? Math.min(20, Math.round(i.durationSec / 3)) : Math.max(1, Math.round(i.durationSec / 4))) + 3) * 1.2);
+    const count = chosen.reduce((t, i) => t + images(i), 0);
+    const estimate = Math.round(count * USD_PER_IMAGE * 100) / 100;
     const spent = await modalSpentThisMonth();
-    console.log(`Keyframes on Modal: ${chosen.length} ideas, estimated ~$${estimate} (pre-approved up to $${KEYFRAMES_PREAPPROVED_USD}).`);
+    console.log(`Keyframes on Modal: ${chosen.length} ideas, ~${count} images, estimated ~$${estimate} (pre-approved up to $${KEYFRAMES_PREAPPROVED_USD}).`);
     console.log(spent === null ? "Modal credit left: unknown (billing report unavailable)" : `Modal this month: $${spent} spent of the $30 free credit → ~$${Math.max(0, 30 - spent).toFixed(2)} left.`);
     if (estimate > KEYFRAMES_PREAPPROVED_USD && !has("yes")) { console.log("Above the pre-approved amount: ask Shayan, then re-run with --yes."); await prisma.$disconnect(); return; }
   }

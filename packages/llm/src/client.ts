@@ -29,6 +29,8 @@ export interface StructuredRequest<T> {
   model?: string; // pin the model (no fallback)
   /** Extra checks after Zod (e.g. references). Errors go into the repair prompt. */
   check?: (value: T) => string[];
+  /** Repairs before giving up (default MAX_REPAIRS); the planner's story rules need a few more. */
+  maxRepairs?: number;
 }
 
 /** USD per million tokens. The Gemini free tier is $0, so the defaults are 0. */
@@ -57,7 +59,8 @@ export class LlmClient {
     let prompt = req.prompt;
     let errors: string[] = [];
 
-    for (let attempt = 0; attempt <= MAX_REPAIRS; attempt++) {
+    const max = req.maxRepairs ?? MAX_REPAIRS;
+    for (let attempt = 0; attempt <= max; attempt++) {
       await this.hooks.beforeCall?.({ projectId: req.projectId, purpose: req.purpose });
       const res = await this.transport.complete({ purpose: req.purpose, system: req.system, prompt, images: req.images, jsonSchema, attempt, ...(req.model ? { model: req.model } : {}) });
 
@@ -76,7 +79,7 @@ export class LlmClient {
 
       prompt = repairPrompt(req.prompt, res.text, errors);
     }
-    throw new LlmOutputError(`model output still invalid after ${MAX_REPAIRS} repairs: ${errors.slice(0, 3).join("; ")}`, errors);
+    throw new LlmOutputError(`model output still invalid after ${max} repairs: ${errors.slice(0, 3).join("; ")}`, errors);
   }
 }
 
