@@ -73,13 +73,15 @@ async function modalSpentThisMonth(): Promise<number | null> {
   }
 }
 
-/** The newest --plan-only run (of --from-plans dirs) that planned this idea: its session, ready to approve. */
-async function plannedSession(ideaId: string): Promise<{ sessionId: string; projectId: string; referenceAssetIds: string[]; from: string } | null> {
+/** The newest --plan-only run (of --from-plans dirs) that planned this idea from the SAME text and length: its session, ready to approve. */
+async function plannedSession(idea: GoldenIdea): Promise<{ sessionId: string; projectId: string; referenceAssetIds: string[]; from: string } | null> {
   const dirs = (flag("from-plans") ?? "").split(",").filter(Boolean).map((d) => resolve(process.env.INIT_CWD ?? process.cwd(), d.trim())).reverse();
   for (const d of dirs) {
-    const f = join(d, ideaId, "run.json");
+    const f = join(d, idea.id, "run.json");
     if (!existsSync(f)) continue;
     const r = JSON.parse(await readFile(f, "utf8")) as RunRecord;
+    // an idea text edited after planning makes the saved plan stale: plan it again instead
+    if (r.idea?.text !== idea.text || r.idea?.durationSec !== idea.durationSec) continue;
     if (r.status === "done" && r.plan && r.sessionId && r.projectId) return { sessionId: r.sessionId, projectId: r.projectId, referenceAssetIds: r.referenceAssetIds, from: basename(d) };
   }
   return null;
@@ -118,7 +120,7 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
   const base = () => ({ idea, mode, projectId, sessionId, startedAt, referenceAssetIds });
   try {
     // --from-plans <runDir,...>: approve a session a --plan-only run already planned (no planning calls)
-    const planned = await plannedSession(idea.id);
+    const planned = await plannedSession(idea);
     if (planned) {
       ({ sessionId, projectId, referenceAssetIds } = planned);
       console.log(`  ${idea.id}: reusing the plan from ${planned.from}`);
