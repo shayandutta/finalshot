@@ -74,7 +74,7 @@ ${r.run.film ? (r.run.film.raw
 <style>body{background:#0b0b0b;color:#ddd;font:14px/1.45 system-ui;margin:24px;max-width:1400px}h2{margin:28px 0 4px}small{color:#888;font-weight:400}.t{color:#aaa}
 table{border-collapse:collapse;margin:8px 0}td{border-bottom:1px solid #222;padding:3px 8px;vertical-align:top}tr.ok td:first-child{color:#5c5}tr.bad td:first-child{color:#f66}tr.na td{color:#777}
 img{display:block;max-width:100%;margin:6px 0;border-radius:6px}th{text-align:left;padding:3px 8px;color:#aaa}
-.sb{display:flex;gap:10px;overflow-x:auto}.sb figure{margin:0;flex:0 0 260px}.sb img{width:260px;height:auto}.sb figcaption{font-size:12px;color:#bbb}.miss{width:260px;height:146px;background:#222;display:grid;place-items:center;color:#f66}video{max-height:420px;border-radius:8px}.d{color:#fc6}a{color:#9cf}</style>
+.sb{display:flex;flex-wrap:wrap;gap:10px}.sb figure{margin:0;flex:0 0 260px;break-inside:avoid}.sb img{width:260px;height:auto}.sb figcaption{font-size:12px;color:#bbb}.miss{width:260px;height:146px;background:#222;display:grid;place-items:center;color:#f66}video{max-height:420px;border-radius:8px}.d{color:#fc6}a{color:#9cf}</style>
 <h1>${esc(title)}</h1>
 <table><tr><th>Idea</th><th>Shot checks</th><th>Film checks (A2.5)</th><th>Film problems</th></tr>${results.map((r) => `<tr><td>${esc(r.run.idea.title)}</td><td>${r.metrics.locksPassed}/${r.metrics.locksTotal}</td><td>${r.metrics.filmTotal ? `${r.metrics.filmPassed}/${r.metrics.filmTotal}` : "-"}</td><td>${esc((r.run.filmVerdict?.problems ?? []).join(" · "))}</td></tr>`).join("")}</table>
 ${results.map(card).join("\n")}`;
