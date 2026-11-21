@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { EVALS } from "../evals/common";
@@ -13,6 +14,10 @@ export interface GoldenIdea {
   reference?: { file: string; role: "character" | "location-composition" | "style" };
   /** "compare with gallery": the private gallery upload this idea mirrors */
   galleryId?: string;
+  gallerySlug?: string; // its folder under evals/golden/gallery/ (analysis.json, shot thumbnails)
+  draftText?: boolean; // the idea text is a draft written from the video's shot list
+  /** A2.5: a reference video (path under evals/golden/) and its role */
+  referenceVideo?: { file: string; role: "structure" | "style" | "motion" };
   locks: {
     camera?: string[]; // camera moves, sizes, lenses, speeds: must reach the plan and the video prompts verbatim
     setting?: "indoor" | "outdoor"; // only when the text says so (no lock = either)
@@ -26,7 +31,10 @@ export interface GoldenIdea {
 export const GOLDEN_DIR = join(EVALS, "golden");
 
 export async function loadIdeas(): Promise<GoldenIdea[]> {
-  return JSON.parse(await readFile(join(GOLDEN_DIR, "ideas.json"), "utf8")) as GoldenIdea[];
+  const golden = JSON.parse(await readFile(join(GOLDEN_DIR, "ideas.json"), "utf8")) as GoldenIdea[];
+  // A2.5: the private gallery ideas (evals/golden/gallery/ideas.json, written by --import-gallery, git-ignored)
+  const gallery = join(GOLDEN_DIR, "gallery", "ideas.json");
+  return existsSync(gallery) ? [...golden, ...(JSON.parse(await readFile(gallery, "utf8")) as GoldenIdea[])] : golden;
 }
 
 /** What one idea's run folder holds (run.json); files sit next to it. */
@@ -49,6 +57,8 @@ export interface RunRecord {
   film: { file: string; width: number; height: number; duration: number } | null;
   /** cached "indoor/outdoor" answers per image file (Gemini vision), so re-checks are free */
   settingVerdicts?: Record<string, "indoor" | "outdoor" | "unclear">;
+  /** A2.5 gallery ideas: the gallery video's shot list (from its analysis), thumbnails under gallery/ */
+  galleryShots?: { index: number; durationSec: number; size?: string; cameraMove: string; action?: string; file: string }[];
   /** A2.5 film-level judge on the shot list + the keyframes in order (cached) */
   filmVerdict?: { story: FilmAnswer; follows: FilmAnswer; removable: FilmAnswer & { shot?: string }; payoff: FilmAnswer; model: string; problems: string[] };
 }

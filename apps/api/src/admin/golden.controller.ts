@@ -57,7 +57,7 @@ export class AdminGoldenController {
       const runFile = join(root, d.name, "run.json"), ledgerFile = join(root, d.name, "ledger.json");
       if (!existsSync(runFile)) continue;
       const r = JSON.parse(await readFile(runFile, "utf8")) as { idea: { id: string; title: string; text: string; aspect: string; durationSec: number; kind?: string }; mode: string; status: string; error?: string; film: unknown; clips: { shotId: string; file: string }[]; keyframes: { shotId: string; file: string }[];
-        plan?: { beats?: { id: string; kind: string; text: string }[]; shots: { id: string; beatId?: string; camera: string; durationSec: number; action: string; change?: { text: string } }[] } | null; filmVerdict?: { problems: string[] } };
+        plan?: { beats?: { id: string; kind: string; text: string }[]; shots: { id: string; beatId?: string; camera: string; durationSec: number; action: string; change?: { text: string } }[] } | null; filmVerdict?: { problems: string[] }; galleryShots?: { index: number; durationSec: number; size?: string; cameraMove: string; action?: string; file: string }[] };
       const l = existsSync(ledgerFile) ? (JSON.parse(await readFile(ledgerFile, "utf8")) as { entries: unknown[]; metrics: unknown; diff: string[] }) : null;
       const rating = ratings.find((x) => x.ideaId === r.idea.id);
       out.push({
@@ -69,6 +69,7 @@ export class AdminGoldenController {
         // A2.5 storyboard: shots in film order, the beat label under each
         storyboard: (r.plan?.shots ?? []).map((s) => ({ shotId: s.id, file: r.keyframes.find((k) => k.shotId === s.id)?.file ?? null, beat: r.plan?.beats?.find((b) => b.id === s.beatId)?.kind ?? null, camera: s.camera, durationSec: s.durationSec, text: s.change?.text ?? s.action })),
         filmProblems: r.filmVerdict?.problems ?? null,
+        galleryShots: r.galleryShots ?? null, // A2.5: the gallery video's shot list beside ours
       });
     }
     return out;

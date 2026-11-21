@@ -31,3 +31,6 @@ __pycache__/
 
 # third-party code for internal study only (never shipped; ROADMAP / docs/VIMAX_PORT.md)
 vendor-study/
+
+# private gallery videos and their analysis (competitor galleries: never committed)
+evals/golden/gallery/

@@ -1,10 +1,12 @@
 import { createPrisma, createStorage, loadEnv, type PrismaClient } from "@frameloop/db";
 import { judgeFilm } from "../continuity/judge";
+import { GALLERY_DIR, galleryIdeas, importGallery } from "./gallery";
+import type { ReferenceVideoAnalysis } from "@frameloop/shared";
 import { findUp, MODAL_KLEIN_GEN_SEC, MODAL_KLEIN_OVERHEAD_SEC, MODAL_L4_USD_PER_SEC } from "@frameloop/providers";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { evalLlm } from "../evals/common";
@@ -66,6 +68,18 @@ async function modalSpentThisMonth(): Promise<number | null> {
   }
 }
 
+/** A2.5: upload a reference video through the API (it analyzes it in the background). */
+async function uploadReferenceVideo(call: ReturnType<typeof api>, rel: string): Promise<string> {
+  const file = join(GOLDEN_DIR, rel);
+  const bytes = await readFile(file);
+  const mimeType = extname(file) === ".mov" ? "video/quicktime" : "video/mp4";
+  const up = await call<{ id: string; uploadUrl: string; contentType: string }>("POST", "/assets/uploads", { filename: basename(file), mimeType, sizeBytes: bytes.length });
+  const put = await fetch(up.uploadUrl, { method: "PUT", headers: { "Content-Type": up.contentType }, body: bytes });
+  if (!put.ok) throw new Error(`reference video upload failed (${put.status})`);
+  await call("POST", `/assets/${up.id}/complete`);
+  return up.id;
+}
+
 async function uploadReference(call: ReturnType<typeof api>, idea: GoldenIdea): Promise<string[]> {
   if (!idea.reference) return [];
   const file = join(GOLDEN_DIR, idea.reference.file);
@@ -87,8 +101,9 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
   const base = () => ({ idea, mode, projectId, sessionId, startedAt, referenceAssetIds });
   try {
     referenceAssetIds = await uploadReference(call, idea);
-    const durationSec = idea.durationSec; // the session takes any 4-30 s length (code splits it into clips)
-    const s = await call<{ id: string; projectId: string }>("POST", "/quickstart/sessions", { text: idea.text, aspect: idea.aspect, durationSec, attachmentIds: referenceAssetIds, fictional: true });
+    const referenceVideo = idea.referenceVideo ? { assetId: await uploadReferenceVideo(call, idea.referenceVideo.file), role: idea.referenceVideo.role } : undefined;
+    const durationSec = idea.durationSec; // the session takes any 4-60 s length (code splits it into clips)
+    const s = await call<{ id: string; projectId: string }>("POST", "/quickstart/sessions", { text: idea.text, aspect: idea.aspect, durationSec, attachmentIds: referenceAssetIds, fictional: true, ...(referenceVideo ? { referenceVideo } : {}) });
     sessionId = s.id; projectId = s.projectId;
     // out of Recent projects and Films; the judge pinned per mode so runs compare like with like
     await prisma.project.update({ where: { id: projectId }, data: { golden: true, judgeModel: goldenJudge(mode) } });
@@ -176,7 +191,24 @@ function diff(now: Metrics, before: Metrics | undefined): string[] {
   return out;
 }
 
+/** Gallery ideas: copy the gallery video's shot list and thumbnails into the run (side-by-side storyboard). */
+async function attachGallery(r: RunRecord, dir: string): Promise<void> {
+  const slug = r.idea.gallerySlug;
+  if (!slug || r.galleryShots) return;
+  const src = join(GALLERY_DIR, slug);
+  if (!existsSync(join(src, "analysis.json"))) return;
+  const a = JSON.parse(await readFile(join(src, "analysis.json"), "utf8")) as ReferenceVideoAnalysis;
+  await mkdir(join(dir, "gallery"), { recursive: true });
+  r.galleryShots = [];
+  for (const s of a.shots) {
+    const thumb = join(src, `shot-${s.index}.jpg`);
+    if (existsSync(thumb)) await cp(thumb, join(dir, "gallery", `${s.index}.jpg`));
+    r.galleryShots.push({ index: s.index, durationSec: s.durationSec, ...(s.size ? { size: s.size } : {}), cameraMove: s.cameraMove, ...(s.action ? { action: s.action } : {}), file: `gallery/${s.index}.jpg` });
+  }
+}
+
 async function check(r: RunRecord, dir: string, baseline: Baseline): Promise<IdeaResult> {
+  await attachGallery(r, dir);
   const { entries, metrics, ssim } = await ledger(r, dir, { settingOf: settingJudge(), filmOf: filmJudge(r.mode), judgeModel: goldenJudge(r.mode) });
   await writeFile(join(dir, "run.json"), JSON.stringify(r, null, 2)); // includes cached setting verdicts
   await sheets(r, dir);
@@ -226,6 +258,17 @@ async function main() {
   const prisma = createPrisma();
   const storage = createStorage(process.env as never);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+
+  // A2.5: import the private gallery videos: analysis (shot list) + a draft idea text each
+  const gallery = flag("import-gallery");
+  if (gallery) {
+    const { llm } = evalLlm();
+    const entries = await importGallery({ prisma, storage, llm }, gallery.split(",").map((f) => resolve(process.env.INIT_CWD ?? process.cwd(), f.trim())));
+    await writeFile(join(GALLERY_DIR, "ideas.json"), JSON.stringify(galleryIdeas(entries), null, 2) + "\n");
+    for (const e of entries) console.log(`  ${e.slug}: ${e.analysis.shots.length} shots in ${e.analysis.durationSec.toFixed(1)} s · DRAFT idea: ${e.text}`);
+    await prisma.$disconnect();
+    return;
+  }
 
   // check an existing film ($0), optionally saving it as a regression fixture
   const analyze = flag("analyze");

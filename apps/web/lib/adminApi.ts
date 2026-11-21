@@ -25,6 +25,7 @@ export interface GoldenIdeaRun {
   rating: { rating: number | null; notes: string; flowOk: boolean | null } | null;
   storyboard: { shotId: string; file: string | null; beat: string | null; camera: string; durationSec: number; text: string }[];
   filmProblems: string[] | null;
+  galleryShots: { index: number; durationSec: number; size?: string; cameraMove: string; action?: string; file: string }[] | null;
 }
 export interface GoldenGalleryItem { id: string; source: string; description: string; ideaId: string | null; url: string; createdAt: string }
 export const goldenFileUrl = (runId: string, path: string) => `${API_URL}/admin/golden/file?${new URLSearchParams({ run: runId, path })}`;

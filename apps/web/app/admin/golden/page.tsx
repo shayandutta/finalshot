@@ -75,6 +75,20 @@ function IdeaCard({ runId, idea, onRated }: { runId: string; idea: GoldenIdeaRun
           ))}
         </div>
       ) : idea.keyframes.length > 0 && <img src={f("keyframes.png")} alt="keyframes" className="mt-4 w-full rounded-[8px]" />}
+      {idea.galleryShots && idea.galleryShots.length > 0 && (
+        // A2.5 benchmark: the gallery video's own shot list, beside ours
+        <div className="mt-3">
+          <p className="text-sm text-text-muted">Gallery video · {idea.galleryShots.length} shots</p>
+          <div className="mt-1 flex gap-3 overflow-x-auto pb-2">
+            {idea.galleryShots.map((g) => (
+              <figure key={g.index} className="w-[160px] shrink-0">
+                <img src={f(g.file)} alt={`gallery shot ${g.index + 1}`} className="w-full rounded-[8px]" />
+                <figcaption className="mt-1 text-xs text-text-muted"><b className="text-text">GALLERY {g.index + 1}</b> · {g.size ?? "?"} · {g.durationSec.toFixed(1)}s{g.cameraMove !== "static" ? ` · ${g.cameraMove}` : ""}<br />{g.action}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      )}
       {idea.clips.map((c) => <img key={c.shotId} src={f(c.sheet)} alt={`${c.shotId} frames`} className="mt-2 w-full rounded-[8px]" />)}
       <button onClick={() => setOpen((o) => !o)} className="mt-3 text-sm underline underline-offset-4">{open ? "Hide" : "Show"} ledger ({idea.ledger.filter((x) => x.ok === false).length} failing)</button>
       {open && (
