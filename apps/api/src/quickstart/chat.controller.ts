@@ -1,13 +1,14 @@
 import { Query, BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put } from "@nestjs/common";
 import { FACE_CHECK_SYSTEM } from "@frameloop/llm";
 import { LlmService } from "../llm/llm.service";
-import { checkUpload, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
+import { checkUpload, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
 import { z } from "zod";
 import { UserId } from "../common/user-id.decorator";
 import { validate } from "../common/validate";
 import { PrismaService } from "../prisma.service";
 import { StorageService } from "../storage.service";
 import { QuickstartChatService } from "./chat.service";
+import { analyzeReferenceVideoAsset, referenceVideoDuration, type StoredRefVideo } from "./referenceVideo";
 
 /** Chat-style Quickstart sessions (dev-token auth, like the rest of the studio API). */
 @Controller()
@@ -51,8 +52,10 @@ export class UserAssetsController {
   async upload(@UserId() userId: string, @Body() body: unknown) {
     const b = validate(z.object({ filename: z.string().min(1).max(255), mimeType: z.string(), sizeBytes: z.number().int().positive() }), body);
     const ok = checkUpload(b.mimeType, b.sizeBytes);
-    if ("error" in ok || ok.kind !== "image") throw new BadRequestException("error" in ok ? ok.error : "reference uploads must be images");
-    const asset = await this.prisma.db.userAsset.create({ data: { userId, storageKey: "pending", mimeType: b.mimeType, sizeBytes: b.sizeBytes } });
+    if ("error" in ok) throw new BadRequestException(ok.error);
+    // A2.5: a reference video (mp4 / mov, up to 200 MB and 120 s) for structure, style or motion
+    if (ok.kind === "video" && (!["video/mp4", "video/quicktime"].includes(b.mimeType) || b.sizeBytes > REF_VIDEO_MAX_BYTES)) throw new BadRequestException(`reference videos: mp4 or mov, at most ${REF_VIDEO_MAX_BYTES / 1024 / 1024} MB`);
+    const asset = await this.prisma.db.userAsset.create({ data: { userId, storageKey: "pending", mimeType: b.mimeType, sizeBytes: b.sizeBytes, kind: ok.kind } });
     const storageKey = `users/${userId}/assets/${asset.id}.${ok.ext}`;
     await this.prisma.db.userAsset.update({ where: { id: asset.id }, data: { storageKey } });
     return { id: asset.id, uploadUrl: await this.storage.storage.presignedPutUrl(storageKey, b.mimeType, 900), contentType: b.mimeType };
@@ -63,6 +66,19 @@ export class UserAssetsController {
     const a = await this.prisma.db.userAsset.findFirst({ where: { id, userId } });
     if (!a) throw new BadRequestException("asset not found");
     const head = await this.storage.storage.head(a.storageKey);
+    if (a.kind === "video") {
+      if (!head || head.size > REF_VIDEO_MAX_BYTES) throw new BadRequestException("upload missing or too large");
+      const sec = await referenceVideoDuration(this.storage.storage, a.storageKey).catch(() => Infinity);
+      if (sec > REF_VIDEO_MAX_SEC + 1) {
+        await this.storage.storage.remove(a.storageKey).catch(() => undefined);
+        await this.prisma.db.userAsset.delete({ where: { id } });
+        throw new BadRequestException(`reference videos can be at most ${REF_VIDEO_MAX_SEC} s`);
+      }
+      // no face consent needed: only structure, style and motion are copied, never anyone's likeness
+      await this.prisma.db.userAsset.update({ where: { id }, data: { status: "ready", sizeBytes: head.size, hasFace: false, analysisStatus: "analyzing" } });
+      void analyzeReferenceVideoAsset({ prisma: this.prisma.db, storage: this.storage.storage, llm: this.llm.client }, id);
+      return { id, url: await this.storage.storage.presignedUrl(a.storageKey, 3600), hasFace: false, kind: "video" as const, durationSec: Math.round(sec) };
+    }
     if (!head || head.size > 15 * 1024 * 1024) throw new BadRequestException("upload missing or too large");
     // a photo with a face needs the user's confirmation (it is them / they have permission) before use
     let hasFace = false;
@@ -77,6 +93,16 @@ export class UserAssetsController {
     }
     await this.prisma.db.userAsset.update({ where: { id }, data: { status: "ready", sizeBytes: head.size, hasFace } });
     return { id, url: await this.storage.storage.presignedUrl(a.storageKey, 3600), hasFace };
+  }
+
+  /** A2.5: a reference video's analysis (shot strip under the composer). */
+  @Get(":id/analysis")
+  async analysis(@UserId() userId: string, @Param("id") id: string) {
+    const a = await this.prisma.db.userAsset.findFirst({ where: { id, userId } });
+    if (!a || a.kind !== "video") throw new BadRequestException("not a reference video");
+    const stored = a.analysis as unknown as StoredRefVideo | null;
+    const thumbs = stored ? await Promise.all(stored.thumbs.map(async (t) => ({ index: t.index, url: await this.storage.storage.presignedUrl(t.middle, 3600) }))) : [];
+    return { id, status: a.analysisStatus ?? "analyzing", error: a.analysisStatus === "failed" ? a.description : undefined, shots: stored?.shots ?? [], durationSec: stored?.durationSec, palette: stored?.palette ?? [], look: stored?.look, thumbs };
   }
 
   /** "Is this you, or do you have this person's permission?" -> yes. */

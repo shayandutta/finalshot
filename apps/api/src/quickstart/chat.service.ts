@@ -3,7 +3,8 @@ import type { Prisma } from "@frameloop/db";
 import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, developStoryPrompt, screenwriterRequirement, REF_SELECT_SYSTEM, refSelectPrompt, SHOTLIST_SYSTEM, WRITE_SCRIPT_SYSTEM, writeScriptPrompt } from "@frameloop/llm";
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
-  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema } from "@frameloop/shared";
+  type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
+  durationsFromPacing, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -56,10 +57,14 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script" }) {
+  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" } }) {
+    if (body.referenceVideo) {
+      const v = await this.prisma.db.userAsset.findFirst({ where: { id: body.referenceVideo.assetId, userId, kind: "video" } });
+      if (!v) throw new UnprocessableEntityException("reference video not found");
+    }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -245,7 +250,9 @@ export class QuickstartChatService implements OnModuleDestroy {
     const projectId = s.projectId;
     const messages = s.messages as unknown as ChatMessage[];
     const previous = s.plan ? (s.plan as unknown) : undefined; // may predate locked appearances; the planner adds them
-    const steps: StepState[] = AGENT_STEPS.map((x) => ({ id: x.id, status: "pending" }));
+    // steps that won't run are left out (no reference video; a follow-up has no story step)
+    const hasVideo = !previous && !!(messages.find((m) => m.role === "user") as ChatMessage | undefined)?.referenceVideo;
+    const steps: StepState[] = AGENT_STEPS.filter((x) => (x.id !== "video" || hasVideo) && (x.id !== "story" || !previous)).map((x) => ({ id: x.id, status: "pending" }));
     const card: ChatMessage = { id: msgId(), role: "assistant", kind: "steps", ts: now(), steps };
     messages.push(card);
     await this.save(sessionId, { messages, status: "planning" });
@@ -284,10 +291,17 @@ export class QuickstartChatService implements OnModuleDestroy {
       // R7: live shots at the video model's native clip length (5 s on Wan 2.2)
       const project = await this.prisma.db.project.findUnique({ where: { id: projectId }, select: { videoModelId: true } });
       const clipSec = nativeClipSec(defaultModel("shot_video", project?.videoModelId).modelId);
-      const shotRange = shotCountRange(s.durationSec, clipSec);
+      // A2.5 reference video: wait for its analysis (it starts on upload), then copy its role
+      const refVideo = previous ? undefined : (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.referenceVideo;
+      const video = refVideo ? await step("video", async () => { const v = await this.waitForAnalysis(refVideo.assetId); return { value: v, note: `${refVideo.role}: ${v.shots.length} shots in ${Math.round(v.durationSec)} s` }; }) : null;
+      const structure = refVideo?.role === "structure" && video ? video : null;
+      const shotRange = structure
+        ? (() => { const n = structureShotCount(structure.shots.length, s.durationSec, clipSec ?? 5); return { min: n, max: n }; })()
+        : shotCountRange(s.durationSec, clipSec);
       const refNotes = references.map((r) => r.role === "location" ? `The user's photo of the PLACE (it becomes the location; set the film in it${r.interior === false ? ", outdoors" : ""}): ${r.description}`
         : r.role === "style" ? `The user's photo for the COLOURS, LIGHT AND MOOD only: ${r.description}`
         : `The user's photo of a ${r.role === "character" ? "PERSON (their look becomes a character's appearance)" : "SUBJECT (an animal or object to appear in the film)"}: ${r.description}`);
+      if (video && refVideo) refNotes.push(referenceVideoBrief(video, refVideo.role));
       // screenwriter stage (ViMax Idea2Video / Script2Video): idea -> story -> script by scenes; a
       // pasted script skips the story. Follow-ups revise the plan directly.
       const inputKind = (messages.find((m) => m.role === "user") as { inputKind?: string } | undefined)?.inputKind === "script" ? "script" : "idea";
@@ -311,7 +325,8 @@ export class QuickstartChatService implements OnModuleDestroy {
         return { value: r, note: `${r.value.characters.length} characters · ${r.value.locations.length} locations · ${r.value.shots.length} shots` };
       });
       // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role
-      const timed = { ...assignDurations(planned, s.durationSec, clipSec), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}) };
+      let timed = { ...assignDurations(planned, s.durationSec, clipSec), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}) };
+      if (video && refVideo) timed = copyReferenceVideo(timed, video, refVideo.role, s.durationSec, clipSec ?? 5);
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
@@ -398,6 +413,18 @@ export class QuickstartChatService implements OnModuleDestroy {
     return out;
   }
 
+  /** A2.5: a reference video's analysis (it runs in the background after upload; up to 5 min). */
+  private async waitForAnalysis(assetId: string): Promise<ReferenceVideoAnalysis> {
+    const t0 = Date.now();
+    for (;;) {
+      const a = await this.prisma.db.userAsset.findUnique({ where: { id: assetId } });
+      if (a?.analysisStatus === "ready" && a.analysis) return a.analysis as unknown as ReferenceVideoAnalysis;
+      if (!a || a.analysisStatus === "failed") throw new Error(`the reference video could not be analyzed${a?.description ? `: ${a.description}` : ""}`);
+      if (Date.now() - t0 > 5 * 60_000) throw new Error("the reference video analysis took too long");
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+
   private async persistStep(sessionId: string, projectId: string, messages: ChatMessage[], st: StepState) {
     await this.save(sessionId, { messages });
     const def = AGENT_STEPS.find((x) => x.id === st.id)!;
@@ -450,4 +477,26 @@ function attachReferences(plan: ShotList, refs: { assetId: string; assetKey: str
 /** Replayed fixtures (LLM_PROVIDER=fixture) are fixed 20s plans, so only real LLM plans are held to the chosen length. */
 function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: number, clipSec?: number): string[] {
   return env.LLM_PROVIDER === "fixture" ? [] : checkTargetLength(list, target, clipSec);
+}
+
+/**
+ * A2.5: apply a reference video's role in code after planning. STRUCTURE: shot lengths follow its
+ * pacing curve and each shot takes the camera move of the reference shot at the same position;
+ * MOTION: the camera moves only; STYLE: its look becomes style locks. The user's own camera words
+ * (cameraMoveText) always win. Never people's likeness, logos or text (only numbers and moves).
+ */
+export function copyReferenceVideo(list: ShotList, a: ReferenceVideoAnalysis, role: "structure" | "style" | "motion", targetSec: number, clipSec: number): ShotList {
+  const shots = [...list.shots].sort((x, y) => x.order - y.order);
+  const at = (i: number) => a.shots[Math.min(a.shots.length - 1, Math.floor((i * a.shots.length) / Math.max(1, shots.length)))]!;
+  if (role === "style") {
+    const look = a.look ? [`palette: ${a.look.palette}`, `light: ${a.look.light}`, `lens: ${a.look.lens}`] : [`palette: ${a.palette.join(", ")}`];
+    return { ...list, locks: [...list.locks, ...look.map((text) => ({ kind: "style" as const, text: `reference video ${text}`.slice(0, 300) }))].slice(0, 12) };
+  }
+  const lens = role === "structure" ? durationsFromPacing(a.shots.map((s) => s.durationSec), targetSec, clipSec, shots.length) : [];
+  const next = shots.map((s, i) => {
+    const ref = at(i);
+    const move = ref.cameraMove === "handheld" ? "handheld" : ref.cameraMove;
+    return { ...s, ...(lens.length ? { durationSec: lens[i]! } : {}), ...(s.cameraMoveText ? {} : { cameraMove: move as ShotList["shots"][number]["cameraMove"] }) };
+  });
+  return { ...list, shots: list.shots.map((s) => next.find((x) => x.id === s.id)!) };
 }

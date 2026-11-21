@@ -1,17 +1,25 @@
 "use client";
 import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Timer, X } from "lucide-react";
 import { DURATIONS, VIDEO_CHOICES } from "@frameloop/shared";
+import type { RefVideoAnalysisView } from "@/lib/api";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 
-/** Drag-and-drop and paste accept the same images as the Upload button. */
+/** Drag-and-drop and paste accept the same files as the Upload button: images, and one reference video. */
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const VIDEO_TYPES = ["video/mp4", "video/quicktime"];
 const onlyImages = (list: FileList | null): File[] => {
   const all = Array.from(list ?? []);
-  const ok = all.filter((f) => IMAGE_TYPES.includes(f.type));
-  if (all.length > ok.length) toast.error("Only PNG, JPG or WebP images can be attached");
+  const ok = all.filter((f) => IMAGE_TYPES.includes(f.type) || VIDEO_TYPES.includes(f.type));
+  if (all.length > ok.length) toast.error("Attach PNG, JPG or WebP images, or an MP4 / MOV video");
   return ok;
+};
+type VideoRole = "structure" | "style" | "motion";
+const ROLE_NOTE: Record<VideoRole, string> = {
+  structure: "Copies its shot count, shot sizes, lengths, pacing and camera moves onto your idea",
+  style: "Copies its look: palette, light and lens feel",
+  motion: "Copies the camera move of each shot",
 };
 
 export interface ComposerHandle { focus: () => void; fill: (text: string) => void }
@@ -40,11 +48,18 @@ export const Composer = forwardRef<ComposerHandle, {
   hero: boolean; disabled: boolean; aspect: string; duration: number; videoModel: string; lockSettings?: boolean;
   inputKind?: "idea" | "script"; onInputKind?: (k: "idea" | "script") => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
-  onSend: (text: string, attachmentIds: string[], fictional: boolean) => Promise<void>;
+  onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }) => Promise<void>;
 }>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
   const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
+  // A2.5: one reference video, its role, and its analysis (the shot strip under the composer)
+  const [video, setVideo] = useState<{ id: string; role: VideoRole; view: RefVideoAnalysisView | null } | null>(null);
+  useEffect(() => {
+    if (!video || video.view?.status === "ready" || video.view?.status === "failed") return;
+    const t = setTimeout(() => { void api.referenceAnalysis(video.id).then((view) => setVideo((v) => (v && v.id === video.id ? { ...v, view } : v))).catch(() => undefined); }, 2000);
+    return () => clearTimeout(t);
+  }, [video]);
   const [sending, setSending] = useState(false);
   const [menu, setMenu] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -60,14 +75,14 @@ export const Composer = forwardRef<ComposerHandle, {
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
   }, [menu]);
-  const canSend = text.trim().length >= 3 && !disabled && !sending && !askFace;
+  const canSend = text.trim().length >= 3 && !disabled && !sending && !askFace && video?.view?.status !== "analyzing" && !(video && !video.view);
 
   const send = async () => {
     if (!canSend) return;
     setSending(true);
     try {
-      await onSend(text.trim(), files.map((f) => f.id), true);
-      setText(""); setFiles([]);
+      await onSend(text.trim(), files.map((f) => f.id), true, video && video.view?.status === "ready" ? { assetId: video.id, role: video.role } : undefined);
+      setText(""); setFiles([]); setVideo(null);
       if (area.current) area.current.style.height = "auto";
     } finally { setSending(false); }
   };
@@ -75,6 +90,14 @@ export const Composer = forwardRef<ComposerHandle, {
   const attach = async (list: FileList | File[] | null) => {
     for (const f of Array.from(list ?? [])) {
       try {
+        if (VIDEO_TYPES.includes(f.type)) {
+          if (!hero) { toast.error("A reference video goes with a new film"); continue; }
+          if (f.size > 200 * 1024 * 1024) { toast.error("Reference videos can be at most 200 MB"); continue; }
+          toast.message("Uploading the reference video…");
+          const v = await api.uploadReference(f);
+          setVideo({ id: v.id, role: "structure", view: null });
+          continue;
+        }
         const a = await api.uploadReference(f);
         setFiles((x) => [...x, a]);
         // the photo's aspect ratio becomes the film's (ROADMAP A2.4); the user can still change it
@@ -120,7 +143,7 @@ export const Composer = forwardRef<ComposerHandle, {
         <div role="menu" className="absolute bottom-full left-0 z-20 mb-3 w-[420px] max-w-full rounded-2xl border border-[#2A2A2A] bg-[#141414] p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
           <button role="menuitem" onClick={() => { setMenu(false); fileInput.current?.click(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-[#1E1E1E]">
             <Paperclip size={18} className="text-[#BDBDBD]" aria-hidden />
-            <span className="text-[16px] text-[#EDEDED]">Upload</span><span className="text-[15px] text-[#8A8A8A]">A reference image from your device</span>
+            <span className="text-[16px] text-[#EDEDED]">Upload</span><span className="text-[15px] text-[#8A8A8A]">A reference image or video (MP4 / MOV, up to 2 min)</span>
           </button>
         </div>
       )}
@@ -130,7 +153,8 @@ export const Composer = forwardRef<ComposerHandle, {
         onDrop={(e) => { e.preventDefault(); setDragging(false); void attach(onlyImages(e.dataTransfer.files)); }}
         onPaste={(e) => { const imgs = onlyImages(e.clipboardData.files); if (imgs.length) { e.preventDefault(); void attach(imgs); } }}
         className={`border bg-[#111111]/95 transition-colors focus-within:border-[#3A3A3A] ${dragging ? "border-[#8A8A8A] bg-[#161616]" : "border-[#262626]"} ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
-        {dragging && <p className="mb-2 px-2 text-[13px] text-[#BDBDBD]">Drop the image to attach it</p>}
+        {dragging && <p className="mb-2 px-2 text-[13px] text-[#BDBDBD]">Drop the image or video to attach it</p>}
+        {video && <VideoStrip video={video} onRole={(role) => setVideo((v) => (v ? { ...v, role } : v))} onRemove={() => { void api.deleteAsset(video.id).catch(() => undefined); setVideo(null); }} />}
         {files.length > 0 && (
           <div className="mb-3 flex gap-2">{files.map((f) => (
             <div key={f.id} className="relative">
@@ -150,7 +174,7 @@ export const Composer = forwardRef<ComposerHandle, {
         <div className="mt-2 flex items-center gap-2">
           <button type="button" aria-label="Attach" aria-haspopup="menu" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu((m) => !m); }}
             className="grid h-9 w-9 place-items-center rounded-full bg-[#1A1A1A] text-[#EDEDED] hover:bg-[#262626]"><Plus size={17} /></button>
-          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
+          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
           <div className="ml-auto flex items-center gap-2">
             {hero && onInputKind && (
               // ViMax's two ways in: a short idea (we write the story and script) or your own full script
@@ -178,3 +202,37 @@ export const Composer = forwardRef<ComposerHandle, {
     </div>
   );
 });
+
+/** A2.5: the reference video's shots as thumbnails, so the user sees what will be copied. */
+function VideoStrip({ video, onRole, onRemove }: { video: { id: string; role: VideoRole; view: RefVideoAnalysisView | null }; onRole: (r: VideoRole) => void; onRemove: () => void }) {
+  const v = video.view;
+  return (
+    <div className="mb-3 rounded-[12px] border border-[#242424] bg-[#0C0C0C] p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[13px] text-[#CFCFCF]">Reference video</span>
+        {(["structure", "style", "motion"] as const).map((r) => (
+          <button key={r} title={ROLE_NOTE[r]} aria-pressed={video.role === r} onClick={() => onRole(r)}
+            className={`h-7 rounded-full px-3 text-[12px] capitalize ${video.role === r ? "bg-[#EDEDED] text-black" : "bg-[#1A1A1A] text-[#CFCFCF] hover:bg-[#232323]"}`}>{r}</button>
+        ))}
+        <span className="text-[12px] text-[#8A8A8A]">{ROLE_NOTE[video.role]}</span>
+        <button aria-label="Remove reference video" onClick={onRemove} className="ml-auto rounded-full p-1 text-[#8A8A8A] hover:text-white"><X size={14} /></button>
+      </div>
+      {!v || v.status === "analyzing" ? <p className="mt-2 text-[12px] text-[#8A8A8A]">Finding its shots…</p>
+        : v.status === "failed" ? <p className="mt-2 text-[12px] text-[#f66]">{v.error ?? "Could not analyze this video"}</p>
+        : (
+          <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
+            {v.shots.map((s) => {
+              const t = v.thumbs.find((x) => x.index === s.index);
+              return (
+                <figure key={s.index} className="w-[92px] shrink-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {t ? <img src={t.url} alt={`shot ${s.index + 1}`} className="h-[52px] w-[92px] rounded-[6px] object-cover" /> : <div className="h-[52px] w-[92px] rounded-[6px] bg-[#1A1A1A]" />}
+                  <figcaption className="mt-0.5 text-[11px] leading-tight text-[#8A8A8A]">{s.durationSec.toFixed(1)}s{s.size ? ` · ${s.size}` : ""}{s.cameraMove !== "static" ? ` · ${s.cameraMove.replace("_", " ")}` : ""}</figcaption>
+                </figure>
+              );
+            })}
+          </div>
+        )}
+    </div>
+  );
+}

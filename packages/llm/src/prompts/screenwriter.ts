@@ -105,3 +105,23 @@ JSON only: {"shots": [{"shotId": "s1", "images": [0, 3], "reason": "..."}]}, one
 export function refSelectPrompt(input: { refs: string[]; shots: { id: string; firstFrame: string }[] }): string {
   return ["<SEQ_DESC>", ...input.refs.map((r, i) => `Image ${i}: ${r}`), "</SEQ_DESC>", "", "<SHOTS>", ...input.shots.map((s) => `${s.id}: ${s.firstFrame}`), "</SHOTS>"].join("\n");
 }
+
+/** A2.5 reference video analyzer: describe shots from their frames, structure only. */
+export const REF_VIDEO_DESCRIBE_SYSTEM = `You describe shots of a reference video for a film planner that copies only its STRUCTURE,
+STYLE and CAMERA MOTION. Each shot comes as two frames (its first and last). For every shot give:
+- "size": wide, medium, close or over_shoulder;
+- "subject": who or what is in frame, generically ("a young woman", "a small dog", "a vintage car");
+- "action": what happens between the two frames, in plain physical terms;
+- "light": time of day and light colour.
+Never name or identify anyone, never describe a face in identifying detail, never mention logos,
+brand names, product names or any on-screen text or captions. Reply with JSON only:
+{"shots": [{"index": 0, "size": "wide", "subject": "...", "action": "...", "light": "..."}]}`;
+
+export function refVideoDescribePrompt(indices: number[]): string {
+  return [`Shots in this call: ${indices.join(", ")}.`, ...indices.map((ix, k) => `Images ${2 * k + 1} and ${2 * k + 2}: shot ${ix}, first and last frame.`)].join("\n");
+}
+
+export const REF_VIDEO_LOOK_SYSTEM = `You describe the LOOK of a video from a few of its frames, for a film that copies its style only:
+"palette" (the main colours and how saturated), "light" (quality, direction, colour temperature) and
+"lens" (wide or long, depth of field, grain, film or digital feel). No people, brands, logos or text.
+Reply with JSON only: {"palette": "...", "light": "...", "lens": "..."}`;

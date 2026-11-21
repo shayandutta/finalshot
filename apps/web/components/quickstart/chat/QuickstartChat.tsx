@@ -143,11 +143,11 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     return () => window.removeEventListener("keydown", k);
   }, []);
 
-  const send = async (text: string, attachmentIds: string[]) => {
+  const send = async (text: string, attachmentIds: string[], _fictional?: boolean, referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }) => {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));

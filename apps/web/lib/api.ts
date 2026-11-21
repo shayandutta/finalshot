@@ -63,7 +63,7 @@ export const api = {
   usage: () => request<{ providerMode: string; cloudflare: { neuronsToday: number; neuronBudget: number }; kaggle?: { gpuMinutesThisWeek: number; gpuMinutesBudget: number; runInProgress: boolean } }>("GET", "/usage"),
   pipeline: (projectId: string) => request<{ runId: string | null; events: PublicPipelineEvent[]; stats: null | { elapsedSec: number; retries: number; kaggleMinutes: number; cloudflareImages: number; llmCalls: number; stages: Record<string, { first: string; last: string; count: number }> } }>("GET", `/projects/${projectId}/pipeline`),
   useCurrentModels: (projectId: string) => request<{ switched: number; staleNodeIds: string[]; estimatedCredits: number }>("POST", `/projects/${projectId}/use-current-models`),
-  createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice; inputKind?: "idea" | "script" }) => request<Session>("POST", "/quickstart/sessions", b),
+  createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" } }) => request<Session>("POST", "/quickstart/sessions", b),
   session: (id: string) => request<Session>("GET", `/quickstart/sessions/${id}`),
   projectSession: (projectId: string) => request<Session>("GET", `/projects/${projectId}/quickstart/session`),
   sendMessage: (id: string, text: string, attachmentIds: string[]) => request<Session>("POST", `/quickstart/sessions/${id}/messages`, { text, attachmentIds }),
@@ -76,8 +76,10 @@ export const api = {
     const up = await request<{ id: string; uploadUrl: string; contentType: string }>("POST", "/assets/uploads", { filename: file.name, mimeType: file.type, sizeBytes: file.size });
     const put = await fetch(up.uploadUrl, { method: "PUT", headers: { "Content-Type": up.contentType }, body: file });
     if (!put.ok) throw new ApiError(`upload failed (${put.status})`, put.status);
-    return request<{ id: string; url: string; hasFace: boolean }>("POST", `/assets/${up.id}/complete`);
+    return request<{ id: string; url: string; hasFace: boolean; kind?: "video"; durationSec?: number }>("POST", `/assets/${up.id}/complete`);
   },
+  /** A2.5: a reference video's analysis (shots, thumbnails, palette, look). */
+  referenceAnalysis: (id: string) => request<RefVideoAnalysisView>("GET", `/assets/${id}/analysis`),
   consentAsset: (id: string) => request<{ id: string; consent: true }>("PATCH", `/assets/${id}/consent`),
   deleteAsset: (id: string) => request<{ id: string; removed: boolean }>("DELETE", `/assets/${id}`),
   assets: () => request<{ id: string; description: string; url: string; createdAt: string }[]>("GET", "/assets"),
@@ -88,3 +90,9 @@ export const api = {
 
 export interface Session { id: string; projectId: string; status: "planning" | "ready" | "generating" | "done" | "failed"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits; estimate?: PlanEstimate | null; videoModel?: string }
 export interface HeroFilm { title: string; url: string; poster?: string; aspect: string; projectId?: string }
+
+export interface RefVideoAnalysisView {
+  id: string; status: "analyzing" | "ready" | "failed"; error?: string; durationSec?: number;
+  shots: { index: number; durationSec: number; cameraMove: string; size?: string; action?: string }[];
+  thumbs: { index: number; url: string }[]; palette: string[]; look?: { palette: string; light: string; lens: string };
+}

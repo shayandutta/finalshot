@@ -402,6 +402,9 @@ model UserAsset {
   description String   @default("") // filled by the vision model during planning
   hasFace     Boolean? // a person's face is visible (checked on upload)
   consentAt   DateTime? // the user confirmed: it is them, or they have the person's permission
+  kind        String   @default("image") // image | video (A2.5 reference video)
+  analysisStatus String? // video: analyzing | ready | failed
+  analysis    Json? // video: ReferenceVideoAnalysis + thumbnail keys (structure, style, motion; never likeness)
   createdAt   DateTime @default(now())
 
   @@index([userId, createdAt])

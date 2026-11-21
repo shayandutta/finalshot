@@ -467,3 +467,28 @@ export function identityIds(list: ShotList): Set<string> {
   for (const r of list.references) if ((r.role === "character" || r.role === "subject") && r.targetId) ids.add(r.targetId);
   return ids;
 }
+
+/**
+ * A2.5 STRUCTURE reference: the reference's shot lengths (its pacing curve) resampled to n shots
+ * and scaled to the film's length, each 1..clipSec s, summing exactly to the target (largest
+ * remainder; a shot at its cap never takes more). Code, never the LLM.
+ */
+export function durationsFromPacing(refSec: number[], targetSec: number, clipSec: number, n: number): number[] {
+  if (!refSec.length || n < 1) return [];
+  // resample: shot i of n takes the reference shot at the same relative position
+  const src = Array.from({ length: n }, (_, i) => refSec[Math.min(refSec.length - 1, Math.floor((i * refSec.length) / n))]!);
+  const T = Math.max(n, Math.round(targetSec));
+  const total = src.reduce((a, b) => a + b, 0) || n;
+  const raw = src.map((x) => (x / total) * T);
+  const out = raw.map((r) => Math.min(clipSec, Math.max(1, Math.floor(r))));
+  let left = T - out.reduce((a, b) => a + b, 0);
+  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r), r })).sort((a, b) => b.frac - a.frac || b.r - a.r);
+  for (let pass = 0; left > 0 && pass < clipSec; pass++) for (const { i } of order) { if (left <= 0) break; if (out[i]! < clipSec) { out[i]!++; left--; } }
+  for (let pass = 0; left < 0 && pass < clipSec; pass++) for (const { i } of [...order].reverse()) { if (left >= 0) break; if (out[i]! > 1) { out[i]!--; left++; } }
+  return out;
+}
+
+/** STRUCTURE: the shot count for a film copying a reference with refShots shots. */
+export function structureShotCount(refShots: number, targetSec: number, clipSec: number): number {
+  return Math.min(MAX_SHOTS, Math.max(Math.ceil(targetSec / clipSec), Math.min(refShots, Math.floor(targetSec))));
+}

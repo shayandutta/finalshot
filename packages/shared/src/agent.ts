@@ -38,6 +38,7 @@ export const MAX_SESSION_SEC = 60;
 export const AGENT_STEPS = [
   { id: "read", label: "Reading your script", phase: "Understanding request" },
   { id: "understand", label: "Understanding the request", phase: "Understanding request" },
+  { id: "video", label: "Reading the reference video", phase: "Understanding request" },
   { id: "story", label: "Writing the story and script", phase: "Planning the film" },
   { id: "plan", label: "Planning the storyboard", phase: "Planning the film" },
   { id: "check", label: "Checking the plan", phase: "Planning the film" },
@@ -64,6 +65,7 @@ export interface ChatMessage {
   text?: string;
   attachments?: { id: string; url?: string }[];
   inputKind?: "script"; // the first message is a full script (ViMax Script2Video), not an idea
+  referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; // A2.5
   steps?: StepState[];
   summary?: string; // "Planned in 11s · 4 shots"
   plan?: ShotList;
@@ -92,13 +94,15 @@ export const SessionCreateBody = z.object({
   durationSec: z.number().int().min(4).max(60).default(30),
   // ViMax's two ways in: a short idea (story -> script -> shots) or a full script the user pastes (script -> shots)
   inputKind: z.enum(["idea", "script"]).default("idea"),
+  // A2.5: an uploaded reference video and what to copy from it (never people's likeness, logos or text)
+  referenceVideo: z.object({ assetId: z.string(), role: z.enum(["structure", "style", "motion"]) }).optional(),
   attachmentIds: z.array(z.string()).max(4).default([]),
   videoModel: z.enum(["modal:wan22", "modal:ltx2", "kaggle:wan2.2-ti2v-5b"]).optional(), // the picker; empty = the default
   // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true }).partial({ fictional: true });
 
 /** Credits the plan will cost once generated (same table the jobs use). */
 export function estimatePlanCredits(plan: ShotList): number {

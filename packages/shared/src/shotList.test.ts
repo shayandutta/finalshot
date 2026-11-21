@@ -232,3 +232,18 @@ describe("clip plan: any 4-30 s length in the model's clip lengths (Wan: 4n+1 fr
     }
   });
 });
+
+describe("A2.5 reference video STRUCTURE: pacing in code", () => {
+  it("copies the reference's pacing curve onto the film's length, each shot 1-5 s, summing exactly", async () => {
+    const { durationsFromPacing, structureShotCount } = await import("./shotList");
+    const ref = [5.4, 2.3, 17, 0.7, 0.7, 0.6, 0.8, 1.8]; // Whacky ideas, before soft cuts
+    const n = structureShotCount(ref.length, 30, 5);
+    expect(n).toBe(8);
+    const lens = durationsFromPacing(ref, 30, 5, n);
+    expect(lens.reduce((a, b) => a + b, 0)).toBe(30);
+    expect(lens.every((l) => l >= 1 && l <= 5)).toBe(true);
+    expect(lens[0]!).toBeGreaterThan(lens[3]!); // long shots stay longer than the quick cuts
+    expect(structureShotCount(16, 15, 5)).toBe(15); // never more shots than seconds
+    expect(structureShotCount(3, 30, 5)).toBe(6); // never fewer than one 5 s clip per 5 s
+  });
+});

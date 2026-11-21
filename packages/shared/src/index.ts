@@ -17,3 +17,4 @@ export * from "./pricing";
 export * from "./live";
 export * from "./realism";
 export * from "./models";
+export * from "./referenceVideo";
