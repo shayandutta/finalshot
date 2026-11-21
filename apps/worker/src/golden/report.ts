@@ -64,7 +64,9 @@ export async function writeIndex(results: IdeaResult[], runDir: string, title: s
 ${r.run.refs.length ? `<img src="${id}/refs.png" alt="references">` : ""}
 ${storyboard(r)}
 ${r.run.clips.map((c) => `<img src="${id}/clips/${c.shotId}.sheet.png" alt="${c.shotId}">`).join("")}
-${r.run.film ? `<video src="${id}/film.mp4" controls preload="none"></video>` : ""}
+${r.run.film ? (r.run.film.raw
+  ? `<div class="pair"><figure><figcaption>raw (assembled)</figcaption><video src="${id}/${r.run.film.raw}" controls preload="none"></video></figure><figure><figcaption>finished (24 fps + grade)</figcaption><video src="${id}/film.mp4" controls preload="none"></video></figure></div>`
+  : `<video src="${id}/film.mp4" controls preload="none"></video>`) : ""}
 <p><a href="${id}/ledger.md">ledger.md</a> · <a href="${id}/run.json">run.json</a></p></section>`;
   };
   const html = `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>

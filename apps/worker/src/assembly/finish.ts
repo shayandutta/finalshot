@@ -10,8 +10,8 @@ import { FILM } from "./assemble";
 const run = promisify(execFile);
 
 /**
- * A7 finishing (docs/A7_FINISHING.md): after assembly, upscale to 1080p (1920x1080 / 1080x1920, minimal centre crop),
- * interpolate each shot to 24 fps, one grade. OFF by default until the look is approved:
+ * A7 finishing (docs/A7_FINISHING.md): after assembly, interpolate each shot to 24 fps and apply one grade
+ * (optionally a plain resize to exact 1080p, FINISH_RESIZE_1080=1). OFF by default until the look is approved:
  * FINISH_ENABLED=1 turns it on for every film, a film's params.finish = true / false overrides.
  * Off -> the assembled film is returned untouched (same Buffer). Any failure -> the un-finished film,
  * with the reason recorded.
@@ -19,17 +19,20 @@ const run = promisify(execFile);
 export interface FinishOutcome {
   film: Buffer;
   /** what happened, for the job record; undefined when finishing is off (nothing recorded) */
-  record?: { applied: boolean; provider?: string; reason?: string; seconds?: Record<string, number>; size?: [number, number]; usd?: number };
+  record?: { applied: boolean; provider?: string; reason?: string; seconds?: Record<string, number>; size?: [number, number]; usd?: number; rawKey?: string };
 }
 
-/** Upscaling is its own switch, off by default: FINISH_UPSCALE=1 (FINISH_UPSCALER=x2plus|general|lanczos). */
+/**
+ * Resizing is its own switch, off by default: FINISH_RESIZE_1080=1 -> a plain lanczos resize to exact
+ * 1920x1080 / 1080x1920 (minimal centre crop). Not AI upscaling: the AI upscalers made faces waxy and
+ * turned a green smudge into a green eye (2026-11-21 face A/B), so they're parked until after the beta.
+ */
 export function finishOptions(env: NodeJS.ProcessEnv): FinishOptions {
-  const upscaler = env.FINISH_UPSCALER;
-  return {
-    upscale: env.FINISH_UPSCALE === "1",
-    ...(upscaler === "x2plus" || upscaler === "general" || upscaler === "lanczos" ? { upscaler } : {}),
-  };
+  return env.FINISH_RESIZE_1080 === "1" ? { upscale: true, upscaler: "lanczos" } : { upscale: false };
 }
+
+/** Where the un-finished (raw) film is kept next to the finished one, so both can be compared. */
+export const rawFilmKey = (finishedKey: string) => finishedKey.replace(/\.mp4$/, "") + ".raw.mp4";
 
 export function finishEnabled(env: NodeJS.ProcessEnv, filmParam?: boolean): boolean {
   if (filmParam === false) return false;

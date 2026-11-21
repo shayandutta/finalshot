@@ -338,7 +338,7 @@ def api():
         short_edge: int = 1080
         fps: int = 24
         # user's look review: smoothing + grade ship first; upscaling is a separate switch, off by default
-        # (faces went waxy with x2plus), the worker sends upscale=true only with FINISH_UPSCALE=1
+        # (faces went waxy with x2plus), the worker sends upscale=true only with FINISH_RESIZE_1080=1
         upscale: bool = False
         upscaler: str = "lanczos"  # face review: x2plus / general-x4v3 made faces waxy; lanczos keeps them natural
         denoise: float = 0.2

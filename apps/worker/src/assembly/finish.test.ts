@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import type { FilmFinisher } from "@frameloop/providers";
 import { ModalFinishAdapter } from "@frameloop/providers";
 import { assembleFilm } from "./assemble";
-import { clipTiming, filmSegments, finishEnabled, finishFilm, finishOptions } from "./finish";
+import { clipTiming, filmSegments, finishEnabled, finishFilm, finishOptions, rawFilmKey } from "./finish";
 
 const run = promisify(execFile);
 
@@ -59,9 +59,10 @@ describe("finish step (A7)", () => {
   it("upscaling is its own switch, off by default", () => {
     expect(finishOptions({})).toEqual({ upscale: false });
     expect(finishOptions({ FINISH_ENABLED: "1" })).toEqual({ upscale: false });
-    expect(finishOptions({ FINISH_UPSCALE: "1" })).toEqual({ upscale: true });
-    expect(finishOptions({ FINISH_UPSCALE: "1", FINISH_UPSCALER: "general" })).toEqual({ upscale: true, upscaler: "general" });
-    expect(finishOptions({ FINISH_UPSCALER: "bogus" })).toEqual({ upscale: false });
+    // FINISH_RESIZE_1080 is a plain lanczos resize, never AI upscaling (parked after the face A/B)
+    expect(finishOptions({ FINISH_RESIZE_1080: "1" })).toEqual({ upscale: true, upscaler: "lanczos" });
+    expect(finishOptions({ FINISH_UPSCALE: "1", FINISH_UPSCALER: "x2plus" })).toEqual({ upscale: false });
+    expect(rawFilmKey("projects/p/nodes/n/j.mp4")).toBe("projects/p/nodes/n/j.raw.mp4");
   });
 
   it("failure falls back to the un-finished film and records why", async () => {

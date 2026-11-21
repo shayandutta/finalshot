@@ -54,7 +54,8 @@ export interface RunRecord {
   keyframes: { shotId: string; file: string; width: number; height: number }[];
   refs: { planKey: string; type: string; file: string }[];
   clips: { shotId: string; file: string; modelId: string; width: number; height: number; duration: number; fps: number }[];
-  film: { file: string; width: number; height: number; duration: number } | null;
+  /** raw: the un-finished film when A7 finishing ran (both kept for comparison) */
+  film: { file: string; width: number; height: number; duration: number; raw?: string } | null;
   /** cached "indoor/outdoor" answers per image file (Gemini vision), so re-checks are free */
   settingVerdicts?: Record<string, "indoor" | "outdoor" | "unclear">;
   /** A2.5 gallery ideas: the gallery video's shot list (from its analysis), thumbnails under gallery/ */

@@ -1,3 +1,4 @@
+import { outputKey } from "@frameloop/db";
 import { PermanentError } from "@frameloop/providers";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
@@ -6,7 +7,7 @@ import { completeJob, failJob } from "../generation/finalize";
 import { videoSizeFor } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { assembleFilm } from "./assemble";
-import { clipTiming, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv } from "./finish";
+import { clipTiming, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv, rawFilmKey } from "./finish";
 
 const WAIT_MS = 3_000;
 const MAX_WAIT_MS = 48 * 60 * 60_000; // shots may wait for a daily quota reset
@@ -63,6 +64,12 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
     const segments = filmSegments(await Promise.all(clips.map(clipTiming)));
     const finished = await finishFilm(film, segments, { enabled: true, finisher: finisherFromEnv(process.env), logger: log, options: finishOptions(process.env) });
     output = finished.film;
+    // keep BOTH files: the raw film next to the finished one, so the first video runs can compare them
+    if (finished.record?.applied) {
+      const rawKey = rawFilmKey(outputKey(job.projectId, job.nodeId, job.id, "mp4"));
+      await deps.storage.put(rawKey, film, "video/mp4");
+      finished.record.rawKey = rawKey;
+    }
     const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, finish: finished.record } as object } });
   }
