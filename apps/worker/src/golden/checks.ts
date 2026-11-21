@@ -152,12 +152,23 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
   }
 
   // setting lock: locations and keyframes indoor/outdoor as asked
-  if (idea.locks.setting && opts.settingOf) {
+  if (idea.locks.setting && (opts.settingOf || run.jobs.length)) {
     run.settingVerdicts ??= {};
-    const files = [...run.refs.filter((r) => r.type === "location_ref").map((r) => r.file), ...run.keyframes.map((k) => k.file)];
+    const files = [...run.refs.filter((r) => r.type === "location_ref").map((r) => ({ file: r.file, planKey: r.planKey, type: "location_ref" })), ...run.keyframes.map((k) => ({ file: k.file, planKey: k.shotId, type: "shot_keyframe" }))];
+    // the keyframe judge already answered "indoor?" for every image it checked: reuse that answer
+    // (one vision call per image saved; quota); ask separately only for images it didn't judge
+    const gateInterior = (planKey: string, type: string): boolean | undefined => {
+      const node = run.nodes.find((n) => n.type === type && n.planKey === planKey);
+      const job = node ? [...run.jobs].reverse().find((j) => j.nodeId === node.id && j.status === "succeeded") : undefined;
+      const g = job?.request?.gate as { interior?: boolean }[] | undefined;
+      return g?.[g.length - 1]?.interior;
+    };
     const wrong: string[] = [];
-    for (const f of files) {
-      const v = (run.settingVerdicts[f] ??= await opts.settingOf(join(dir, f)));
+    for (const { file: f, planKey, type } of files) {
+      const fromGate = gateInterior(planKey, type);
+      if (fromGate !== undefined) run.settingVerdicts[f] ??= fromGate ? "indoor" : "outdoor";
+      if (!run.settingVerdicts[f] && !opts.settingOf) continue;
+      const v = (run.settingVerdicts[f] ??= await opts.settingOf!(join(dir, f)));
       if (v !== "unclear" && v !== idea.locks.setting) wrong.push(`${f}: ${v}`);
     }
     add("setting", `Every location/keyframe ${idea.locks.setting}`, files.length ? wrong.length === 0 : null, wrong.join(", ") || `${files.length} images ok`);

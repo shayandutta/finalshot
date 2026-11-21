@@ -1,9 +1,13 @@
-import { budgetHooks, createTransport, LlmClient, type LlmRequest, type LlmTransport } from "@frameloop/llm";
+import { budgetHooks, createTransport, LlmClient, prismaCallStore, type LlmRequest, type LlmTransport } from "@frameloop/llm";
 import { findUp } from "@frameloop/providers";
+import { createPrisma } from "@frameloop/db";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { env } from "../env";
+
+let prismaSingleton: ReturnType<typeof createPrisma> | undefined;
+const evalPrisma = () => (prismaSingleton ??= createPrisma());
 
 /** Repo-level evals/ folder, wherever the command runs from. */
 export const EVALS = findUp("evals") ?? resolve(process.cwd(), "../../evals");
@@ -23,7 +27,9 @@ export function evalLlm() {
   if (inner.name === "fixture") {
     console.warn("⚠  LLM_PROVIDER=fixture: replies are canned, so these numbers say nothing about a real model. Set LLM_PROVIDER=gemini for real results.\n");
   }
-  return { llm: new LlmClient(recording, budgetHooks({ spentUsd: async () => 0, record: async () => undefined }, Infinity)), replies };
+  // golden and eval calls count toward the free daily quota too: logged, cached and guarded like the app's
+  const store = inner.name === "fixture" ? { spentUsd: async () => 0, record: async () => undefined } : prismaCallStore(evalPrisma() as never);
+  return { llm: new LlmClient(recording, budgetHooks(store, Infinity, { dailyCallLimit: inner.name === "fixture" ? undefined : Number(process.env.GEMINI_DAILY_CALLS ?? 500) })), replies };
 }
 
 /** --a value style flags. */

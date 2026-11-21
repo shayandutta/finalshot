@@ -113,6 +113,21 @@ describe("Quickstart session (Q2)", () => {
     expect((newJobs.find((j) => j.node.type === "shot_keyframe")!.node.params as { action: string }).action).toBe(second.action);
   });
 
+  it("a full-story idea skips the story step but its shot list still follows the A2.5 rules", async () => {
+    const story = Array.from({ length: 90 }, (_, i) => (i % 9 === 0 ? "Mara climbs to the lighthouse in the storm." : "word")).join(" ");
+    const s = await chat.create(user, { text: story, aspect: "16:9", durationSec: 20, attachmentIds: [] });
+    projects.push(s.projectId);
+    let now = s;
+    for (let i = 0; i < 100 && now.status === "planning"; i++) { await new Promise((r) => setTimeout(r, 50)); now = await chat.get(user, s.id); }
+    expect(now.status).toBe("ready");
+    const plan = now.plan as { story?: unknown; script?: string[]; beats: unknown[] };
+    expect(plan.story).toBeUndefined(); // no develop_story call
+    expect(plan.script?.length).toBeGreaterThan(0); // still scripted
+    expect(plan.beats.length).toBeGreaterThanOrEqual(3); // beats / continuity / coverage checked (checkStory)
+    const steps = now.messages.flatMap((m) => m.steps ?? []);
+    expect(steps.find((x) => x.id === "story")?.note).toMatch(/full story: no story step/);
+  });
+
   it("inserting a new shot 1 regenerates only that shot and the film (shots match by id, not position)", async () => {
     const s = await planned();
     await chat.approve(user, s.id);

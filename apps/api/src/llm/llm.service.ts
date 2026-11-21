@@ -1,5 +1,5 @@
 import { HttpException, HttpStatus, Injectable, UnprocessableEntityException } from "@nestjs/common";
-import { BudgetExceededError, budgetHooks, createTransport, LlmClient, LlmOutputError, QuotaExceededError, type LlmErrorEvent } from "@frameloop/llm";
+import { BudgetExceededError, budgetHooks, prismaCallStore, createTransport, LlmClient, LlmOutputError, QuotaExceededError, type LlmErrorEvent } from "@frameloop/llm";
 import { env } from "../env";
 import { logger } from "../logger";
 import { PrismaService } from "../prisma.service";
@@ -13,15 +13,11 @@ export class LlmService {
   readonly client: LlmClient;
 
   constructor(private readonly prisma: PrismaService) {
+    // every call logged, per-project budget, cached steps, and the daily free-quota guard (90%)
     const hooks = budgetHooks(
-      {
-        spentUsd: async (projectId) => (await this.prisma.db.llmCall.aggregate({ where: { projectId }, _sum: { costUsd: true } }))._sum.costUsd ?? 0,
-        record: async (r) => {
-          await this.prisma.db.llmCall.create({ data: r });
-          logger.info({ projectId: r.projectId, purpose: r.purpose, model: r.model, inTok: r.inputTokens, outTok: r.outputTokens, ok: r.ok }, "llm call");
-        },
-      },
+      prismaCallStore(this.prisma.db as never, (r) => logger.info({ projectId: r.projectId, purpose: r.purpose, model: r.model, inTok: r.inputTokens, outTok: r.outputTokens, ok: r.ok }, "llm call")),
       env.MAX_LLM_SPEND_USD,
+      { dailyCallLimit: env.LLM_PROVIDER === "gemini" ? Number(process.env.GEMINI_DAILY_CALLS ?? 500) : undefined },
     );
     // every failed call, retries included, with the provider's full error text (key redacted)
     const onError = (e: LlmErrorEvent) => (e.final ? logger.error(e, "llm call failed") : logger.warn(e, "llm call failed, retrying"));

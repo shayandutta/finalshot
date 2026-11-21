@@ -307,12 +307,14 @@ export class QuickstartChatService implements OnModuleDestroy {
       const inputKind = (messages.find((m) => m.role === "user") as { inputKind?: string } | undefined)?.inputKind === "script" ? "script" : "idea";
       const screen = previous ? null : await step("story", async () => {
         const requirement = screenwriterRequirement({ durationSec: s.durationSec, shots: shotRange });
-        const story = inputKind === "idea"
+        // a short idea gets a story first; a pasted script, or an idea that already is a full story
+        // (FULL_STORY_WORDS+), goes straight to the script. The A2.5 rules apply to the shot list either way.
+        const story = inputKind === "idea" && words(text) < FULL_STORY_WORDS
           ? (await this.llm.client.structured(StorySchema, { purpose: "story", system: DEVELOP_STORY_SYSTEM, prompt: developStoryPrompt(text, requirement), projectId })).value
           : undefined;
         const storyText = story ? `${story.title}\n${story.logline}\nSetting: ${story.setting}\nGoal: ${story.goal}\nCharacters: ${story.characters.map((c) => `${c.name} (${c.traits}; wants: ${c.motivation})`).join("; ") || "none"}\n\n${story.narrative}` : text;
         const script = (await this.llm.client.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement), projectId })).value.scenes;
-        return { value: { story, script }, note: `${story ? `"${story.title}" · ` : ""}${script.length} scene${script.length > 1 ? "s" : ""}` };
+        return { value: { story, script }, note: `${story ? `"${story.title}" · ` : inputKind === "idea" ? "full story: no story step · " : ""}${script.length} scene${script.length > 1 ? "s" : ""}` };
       });
       const { value: planned, repairs } = await step("plan", async () => {
         const r = await this.llm.client.structured(ShotListSchema, {
@@ -487,6 +489,9 @@ function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: numb
  * MOTION: the camera moves only; STYLE: its look becomes style locks. The user's own camera words
  * (cameraMoveText) always win. Never people's likeness, logos or text (only numbers and moves).
  */
+/** An idea this long already is a story: the screenwriter skips develop_story (saves a call). */
+export const FULL_STORY_WORDS = 80;
+
 export function copyReferenceVideo(list: ShotList, a: ReferenceVideoAnalysis, role: "structure" | "style" | "motion", targetSec: number, clipSec: number): ShotList {
   const shots = [...list.shots].sort((x, y) => x.order - y.order);
   const at = (i: number) => a.shots[Math.min(a.shots.length - 1, Math.floor((i * a.shots.length) / Math.max(1, shots.length)))]!;

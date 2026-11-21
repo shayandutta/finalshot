@@ -33,7 +33,8 @@
     "r2:setup": "pnpm --filter @frameloop/worker r2:setup",
     "kaggle:bench": "pnpm --filter @frameloop/worker kaggle:bench --",
     "golden": "pnpm --filter @frameloop/worker golden --",
-    "golden:calibrate": "pnpm --filter @frameloop/worker golden:calibrate --"
+    "golden:calibrate": "pnpm --filter @frameloop/worker golden:calibrate --",
+    "golden:calibrate-pairs": "pnpm --filter @frameloop/worker golden:calibrate-pairs --"
   },
   "devDependencies": {
     "@prisma/client": "6.19.3",

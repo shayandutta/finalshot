@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONTINUITY_SYSTEM, continuityPrompt, FILM_SYSTEM, filmPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
+import { CONTINUITY_PAIR_SYSTEM, CONTINUITY_SYSTEM, continuityPairPrompt, continuityPrompt, FILM_SYSTEM, filmPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
 import { checkContinuityReply, ContinuityReplySchema, filmProblems, FilmReplySchema, scoreShot, type FilmReply, type ShotVerdict } from "@frameloop/shared";
 
 export interface JudgeInput {
@@ -31,33 +31,106 @@ export const JUDGE_FRAMES = [0.02, 0.33, 0.66, 0.98];
  * (references, keyframes of OTHER shots of the same film, then this shot's frames),
  * one strict verdict (medium + 0-10 per criterion) -> green / amber / red.
  */
-export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<ShotVerdict> {
+/** The images of one judge request, in prompt order, and its prompt input. */
+function judgeParts(input: JudgeInput) {
   const others = (input.otherShots ?? []).slice(0, 2);
   const images = [...input.sheets, ...(input.location ? [input.location] : []), ...others, ...(input.previousShot ? [input.previousShot] : []), ...input.frames];
+  const prompt = {
+    characters: input.characters.map((description) => ({ description })),
+    location: input.location ? { description: input.locationText ?? "" } : undefined,
+    action: input.action,
+    frames: input.frames.length,
+    otherShots: others.length,
+    shotPlan: input.shotPlan,
+    plannedPeople: input.plannedPeople,
+    interior: input.interior,
+    accessories: input.accessories,
+    previousShot: !!input.previousShot,
+    emotion: input.emotion,
+    surface: input.surface,
+    crowd: input.crowd,
+  };
+  return { images, prompt };
+}
+
+export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<ShotVerdict> {
+  const { images, prompt } = judgeParts(input);
   const { value, model } = await llm.structured(ContinuityReplySchema, {
     purpose: "continuity",
     system: CONTINUITY_SYSTEM,
-    prompt: continuityPrompt({
-      characters: input.characters.map((description) => ({ description })),
-      location: input.location ? { description: input.locationText ?? "" } : undefined,
-      action: input.action,
-      frames: input.frames.length,
-      otherShots: others.length,
-      shotPlan: input.shotPlan,
-      plannedPeople: input.plannedPeople,
-      interior: input.interior,
-      accessories: input.accessories,
-      previousShot: !!input.previousShot,
-      emotion: input.emotion,
-      surface: input.surface,
-      crowd: input.crowd,
-    }),
+    prompt: continuityPrompt(prompt),
     images: images.map((data) => ({ mimeType: "image/png", data })),
     projectId: input.projectId,
     ...(input.model ? { model: input.model } : {}),
     check: checkContinuityReply,
   });
   return { ...scoreShot(value, { photographic: true }), model }; // Q4 adds the look lock; photographic is the default
+}
+
+const PairReplySchema = z.object({ a: ContinuityReplySchema, b: ContinuityReplySchema });
+
+/** Two shots in one call (quota): each judged on its own. Same model and judge rules as judgeShot. */
+export async function judgeShotPair(llm: LlmClient, a: JudgeInput, b: JudgeInput): Promise<[ShotVerdict, ShotVerdict]> {
+  const pa = judgeParts(a), pb = judgeParts(b);
+  const { value, model } = await llm.structured(PairReplySchema, {
+    purpose: "continuity",
+    system: CONTINUITY_PAIR_SYSTEM,
+    prompt: continuityPairPrompt(pa.prompt, pb.prompt, pa.images.length),
+    images: [...pa.images, ...pb.images].map((data) => ({ mimeType: "image/png", data })),
+    projectId: a.projectId,
+    ...(a.model ? { model: a.model } : {}),
+    check: (v) => [...checkContinuityReply(v.a), ...checkContinuityReply(v.b)],
+  });
+  return [{ ...scoreShot(value.a, { photographic: true }), model }, { ...scoreShot(value.b, { photographic: true }), model }];
+}
+
+/**
+ * Judge pairing (quota): when JUDGE_PAIRS is on (evals/judge/pairs.json, written by the calibration
+ * only if pairs agree with single judging within 5 points), keyframe/reference checks that arrive
+ * within PAIR_WINDOW_MS of each other (the batched flow judges many at once) go out two per call.
+ * A lone request goes alone after the window. Same judge model for both (they are pinned per run).
+ */
+export const PAIR_WINDOW_MS = 1500;
+let waiting: { llm: LlmClient; input: JudgeInput; resolve: (v: ShotVerdict) => void; reject: (e: unknown) => void; timer: NodeJS.Timeout } | null = null;
+export async function judgeShotPaired(llm: LlmClient, input: JudgeInput): Promise<ShotVerdict> {
+  if (!(await pairsOn())) return judgeShot(llm, input);
+  if (waiting && waiting.llm === llm && waiting.input.model === input.model) {
+    const first = waiting;
+    waiting = null;
+    clearTimeout(first.timer);
+    try {
+      const [va, vb] = await judgeShotPair(llm, first.input, input);
+      first.resolve(va);
+      return vb;
+    } catch (err) {
+      // a pair that fails (bad reply) falls back to one call each
+      void judgeShot(llm, first.input).then(first.resolve, first.reject);
+      return judgeShot(llm, input);
+    }
+  }
+  return new Promise<ShotVerdict>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (waiting?.timer !== timer) return;
+      const lone = waiting;
+      waiting = null;
+      judgeShot(llm, lone.input).then(lone.resolve, lone.reject);
+    }, PAIR_WINDOW_MS);
+    waiting = { llm, input, resolve, reject, timer };
+  });
+}
+
+let pairsCache: { at: number; on: boolean } | null = null;
+async function pairsOn(): Promise<boolean> {
+  if (process.env.JUDGE_PAIRS === "0") return false;
+  if (process.env.JUDGE_PAIRS === "1") return true;
+  if (pairsCache && Date.now() - pairsCache.at < 60_000) return pairsCache.on;
+  const { findUp } = await import("@frameloop/providers");
+  const { readFile } = await import("node:fs/promises");
+  const evals = findUp("evals");
+  let on = false;
+  try { on = evals ? (JSON.parse(await readFile(`${evals}/judge/pairs.json`, "utf8")) as { enabled?: boolean }).enabled === true : false; } catch { on = false; }
+  pairsCache = { at: Date.now(), on };
+  return on;
 }
 
 /**

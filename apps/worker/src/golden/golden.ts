@@ -26,6 +26,7 @@ import { GOLDEN_DIR, loadIdeas, type GoldenIdea, type Metrics, type RunRecord } 
  *   pnpm golden                       keyframes only (default, $0: Cloudflare + Gemini free tiers)
  *   pnpm golden --only paratha,candle
  *   pnpm golden --plan-only           plan every idea ($0, no images): story, beats, shots, references
+ *   pnpm golden --from-plans <dirs>   approve the sessions those plan-only runs made (no planning calls)
  *   pnpm golden --full                prints the estimate + remaining Modal credit; needs --yes
  *   pnpm golden --analyze <projectId> --idea <id> [--fixture <name>]   check an existing film ($0)
  *   pnpm golden --save-baseline       store this run's metrics as the baseline for its mode
@@ -56,6 +57,8 @@ function api() {
 const KEYFRAMES_PREAPPROVED_USD = Number(process.env.GOLDEN_KEYFRAMES_MAX_USD ?? 1.5);
 /** Measured all-in cost of one generated image on Modal (L4), 2026-11-21. */
 const USD_PER_IMAGE = 0.0056;
+/** Images one idea makes: ~1 keyframe per 4 s (or the reference's shot count), ~3 references, +20% regenerated. */
+const keyframeImages = (i: GoldenIdea) => Math.ceil(((i.referenceVideo ? Math.min(20, Math.round(i.durationSec / 3)) : Math.max(1, Math.round(i.durationSec / 4))) + 3) * 1.2);
 
 /** Modal: what this month cost so far (billing report), so a paid run shows the credit left. */
 async function modalSpentThisMonth(): Promise<number | null> {
@@ -68,6 +71,18 @@ async function modalSpentThisMonth(): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+/** The newest --plan-only run (of --from-plans dirs) that planned this idea: its session, ready to approve. */
+async function plannedSession(ideaId: string): Promise<{ sessionId: string; projectId: string; referenceAssetIds: string[]; from: string } | null> {
+  const dirs = (flag("from-plans") ?? "").split(",").filter(Boolean).map((d) => resolve(process.env.INIT_CWD ?? process.cwd(), d.trim())).reverse();
+  for (const d of dirs) {
+    const f = join(d, ideaId, "run.json");
+    if (!existsSync(f)) continue;
+    const r = JSON.parse(await readFile(f, "utf8")) as RunRecord;
+    if (r.status === "done" && r.plan && r.sessionId && r.projectId) return { sessionId: r.sessionId, projectId: r.projectId, referenceAssetIds: r.referenceAssetIds, from: basename(d) };
+  }
+  return null;
 }
 
 /** A2.5: upload a reference video through the API (it analyzes it in the background). */
@@ -102,18 +117,29 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
   let projectId: string | null = null, sessionId: string | null = null, referenceAssetIds: string[] = [];
   const base = () => ({ idea, mode, projectId, sessionId, startedAt, referenceAssetIds });
   try {
-    referenceAssetIds = await uploadReference(call, idea);
-    const referenceVideo = idea.referenceVideo ? { assetId: await uploadReferenceVideo(call, idea.referenceVideo.file), role: idea.referenceVideo.role } : undefined;
-    const durationSec = idea.durationSec; // the session takes any 4-60 s length (code splits it into clips)
-    const s = await call<{ id: string; projectId: string }>("POST", "/quickstart/sessions", { text: idea.text, aspect: idea.aspect, durationSec, attachmentIds: referenceAssetIds, fictional: true, ...(referenceVideo ? { referenceVideo } : {}) });
-    sessionId = s.id; projectId = s.projectId;
+    // --from-plans <runDir,...>: approve a session a --plan-only run already planned (no planning calls)
+    const planned = await plannedSession(idea.id);
+    if (planned) {
+      ({ sessionId, projectId, referenceAssetIds } = planned);
+      console.log(`  ${idea.id}: reusing the plan from ${planned.from}`);
+    } else {
+      referenceAssetIds = await uploadReference(call, idea);
+      const referenceVideo = idea.referenceVideo ? { assetId: await uploadReferenceVideo(call, idea.referenceVideo.file), role: idea.referenceVideo.role } : undefined;
+      const durationSec = idea.durationSec; // the session takes any 4-60 s length (code splits it into clips)
+      const s = await call<{ id: string; projectId: string }>("POST", "/quickstart/sessions", { text: idea.text, aspect: idea.aspect, durationSec, attachmentIds: referenceAssetIds, fictional: true, ...(referenceVideo ? { referenceVideo } : {}) });
+      sessionId = s.id; projectId = s.projectId;
+    }
     // out of Recent projects and Films; the judge pinned per mode so runs compare like with like
     await prisma.project.update({ where: { id: projectId }, data: { golden: true, judgeModel: goldenJudge(mode) } });
     console.log(`  ${idea.id}: planning (project ${projectId})`);
     for (const t0 = Date.now(); ;) {
       const cur = await call<{ status: string }>("GET", `/quickstart/sessions/${sessionId}`);
       if (cur.status === "ready") break;
-      if (cur.status === "failed") throw new Error("planning failed (see the session in the app)");
+      if (cur.status === "failed") {
+        // the step's own error note (a quota stop is "blocked": resumed after the reset, not a failure)
+        const note = ((cur as { messages?: { steps?: { status: string; note?: string }[] }[] }).messages ?? []).flatMap((m) => m.steps ?? []).find((x) => x.status === "error")?.note;
+        throw new Error(`planning failed: ${note ?? "see the session in the app"}`);
+      }
       if (Date.now() - t0 > 10 * 60_000) throw new Error("planning took over 10 min");
       await sleep(4000);
     }
@@ -139,8 +165,9 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
   } catch (err) {
     const error = (err as Error).message;
     console.log(`  ${idea.id}: FAILED ${error}`);
-    if (projectId) return collectRun(prisma, storage, dir, { ...base(), status: "failed", error });
-    return { ...base(), status: "failed", error, finishedAt: new Date().toISOString(), plan: null, nodes: [], jobs: [], keyframes: [], refs: [], clips: [], film: null };
+    const status = /quota/i.test(error) ? "blocked" : "failed"; // quota stops resume with --resume after the reset
+    if (projectId) return collectRun(prisma, storage, dir, { ...base(), status, error });
+    return { ...base(), status, error, finishedAt: new Date().toISOString(), plan: null, nodes: [], jobs: [], keyframes: [], refs: [], clips: [], film: null };
   }
 }
 
@@ -341,8 +368,7 @@ async function main() {
     // Measured 2026-11-21: $0.0056 per generated image on the L4, idle and cold starts included
     // (12 ideas, 54 images, $0.30). Images per idea: ~1 keyframe per 4 s (or the reference's shot
     // count), ~3 references (portraits, places), +20% regenerated after the checks.
-    const images = (i: GoldenIdea) => Math.ceil(((i.referenceVideo ? Math.min(20, Math.round(i.durationSec / 3)) : Math.max(1, Math.round(i.durationSec / 4))) + 3) * 1.2);
-    const count = chosen.reduce((t, i) => t + images(i), 0);
+    const count = chosen.reduce((t, i) => t + keyframeImages(i), 0);
     const estimate = Math.round(count * USD_PER_IMAGE * 100) / 100;
     const spent = await modalSpentThisMonth();
     console.log(`Keyframes on Modal: ${chosen.length} ideas, ~${count} images, estimated ~$${estimate} (pre-approved up to $${KEYFRAMES_PREAPPROVED_USD}).`);
@@ -360,8 +386,24 @@ async function main() {
       results.push(await check(JSON.parse(await readFile(join(runDir, i.id, "run.json"), "utf8")) as RunRecord, join(runDir, i.id), baseline));
     }
   }
+  // hard stop on Modal spend (keyframes runs): before each idea, what was spent so far (the billing
+  // report, or the images made x the measured cost per image, whichever is higher) plus this idea's
+  // estimate must stay within the approved amount; otherwise stop and report
+  const modalStart = mode === "keyframes" && !has("plan-only") ? await modalSpentThisMonth() : null;
+  const generations = () => results.flatMap((r) => r.run.jobs).filter((j) => j.provider.startsWith("modal:")).reduce((t, j) => t + Math.max(1, ((j.request?.gate as unknown[] | undefined) ?? []).length), 0);
+  let stopped: string | null = null;
   for (const idea of chosen) {
     const dir = join(runDir, idea.id);
+    if (mode === "keyframes" && !has("plan-only")) {
+      const billed = modalStart === null ? 0 : Math.max(0, ((await modalSpentThisMonth()) ?? modalStart) - modalStart);
+      const spent = Math.max(billed, generations() * USD_PER_IMAGE);
+      const next = keyframeImages(idea) * USD_PER_IMAGE;
+      if (spent + next > KEYFRAMES_PREAPPROVED_USD) {
+        stopped = `Modal hard stop: ~$${spent.toFixed(2)} spent, ${idea.id} would need ~$${next.toFixed(2)} more (cap $${KEYFRAMES_PREAPPROVED_USD})`;
+        console.log(`\n${stopped}. Remaining ideas not started.`);
+        break;
+      }
+    }
     await mkdir(dir, { recursive: true });
     if (idea.reference) await cp(join(GOLDEN_DIR, idea.reference.file), join(dir, `reference${extname(idea.reference.file)}`));
     const r = await runIdea(prisma, storage, idea, dir, mode);
@@ -370,6 +412,7 @@ async function main() {
     await writeIndex(results, runDir, `golden ${mode} ${stamp}`);
     console.log(`  ${idea.id}: ${res.metrics.locksPassed}/${res.metrics.locksTotal} checks · dupes ${res.metrics.duplicateKeyframes} · stills ${res.metrics.mainSubjectStills}${res.diff.length ? ` · ${res.diff.join(" · ")}` : ""}`);
   }
+  if (stopped) console.log(stopped);
   const modalUsd = results.flatMap((r) => r.run.jobs).filter((j) => j.provider.startsWith("modal:")).reduce((sum, j) => sum + (j.costUsd ?? 0), 0);
   if (modalUsd) console.log(`Modal cost reported by the jobs: ~$${modalUsd.toFixed(3)} (warm gaps between images are billed too: check pnpm modal:spent)`);
   const blocked = results.filter((r) => r.run.status === "blocked").map((r) => r.run.idea.id);

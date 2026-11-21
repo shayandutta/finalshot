@@ -216,6 +216,16 @@ model ContinuityResult {
   @@index([cacheKey])
 }
 
+/// Response cache by content hash (story, script, reference steps, judge): retries re-run only the failed step.
+model LlmCache {
+  key       String   @id
+  purpose   String
+  text      String
+  createdAt DateTime @default(now())
+
+  @@index([purpose])
+}
+
 model LlmCall {
   id           String   @id @default(cuid())
   projectId    String?
@@ -229,6 +239,7 @@ model LlmCall {
   project      Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId])
+  @@index([createdAt])
 }
 
 // ---------- CMS + admin auth (SPEC_ADDENDUM_2 §3) ----------

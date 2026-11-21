@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { LlmOutputError, type LlmRequest, type LlmTransport } from "./types";
 
@@ -18,6 +19,20 @@ export interface LlmHooks {
   /** Throw (e.g. BudgetExceededError) to stop a call before it is made. */
   beforeCall?(info: { projectId?: string; purpose: string }): Promise<void>;
   afterCall?(record: LlmCallRecord): Promise<void>;
+  /** Response cache by content hash: a retry re-runs only the step that failed (story/script are reused). */
+  cacheGet?(key: string): Promise<string | null>;
+  cachePut?(key: string, purpose: string, text: string): Promise<void>;
+}
+
+/** Steps whose answer depends only on their input: cached by content hash. The shot list is not
+ * cached (a re-plan should be able to differ); its inputs (story, script) are. */
+export const CACHED_PURPOSES = new Set(["story", "script", "refvideo", "refselect", "continuity", "reference", "face_check"]);
+
+export function requestKey(req: { purpose: string; system: string; prompt: string; images?: { data: Buffer | string }[]; model?: string }, schema: unknown): string {
+  const h = createHash("sha256");
+  h.update(JSON.stringify({ p: req.purpose, s: req.system, q: req.prompt, m: req.model ?? "", sc: schema }));
+  for (const img of req.images ?? []) h.update(createHash("sha256").update(typeof img.data === "string" ? img.data : img.data).digest());
+  return h.digest("hex");
 }
 
 export interface StructuredRequest<T> {
@@ -60,6 +75,14 @@ export class LlmClient {
     let errors: string[] = [];
 
     const max = req.maxRepairs ?? MAX_REPAIRS;
+    const key = CACHED_PURPOSES.has(req.purpose) && this.hooks.cacheGet ? requestKey(req, jsonSchema) : null;
+    if (key) {
+      const hit = await this.hooks.cacheGet!(key).catch(() => null);
+      if (hit) {
+        const cached = validate(schema as z.ZodType<z.infer<S>>, hit, req.check);
+        if (cached.errors.length === 0) return { value: cached.value as z.infer<S>, repairs: 0, model: "cache" };
+      }
+    }
     for (let attempt = 0; attempt <= max; attempt++) {
       await this.hooks.beforeCall?.({ projectId: req.projectId, purpose: req.purpose });
       const res = await this.transport.complete({ purpose: req.purpose, system: req.system, prompt, images: req.images, jsonSchema, attempt, ...(req.model ? { model: req.model } : {}) });
@@ -75,7 +98,10 @@ export class LlmClient {
         costUsd: (res.inputTokens * this.pricing.inputPerMTok + res.outputTokens * this.pricing.outputPerMTok) / 1e6,
         ok: errors.length === 0,
       });
-      if (errors.length === 0) return { value: result.value as z.infer<S>, repairs: attempt, model: res.model };
+      if (errors.length === 0) {
+        if (key && attempt === 0) await this.hooks.cachePut?.(key, req.purpose, res.text).catch(() => undefined);
+        return { value: result.value as z.infer<S>, repairs: attempt, model: res.model };
+      }
 
       prompt = repairPrompt(req.prompt, res.text, errors);
     }

@@ -3,7 +3,7 @@ import { ProviderQuotaError } from "@frameloop/providers";
 import { keyframeGateProblems, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
-import { judgeShot } from "../continuity/judge";
+import { judgeShotPaired as judgeShot } from "../continuity/judge";
 import { dominantHueShare } from "../media/hue";
 import { compositionSimilarity, DUPLICATE_COMPOSITION } from "../media/frames";
 

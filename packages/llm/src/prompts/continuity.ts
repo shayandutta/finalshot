@@ -94,12 +94,14 @@ export interface ContinuityPromptInput {
   surface?: string;
   /** bystanders belong in the place: count only the planned main people */
   crowd?: boolean;
+  /** pairs: image numbering starts here (the second shot's images follow the first shot's) */
+  startAt?: number;
 }
 
 /** Explains which attached image is which. Images are sent in this exact order. */
 export function continuityPrompt(input: ContinuityPromptInput): string {
   const lines: string[] = [];
-  let n = 1;
+  let n = input.startAt ?? 1;
   for (const c of input.characters) {
     // character sheets made from a plan carry the locked appearance ("... Outfit: ... Footwear: ...")
     const planned = /\bOutfit:/.test(c.description);
@@ -161,4 +163,20 @@ export function filmPrompt(input: { title: string; beats: { id: string; kind: st
   const lines = [`Film: ${input.title}`, "", "Beats:", ...input.beats.map((b) => `- ${b.id} (${b.kind}): ${b.text}`), "", "Shots in order (Image N is shot N's keyframe):"];
   input.shots.forEach((s, i) => lines.push(`Image ${i + 1} = shot ${s.id}${s.beatId ? ` [beat ${s.beatId}]` : ""}, ${s.camera}: ${s.action}`));
   return lines.join("\n");
+}
+
+
+/**
+ * Two keyframes per call (quota): two SEPARATE shots, each with its own references and plan,
+ * judged independently. Used only when calibration shows it agrees with one-per-call judging.
+ */
+export const CONTINUITY_PAIR_SYSTEM = `${CONTINUITY_SYSTEM.replace(/Reply with JSON only:[\s\S]*$/, "")}
+TWO SHOTS IN ONE REQUEST. You get two different shots, SHOT A and SHOT B, each with its own images
+and plan. Judge each one on its own, exactly as if it came alone: never compare A with B, never let
+one influence the other. Reply with JSON only: {"a": <the verdict for SHOT A>, "b": <the verdict for SHOT B>},
+each verdict in the single-shot format: {"medium": "...", "mediumConsistent": true, "people": 1, "samePersonRepeated": false,
+"interior": false, "checks": {...}, "reason": "..."}`;
+
+export function continuityPairPrompt(a: ContinuityPromptInput, b: ContinuityPromptInput, imagesInA: number): string {
+  return ["SHOT A", continuityPrompt(a), "", "SHOT B", continuityPrompt({ ...b, startAt: imagesInA + 1 })].join("\n");
 }
