@@ -23,6 +23,8 @@ export interface FinishOptions {
   /** upscale to 1080p; off by default (the look review found faces waxy), smoothing + grade ship alone */
   upscale?: boolean;
   upscaler?: "x2plus" | "general" | "lanczos";
+  /** lanczos only: mild luma unsharp strength (0 = off) */
+  unsharp?: number;
 }
 
 export interface FilmFinisher {
@@ -55,6 +57,7 @@ export class ModalFinishAdapter implements FilmFinisher {
       fps: 24,
       upscale: options.upscale ?? false,
       ...(options.upscaler ? { upscaler: options.upscaler } : {}),
+      ...(options.unsharp ? { unsharp: options.unsharp } : {}),
     };
     const { call_id } = await modalCall(this.opts, "/submit", { method: "POST", body: JSON.stringify(body) });
     const deadline = Date.now() + (this.opts.timeoutMs ?? 15 * 60_000);

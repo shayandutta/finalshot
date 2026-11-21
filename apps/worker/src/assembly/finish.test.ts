@@ -60,7 +60,7 @@ describe("finish step (A7)", () => {
     expect(finishOptions({})).toEqual({ upscale: false });
     expect(finishOptions({ FINISH_ENABLED: "1" })).toEqual({ upscale: false });
     // FINISH_RESIZE_1080 is a plain lanczos resize, never AI upscaling (parked after the face A/B)
-    expect(finishOptions({ FINISH_RESIZE_1080: "1" })).toEqual({ upscale: true, upscaler: "lanczos" });
+    expect(finishOptions({ FINISH_RESIZE_1080: "1" })).toEqual({ upscale: true, upscaler: "lanczos", unsharp: 0.35 });
     expect(finishOptions({ FINISH_UPSCALE: "1", FINISH_UPSCALER: "x2plus" })).toEqual({ upscale: false });
     expect(rawFilmKey("projects/p/nodes/n/j.mp4")).toBe("projects/p/nodes/n/j.raw.mp4");
   });

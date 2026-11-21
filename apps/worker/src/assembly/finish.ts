@@ -22,13 +22,17 @@ export interface FinishOutcome {
   record?: { applied: boolean; provider?: string; reason?: string; seconds?: Record<string, number>; size?: [number, number]; usd?: number; rawKey?: string };
 }
 
+/** Shayan's pick from the face panels (option C without grain): lanczos + this mild luma unsharp. */
+export const RESIZE_UNSHARP = 0.35;
+
 /**
- * Resizing is its own switch, off by default: FINISH_RESIZE_1080=1 -> a plain lanczos resize to exact
- * 1920x1080 / 1080x1920 (minimal centre crop). Not AI upscaling: the AI upscalers made faces waxy and
- * turned a green smudge into a green eye (2026-11-21 face A/B), so they're parked until after the beta.
+ * Resizing is its own switch, off by default: FINISH_RESIZE_1080=1 -> lanczos to exact 1920x1080 /
+ * 1080x1920 (minimal centre crop) + a mild luma unsharp (plain lanczos looked too soft). Not AI
+ * upscaling: the AI upscalers made faces waxy and turned a green smudge into a green eye (2026-11-21
+ * face A/B), so they're parked until after the beta. No grain.
  */
 export function finishOptions(env: NodeJS.ProcessEnv): FinishOptions {
-  return env.FINISH_RESIZE_1080 === "1" ? { upscale: true, upscaler: "lanczos" } : { upscale: false };
+  return env.FINISH_RESIZE_1080 === "1" ? { upscale: true, upscaler: "lanczos", unsharp: RESIZE_UNSHARP } : { upscale: false };
 }
 
 /** Where the un-finished (raw) film is kept next to the finished one, so both can be compared. */
