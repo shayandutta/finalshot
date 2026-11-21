@@ -95,7 +95,7 @@ describe("keyframe gate", () => {
     expect((await prisma.node.findUniqueOrThrow({ where: { id: s.vid.id } })).previewKey).toMatch(/preview\.mp4$/);
   });
 
-  it("an ambient shot is rendered as a living still (local ffmpeg, with sound, \$0)", async () => {
+  it("the living still (now only the GPU fallback) renders locally with ffmpeg, with sound, $0", async () => {
     const s = await shot("The man stands in the field looking up");
     await handleGeneration(deps, bull(s.kfJob.id));
     await prisma.node.update({ where: { id: s.kf.id }, data: { status: "succeeded" } }); // hand-made graph: hashes are fake
@@ -119,7 +119,7 @@ describe("keyframeGateProblems", () => {
     expect(keyframeGateProblems(v({ people: 2 }), 1)).toEqual(["2 people in frame, 1 planned"]);
     expect(keyframeGateProblems(v({ people: 2 }), 2)).toEqual([]);
     expect(keyframeGateProblems(v({ people: 0 }), 1)).toEqual(["0 people in frame, 1 planned"]);
-  });
+  }, 240_000); // 4x supersampled zoompan (no shake) takes ~45 s per 5 s of 720p
   it("hard fails and a shot that misses its plan block; a soft no (outfit) is amber, not a block", () => {
     expect(keyframeGateProblems(v({ medium: "anime" }), 1)).toEqual(["looks like anime, not a photograph"]);
     expect(keyframeGateProblems(v({ checks: { ...checks, action: { answer: "no", reason: "faces the camera" } } }), 1)).toEqual(["action doesn't match the plan: faces the camera"]);
@@ -150,12 +150,15 @@ describe("reference check (§5.10 item 1: a drawn reference makes every keyframe
     expect(job.status).toBe("failed");
     expect(job.error).toBe("Reference rejected after 2 tries: looks like anime, not a photograph");
   });
-  it("a place reference with someone in it is checked twice, then KEPT (a scene's place image is never skipped)", async () => {
-    const job = await ref("location_ref", "[fixture:default] Bedroom: wooden walls"); // fixture judge sees 1 person
+  it("a place reference must show nobody: a plate with a person FAILS its check, 3 attempts, kept only as the flagged last resort", async () => {
+    const job = await ref("location_ref", "[fixture:default] Bedroom: wooden walls"); // fixture judge sees 1 person every time
+    const gates = (job.request as { gate?: { ok: boolean; problems: string[]; warnings: string[] }[] }).gate ?? [];
+    expect(gates).toHaveLength(3); // the first try + 2 regenerations ("empty, one terrain")
+    expect(gates.every((g) => !g.ok && g.problems.includes("1 person in frame, 0 planned"))).toBe(true);
+    // the scene's place image is never skipped: the best of 3 is kept, with the problem on record
     expect(job.status).toBe("succeeded");
-    const gates = (job.request as { gate?: { ok: boolean; problems: string[] }[] }).gate ?? [];
-    expect(gates).toHaveLength(2); // regenerated once
-    expect(gates.every((g) => !g.ok && g.problems.includes("1 person in frame, 0 planned"))).toBe(true); // the problem stays on record
+    const prompts = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as { prompt?: string };
+    expect(prompts.prompt).toMatch(/An empty place with nobody in it\. One single coherent place and one terrain throughout/);
   });
   it("a photographic one-person character reference passes", async () => {
     const job = await ref("character_sheet", "Leo: slim, glasses");

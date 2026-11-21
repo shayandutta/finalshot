@@ -178,6 +178,8 @@ async function gateReference(deps: Deps, args: { node: Node; image: Buffer; proj
         : lp.crowd ? `Reference photo of a place where bystanders belong: ${String((args.node.params as { description?: string }).description ?? "")}`
         : `Reference photo of an empty place, no people: ${String((args.node.params as { description?: string }).description ?? "")}`,
       ...(surface ? { surface } : {}),
+      // supervisor review: a plate is ONE coherent place and terrain (Ridge's had a slope over a paved foreground)
+      ...(args.node.type === "location_ref" ? { place: String((args.node.params as { description?: string }).description ?? "") } : {}),
       model: project?.judgeModel ?? undefined,
       projectId: args.projectId,
     });
@@ -203,7 +205,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } = v;
-  const soft = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight) doesn't match the plan|^accessory missing/.test(p);
+  const soft = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace) doesn't match the plan|^accessory missing/.test(p);
   return { ok: problems.length === 0, problems, hard: problems.some((p) => !soft(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } };
 }
 

@@ -112,28 +112,44 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     log.info({ providerJobId: id, adapter: adapter.id }, "submitted to provider");
     return fetchFinished(id);
   };
+  // every attempt's provider cost (retries and rejected candidates are paid too), by provider job id
+  const attemptCost = new Map<string, number>();
   const fetchFinished = async (id: string) => {
     const status = await pollUntilDone(adapter, id);
+    if (status.costUsd != null) attemptCost.set(id, status.costUsd);
     if (status.state === "failed") throw new PermanentError(status.error ?? "provider reported failure");
     if (!status.outputUrl) throw new PermanentError("provider succeeded without an output URL");
     return { id, status, bytes: await fetchOutput(status.outputUrl) };
   };
 
-  // supervisor review P1.4: a scene's location image is never skipped. A plate that fails its check twice
-  // keeps its better attempt (problems logged as a warning); every keyframe made from it is still gated.
-  const keepBestPlate = (problems: string[]) => {
-    if (job.node.type !== "location_ref") return false;
-    log.warn({ problems }, "location image kept after 2 tries (never skipped)");
-    void publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Place image kept after 2 tries: ${problems[0] ?? ""}` });
-    return true;
+  // Location plates (supervisor review): up to 3 attempts, the retries saying "empty, one terrain". Only
+  // after 3 failed checks is the best attempt kept (last resort, never the default), flagged as a problem:
+  // a scene's place image is never skipped.
+  const PLATE_TRIES = 3;
+  const plateLastTry = async (cands: Generated[], tries: Gate[]): Promise<{ out: Generated; gate: Gate }> => {
+    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Place image check: ${tries[tries.length - 1]?.problems[0] ?? ""}. Trying a third time.` });
+    const third = await generate(await retryInput(0, 2), { gateRetry: true, plateTry: PLATE_TRIES });
+    const gate = await gateKeyframe(deps, { node: job.node, parents, image: third.bytes, projectId: job.projectId });
+    tries.push(gate);
+    if (gate.ok) return { out: third, gate };
+    const all = [...cands.slice(0, PLATE_TRIES - 1), third];
+    const score = (t: Gate) => (t.hard ? 100 : 0) + t.problems.length;
+    let best = 0;
+    for (let i = 1; i < all.length; i++) if (score(tries[i]!) < score(tries[best]!)) best = i;
+    const kept = tries[best]!;
+    log.warn({ problems: kept.problems }, `place image has problems: kept the best of ${PLATE_TRIES} attempts (never skipped)`);
+    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Place image has problems after ${PLATE_TRIES} tries: kept the best one (${kept.problems[0] ?? ""})` });
+    return { out: all[best]!, gate: { ...kept, warnings: [...kept.warnings, `place image has problems: best of ${PLATE_TRIES} kept: ${kept.problems.join("; ")}`] } };
   };
   const gated = (job.node.type === "shot_keyframe" || job.node.type === "character_sheet" || job.node.type === "location_ref") && keyframeGateOn(deps);
   const what = job.node.type === "shot_keyframe" ? "keyframe" : "reference";
   /** The retry prompt after a failed check: another seed + the planned head count spelled out. */
-  const retryInput = async (planned: number) => {
+  const retryInput = async (planned: number, attempt = 1) => {
     const base = await buildInput();
     const people = planned === 0 ? "Nobody in the frame" : planned === 1 ? "Exactly one person in the frame, shown once" : `Exactly ${planned} different people in the frame, each shown once`;
-    return { ...base, seed: (base.seed + 7919) % 2_147_483_647, prompt: `${base.prompt} ${people}. A real photograph taken with a camera, one single image, not several views.` };
+    // a place image: empty, and ONE terrain (Ridge at Dawn's plate stitched a rocky slope onto a paved foreground)
+    const place = job.node.type === "location_ref" ? ` An empty place with nobody in it. One single coherent place and one terrain throughout, exactly as described: ${String((job.node.params as { description?: string }).description ?? "")}.` : "";
+    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place} A real photograph taken with a camera, one single image, not several views.` };
   };
   /** best-of-2, pairwise (ViMax): neither passed, but neither is a hard fail -> the judge picks the closer one (amber). */
   const pickOfTwo = async (first: Generated, second: Generated, tries: Gate[]): Promise<{ out: Generated; gate: Gate }> => {
@@ -188,6 +204,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       state = { ...state, phase: "judge" };
       await writeBatch(prisma, job.id, state);
     }
+    for (const c of state.candidates) if (c.costUsd != null) attemptCost.set(c.id, c.costUsd);
     const cands: Generated[] = await Promise.all(state.candidates.map(async (c) => ({ id: c.id, status: { state: "succeeded" as const, outputUrl: c.outputUrl, ...(c.costUsd == null ? {} : { costUsd: c.costUsd }) }, bytes: await deps.storage.get(c.key) })));
     if (state.round === 1) {
       const gate = await gateKeyframe(deps, { node: job.node, parents, image: cands[0]!.bytes, projectId: job.projectId });
@@ -203,9 +220,10 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       out = cands[0]!;
     } else {
       const tries = [...state.gates, await gateKeyframe(deps, { node: job.node, parents, image: cands[1]!.bytes, projectId: job.projectId })];
-      const picked = await pickOfTwo(cands[0]!, cands[1]!, tries);
+      let picked = await pickOfTwo(cands[0]!, cands[1]!, tries);
+      if (!picked.gate.ok && job.node.type === "location_ref") picked = await plateLastTry(cands, tries);
       await saveGates(tries);
-      if (!picked.gate.ok && !keepBestPlate(picked.gate.problems)) throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${picked.gate.problems.join("; ")}`);
+      if (!picked.gate.ok && job.node.type !== "location_ref") throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${picked.gate.problems.join("; ")}`);
       out = picked.out;
     }
   } else {
@@ -224,10 +242,12 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       const first = out;
       out = await generate(await retryInput(gate.planned), { gateRetry: true });
       tries.push(await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId }));
+      const second = out;
       ({ out, gate } = await pickOfTwo(first, out, tries));
+      if (!gate.ok && job.node.type === "location_ref") ({ out, gate } = await plateLastTry([first, second], tries));
     }
     await saveGates(tries);
-    if (!gate.ok && !keepBestPlate(gate.problems)) throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${gate.problems.join("; ")}`);
+    if (!gate.ok && job.node.type !== "location_ref") throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${gate.problems.join("; ")}`);
   }
   }
 
@@ -235,7 +255,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const providerJobId = out.id;
   const video = adapter.capabilities.kind === "video";
   // actual cost: provider-reported (OpenAI usage) > computed from the real clip (fal) > estimate
-  let costUsd = status.costUsd;
+  // all attempts, not just the kept one (the guard meter is still the authority on GPU spend)
+  if (status.costUsd != null) attemptCost.set(providerJobId, status.costUsd);
+  let costUsd = attemptCost.size ? [...attemptCost.values()].reduce((a, b) => a + b, 0) : status.costUsd;
   if (costUsd === undefined && adapter instanceof SeedanceAdapter) {
     const p = await probeVideo(bytes);
     costUsd = SeedanceAdapter.actualUsd(providerJobId, p.width, p.height, p.duration);

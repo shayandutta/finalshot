@@ -18,7 +18,7 @@ export const CHECKS = ["photograph", "peopleCount", "cameraSize", "pose", "actio
 export type CheckName = (typeof CHECKS)[number];
 export type Answer = "yes" | "no" | "n/a";
 /** Asked only when the plan gives what to compare against (n/a otherwise); a "no" means regenerate. */
-export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight"] as const;
+export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight", "onePlace"] as const;
 
 /** Does the shot itself ask for a look into the camera? Otherwise nobody looks into the lens (A3 notes, 2026-11-21). */
 export function asksForCameraLook(text: string): boolean {
@@ -117,7 +117,7 @@ export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts
   // character sheet is judged on identity, outfit and anatomy only ("studio floor instead of sprinting
   // across water" killed ocean-runner's sheet)
   if (opts.reference) {
-    const keep: readonly string[] = opts.reference === "character" ? ["identity", "outfit", "anatomy"] : opts.reference === "place" ? ["surface"] : [];
+    const keep: readonly string[] = opts.reference === "character" ? ["identity", "outfit", "anatomy"] : opts.reference === "place" ? ["surface", "onePlace"] : [];
     for (const c of keep) {
       const a = (v.checks as Record<string, { answer: string; reason: string } | undefined> | undefined)?.[c];
       if (a?.answer === "no") problems.push(`${c} doesn't match the plan: ${a.reason}`);
