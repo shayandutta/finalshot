@@ -1,0 +1,170 @@
+[
+  {
+    "title": "The Red Door",
+    "text": "A lone red door stands in different landscapes: a starry peak, a wildflower meadow, a cliff by the sea, a wheat field. A red-haired woman in a cream sweater steps through it and comes out somewhere new each time.",
+    "aspect": "16:9",
+    "durationSec": 26,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnnr770000unj3b8hdyl4f",
+    "gallerySlug": "anywhere-door",
+    "draftText": false,
+    "id": "gallery-anywhere-door"
+  },
+  {
+    "title": "The Red Door (structure ref)",
+    "text": "A lone red door stands in different landscapes: a starry peak, a wildflower meadow, a cliff by the sea, a wheat field. A red-haired woman in a cream sweater steps through it and comes out somewhere new each time.",
+    "aspect": "16:9",
+    "durationSec": 26,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnnr770000unj3b8hdyl4f",
+    "gallerySlug": "anywhere-door",
+    "draftText": false,
+    "id": "gallery-anywhere-door-structure",
+    "referenceVideo": {
+      "file": "gallery/anywhere-door/video.mp4",
+      "role": "structure"
+    }
+  },
+  {
+    "title": "Desert Fisherman",
+    "text": "An old man sits fishing in an empty desert at sunset, with a bucket of scorpions for bait. A plane passes overhead. He opens a case with a map tablet showing a hidden pond, walks there, and finally casts into real water.",
+    "aspect": "16:9",
+    "durationSec": 48,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnolkq0000un6wuwe6pcu2",
+    "gallerySlug": "dont-fish-desert",
+    "draftText": false,
+    "id": "gallery-dont-fish-desert"
+  },
+  {
+    "title": "Desert Fisherman (structure ref)",
+    "text": "An old man sits fishing in an empty desert at sunset, with a bucket of scorpions for bait. A plane passes overhead. He opens a case with a map tablet showing a hidden pond, walks there, and finally casts into real water.",
+    "aspect": "16:9",
+    "durationSec": 48,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnolkq0000un6wuwe6pcu2",
+    "gallerySlug": "dont-fish-desert",
+    "draftText": false,
+    "id": "gallery-dont-fish-desert-structure",
+    "referenceVideo": {
+      "file": "gallery/dont-fish-desert/video.mp4",
+      "role": "structure"
+    }
+  },
+  {
+    "title": "Ice Cream Kidnapper",
+    "text": "A scary tattooed yakuza spends a day with a little girl. He buys her ice cream, watches her play a claw machine, she falls asleep in his back seat, and he drops her at her front door. It ends on a comic cartoon gag.",
+    "aspect": "16:9",
+    "durationSec": 45,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnpmzl0001un6wcg70ezrp",
+    "gallerySlug": "ice-cream-kidnapper",
+    "draftText": false,
+    "id": "gallery-ice-cream-kidnapper"
+  },
+  {
+    "title": "Ice Cream Kidnapper (structure ref)",
+    "text": "A scary tattooed yakuza spends a day with a little girl. He buys her ice cream, watches her play a claw machine, she falls asleep in his back seat, and he drops her at her front door. It ends on a comic cartoon gag.",
+    "aspect": "16:9",
+    "durationSec": 45,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnpmzl0001un6wcg70ezrp",
+    "gallerySlug": "ice-cream-kidnapper",
+    "draftText": false,
+    "id": "gallery-ice-cream-kidnapper-structure",
+    "referenceVideo": {
+      "file": "gallery/ice-cream-kidnapper/video.mp4",
+      "role": "structure"
+    }
+  },
+  {
+    "title": "Behind The Illusion",
+    "text": "A woman stands on a rooftop at sunset before the camera pulls back to reveal it is a film set. The scene transitions through surreal landscapes with floating panels and digital effects before ending in a sunlit office.",
+    "aspect": "16:9",
+    "durationSec": 60,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnq8n40002un6wzjq0k1cd",
+    "gallerySlug": "keyframe-feature",
+    "draftText": true,
+    "id": "gallery-keyframe-feature"
+  },
+  {
+    "title": "Behind The Illusion (structure ref)",
+    "text": "A woman stands on a rooftop at sunset before the camera pulls back to reveal it is a film set. The scene transitions through surreal landscapes with floating panels and digital effects before ending in a sunlit office.",
+    "aspect": "16:9",
+    "durationSec": 60,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnq8n40002un6wzjq0k1cd",
+    "gallerySlug": "keyframe-feature",
+    "draftText": true,
+    "id": "gallery-keyframe-feature-structure",
+    "referenceVideo": {
+      "file": "gallery/keyframe-feature/video.mp4",
+      "role": "structure"
+    }
+  },
+  {
+    "title": "Whacky Ideas",
+    "text": "A surreal montage where a woman in a white tee meets impossible things: a giant suitcase in a field, a diver playing piano underwater, a giant hand over a mountain, and a whale floating in the sky above her at sunset.",
+    "aspect": "16:9",
+    "durationSec": 29,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnr1el0003un6wkxvni31b",
+    "gallerySlug": "whacky-ideas",
+    "draftText": false,
+    "id": "gallery-whacky-ideas"
+  },
+  {
+    "title": "Whacky Ideas (structure ref)",
+    "text": "A surreal montage where a woman in a white tee meets impossible things: a giant suitcase in a field, a diver playing piano underwater, a giant hand over a mountain, and a whale floating in the sky above her at sunset.",
+    "aspect": "16:9",
+    "durationSec": 29,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnr1el0003un6wkxvni31b",
+    "gallerySlug": "whacky-ideas",
+    "draftText": false,
+    "id": "gallery-whacky-ideas-structure",
+    "referenceVideo": {
+      "file": "gallery/whacky-ideas/video.mp4",
+      "role": "structure"
+    }
+  },
+  {
+    "title": "Wind in a Box",
+    "text": "An old man climbs a mountain and catches the wind in a small orange box. He carries it home by truck, bus and up the stairs, and opens it beside his sick wife in bed so she can feel the mountains one more time.",
+    "aspect": "16:9",
+    "durationSec": 60,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnrq6i0004un6wxaoe5nhe",
+    "gallerySlug": "wind-box-loop",
+    "draftText": false,
+    "id": "gallery-wind-box-loop"
+  },
+  {
+    "title": "Wind in a Box (structure ref)",
+    "text": "An old man climbs a mountain and catches the wind in a small orange box. He carries it home by truck, bus and up the stairs, and opens it beside his sick wife in bed so she can feel the mountains one more time.",
+    "aspect": "16:9",
+    "durationSec": 60,
+    "locks": {},
+    "kind": "gallery",
+    "galleryId": "cmwpnrq6i0004un6wxaoe5nhe",
+    "gallerySlug": "wind-box-loop",
+    "draftText": false,
+    "id": "gallery-wind-box-loop-structure",
+    "referenceVideo": {
+      "file": "gallery/wind-box-loop/video.mp4",
+      "role": "structure"
+    }
+  }
+]
