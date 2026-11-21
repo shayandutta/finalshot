@@ -23,16 +23,37 @@ export const MODAL_OVERHEAD_SEC: Record<ModalVideoModel, number> = { ltx2: 45 + 
 /** Longest clip we ask for: Wan2.2 A14B is trained on 81 frames at 16 fps. */
 export const MODAL_MAX_CLIP_SEC = 5;
 
-/** One authenticated call to the deployed Modal endpoint; credit/limit errors become ProviderQuotaError. */
-export async function modalCall(opts: Pick<ModalOptions, "url" | "proxyKey" | "proxySecret" | "fetchFn">, path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
-  let res: Response;
-  try {
-    res = await (opts.fetchFn ?? fetch)(`${opts.url.replace(/\/$/, "")}${path}`, {
-      ...init,
-      headers: { "Content-Type": "application/json", "Modal-Key": opts.proxyKey, "Modal-Secret": opts.proxySecret, ...init.headers },
-    });
-  } catch (err) {
-    throw new TransientError(`Modal request failed: ${(err as Error).message}`);
+/** Network errors where the request never reached Modal, so even a POST is safe to send again. */
+const NEVER_CONNECTED = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+/** Waits before the 2nd and 3rd try of a call that failed on the network (a DNS blip or a sleeping Mac). */
+export const MODAL_NETWORK_RETRY_MS = [5_000, 20_000];
+
+function retryable(err: unknown, method: string): boolean {
+  const code = (err as { cause?: { code?: string } }).cause?.code;
+  // GET (status) is always safe to repeat; a POST (submit) only when it never connected, so no GPU job was started
+  return method === "GET" || (code !== undefined && NEVER_CONNECTED.has(code));
+}
+
+/** One authenticated call to the deployed Modal endpoint; credit/limit errors become ProviderQuotaError.
+ *  Network failures are tried up to 3 times (5 s, 20 s) before they become a TransientError. */
+export async function modalCall(
+  opts: Pick<ModalOptions, "url" | "proxyKey" | "proxySecret" | "fetchFn"> & { retryDelaysMs?: number[] },
+  path: string,
+  init: RequestInit = {},
+): Promise<Record<string, unknown>> {
+  const delays = opts.retryDelaysMs ?? MODAL_NETWORK_RETRY_MS;
+  const method = (init.method ?? "GET").toUpperCase();
+  let res: Response | undefined;
+  for (let attempt = 0; !res; attempt++) {
+    try {
+      res = await (opts.fetchFn ?? fetch)(`${opts.url.replace(/\/$/, "")}${path}`, {
+        ...init,
+        headers: { "Content-Type": "application/json", "Modal-Key": opts.proxyKey, "Modal-Secret": opts.proxySecret, ...init.headers },
+      });
+    } catch (err) {
+      if (attempt >= delays.length || !retryable(err, method)) throw new TransientError(`Modal request failed: ${(err as Error).message}`);
+      await new Promise((r) => setTimeout(r, delays[attempt]));
+    }
   }
   const text = await res.text();
   if (res.status === 402 || /insufficient|out of credit|billing|spend limit/i.test(text)) throw new ProviderQuotaError(`Modal credit used up: ${text.slice(0, 200)}`);
