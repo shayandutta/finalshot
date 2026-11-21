@@ -18,7 +18,12 @@ export const CHECKS = ["photograph", "peopleCount", "cameraSize", "pose", "actio
 export type CheckName = (typeof CHECKS)[number];
 export type Answer = "yes" | "no" | "n/a";
 /** Asked only when the plan gives what to compare against (n/a otherwise); a "no" means regenerate. */
-export const EXTRA_CHECKS = ["framing", "emotion", "surface"] as const;
+export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight"] as const;
+
+/** Does the shot itself ask for a look into the camera? Otherwise nobody looks into the lens (A3 notes, 2026-11-21). */
+export function asksForCameraLook(text: string): boolean {
+  return /\b(look|looks|looking|stare|stares|staring|gaze|gazes|gazing|glance|glances|glancing|smiles?)\s+(straight\s+|directly\s+|right\s+)?(at|into|to(wards)?)\s+(the\s+)?(camera|lens|viewer|audience)\b|\bto camera\b|\bbreaks? the fourth wall\b|\beye contact with the (camera|viewer)\b/i.test(text);
+}
 export type ExtraCheckName = (typeof EXTRA_CHECKS)[number];
 export type Checks = Record<CheckName, { answer: Answer; reason: string }> & Partial<Record<ExtraCheckName, { answer: Answer; reason: string }>>;
 

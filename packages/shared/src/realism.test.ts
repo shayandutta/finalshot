@@ -19,7 +19,7 @@ describe("realism prompt adapter (§5.10)", () => {
     const p = realisticPrompt({ subject: "medium shot. Leo tears a piece of paratha with his right hand and chews", setting: `Setting: ${PARATHA_ROOM}`, camera: "close" });
     expect(p).toMatch(/^Candid 35mm film photograph\./);
     expect(p.indexOf("Leo tears")).toBeLessThan(p.indexOf("Setting:"));
-    expect(p).toMatch(/85mm lens, shallow depth of field/);
+    expect(p).toMatch(/85mm portrait lens from about two metres away, natural facial proportions, shallow depth of field/);
     expect(p).not.toMatch(/window|cooler fill|clutter|out-of-focus foreground/); // R2: no fixed light/framing phrases
     const lit = realisticPrompt({ subject: "wide shot. A woman stands on a cliff edge", setting: "Setting, outdoors in the open air: a misty canyon", light: "Soft overcast morning light, mist in the valley", camera: "wide" });
     expect(lit).toContain("Soft overcast morning light, mist in the valley.");

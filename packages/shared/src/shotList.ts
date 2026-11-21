@@ -226,6 +226,11 @@ export function checkShotList(list: ShotList, opts: { story?: boolean } = {}): s
     for (const m of shot.firstFrame.matchAll(TIME_OF_DAY)) {
       if (!light.toLowerCase().includes(m[0].toLowerCase())) errors.push(`shot ${shot.id} firstFrame says "${m[0]}" but its location's light is "${light}"; the light and time of day come from the location: remove them from the firstFrame or match the location`);
     }
+    // light lock: a light EVENT in one shot (a blinding sun burst, a flash) relights the scene; the
+    // scene's light line is the only light (Ridge at Dawn s3: "a brilliant blinding burst of the rising sun")
+    for (const m of `${shot.firstFrame} ${shot.action}`.matchAll(LIGHT_EVENT)) {
+      if (!light.toLowerCase().includes(m[0].toLowerCase())) errors.push(`shot ${shot.id} says "${m[0]}" but the scene's light is "${light}"; every shot in a place has that same light: describe the light only through the location`);
+    }
   }
   // distinct shots: two shots may not share size, angle and the same first frame
   for (let i = 0; i < list.shots.length; i++) for (let j = i + 1; j < list.shots.length; j++) {
@@ -298,6 +303,7 @@ export function checkStory(list: ShotList): string[] {
 }
 
 const TIME_OF_DAY = /\b(dawn|sunrise|morning|midday|noon|afternoon|golden hour|sunset|dusk|twilight|evening|night|midnight|blue hour)\b/gi;
+const LIGHT_EVENT = /\b(blinding|brilliant burst|burst of (?:the )?(?:rising |setting )?sun(?:light)?|sun ?burst|lens flare|(?:camera )?flash(?:light)?|spotlight|sunbeams?|shafts? of (?:sun)?light)\b/gi;
 const INDOOR_WORDS = /\b(window(?:s|sill)?|room|ceiling|indoors?|interior|lamp|curtains?|wall lamp|hallway|corridor)\b/i;
 const BAREFOOT = /\b(bare[- ]?foot(ed)?|bare feet|shoeless|no shoes|without (?:her |his |their |any )?shoes|in (?:her|his|their) socks|(?:kicks?|takes?|pulls?) off (?:her|his|their) (?:shoes|boots|sneakers|trainers|sandals|heels))\b/i;
 const SHOE = /\b(shoes?|boots?|sneakers?|trainers?|sandals?|heels|loafers?|slippers?|flip[- ]?flops?|clogs?)\b/i;
@@ -535,4 +541,13 @@ export function checkActionLocks(list: Pick<ShotList, "locks" | "shots">): strin
   return list.locks
     .filter((l) => l.kind === "action" && !verbInText(l.text, text))
     .map((l) => `the user asked for the action "${l.text}"; use the user's own words for it (any verb form, e.g. "${l.text}") in the "action" of the shot(s) it applies to`);
+}
+
+/** Verbs that only make sense with a direction (supervisor review P1.8: Wan played "scrambles up" downhill). */
+const DIRECTED = /\b(climb(?:s|ing|ed)?|ascend(?:s|ing|ed)?|scal(?:es|ing|ed)|descend(?:s|ing|ed)?|scrambl(?:es|ing|ed))\b/i;
+const DIRECTION = /\b(up|upward|upwards|uphill|toward(?:s)? the (?:summit|top|peak|ridge)|to the (?:summit|top|peak)|down|downward|downwards|downhill)\b/i;
+export function checkDirections(list: Pick<ShotList, "shots">): string[] {
+  return list.shots
+    .filter((s) => DIRECTED.test(s.action) && !DIRECTION.test(s.action))
+    .map((s) => `shot ${s.id} "${DIRECTED.exec(s.action)![0]}" has no direction: say which way in its action ("climbs UP the rock towards the summit")`);
 }

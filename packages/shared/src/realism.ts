@@ -52,9 +52,11 @@ export const PHOTOGRAPHIC_LOOK = {
 
 export const LENS: Record<Camera, string> = {
   wide: "35mm lens, deep but natural depth of field",
-  medium: "50mm lens, shallow depth of field",
-  close: "85mm lens, shallow depth of field, eyes in focus",
-  over_shoulder: "50mm lens over the shoulder, shallow depth of field",
+  // people in medium/close shots: a natural 50-85 mm look from a normal distance (Ridge at Dawn s3 came out
+  // ultra-wide and distorted). Written positively: image and video models ignore "no fisheye".
+  medium: "50mm lens from about three metres away, natural perspective and natural facial proportions, shallow depth of field",
+  close: "85mm portrait lens from about two metres away, natural facial proportions, shallow depth of field, eyes in focus",
+  over_shoulder: "50mm lens over the shoulder from a normal distance, natural perspective, shallow depth of field",
 };
 
 const sentence = (s: string) => {
@@ -101,8 +103,11 @@ export const CAMERA_MOVE_PHRASE: Record<string, string> = {
  * subject motion. The user's own camera words go in unchanged (`moveText`); otherwise the plan's
  * move. Never a stock camera phrase. Positive phrasing only (guidance 1.0: negatives do nothing).
  */
-export function motionPrompt(action: string, move?: string, moveText?: string, framing?: string): string {
+export function motionPrompt(action: string, move?: string, moveText?: string, framing?: string, scene: { light?: string; camera?: Camera } = {}): string {
   const camera = moveText?.trim() ? moveText.trim() : CAMERA_MOVE_PHRASE[move ?? "static"] ?? CAMERA_MOVE_PHRASE.static!;
-  // the user's own size/lens/speed words ("slow motion", "macro"), verbatim
-  return filterTriggers(`Camera: ${sentence(camera)} ${framing?.trim() ? sentence(framing.trim()) + " " : ""}${sentence(action)} Natural, unhurried movement, realistic physics. Live-action footage.`);
+  // the user's own size/lens/speed words ("slow motion", "macro"), verbatim; then the scene's light line,
+  // word for word as in the keyframe (Wan relit Ridge at Dawn without it), and the shot's lens
+  const light = scene.light?.trim() ? `Light, the same throughout the shot: ${sentence(scene.light.trim())} ` : "";
+  const lens = scene.camera && LENS[scene.camera] ? `${sentence(LENS[scene.camera])} ` : "";
+  return filterTriggers(`Camera: ${sentence(camera)} ${framing?.trim() ? sentence(framing.trim()) + " " : ""}${sentence(action)} ${light}${lens}Natural, unhurried movement, realistic physics. Live-action footage.`);
 }

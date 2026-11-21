@@ -1,5 +1,8 @@
 import type { GenInput } from "@frameloop/providers";
-import { motionPrompt, realisticPrompt, type Camera, type NodeType } from "@frameloop/shared";
+import { asksForCameraLook, motionPrompt, realisticPrompt, type Camera, type NodeType } from "@frameloop/shared";
+
+/** Graph-derived context for a keyframe (never params: params are hashed). */
+export type PromptContext = { priorState?: string };
 
 interface NodeLike {
   type: string;
@@ -15,7 +18,7 @@ const p = (n: NodeLike) => n.params as Record<string, string | number | boolean 
  * written into the prompt, and parent images are passed as references, so
  * the character looks the same in every shot.
  */
-export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
+export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptContext = {}): string {
   const params = p(node);
   const desc = (n: NodeLike) => String(p(n).description ?? "").replace(/\.+$/, "");
   switch (node.type as NodeType) {
@@ -53,7 +56,10 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
         medium: params.crowd ? `Candid 35mm film photograph of a ${params.interior === false ? "busy open-air place outdoors" : "busy place"}`
           : `Candid 35mm film photograph of an empty ${params.interior === false ? "open-air place outdoors" : "place"}`,
         subject: desc(node), light: params.light ? String(params.light) : undefined, camera: "wide",
-        extra: [params.crowd ? "Bystanders go about their day in the background" : "The place is empty of people"],
+        // the plate is the ground the shots stand on: seen from that ground, which fills the foreground
+        // (Ridge at Dawn's plate had a flat paved foreground under a rocky ridge, and each shot used a different part)
+        extra: [params.crowd ? "Bystanders go about their day in the background" : "The place is empty of people",
+          "Seen from eye level standing on that same ground, which fills the foreground and continues into the distance"],
       });
     case "shot_keyframe": {
       // ViMax "Image N" addressing: one line per input image, in the order they are sent. References
@@ -83,10 +89,17 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
       const others = Array.isArray(params.others) ? (params.others as string[]) : [];
       // the appearance lock of everyone shown, every time (identity drift until the A5 identity pack)
       const looks = Array.isArray(params.appearances) ? (params.appearances as string[]).filter((a) => !others.includes(a)) : [];
+      // A3 notes (2026-11-21): nobody looks into the camera unless the shot asks for it; props keep the
+      // state the earlier shots at this place left them in (the eaten paratha stays eaten)
+      const people = Number(params.people ?? 0) > 0;
+      const gaze = people && !asksForCameraLook([params.firstFrame, params.action, params.framingText].filter(Boolean).join(" "))
+        ? ["Nobody looks into the camera: eyes stay on the action, the place or each other"] : [];
+      const earlier = ctx.priorState
+        ? [`Earlier in this scene: ${ctx.priorState.replace(/\.+$/, "")}. Every object keeps the state it has by now: anything eaten, bitten, torn, opened, poured or moved stays that way`] : [];
       return realisticPrompt({
         // the user's own camera words, verbatim: the keyframe is the first instant of that move (Wan gets them too)
-        subject: [...images, ...(params.framingText ? [`Framing: ${String(params.framingText)}`] : []), ...(params.cameraMoveText ? [`Camera: ${String(params.cameraMoveText)}, at its first instant`] : []), frame,
-          ...(params.emotion ? [`Expression: ${String(params.emotion)}, clearly visible on the face`] : []),
+        subject: [...images, ...earlier, ...(params.framingText ? [`Framing: ${String(params.framingText)}`] : []), ...(params.cameraMoveText ? [`Camera: ${String(params.cameraMoveText)}, at its first instant`] : []), frame,
+          ...(params.emotion ? [`Expression: ${String(params.emotion)}, clearly visible on the face`] : []), ...gaze,
           ...looks.map((a) => `The person: ${a}`), ...others.map((o) => `In the frame: ${o}`)].join(". "),
         setting: loc ? `Setting${lp?.interior === false ? ", outdoors in the open air" : ""}: ${desc(loc)}${lp?.crowd ? ". Bystanders in the background" : ""}` : undefined,
         // the scene's light, written once per place and the same in every shot there
@@ -95,18 +108,19 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[]): string {
       });
     }
     case "shot_video":
-      return motionPrompt(String(params.motionPrompt ?? ""), params.cameraMove ? String(params.cameraMove) : undefined, params.cameraMoveText ? String(params.cameraMoveText) : undefined, params.framingText ? String(params.framingText) : undefined);
+      return motionPrompt(String(params.motionPrompt ?? ""), params.cameraMove ? String(params.cameraMove) : undefined, params.cameraMoveText ? String(params.cameraMoveText) : undefined, params.framingText ? String(params.framingText) : undefined,
+        { ...(params.light ? { light: String(params.light) } : {}), ...(params.camera ? { camera: String(params.camera) as Camera } : {}) });
     default:
       return "";
   }
 }
 
 /** size comes from the project's aspect ratio (16:9 832x480, 9:16 480x832, 1:1 640x640). */
-export function buildGenInput(node: NodeLike, parents: NodeLike[], refImages: Buffer[], size: { width: number; height: number } = { width: 832, height: 480 }): GenInput {
+export function buildGenInput(node: NodeLike, parents: NodeLike[], refImages: Buffer[], size: { width: number; height: number } = { width: 832, height: 480 }, ctx: PromptContext = {}): GenInput {
   const params = node.params as Record<string, unknown>;
   return {
     nodeType: node.type as NodeType,
-    prompt: buildPrompt(node, parents),
+    prompt: buildPrompt(node, parents, ctx),
     seed: node.seed,
     width: size.width,
     height: size.height,

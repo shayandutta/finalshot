@@ -150,9 +150,12 @@ describe("reference check (§5.10 item 1: a drawn reference makes every keyframe
     expect(job.status).toBe("failed");
     expect(job.error).toBe("Reference rejected after 2 tries: looks like anime, not a photograph");
   });
-  it("a place reference must show nobody", async () => {
+  it("a place reference with someone in it is checked twice, then KEPT (a scene's place image is never skipped)", async () => {
     const job = await ref("location_ref", "[fixture:default] Bedroom: wooden walls"); // fixture judge sees 1 person
-    expect(job.error).toBe("Reference rejected after 2 tries: 1 person in frame, 0 planned");
+    expect(job.status).toBe("succeeded");
+    const gates = (job.request as { gate?: { ok: boolean; problems: string[] }[] }).gate ?? [];
+    expect(gates).toHaveLength(2); // regenerated once
+    expect(gates.every((g) => !g.ok && g.problems.includes("1 person in frame, 0 planned"))).toBe(true); // the problem stays on record
   });
   it("a photographic one-person character reference passes", async () => {
     const job = await ref("character_sheet", "Leo: slim, glasses");

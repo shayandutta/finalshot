@@ -19,6 +19,8 @@ export interface JudgeInput {
   previousShot?: Buffer; // keyframes: the previous shot in the same place (framing check)
   emotion?: string; // the user's emotion words the face must show
   surface?: string; // what the place/surface must be
+  gaze?: string; // planned gaze (nobody looks into the camera unless asked)
+  priorState?: string; // what earlier shots at this place left behind
   crowd?: boolean; // bystanders belong in the place
 }
 
@@ -48,6 +50,8 @@ function judgeParts(input: JudgeInput) {
     previousShot: !!input.previousShot,
     emotion: input.emotion,
     surface: input.surface,
+    gaze: input.gaze,
+    priorState: input.priorState,
     crowd: input.crowd,
   };
   return { images, prompt };

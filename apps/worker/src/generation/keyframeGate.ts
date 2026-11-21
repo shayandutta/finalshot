@@ -1,6 +1,6 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { isPublicPlace, keyframeGateProblems, saysAlone, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, isPublicPlace, keyframeGateProblems, saysAlone, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { judgeShotPaired as judgeShot } from "../continuity/judge";
@@ -44,6 +44,8 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   // public place (a street, a market, a bus) unless the shot or place says alone / empty
   const crowd = !!lp?.crowd || (!!location && isPublicPlace(`${String((location.params as { name?: string }).name ?? "")} ${text(location)}`) && !saysAlone(`${text(location)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
   const previous = await previousShotImage(deps, args.node);
+  const priorState = await priorStateFor(deps, args.node);
+  const planText = [params.firstFrame, params.action, params.framingText].filter(Boolean).join(" ");
   const project = await deps.prisma.project.findUnique({ where: { id: args.projectId }, select: { judgeModel: true } });
   let verdict: ShotVerdict;
   try {
@@ -61,6 +63,9 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       ...(previous ? { previousShot: previous } : {}),
       ...(params.emotion ? { emotion: params.emotion } : {}),
       ...(crowd ? { crowd: true } : {}),
+      // A3 notes: nobody looks into the camera unless the shot asks; props keep their state
+      ...((params.people ?? characters.length) > 0 ? { gaze: asksForCameraLook(planText) ? "the shot asks for a look into the camera" : "nobody looks into the camera" } : {}),
+      ...(priorState ? { priorState } : {}),
       model: project?.judgeModel ?? undefined,
       projectId: args.projectId,
     });
@@ -83,24 +88,53 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
  * Shot variety: the keyframe of the shot just before this one in the same place (its finished
  * output, or its batched candidate while the batch is being judged). undefined = none to compare.
  */
-async function previousShotImage(deps: Deps, node: Node): Promise<Buffer | undefined> {
-  // the film's shot order lives in the graph (final_film.shotOrder, else creation time), not in params:
-  // params are part of the content hash, so an inserted shot must not change every later keyframe
+/**
+ * The keyframes shot before this one, nearest first, with whether each is at the same place. The film's
+ * shot order lives in the graph (final_film.shotOrder, else creation time), not in params: params are
+ * part of the content hash, so an inserted shot must not change every later keyframe.
+ */
+async function earlierShots(deps: Deps, node: Node): Promise<{ node: Node; samePlace: boolean }[]> {
   const { prisma } = deps;
   const film = await prisma.node.findFirst({ where: { projectId: node.projectId, type: "final_film" } });
-  if (!film) return undefined;
+  if (!film) return [];
   const videoEdges = await prisma.edge.findMany({ where: { toNodeId: film.id }, orderBy: { from: { createdAt: "asc" } }, select: { fromNodeId: true } }); // as assembly: shotOrder, else creation time
   const listed = ((film.params as { shotOrder?: string[] }).shotOrder ?? []).filter(Boolean);
   const videos = listed.length ? listed : videoEdges.map((e) => e.fromNodeId);
   const kfOf = async (videoId: string) => (await prisma.edge.findFirst({ where: { toNodeId: videoId, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
   const mine = await prisma.edge.findFirst({ where: { fromNodeId: node.id, to: { type: "shot_video" } }, select: { toNodeId: true } });
   const i = mine ? videos.indexOf(mine.toNodeId) : -1;
-  if (i <= 0) return undefined;
-  const prev = await kfOf(videos[i - 1]!);
-  if (!prev) return undefined;
-  // only within one place (a cut to a new place may repeat a size)
+  if (i <= 0) return [];
   const locOf = async (id: string) => (await prisma.edge.findFirst({ where: { toNodeId: id, from: { type: "location_ref" } }, select: { fromNodeId: true } }))?.fromNodeId ?? null;
-  if ((await locOf(prev.id)) !== (await locOf(node.id))) return undefined;
+  const here = await locOf(node.id);
+  const out: { node: Node; samePlace: boolean }[] = [];
+  for (let j = i - 1; j >= 0; j--) {
+    const kf = await kfOf(videos[j]!);
+    if (kf) out.push({ node: kf, samePlace: (await locOf(kf.id)) === here });
+  }
+  return out;
+}
+
+/**
+ * Props keep their state across ALL shots at a place (A3 notes, 2026-11-21): the end state of the latest
+ * earlier shot at this place, from the session's current plan, e.g. "the paratha is half eaten".
+ * Graph + plan derived, never a param, so it can't change any content hash.
+ */
+export async function priorStateFor(deps: Deps, node: Node): Promise<string | undefined> {
+  const prev = (await earlierShots(deps, node)).find((s) => s.samePlace);
+  if (!prev?.node.planKey) return undefined;
+  // the shot's endState lives in the session's current plan (matched by planKey), not in node params
+  const session = await deps.prisma.quickstartSession.findFirst({ where: { projectId: node.projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
+  const shots = ((session?.plan ?? null) as { shots?: { id: string; endState?: string }[] } | null)?.shots ?? [];
+  const endState = shots.find((s) => s.id === prev.node.planKey)?.endState;
+  return endState ? String(endState) : undefined;
+}
+
+async function previousShotImage(deps: Deps, node: Node): Promise<Buffer | undefined> {
+  const [first] = await earlierShots(deps, node);
+  // only the shot right before this one, and only within one place (a cut to a new place may repeat a size)
+  if (!first || !first.samePlace) return undefined;
+  const { prisma } = deps;
+  const prev = first.node;
   if (prev.status === "succeeded" && prev.outputKey) return deps.storage.get(prev.outputKey).catch(() => undefined);
   const job = await prisma.job.findFirst({ where: { nodeId: prev.id, kind: "generation" }, orderBy: { createdAt: "desc" }, select: { request: true } });
   const cands = (job?.request as { batch?: { candidates?: { key: string }[] } } | null)?.batch?.candidates;
@@ -169,7 +203,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } = v;
-  const soft = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy) doesn't match the plan|^accessory missing/.test(p);
+  const soft = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight) doesn't match the plan|^accessory missing/.test(p);
   return { ok: problems.length === 0, problems, hard: problems.some((p) => !soft(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } };
 }
 

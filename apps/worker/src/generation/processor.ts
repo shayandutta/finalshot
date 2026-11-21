@@ -7,7 +7,7 @@ import { publish } from "../events";
 import { completeJob, failJob } from "./finalize";
 import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
-import { gateKeyframe, keyframeGateOn } from "./keyframeGate";
+import { gateKeyframe, keyframeGateOn, priorStateFor } from "./keyframeGate";
 import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
 import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
@@ -97,7 +97,8 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     // order matters: the prompt's "Image N" lines follow it (identity photo first, style photo last)
     const images = np.referenceAssetKey ? [extra[0]!, ...parentImages, ...extra.slice(1)] : [...parentImages, ...extra];
     // a failed location image still gives its description (text only, no "Image N" line)
-    return buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true }))], images, size);
+    const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
+    return buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true }))], images, size, priorState ? { priorState } : {});
   };
 
   /** submit (with the exact request stored) -> poll -> download. */
@@ -118,6 +119,14 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     return { id, status, bytes: await fetchOutput(status.outputUrl) };
   };
 
+  // supervisor review P1.4: a scene's location image is never skipped. A plate that fails its check twice
+  // keeps its better attempt (problems logged as a warning); every keyframe made from it is still gated.
+  const keepBestPlate = (problems: string[]) => {
+    if (job.node.type !== "location_ref") return false;
+    log.warn({ problems }, "location image kept after 2 tries (never skipped)");
+    void publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Place image kept after 2 tries: ${problems[0] ?? ""}` });
+    return true;
+  };
   const gated = (job.node.type === "shot_keyframe" || job.node.type === "character_sheet" || job.node.type === "location_ref") && keyframeGateOn(deps);
   const what = job.node.type === "shot_keyframe" ? "keyframe" : "reference";
   /** The retry prompt after a failed check: another seed + the planned head count spelled out. */
@@ -196,7 +205,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       const tries = [...state.gates, await gateKeyframe(deps, { node: job.node, parents, image: cands[1]!.bytes, projectId: job.projectId })];
       const picked = await pickOfTwo(cands[0]!, cands[1]!, tries);
       await saveGates(tries);
-      if (!picked.gate.ok) throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${picked.gate.problems.join("; ")}`);
+      if (!picked.gate.ok && !keepBestPlate(picked.gate.problems)) throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${picked.gate.problems.join("; ")}`);
       out = picked.out;
     }
   } else {
@@ -218,7 +227,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       ({ out, gate } = await pickOfTwo(first, out, tries));
     }
     await saveGates(tries);
-    if (!gate.ok) throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${gate.problems.join("; ")}`);
+    if (!gate.ok && !keepBestPlate(gate.problems)) throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${gate.problems.join("; ")}`);
   }
   }
 
@@ -357,10 +366,12 @@ async function toPng(bytes: Buffer): Promise<Buffer> {
 }
 
 /** The head-and-shoulders top of a full-body identity photo (person centred, facing the camera). */
+/** The head of a centred full-body portrait as a square, upscaled (more face pixels for identity). */
+const FACE_CROP = "crop=iw*0.34:iw*0.34:iw*0.33:ih*0.015,scale=640:640:flags=lanczos";
 async function cropFace(png: Buffer): Promise<Buffer> {
   const { execFile } = await import("node:child_process");
   return new Promise((resolve) => {
-    const p = execFile("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vf", "crop=iw*0.56:ih*0.3:iw*0.22:0", "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"], { encoding: "buffer", maxBuffer: 64 << 20 }, (err, stdout) => resolve(err ? png : (stdout as Buffer)));
+    const p = execFile("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vf", FACE_CROP, "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"], { encoding: "buffer", maxBuffer: 64 << 20 }, (err, stdout) => resolve(err ? png : (stdout as Buffer)));
     p.stdin?.end(png);
   });
 }

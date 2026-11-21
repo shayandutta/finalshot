@@ -18,3 +18,25 @@ describe("continuity prompt: the planned appearance is the source of truth", () 
     expect(CONTINUITY_SYSTEM).toMatch(/the other shots ARE the reference/);
   });
 });
+
+describe("continuity prompt v9: gaze and props", () => {
+  it("asks gaze and props only when the plan gives them", () => {
+    const base = { action: "eats", characters: [], frames: 1 };
+    const none = continuityPrompt(base);
+    expect(none).not.toMatch(/PLANNED GAZE|EARLIER IN THIS SCENE/);
+    const p = continuityPrompt({ ...base, gaze: "nobody looks into the camera", priorState: "the paratha is half eaten" });
+    expect(p).toMatch(/PLANNED GAZE \(answer "gaze"\): nobody looks into the camera/);
+    expect(p).toMatch(/EARLIER IN THIS SCENE \(answer "props": objects keep this state\): the paratha is half eaten/);
+    expect(CONTINUITY_SYSTEM).toMatch(/- gaze:/);
+    expect(CONTINUITY_SYSTEM).toMatch(/- props:/);
+  });
+});
+
+describe("judge v10: same person and same light as the previous shot", () => {
+  it("asks both against the previous shot image", async () => {
+    const { CONTINUITY_SYSTEM, continuityPrompt } = await import("./continuity");
+    expect(CONTINUITY_SYSTEM).toMatch(/samePerson: is the main person the SAME PERSON/);
+    expect(CONTINUITY_SYSTEM).toMatch(/sameLight: is it the SAME LIGHT/);
+    expect(continuityPrompt({ action: "a", characters: [], previousShot: true, frames: 1 } as never)).toMatch(/"samePerson" and "sameLight" against the PREVIOUS SHOT/);
+  });
+});

@@ -60,3 +60,20 @@ describe("references are not shots (supervisor review 1a, 1b)", () => {
     expect(keyframeGateProblems(v({ outfit: no("red coat, planned grey") }, 1), 1, { reference: "character" })).toHaveLength(1);
   });
 });
+
+describe("Step 2 planner checks", async () => {
+  const { checkDirections, checkShotList } = await import("./shotList");
+  it("a climb says which way (Ridge at Dawn s2 went down the slope)", () => {
+    expect(checkDirections({ shots: [{ id: "s2", action: "Maya scrambles up the steep rock face" }, { id: "s3", action: "She climbs the ridge" }] } as never)).toEqual([
+      expect.stringContaining('shot s3 "climbs" has no direction'),
+    ]);
+  });
+  it("a light event in one shot breaks the scene's light lock", () => {
+    const list = {
+      title: "t", characters: [], subjects: [], locks: [], beats: [], references: [], realPeople: [],
+      locations: [{ id: "l1", name: "Ridge", description: "rock", interior: false, light: "Faint amber glow before sunrise" }],
+      shots: [{ id: "s3", order: 1, characterIds: [], subjectIds: [], locationId: "l1", firstFrame: "Close-up, her eyes reflect a brilliant blinding burst of the rising sun", action: "She smiles", camera: "close", angle: "eye_level", facing: "side", cameraMove: "static", weight: 1, durationSec: 5, motion: "live" }],
+    };
+    expect(checkShotList(list as never).some((e) => /blinding/.test(e))).toBe(true);
+  });
+});

@@ -11,7 +11,7 @@
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v11"; // v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v12"; // v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -112,6 +112,11 @@ Rules:
   wardrobe, setting. Only what the text says: never add a lock the user didn't state. [] when there are none. Every lock must be honoured somewhere in the shots.
   An action lock keeps the user's own verb in the "action" of the shot(s) it applies to, in any form
   ("walks" -> "walks" or "walking", never "strides"; "drives" -> "driving", never "accelerates").
+- Direction: a verb with a direction says which way in the "action": climbs = moving UP toward the top
+  ("climbs up the rock towards the summit"), descends = moving down. A climb's last shot shows the
+  top: the summit edge or ridge line, with the person on it.
+- Light: a place has ONE light (its "light"). No shot describes the light changing or a light event
+  (a blinding sun burst, a camera flash, a lens flare); a shot later in the scene has the same light.
 - "order" numbers the shots 1, 2, 3 ... with no gaps.
 - "logline": one or two sentences that sell the film (no spoilers needed, no hype words).
 - All characters are fictional. Never describe a real person.

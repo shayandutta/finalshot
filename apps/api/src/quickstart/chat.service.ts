@@ -4,7 +4,7 @@ import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, devel
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
-  durationsFromPacing, normalizePlan, checkScript, checkFootwear, checkActionLocks, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
+  durationsFromPacing, normalizePlan, checkScript, checkFootwear, checkActionLocks, checkDirections, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -487,7 +487,7 @@ function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: numb
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {
-  return env.LLM_PROVIDER === "fixture" ? [] : [...checkFootwear(list, userText), ...checkActionLocks(list)];
+  return env.LLM_PROVIDER === "fixture" ? [] : [...checkFootwear(list, userText), ...checkActionLocks(list), ...checkDirections(list)];
 }
 
 /**

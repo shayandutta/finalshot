@@ -91,3 +91,22 @@ describe("judge v8: framing, emotion, surface; crowded places", () => {
     expect(keyframeGateProblems(wrong, 2, { crowd: true })[0]).toMatch(/main people: only one main person/);
   });
 });
+
+describe("A3 notes: gaze and props", () => {
+  it("gaze / props 'no' is amber (soft) and regenerates", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    for (const c of ["gaze", "props"] as const) {
+      const v = scoreShot(r({ checks: { ...r().checks, [c]: { answer: "no", reason: "x" } } }));
+      expect(v.score).toBe("amber");
+      expect(keyframeGateProblems(v, 1)).toEqual([`${c} doesn't match the plan: x`]);
+    }
+  });
+  it("a look into the camera only when the shot asks for it", async () => {
+    const { asksForCameraLook } = await import("./continuity");
+    expect(asksForCameraLook("She turns and looks straight into the camera, smiling")).toBe(true);
+    expect(asksForCameraLook("He stares at the lens")).toBe(true);
+    expect(asksForCameraLook("Medium shot, he speaks to camera")).toBe(true);
+    expect(asksForCameraLook("He looks at the paratha on the plate")).toBe(false);
+    expect(asksForCameraLook("Close-up, facing the camera, eyes on the letter")).toBe(false);
+  });
+});

@@ -187,6 +187,23 @@ describe("Quickstart session (Q2)", () => {
     expect(amb!.provider).toBe(live!.provider);
   });
 
+  it("the real approve path keeps the camera words, the scene light and the shot size on the nodes (not just in unit prompts)", async () => {
+    const s = await planned();
+    const plan = structuredClone(s.plan!) as NonNullable<typeof s.plan> & { shots: { order: number; cameraMoveText?: string; locationId: string | null }[]; locations: { id: string; light?: string }[] };
+    const shot = plan.shots.find((x) => x.order === 1)!;
+    shot.cameraMoveText = "slow orbit around her";
+    const loc = plan.locations.find((l) => l.id === shot.locationId)!;
+    loc.light = "Faint amber glow on the horizon before sunrise";
+    await prisma.quickstartSession.update({ where: { id: s.id }, data: { plan: plan as never } });
+    await chat.approve(user, s.id);
+    const nodes = await prisma.node.findMany({ where: { projectId: s.projectId, planKey: (shot as { id?: string }).id } });
+    const kf = nodes.find((n) => n.type === "shot_keyframe")!.params as Record<string, unknown>;
+    const video = nodes.find((n) => n.type === "shot_video")!.params as Record<string, unknown>;
+    expect(kf.cameraMoveText).toBe("slow orbit around her");
+    expect(video).toMatchObject({ cameraMoveText: "slow orbit around her", light: "Faint amber glow on the horizon before sunrise" });
+    expect(typeof video.camera).toBe("string");
+  });
+
   it("film file names", () => {
     expect(filmFileName("The Ascent")).toBe("The Ascent.mp4");
     expect(filmFileName('A/B: "quotes"?')).toBe("AB quotes.mp4");

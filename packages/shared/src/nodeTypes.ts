@@ -44,14 +44,17 @@ export const ParamsSchemas = {
     styleAssetKey: z.string().max(300).optional(), // the user's photo as colour/mood reference (role style)
     framingText: z.string().max(200).optional(), // the user's own size/lens/speed words, verbatim
     emotion: z.string().max(200).optional(), // the user's own emotion words; the judge checks the face
+    cameraMoveText: z.string().max(300).optional(), // the user's camera words, verbatim: the keyframe is the move's first instant
   }),
   shot_video: z.object({
     motionPrompt: z.string().min(1).max(2000),
     durationSec: z.number().int().min(1).max(10),
-    motion: z.enum(["live", "ambient"]).optional(), // ambient -> living still (still:ffmpeg)
+    motion: z.enum(["live", "ambient"]).optional(), // a plan note only: every shot is a video clip (the still is the GPU fallback)
     cameraMove: z.enum(CAMERA_MOVES).optional(),
     cameraMoveText: z.string().max(300).optional(), // the user's own words for the move, verbatim
     framingText: z.string().max(200).optional(), // "slow motion", "macro": the user's words, verbatim
+    light: z.string().max(300).optional(), // light lock: the scene's light line, word for word as in the keyframe
+    camera: z.enum(CAMERAS).optional(), // the shot size, for the lens line
   }),
   final_film: z.object({
     // ordered shot_video node ids; empty means "use edge order"

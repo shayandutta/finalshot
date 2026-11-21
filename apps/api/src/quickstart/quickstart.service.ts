@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { characterDescription, checkShotList, identityIds, ShotListSchema, type ShotList } from "@frameloop/shared";
+import { characterDescription, checkShotList, identityIds, ShotListSchema, stableJson, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -130,8 +130,11 @@ type Tx = Prisma.TransactionClient;
 const LIVING_STILL = "still:ffmpeg";
 /** A location whose image is the user's own photo (role "location"): copied, not generated. */
 const UPLOAD = "upload:reference";
-const videoParams = (shot: ShotList["shots"][number]) => ({
+const videoParams = (shot: ShotList["shots"][number], list: ShotList) => ({
   motionPrompt: shot.action, durationSec: shot.durationSec,
+  // light lock: the scene's light line, word for word as in the keyframe; and the shot size for the lens
+  ...(() => { const light = list.locations.find((l) => l.id === shot.locationId)?.light; return light ? { light } : {}; })(),
+  camera: shot.camera,
   ...(shot.motion === "ambient" ? { motion: "ambient" as const } : {}),
   ...(shot.cameraMove && shot.cameraMove !== "static" ? { cameraMove: shot.cameraMove } : {}),
   ...(shot.cameraMoveText ? { cameraMoveText: shot.cameraMoveText } : {}),
@@ -150,12 +153,12 @@ const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
 });
 
 /** Follow-up: update a shot video's params and (live <-> ambient) its renderer; unchanged = same hash. */
-async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number]) {
+async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number], list: ShotList) {
   const next: Record<string, unknown> = { ...(node.params as Record<string, unknown>), motionPrompt: shot.action, durationSec: shot.durationSec };
   if (shot.motion === "ambient") next.motion = "ambient"; else delete next.motion;
-  for (const k of ["cameraMove", "cameraMoveText", "framingText"] as const) delete next[k];
-  Object.assign(next, videoParams(shot));
-  if (JSON.stringify(next) !== JSON.stringify(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
+  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera"] as const) delete next[k];
+  Object.assign(next, videoParams(shot, list));
+  if (stableJson(next) !== stableJson(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
   const live = defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId);
   // every shot is a video-model clip (supervisor review P0.2: the living still jittered and moved off its
   // keyframe); a node left on the still from an older plan goes back to the live model
@@ -167,7 +170,7 @@ type NodeRow = Awaited<ReturnType<Tx["node"]["findMany"]>>[number];
 /** Update params only when they really changed (same params -> same hash -> output reused). */
 async function setParams(tx: Tx, node: NodeRow, params: Record<string, unknown>) {
   const next = { ...(node.params as Record<string, unknown>), ...params }; // keeps extras like tier: "final"
-  if (JSON.stringify(next) !== JSON.stringify(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
+  if (stableJson(next) !== stableJson(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
 }
 
 async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
@@ -229,13 +232,13 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     let kf: { id: string; type: string }, video: { id: string; type: string };
     if (old?.keyframe) {
       await setParams(tx, old.keyframe, keyframeParams(shot, list));
-      await setVideo(tx, old.video, shot);
+      await setVideo(tx, old.video, shot, list);
       if (old.video.planKey !== shot.id) await tx.node.updateMany({ where: { id: { in: [old.video.id, old.keyframe.id] } }, data: { planKey: shot.id } });
       kf = old.keyframe; video = old.video;
     } else {
       if (old) await remove([old.video.id]);
       kf = await createNodeIn(tx, projectId, "shot_keyframe", keyframeParams(shot, list), undefined, shot.id);
-      video = await createNodeIn(tx, projectId, "shot_video", videoParams(shot), undefined, shot.id);
+      video = await createNodeIn(tx, projectId, "shot_video", videoParams(shot, list), undefined, shot.id);
       await connectIn(tx, projectId, kf, video);
     }
     // the keyframe's inputs: exactly this shot's characters + place

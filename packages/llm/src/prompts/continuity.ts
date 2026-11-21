@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v8"; // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v10"; // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -47,9 +47,18 @@ Only when the plan below asks for them (otherwise leave them out):
 - emotion: does the face clearly show the PLANNED EMOTION? A neutral face is "no".
 - surface: is the place and the surface the subject stands or moves on what the plan says ("on the
   water" needs open water, not a pier, beach or ground)?
+- gaze: is the GAZE as planned? Unless the plan says the person looks into the camera, "no" when
+  anyone looks straight into the lens; eyes on the action, the place or each other are "yes".
+- props: do the objects show the STATE THEY ARE IN BY NOW (eaten food stays eaten, a torn letter stays
+  torn, a poured glass stays poured)? An object back in its earlier state is "no".
+- samePerson: is the main person the SAME PERSON as in the PREVIOUS SHOT image (same face shape, age,
+  features, hair)? A different face, even in the same clothes, is "no". "n/a" when either has nobody.
+- sameLight: is it the SAME LIGHT as the PREVIOUS SHOT image (same time of day, same light direction and
+  colour; no flash where the previous shot had none, no sunrise where it was still before dawn)?
 interior: true if the frames show an indoor space (a room, even with a window to the outside).
 accessories: when ACCESSORIES TO CHECK are listed, one entry per item: {"item": "...", "answer":
-"yes" if it is clearly visible on that person, else "no", "reason": "..."}.
+"yes" if it is clearly visible on that person, or if the shot's framing leaves that part of the body out
+of frame (gloves in a face close-up), else "no", "reason": "..."}.
 
 THE PLANNED APPEARANCE IS THE SOURCE OF TRUTH. When a character comes with a "PLANNED APPEARANCE"
 (face, hair, build, outfit, footwear), answer identity and outfit by comparing THIS shot's frames
@@ -92,6 +101,10 @@ export interface ContinuityPromptInput {
   emotion?: string;
   /** what the place/surface must be (location plates: the shots planned there) */
   surface?: string;
+  /** the planned gaze ("nobody looks into the camera" / "looks into the camera") */
+  gaze?: string;
+  /** what earlier shots at this place left behind (props keep that state) */
+  priorState?: string;
   /** bystanders belong in the place: count only the planned main people */
   crowd?: boolean;
   /** pairs: image numbering starts here (the second shot's images follow the first shot's) */
@@ -109,7 +122,7 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
   }
   if (input.location) lines.push(`Image ${n++}: location reference. ${input.location.description}`);
   for (let i = 0; i < (input.otherShots ?? 0); i++) lines.push(`Image ${n++}: a frame from ANOTHER shot of the same film (same character, same day, same clothes).`);
-  if (input.previousShot) lines.push(`Image ${n++}: the PREVIOUS SHOT (for the framing check only).`);
+  if (input.previousShot) lines.push(`Image ${n++}: the PREVIOUS SHOT (for the framing, samePerson and sameLight checks only).`);
   const count = input.frames ?? 4;
   const at = count === 4 ? ["start", "one third in", "two thirds in", "end"] : count === 1 ? ["the keyframe, a still image"] : Array.from({ length: count }, (_, i) => `frame ${i + 1}`);
   for (let i = 0; i < count; i++) lines.push(`Image ${n++}: shot frame ${i + 1} (${at[i]}).`);
@@ -118,7 +131,9 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.plannedPeople !== undefined ? [input.crowd ? `PLANNED NUMBER OF MAIN PEOPLE: ${input.plannedPeople}. Bystanders in the background belong to this place: peopleCount counts only the main people.` : `PLANNED NUMBER OF PEOPLE: ${input.plannedPeople}`] : []),
     ...(input.emotion ? [`PLANNED EMOTION (answer "emotion"): ${input.emotion}`] : []),
     ...(input.surface ? [`PLACE AND SURFACE (answer "surface"): ${input.surface}`] : []),
-    ...(input.previousShot ? ["Answer \"framing\" against the PREVIOUS SHOT image."] : []),
+    ...(input.gaze ? [`PLANNED GAZE (answer "gaze"): ${input.gaze}`] : []),
+    ...(input.priorState ? [`EARLIER IN THIS SCENE (answer "props": objects keep this state): ${input.priorState}`] : []),
+    ...(input.previousShot ? ["Answer \"framing\", \"samePerson\" and \"sameLight\" against the PREVIOUS SHOT image."] : []),
     ...(input.interior !== undefined ? [`The place is planned ${input.interior ? "INDOORS" : "OUTDOORS, in the open air"}.`] : []),
     ...(input.accessories?.length ? [`ACCESSORIES TO CHECK: ${input.accessories.join("; ")}`] : []),
   ];
