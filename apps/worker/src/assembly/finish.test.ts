@@ -1,0 +1,106 @@
+import { describe, expect, it, vi } from "vitest";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { FilmFinisher } from "@frameloop/providers";
+import { ModalFinishAdapter } from "@frameloop/providers";
+import { assembleFilm } from "./assemble";
+import { clipTiming, filmSegments, finishEnabled, finishFilm } from "./finish";
+
+const run = promisify(execFile);
+
+const clip = async (size: string, fps: number, frames: number) => {
+  const dir = await mkdtemp(join(tmpdir(), "fl-finish-test-"));
+  try {
+    const out = join(dir, "c.mp4");
+    await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", `testsrc=s=${size}:r=${fps}`, "-frames:v", String(frames), "-pix_fmt", "yuv420p", out]);
+    return await readFile(out);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
+
+const fakeFinisher = (impl: FilmFinisher["finish"]): FilmFinisher => ({ id: "fake:finish", finish: vi.fn(impl) });
+
+describe("finish step (A7)", () => {
+  it("is off by default and only an explicit flag or film option turns it on", () => {
+    expect(finishEnabled({})).toBe(false);
+    expect(finishEnabled({ FINISH_ENABLED: "0" })).toBe(false);
+    expect(finishEnabled({ FINISH_ENABLED: "1" })).toBe(true);
+    expect(finishEnabled({}, true)).toBe(true);
+    expect(finishEnabled({ FINISH_ENABLED: "1" }, false)).toBe(false);
+  });
+
+  it("off: the assembled film comes back byte-for-byte, the finisher is never called, nothing is recorded", async () => {
+    const film = await assembleFilm([await clip("320x240", 16, 17), await clip("320x240", 24, 12)], { width: 320, height: 240 });
+    const finisher = fakeFinisher(async () => { throw new Error("must not be called"); });
+    const out = await finishFilm(film, [], { enabled: finishEnabled({}), finisher });
+    expect(out.film).toBe(film);
+    expect(Buffer.compare(out.film, film)).toBe(0);
+    expect(out.record).toBeUndefined();
+    expect(finisher.finish).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it("on: calls the finisher with the film and its per-shot segments and returns the finished film", async () => {
+    const a = await clip("320x240", 16, 49), b = await clip("320x240", 24, 24);
+    const film = await assembleFilm([a, b], { width: 320, height: 240 });
+    const segments = filmSegments(await Promise.all([a, b].map(clipTiming)));
+    expect(segments).toEqual([{ frames: 74, srcFps: 16, srcFrames: 49 }, { frames: 24, srcFps: 24, srcFrames: 24 }]);
+    const finished = Buffer.from("finished film");
+    const finisher = fakeFinisher(async () => ({ bytes: finished, seconds: { total: 12 }, size: [1872, 1080], interpolatedFrames: 25, cold: false, usd: 0.004 }));
+    const out = await finishFilm(film, segments, { enabled: finishEnabled({ FINISH_ENABLED: "1" }), finisher });
+    expect(finisher.finish).toHaveBeenCalledWith(film, segments);
+    expect(out.film).toBe(finished);
+    expect(out.record).toMatchObject({ applied: true, provider: "fake:finish", size: [1872, 1080], usd: 0.004 });
+  }, 60_000);
+
+  it("failure falls back to the un-finished film and records why", async () => {
+    const film = Buffer.from("assembled film");
+    const finisher = fakeFinisher(async () => { throw new Error("Modal 500: CUDA out of memory"); });
+    const out = await finishFilm(film, [{ frames: 24, srcFps: 24 }], { enabled: true, finisher });
+    expect(out.film).toBe(film);
+    expect(out.record).toEqual({ applied: false, provider: "fake:finish", reason: "Modal 500: CUDA out of memory" });
+  });
+
+  it("on without a configured endpoint falls back and says so", async () => {
+    const film = Buffer.from("assembled film");
+    const out = await finishFilm(film, [], { enabled: true, finisher: null });
+    expect(out.film).toBe(film);
+    expect(out.record?.applied).toBe(false);
+    expect(out.record?.reason).toMatch(/MODAL_FINISH_URL/);
+  });
+
+  it("Modal adapter: submit, poll, decode; a failed call becomes a fallback reason", async () => {
+    const calls: string[] = [];
+    let polls = 0;
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.endsWith("/submit")) return new Response(JSON.stringify({ call_id: "fc-1" }));
+      polls++;
+      return new Response(JSON.stringify(polls < 2 ? { state: "running" } : { state: "succeeded", video_b64: Buffer.from("mp4").toString("base64"), seconds: { total: 30 }, size: [1872, 1080], interpolated_frames: 50, cold: true, usd_total: 0.02 }));
+    }) as typeof fetch;
+    const a = new ModalFinishAdapter({ url: "https://x.modal.run", proxyKey: "k", proxySecret: "s", fetchFn, pollMs: 1 });
+    const r = await a.finish(Buffer.from("film"), [{ frames: 74, srcFps: 16, srcFrames: 49 }]);
+    expect(r.bytes.toString()).toBe("mp4");
+    expect(r).toMatchObject({ size: [1872, 1080], interpolatedFrames: 50, usd: 0.02, cold: true });
+    expect(calls).toEqual(["POST https://x.modal.run/submit", "GET https://x.modal.run/result/fc-1", "GET https://x.modal.run/result/fc-1"]);
+
+    const failing = new ModalFinishAdapter({ url: "https://x.modal.run", proxyKey: "k", proxySecret: "s", pollMs: 1,
+      fetchFn: (async (url: string) => new Response(JSON.stringify(url.endsWith("/submit") ? { call_id: "fc-2" } : { state: "failed", error: "boom" }))) as typeof fetch });
+    const out = await finishFilm(Buffer.from("film"), [], { enabled: true, finisher: failing });
+    expect(out.record).toMatchObject({ applied: false, reason: "finish failed: boom" });
+  });
+});
+
+// Real Modal call (spends credit): LIVE_TESTS=1 with MODAL_FINISH_URL, MODAL_PROXY_KEY, MODAL_PROXY_SECRET set.
+describe.skipIf(process.env.LIVE_TESTS !== "1" || !process.env.MODAL_FINISH_URL)("finish step, live Modal", () => {
+  it("finishes a 2 s test film to 1080p 24 fps", async () => {
+    const film = await assembleFilm([await clip("832x480", 16, 33)], { width: 832, height: 480 });
+    const a = new ModalFinishAdapter({ url: process.env.MODAL_FINISH_URL!, proxyKey: process.env.MODAL_PROXY_KEY!, proxySecret: process.env.MODAL_PROXY_SECRET! });
+    const r = await a.finish(film, [{ frames: 50, srcFps: 16, srcFrames: 33 }]);
+    expect(r.size).toEqual([1872, 1080]);
+    expect(r.bytes.length).toBeGreaterThan(1000);
+  }, 15 * 60_000);
+});

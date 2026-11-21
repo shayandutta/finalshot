@@ -30,6 +30,19 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Finishing models (A7, `modal/frameloop_finish.py`, off by default)
+
+Run server-side on the user's own Modal account; weights are downloaded from their official release
+links into a Modal Volume, not redistributed with frameloop. See `docs/A7_FINISHING.md`.
+
+- **Real-ESRGAN** (https://github.com/xinntao/Real-ESRGAN), weights `RealESRGAN_x2plus.pth` from its
+  v0.2.1 release: BSD 3-Clause, Copyright (c) 2021, Xintao Wang. The generator architecture in
+  `modal/finish_core.py` is rewritten after basicsr's `RRDBNet` (https://github.com/XPixelGroup/BasicSR,
+  Apache-2.0).
+- **Practical-RIFE** (https://github.com/hzwer/Practical-RIFE), code at commit bbfd2ea and the 4.26
+  weights from its README: MIT, Copyright (c) 2021 hzwer ("The content of these links is under the
+  same MIT license as this project").
+
 ## Studied, not shipped
 
 OpenMontage (AGPL-3.0) and HoloCine (CC BY-NC-SA 4.0) are studied in `vendor-study/` (gitignored)

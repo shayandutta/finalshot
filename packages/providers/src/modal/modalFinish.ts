@@ -1,0 +1,70 @@
+import { PermanentError } from "../types";
+import { modalCall, type ModalOptions } from "./modalVideo";
+
+/** One shot inside the assembled film, in film (24 fps) frames, with the clip's own frame rate. */
+export interface FilmSegment {
+  frames: number;
+  srcFps: number;
+  srcFrames?: number;
+}
+
+export interface FinishResult {
+  bytes: Buffer;
+  /** seconds per stage as measured in the container (decode, interpolate, upscale, grade, encode, total) */
+  seconds: Record<string, number>;
+  size: [number, number];
+  interpolatedFrames: number;
+  cold: boolean;
+  usd: number;
+}
+
+/** What the worker needs from a finisher (a fake in tests, Modal in production). */
+export interface FilmFinisher {
+  readonly id: string;
+  finish(film: Buffer, segments: FilmSegment[]): Promise<FinishResult>;
+}
+
+/** L4 + 4 cores + 16 GiB, one container second (modal.com/pricing, 2026-11-21). */
+export const MODAL_FINISH_USD_PER_SEC = 0.000222 + 4 * 0.0000131 + 16 * 0.00000222;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * A7 finishing on the user's own Modal account (modal/frameloop_finish.py): Real-ESRGAN x2 to 1080p
+ * on the short edge at the film's own aspect, Practical-RIFE to 24 fps per shot, one generated grade
+ * LUT, audio kept. Submit, then poll until done (or `timeoutMs`).
+ */
+export class ModalFinishAdapter implements FilmFinisher {
+  readonly id = "modal:finish";
+
+  constructor(private readonly opts: Omit<ModalOptions, "model"> & { pollMs?: number; timeoutMs?: number }) {
+    if (!opts.url || !opts.proxyKey || !opts.proxySecret) throw new Error("set MODAL_FINISH_URL, MODAL_PROXY_KEY and MODAL_PROXY_SECRET in .env");
+  }
+
+  async finish(film: Buffer, segments: FilmSegment[]): Promise<FinishResult> {
+    const body = {
+      video_b64: film.toString("base64"),
+      segments: segments.map((s) => ({ frames: s.frames, src_fps: s.srcFps, src_frames: s.srcFrames ?? null })),
+      short_edge: 1080,
+      fps: 24,
+    };
+    const { call_id } = await modalCall(this.opts, "/submit", { method: "POST", body: JSON.stringify(body) });
+    const deadline = Date.now() + (this.opts.timeoutMs ?? 15 * 60_000);
+    for (;;) {
+      const r = await modalCall(this.opts, `/result/${encodeURIComponent(String(call_id))}`);
+      if (r.state === "succeeded") {
+        return {
+          bytes: Buffer.from(String(r.video_b64), "base64"),
+          seconds: (r.seconds ?? {}) as Record<string, number>,
+          size: (r.size ?? [0, 0]) as [number, number],
+          interpolatedFrames: Number(r.interpolated_frames ?? 0),
+          cold: !!r.cold,
+          usd: Number(r.usd_total ?? 0),
+        };
+      }
+      if (r.state === "failed") throw new PermanentError(`finish failed: ${String(r.error ?? "unknown")}`);
+      if (Date.now() > deadline) throw new PermanentError("finish timed out");
+      await sleep(this.opts.pollMs ?? 5000);
+    }
+  }
+}
