@@ -19,9 +19,15 @@ export interface FinishResult {
 }
 
 /** What the worker needs from a finisher (a fake in tests, Modal in production). */
+export interface FinishOptions {
+  /** upscale to 1080p; off by default (the look review found faces waxy), smoothing + grade ship alone */
+  upscale?: boolean;
+  upscaler?: "x2plus" | "general" | "lanczos";
+}
+
 export interface FilmFinisher {
   readonly id: string;
-  finish(film: Buffer, segments: FilmSegment[]): Promise<FinishResult>;
+  finish(film: Buffer, segments: FilmSegment[], options?: FinishOptions): Promise<FinishResult>;
 }
 
 /** L4 + 4 cores + 16 GiB, one container second (modal.com/pricing, 2026-11-21). */
@@ -30,8 +36,8 @@ export const MODAL_FINISH_USD_PER_SEC = 0.000222 + 4 * 0.0000131 + 16 * 0.000002
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * A7 finishing on the user's own Modal account (modal/frameloop_finish.py): Real-ESRGAN x2 to 1080p
- * on the short edge at the film's own aspect, Practical-RIFE to 24 fps per shot, one generated grade
+ * A7 finishing on the user's own Modal account (modal/frameloop_finish.py): Real-ESRGAN to 1080p
+ * (standard sizes, minimal centre crop; 1.5x path for 720p), Practical-RIFE to 24 fps per shot, one generated grade
  * LUT, audio kept. Submit, then poll until done (or `timeoutMs`).
  */
 export class ModalFinishAdapter implements FilmFinisher {
@@ -41,12 +47,14 @@ export class ModalFinishAdapter implements FilmFinisher {
     if (!opts.url || !opts.proxyKey || !opts.proxySecret) throw new Error("set MODAL_FINISH_URL, MODAL_PROXY_KEY and MODAL_PROXY_SECRET in .env");
   }
 
-  async finish(film: Buffer, segments: FilmSegment[]): Promise<FinishResult> {
+  async finish(film: Buffer, segments: FilmSegment[], options: FinishOptions = {}): Promise<FinishResult> {
     const body = {
       video_b64: film.toString("base64"),
       segments: segments.map((s) => ({ frames: s.frames, src_fps: s.srcFps, src_frames: s.srcFrames ?? null })),
       short_edge: 1080,
       fps: 24,
+      upscale: options.upscale ?? false,
+      ...(options.upscaler ? { upscaler: options.upscaler } : {}),
     };
     const { call_id } = await modalCall(this.opts, "/submit", { method: "POST", body: JSON.stringify(body) });
     const deadline = Date.now() + (this.opts.timeoutMs ?? 15 * 60_000);

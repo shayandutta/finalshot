@@ -6,7 +6,7 @@ import { completeJob, failJob } from "../generation/finalize";
 import { videoSizeFor } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { assembleFilm } from "./assemble";
-import { clipTiming, filmSegments, finishEnabled, finishFilm, finisherFromEnv } from "./finish";
+import { clipTiming, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv } from "./finish";
 
 const WAIT_MS = 3_000;
 const MAX_WAIT_MS = 48 * 60 * 60_000; // shots may wait for a daily quota reset
@@ -61,7 +61,7 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   let output = film;
   if (finishEnabled(process.env, filmParams.finish)) {
     const segments = filmSegments(await Promise.all(clips.map(clipTiming)));
-    const finished = await finishFilm(film, segments, { enabled: true, finisher: finisherFromEnv(process.env), logger: log });
+    const finished = await finishFilm(film, segments, { enabled: true, finisher: finisherFromEnv(process.env), logger: log, options: finishOptions(process.env) });
     output = finished.film;
     const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, finish: finished.record } as object } });

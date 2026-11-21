@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import type { FilmFinisher } from "@frameloop/providers";
 import { ModalFinishAdapter } from "@frameloop/providers";
 import { assembleFilm } from "./assemble";
-import { clipTiming, filmSegments, finishEnabled, finishFilm } from "./finish";
+import { clipTiming, filmSegments, finishEnabled, finishFilm, finishOptions } from "./finish";
 
 const run = promisify(execFile);
 
@@ -49,12 +49,20 @@ describe("finish step (A7)", () => {
     const segments = filmSegments(await Promise.all([a, b].map(clipTiming)));
     expect(segments).toEqual([{ frames: 74, srcFps: 16, srcFrames: 49 }, { frames: 24, srcFps: 24, srcFrames: 24 }]);
     const finished = Buffer.from("finished film");
-    const finisher = fakeFinisher(async () => ({ bytes: finished, seconds: { total: 12 }, size: [1872, 1080], interpolatedFrames: 25, cold: false, usd: 0.004 }));
+    const finisher = fakeFinisher(async () => ({ bytes: finished, seconds: { total: 12 }, size: [1920, 1080], interpolatedFrames: 25, cold: false, usd: 0.004 }));
     const out = await finishFilm(film, segments, { enabled: finishEnabled({ FINISH_ENABLED: "1" }), finisher });
-    expect(finisher.finish).toHaveBeenCalledWith(film, segments);
+    expect(finisher.finish).toHaveBeenCalledWith(film, segments, { upscale: false }); // smoothing + grade only by default
     expect(out.film).toBe(finished);
-    expect(out.record).toMatchObject({ applied: true, provider: "fake:finish", size: [1872, 1080], usd: 0.004 });
+    expect(out.record).toMatchObject({ applied: true, provider: "fake:finish", size: [1920, 1080], usd: 0.004 });
   }, 60_000);
+
+  it("upscaling is its own switch, off by default", () => {
+    expect(finishOptions({})).toEqual({ upscale: false });
+    expect(finishOptions({ FINISH_ENABLED: "1" })).toEqual({ upscale: false });
+    expect(finishOptions({ FINISH_UPSCALE: "1" })).toEqual({ upscale: true });
+    expect(finishOptions({ FINISH_UPSCALE: "1", FINISH_UPSCALER: "general" })).toEqual({ upscale: true, upscaler: "general" });
+    expect(finishOptions({ FINISH_UPSCALER: "bogus" })).toEqual({ upscale: false });
+  });
 
   it("failure falls back to the un-finished film and records why", async () => {
     const film = Buffer.from("assembled film");
@@ -77,14 +85,15 @@ describe("finish step (A7)", () => {
     let polls = 0;
     const fetchFn = (async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (init?.body) expect(JSON.parse(String(init.body))).toMatchObject({ upscale: false, segments: [{ frames: 74, src_fps: 16, src_frames: 49 }] });
       if (url.endsWith("/submit")) return new Response(JSON.stringify({ call_id: "fc-1" }));
       polls++;
-      return new Response(JSON.stringify(polls < 2 ? { state: "running" } : { state: "succeeded", video_b64: Buffer.from("mp4").toString("base64"), seconds: { total: 30 }, size: [1872, 1080], interpolated_frames: 50, cold: true, usd_total: 0.02 }));
+      return new Response(JSON.stringify(polls < 2 ? { state: "running" } : { state: "succeeded", video_b64: Buffer.from("mp4").toString("base64"), seconds: { total: 30 }, size: [1920, 1080], interpolated_frames: 50, cold: true, usd_total: 0.02 }));
     }) as typeof fetch;
     const a = new ModalFinishAdapter({ url: "https://x.modal.run", proxyKey: "k", proxySecret: "s", fetchFn, pollMs: 1 });
     const r = await a.finish(Buffer.from("film"), [{ frames: 74, srcFps: 16, srcFrames: 49 }]);
     expect(r.bytes.toString()).toBe("mp4");
-    expect(r).toMatchObject({ size: [1872, 1080], interpolatedFrames: 50, usd: 0.02, cold: true });
+    expect(r).toMatchObject({ size: [1920, 1080], interpolatedFrames: 50, usd: 0.02, cold: true });
     expect(calls).toEqual(["POST https://x.modal.run/submit", "GET https://x.modal.run/result/fc-1", "GET https://x.modal.run/result/fc-1"]);
 
     const failing = new ModalFinishAdapter({ url: "https://x.modal.run", proxyKey: "k", proxySecret: "s", pollMs: 1,
@@ -100,7 +109,7 @@ describe.skipIf(process.env.LIVE_TESTS !== "1" || !process.env.MODAL_FINISH_URL)
     const film = await assembleFilm([await clip("832x480", 16, 33)], { width: 832, height: 480 });
     const a = new ModalFinishAdapter({ url: process.env.MODAL_FINISH_URL!, proxyKey: process.env.MODAL_PROXY_KEY!, proxySecret: process.env.MODAL_PROXY_SECRET! });
     const r = await a.finish(film, [{ frames: 50, srcFps: 16, srcFrames: 33 }]);
-    expect(r.size).toEqual([1872, 1080]);
+    expect(r.size).toEqual([1920, 1080]);
     expect(r.bytes.length).toBeGreaterThan(1000);
   }, 15 * 60_000);
 });

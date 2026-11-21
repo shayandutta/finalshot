@@ -1,4 +1,4 @@
-import { ModalFinishAdapter, type FilmFinisher, type FilmSegment } from "@frameloop/providers";
+import { ModalFinishAdapter, type FilmFinisher, type FilmSegment, type FinishOptions } from "@frameloop/providers";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import { FILM } from "./assemble";
 const run = promisify(execFile);
 
 /**
- * A7 finishing (docs/A7_FINISHING.md): after assembly, upscale to 1080p at the film's own aspect,
+ * A7 finishing (docs/A7_FINISHING.md): after assembly, upscale to 1080p (1920x1080 / 1080x1920, minimal centre crop),
  * interpolate each shot to 24 fps, one grade. OFF by default until the look is approved:
  * FINISH_ENABLED=1 turns it on for every film, a film's params.finish = true / false overrides.
  * Off -> the assembled film is returned untouched (same Buffer). Any failure -> the un-finished film,
@@ -20,6 +20,15 @@ export interface FinishOutcome {
   film: Buffer;
   /** what happened, for the job record; undefined when finishing is off (nothing recorded) */
   record?: { applied: boolean; provider?: string; reason?: string; seconds?: Record<string, number>; size?: [number, number]; usd?: number };
+}
+
+/** Upscaling is its own switch, off by default: FINISH_UPSCALE=1 (FINISH_UPSCALER=x2plus|general|lanczos). */
+export function finishOptions(env: NodeJS.ProcessEnv): FinishOptions {
+  const upscaler = env.FINISH_UPSCALER;
+  return {
+    upscale: env.FINISH_UPSCALE === "1",
+    ...(upscaler === "x2plus" || upscaler === "general" || upscaler === "lanczos" ? { upscaler } : {}),
+  };
 }
 
 export function finishEnabled(env: NodeJS.ProcessEnv, filmParam?: boolean): boolean {
@@ -60,7 +69,7 @@ export async function clipTiming(clip: Buffer): Promise<{ duration: number; fps:
 export async function finishFilm(
   film: Buffer,
   segments: FilmSegment[],
-  opts: { enabled: boolean; finisher: FilmFinisher | null; logger?: Logger },
+  opts: { enabled: boolean; finisher: FilmFinisher | null; logger?: Logger; options?: FinishOptions },
 ): Promise<FinishOutcome> {
   if (!opts.enabled) return { film };
   if (!opts.finisher) {
@@ -69,7 +78,7 @@ export async function finishFilm(
     return { film, record: { applied: false, reason } };
   }
   try {
-    const r = await opts.finisher.finish(film, segments);
+    const r = await opts.finisher.finish(film, segments, opts.options ?? { upscale: false });
     if (!r.bytes.length) throw new Error("finisher returned an empty film");
     opts.logger?.info({ seconds: r.seconds, size: r.size, usd: r.usd }, "film finished");
     return { film: r.bytes, record: { applied: true, provider: opts.finisher.id, seconds: r.seconds, size: r.size, usd: r.usd } };
