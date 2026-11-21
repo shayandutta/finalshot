@@ -107,7 +107,7 @@ describe("keyframe gate", () => {
     const info = await probeVideo(await deps.storage.get(job.outputKey!));
     expect(info.audio).toBe(true);
     expect(Math.abs(info.duration - 3)).toBeLessThan(0.1);
-  }, 60_000);
+  }, 240_000); // 4x supersampled zoompan (no shake) takes ~45 s per 5 s of 720p
 });
 
 describe("keyframeGateProblems", () => {
@@ -119,7 +119,7 @@ describe("keyframeGateProblems", () => {
     expect(keyframeGateProblems(v({ people: 2 }), 1)).toEqual(["2 people in frame, 1 planned"]);
     expect(keyframeGateProblems(v({ people: 2 }), 2)).toEqual([]);
     expect(keyframeGateProblems(v({ people: 0 }), 1)).toEqual(["0 people in frame, 1 planned"]);
-  }, 240_000); // 4x supersampled zoompan (no shake) takes ~45 s per 5 s of 720p
+  });
   it("hard fails and a shot that misses its plan block; a soft no (outfit) is amber, not a block", () => {
     expect(keyframeGateProblems(v({ medium: "anime" }), 1)).toEqual(["looks like anime, not a photograph"]);
     expect(keyframeGateProblems(v({ checks: { ...checks, action: { answer: "no", reason: "faces the camera" } } }), 1)).toEqual(["action doesn't match the plan: faces the camera"]);
