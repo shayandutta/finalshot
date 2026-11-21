@@ -1,6 +1,6 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { keyframeGateProblems, type ShotVerdict } from "@frameloop/shared";
+import { isPublicPlace, keyframeGateProblems, saysAlone, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { judgeShotPaired as judgeShot } from "../continuity/judge";
@@ -40,6 +40,9 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   const text = (n: Node) => String((n.params as { description?: string }).description ?? "");
   const params = args.node.params as { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string };
   const lp = location ? (location.params as { interior?: boolean; crowd?: boolean }) : undefined;
+  // supervisor review item 3: the people count means the main characters; passers-by are allowed in a
+  // public place (a street, a market, a bus) unless the shot or place says alone / empty
+  const crowd = !!lp?.crowd || (!!location && isPublicPlace(`${String((location.params as { name?: string }).name ?? "")} ${text(location)}`) && !saysAlone(`${text(location)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
   const previous = await previousShotImage(deps, args.node);
   const project = await deps.prisma.project.findUnique({ where: { id: args.projectId }, select: { judgeModel: true } });
   let verdict: ShotVerdict;
@@ -57,7 +60,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       accessories: params.accessories,
       ...(previous ? { previousShot: previous } : {}),
       ...(params.emotion ? { emotion: params.emotion } : {}),
-      ...(lp?.crowd ? { crowd: true } : {}),
+      ...(crowd ? { crowd: true } : {}),
       model: project?.judgeModel ?? undefined,
       projectId: args.projectId,
     });
@@ -68,7 +71,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   // planned people: every person in the shot (recurring ones have a reference, one-shot ones only text)
   const planned = typeof params.people === "number" ? params.people : characters.length;
   const interior = location ? (location.params as { interior?: boolean }).interior : undefined;
-  const problems = keyframeGateProblems(verdict, planned, { interior, crowd: !!lp?.crowd });
+  const problems = keyframeGateProblems(verdict, planned, { interior, crowd });
   // R3 distinctness (programmatic): never the same picture as another shot of this film
   const duplicateOf = await duplicateOfOther(deps, args.node, args.image);
   if (duplicateOf) problems.push(`the same picture as another shot (composition ${duplicateOf.similarity.toFixed(2)}): change size, angle or placement`);
@@ -151,7 +154,8 @@ async function gateReference(deps: Deps, args: { node: Node; image: Buffer; proj
   // identity/outfit scores mean nothing without references: only medium + people count
   // a crowded place (a busy market) may show bystanders: that's a warning, not a failure
   const crowd = args.node.type === "location_ref" && !!lp.crowd;
-  const all = keyframeGateProblems({ ...verdict, score: "green" }, planned);
+  const reference = args.node.type === "location_ref" ? "place" as const : !kind || kind === "person" ? "character" as const : "object" as const;
+  const all = keyframeGateProblems({ ...verdict, score: "green" }, planned, { reference });
   const problems = crowd ? all.filter((p) => !/people in frame|person in frame/.test(p)) : all;
   const r = result(problems, planned, verdict, await hueWarnings(args.image));
   return crowd && verdict.people > 0 ? { ...r, warnings: [...r.warnings, `${verdict.people} bystanders (a crowded place)`] } : r;
@@ -165,7 +169,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } = v;
-  const soft = (p: string) => /^(camera size|pose|action|framing|emotion|surface) doesn't match the plan|^accessory missing/.test(p);
+  const soft = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy) doesn't match the plan|^accessory missing/.test(p);
   return { ok: problems.length === 0, problems, hard: problems.some((p) => !soft(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } };
 }
 

@@ -11,7 +11,7 @@
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v10"; // v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v11"; // v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -42,7 +42,9 @@ Rules:
 - Give every character and location a short id (like "c1", "l1") and a visual description.
   The description is reused in every shot, so describe what stays the same, not what happens.
 - Every character also gets a LOCKED "appearance": face, hair (colour + style), build,
-  outfit (every visible garment with colours), footwear (exact shoes, or "barefoot"), and
+  outfit (every visible garment with colours), footwear (exact shoes that fit the place and what they
+  do: hiking boots on a mountain, trainers for a run, slippers or socks at home or in bed; "barefoot"
+  only when the user's text says barefoot), and
   "accessories": things they always wear or carry that must never disappear ("wire-rimmed
   glasses", "a red wool scarf"); [] when none.
   It is the same in every shot: nobody changes clothes, takes shoes off or changes hair.
@@ -82,6 +84,13 @@ Rules:
   vibrant, storybook, anime, cartoon or illustration.
 - "camera" is the shot size: wide, medium, close or over_shoulder. Two shots that follow each other
   in the same place always differ in size ("camera") or "angle"; two shots never show the same framing.
+- Flow: every shot differs from the one before in its ACTION (something new happens), its PLACE, or
+  BOTH its size and its angle. Never repeat the previous shot's action from a slightly different
+  framing (the car still driving the same curve, the door opened a second time, the same pose seen
+  closer): move the action on, or cut the shot.
+- Props: an object someone holds, uses or puts down (a mug, an envelope, a box, a fishing rod) stays
+  in every later shot of that scene, in the state the last shot left it (on the table, open, half
+  full). Put it in the firstFrame of each of those shots.
 - "motion": every shot with people is "live" (real movement, ONE simple, physically clear motion).
   "ambient" is only for a shot with no people where a nearly still image is enough (an empty
   landscape, a candle, a building).
@@ -91,7 +100,8 @@ Rules:
   every shot in that place, so the light never changes between them. An outdoor place mentions only
   open-air things: sky, weather, terrain. The "description" names the surface the people or things
   stand or move on ("open water reaching the camera", "wet sand", "a rocky ridge").
-  "crowd": true when bystanders belong in the place (a busy market, a crowded street), else leave it out.
+  "crowd": true when passers-by belong in the place (a street, a market, a station, a bus, a café),
+  unless the user's text says alone or empty; else leave it out.
 - Describe what is there, never what is absent: image and video models ignore "no" and "without".
 - Do not choose seconds. Give each shot a "weight" (1 = short, 2 = normal, 3 = long); the
   lengths are worked out for you. Plan exactly the number of shots you are asked for.
@@ -100,6 +110,8 @@ Rules:
   emotions ("tears up"), style ("cinematic"), named actions ("look around like a wanderer"),
   wardrobe, setting ("misty landscape"). Kinds: camera_move, framing, emotion, style, action,
   wardrobe, setting. Only what the text says: never add a lock the user didn't state. [] when there are none. Every lock must be honoured somewhere in the shots.
+  An action lock keeps the user's own verb in the "action" of the shot(s) it applies to, in any form
+  ("walks" -> "walks" or "walking", never "strides"; "drives" -> "driving", never "accelerates").
 - "order" numbers the shots 1, 2, 3 ... with no gaps.
 - "logline": one or two sentences that sell the film (no spoilers needed, no hype words).
 - All characters are fictional. Never describe a real person.

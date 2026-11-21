@@ -23,6 +23,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 const MAX_WAIT_MS = 60_000;
 
+/** Waits after a 503 / UNAVAILABLE ("model is experiencing high demand") before the next try. */
+export const OVERLOAD_DELAYS_MS = [30_000, 120_000, 300_000];
+
 /** Google's own "retry in N s" hint, from the error text (RetryInfo.retryDelay or the message). */
 export function retryDelayMs(message: string): number | undefined {
   const m = /"retryDelay"\s*:\s*"([\d.]+)s"/.exec(message) ?? /retry in ([\d.]+)\s*s/i.exec(message);
@@ -119,6 +122,16 @@ export class GeminiTransport implements LlmTransport {
         if (quota && asked !== undefined && asked > MAX_WAIT_MS) {
           report({}); // a daily limit: no point waiting here
           throw new QuotaExceededError(`Gemini quota reached (${model}), resumes in ~${Math.ceil(asked / 60_000)} min`, asked);
+        }
+        // 503 "high demand" on the free tier passes in minutes, not seconds: 30 s, 2 min, 5 min, then fail
+        // (3 gallery ideas lost their plans to it on 2026-11-21)
+        const overloaded = status === 503 || /"status"\s*:\s*"UNAVAILABLE"|high demand|overloaded/i.test(message);
+        if (overloaded) {
+          if (attempt >= OVERLOAD_DELAYS_MS.length) { report({}); throw err; }
+          const delay = OVERLOAD_DELAYS_MS[attempt]!;
+          report({ retryInMs: delay, final: false });
+          await wait(delay);
+          continue;
         }
         if (attempt >= (network ? Math.min(maxRetries, 2) : maxRetries)) {
           report({});

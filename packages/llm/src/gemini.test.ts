@@ -133,3 +133,16 @@ describe("GeminiTransport: judge quota fallback", () => {
     expect(j.calls).toEqual(["lite"]);
   });
 });
+
+describe("GeminiTransport: 503 high demand", () => {
+  const busy = { status: 503, message: '{"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}' };
+  it("waits 30 s, 2 min, 5 min before giving up", async () => {
+    const ok = transport([busy, busy]);
+    expect((await ok.t.complete(req("shotlist"))).text).toBe('{"ok":true}');
+    expect(ok.slept).toEqual([30_000, 120_000]);
+    const fail = transport([busy, busy, busy, busy, busy]);
+    await expect(fail.t.complete(req("shotlist"))).rejects.toThrow(/high demand/);
+    expect(fail.slept).toEqual([30_000, 120_000, 300_000]);
+    expect(fail.calls).toHaveLength(4);
+  });
+});

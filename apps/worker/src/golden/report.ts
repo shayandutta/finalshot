@@ -47,9 +47,10 @@ function storyboard(r: IdeaResult): string {
     return `<figure>${k ? `<img src="${r.run.idea.id}/${k.file}" alt="${esc(s.id)}">` : `<div class="miss">not made</div>`}<figcaption><b>${esc(b ? b.kind.toUpperCase() : "no beat")}</b> · ${esc(s.id)} · ${esc(s.camera)} · ${s.durationSec}s<br>${esc(s.change?.text ?? s.action)}</figcaption></figure>`;
   });
   const gallery = r.run.galleryShots?.length
-    ? `<p class="t">Gallery video (${r.run.galleryShots.length} shots):</p><div class="sb">${r.run.galleryShots.map((g) => `<figure><img src="${r.run.idea.id}/${g.file}" alt="gallery ${g.index + 1}"><figcaption><b>GALLERY ${g.index + 1}</b> · ${esc(g.size ?? "?")} · ${g.durationSec.toFixed(1)}s${g.cameraMove !== "static" ? ` · ${esc(g.cameraMove)}` : ""}<br>${esc(g.action ?? "")}</figcaption></figure>`).join("")}</div>`
+    ? `<p class="t">Keyframe (the gallery video, ${r.run.galleryShots.length} shots):</p><div class="sb">${r.run.galleryShots.map((g) => `<figure><img src="${r.run.idea.id}/${g.file}" alt="gallery ${g.index + 1}"><figcaption><b>GALLERY ${g.index + 1}</b> · ${esc(g.size ?? "?")} · ${g.durationSec.toFixed(1)}s${g.cameraMove !== "static" ? ` · ${esc(g.cameraMove)}` : ""}<br>${esc(g.action ?? "")}</figcaption></figure>`).join("")}</div>`
     : "";
-  return `<p class="t">Ours (${plan.shots.length} shots):</p><div class="sb">${cells.join("")}</div>${gallery}`;
+  // gallery films: the Keyframe row first, ours right under it (supervisor review item 6)
+  return `${gallery}<p class="t">Ours (${plan.shots.length} shots):</p><div class="sb">${cells.join("")}</div>`;
 }
 
 /** index.html for the whole run (also listed in /admin/golden). */

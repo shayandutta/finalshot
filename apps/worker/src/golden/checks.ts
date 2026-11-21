@@ -1,4 +1,4 @@
-import { clipPlan, videoSizeFor } from "@frameloop/shared";
+import { clipPlan, verbInText, videoSizeFor } from "@frameloop/shared";
 import { join } from "node:path";
 import { imageSsim } from "./media";
 import type { LedgerEntry, Metrics, RunRecord } from "./types";
@@ -124,7 +124,8 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
   const kfJobs = run.jobs.filter((j) => j.type === "shot_keyframe" && j.status === "succeeded");
   const planLocks = (plan as { locks?: { kind: string; text: string }[] } | null)?.locks ?? [];
   for (const a of idea.locks.actions ?? []) {
-    const inPlan = !!plan && (planLocks.some((l) => has(l.text, a)) || has(planText, stem(a.split(" ")[0]!)));
+    // the verb by word stem over every shot's action and first frame ("walks" = "walking"), not a substring
+    const inPlan = !!plan && (planLocks.some((l) => has(l.text, a)) || verbInText(a, plan.shots.map((x) => `${x.action} ${x.firstFrame}`).join(" ")));
     const noes = kfJobs.map((j) => finalGate(j)?.action).filter((c) => c?.answer === "no");
     add(`action.${a}`, `Action "${a}" planned and posed`, plan ? inPlan && noes.length === 0 : false,
       plan ? `plan: ${inPlan ? "yes" : "no"}; judge: ${kfJobs.length ? (noes.length ? `no (${noes.map((c) => c!.reason).join("; ").slice(0, 160)})` : "yes") : "no keyframes"}` : "no plan");
@@ -211,9 +212,4 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
       costUsd: Math.round(cost * 10000) / 10000, minutes: Math.round(minutes * 10) / 10,
     },
   };
-}
-
-/** "climbs" -> "climb", "eating" -> "eat", "haggles" -> "haggl": a loose verb match for the plan text. */
-function stem(word: string): string {
-  return word.toLowerCase().replace(/(ing|es|s)$/, "");
 }

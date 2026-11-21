@@ -39,9 +39,20 @@ describe("structured()", () => {
     const t = scripted(["not json at all", '{"title": 5}', '{"title": "x"}']);
     const llm = new LlmClient(t);
     await expect(llm.structured(ShotListSchema, req("script"))).rejects.toBeInstanceOf(LlmOutputError);
-    expect(t.calls).toHaveLength(3); // 1 try + max 2 repairs
-    expect(t.calls[1]).toContain("not valid JSON");
+    expect(t.calls).toHaveLength(4); // 1 resend of the non-JSON reply + 1 try + max 2 repairs
+    expect(t.calls[1]).toBe("script"); // the unparseable reply is resent unchanged, not repaired
     expect(t.calls[2]).toContain("title");
+  });
+
+  it("resends a non-JSON reply twice before it counts as a repair", async () => {
+    const { z } = await import("zod");
+    const ok = new LlmClient(scripted(["", "cut off {", '{"a":1}']));
+    const r = await ok.structured(z.object({ a: z.number() }), { purpose: "t", system: "s", prompt: "p" });
+    expect(r).toMatchObject({ value: { a: 1 }, repairs: 0 });
+    const t = scripted(["", "", "", '{"a":1}']);
+    const r2 = await new LlmClient(t).structured(z.object({ a: z.number() }), { purpose: "t", system: "s", prompt: "p" });
+    expect(r2.repairs).toBe(1);
+    expect(t.calls[3]).toContain("not valid JSON");
   });
 
   it("strips markdown fences around JSON", async () => {

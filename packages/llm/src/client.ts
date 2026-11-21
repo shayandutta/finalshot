@@ -83,6 +83,7 @@ export class LlmClient {
         if (cached.errors.length === 0) return { value: cached.value as z.infer<S>, repairs: 0, model: "cache" };
       }
     }
+    let resends = 0;
     for (let attempt = 0; attempt <= max; attempt++) {
       await this.hooks.beforeCall?.({ projectId: req.projectId, purpose: req.purpose });
       const res = await this.transport.complete({ purpose: req.purpose, system: req.system, prompt, images: req.images, jsonSchema, attempt, ...(req.model ? { model: req.model } : {}) });
@@ -103,11 +104,22 @@ export class LlmClient {
         return { value: result.value as z.infer<S>, repairs: attempt, model: res.model };
       }
 
+      // not JSON at all (an empty or cut-off reply, even in JSON-schema mode): ask the same thing again,
+      // up to JSON_RESENDS times, before it counts as a repair (ice-cream-kidnapper-structure, 2026-11-21)
+      if (errors[0] === NOT_JSON && resends < JSON_RESENDS) {
+        resends++;
+        attempt--;
+        continue;
+      }
       prompt = repairPrompt(req.prompt, res.text, errors);
     }
     throw new LlmOutputError(`model output still invalid after ${max} repairs: ${errors.slice(0, 3).join("; ")}`, errors);
   }
 }
+
+const NOT_JSON = "the reply was not valid JSON; return a single JSON object and nothing else";
+/** Unparseable replies resent with the same prompt before the repair loop starts counting. */
+export const JSON_RESENDS = 2;
 
 /** Parse + Zod + extra checks. Returns readable errors instead of throwing. */
 export function validate<T>(schema: z.ZodType<T>, text: string, check?: (v: T) => string[]): { value?: T; errors: string[] } {
@@ -115,7 +127,7 @@ export function validate<T>(schema: z.ZodType<T>, text: string, check?: (v: T) =
   try {
     json = JSON.parse(stripFences(text));
   } catch {
-    return { errors: ["the reply was not valid JSON; return a single JSON object and nothing else"] };
+    return { errors: [NOT_JSON] };
   }
   const parsed = schema.safeParse(json);
   if (!parsed.success) {

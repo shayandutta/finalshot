@@ -4,7 +4,7 @@ import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, devel
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
-  durationsFromPacing, normalizePlan, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
+  durationsFromPacing, normalizePlan, checkScript, checkFootwear, checkActionLocks, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -313,7 +313,8 @@ export class QuickstartChatService implements OnModuleDestroy {
           ? (await this.llm.client.structured(StorySchema, { purpose: "story", system: DEVELOP_STORY_SYSTEM, prompt: developStoryPrompt(text, requirement), projectId })).value
           : undefined;
         const storyText = story ? `${story.title}\n${story.logline}\nSetting: ${story.setting}\nGoal: ${story.goal}\nCharacters: ${story.characters.map((c) => `${c.name} (${c.traits}; wants: ${c.motivation})`).join("; ") || "none"}\n\n${story.narrative}` : text;
-        const script = (await this.llm.client.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement), projectId })).value.scenes;
+        // the scene count scales with the film's length (a 60 s film may need more than 6 scenes)
+        const script = (await this.llm.client.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement), projectId, check: (v) => checkScript(v.scenes, s.durationSec) })).value.scenes;
         return { value: { story, script }, note: `${story ? `"${story.title}" · ` : inputKind === "idea" ? "full story: no story step · " : ""}${script.length} scene${script.length > 1 ? "s" : ""}` };
       });
       const { value: planned, repairs } = await step("plan", async () => {
@@ -322,7 +323,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           system: SHOTLIST_SYSTEM,
           prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
-          check: (l) => [...checkShotList(normalizePlan(l), { story: true }), ...lengthCheck(l, s.durationSec, clipSec)],
+          check: (l) => [...checkShotList(normalizePlan(l), { story: true }), ...lengthCheck(l, s.durationSec, clipSec, shotRange), ...planTextChecks(l, text)],
           maxRepairs: 4,
         });
         r.value = normalizePlan(r.value);
@@ -334,7 +335,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
-        const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec)];
+        const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...planTextChecks(planned, text)];
         if (problems.length) throw new Error(problems[0]);
         return { value: null, note: repairs ? `Fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : "schema and references valid" };
       });
@@ -479,8 +480,14 @@ function attachReferences(plan: ShotList, refs: { assetId: string; assetKey: str
 }
 
 /** Replayed fixtures (LLM_PROVIDER=fixture) are fixed 20s plans, so only real LLM plans are held to the chosen length. */
-function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: number, clipSec?: number): string[] {
-  return env.LLM_PROVIDER === "fixture" ? [] : checkTargetLength(list, target, clipSec);
+function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: number, clipSec?: number, range?: { min: number; max: number }): string[] {
+  // a structure reference's shot count (shotRange) wins over the 3-5 s rule, as the prompt says
+  return env.LLM_PROVIDER === "fixture" ? [] : checkTargetLength(list, target, clipSec, range);
+}
+
+/** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
+function planTextChecks(list: ShotList, userText: string): string[] {
+  return env.LLM_PROVIDER === "fixture" ? [] : [...checkFootwear(list, userText), ...checkActionLocks(list)];
 }
 
 /**

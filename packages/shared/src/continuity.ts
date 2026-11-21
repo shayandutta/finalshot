@@ -99,7 +99,7 @@ export const isWeakerJudge = (model?: string | null) => !!model && /lite/i.test(
  * the people planned for the shot (no copies of one person) and the judge does not call it red.
  * Returns the problems; empty = pass.
  */
-export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: { photographic?: boolean; interior?: boolean; crowd?: boolean } = {}): string[] {
+export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: { photographic?: boolean; interior?: boolean; crowd?: boolean; reference?: "character" | "place" | "object" } = {}): string[] {
   const problems: string[] = [];
   // hard fails (red)
   if ((opts.photographic ?? true) && v.medium !== "photograph") problems.push(`looks like ${v.medium.replace("_", " ")}, not a photograph`);
@@ -107,6 +107,18 @@ export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts
   // a crowded place (a busy market): bystanders are expected, so the judge counts only the main people
   else if (opts.crowd ? v.checks?.peopleCount?.answer === "no" : v.people !== plannedPeople) problems.push(opts.crowd ? `main people: ${v.checks?.peopleCount?.reason ?? "wrong count"} (${plannedPeople} planned)` : `${v.people} ${v.people === 1 ? "person" : "people"} in frame, ${plannedPeople} planned`);
   if (opts.interior !== undefined && v.interior !== undefined && v.interior !== opts.interior) problems.push(opts.interior ? "outdoors, but the place is indoors" : "indoors, but the place is outdoors");
+  // references are not shots (supervisor review 1a/1b, 2026-11-21): a place plate is an EMPTY place
+  // (never judged on a shot's size, pose or action: "Arthur is missing" failed paratha's kitchen), and a
+  // character sheet is judged on identity, outfit and anatomy only ("studio floor instead of sprinting
+  // across water" killed ocean-runner's sheet)
+  if (opts.reference) {
+    const keep: readonly string[] = opts.reference === "character" ? ["identity", "outfit", "anatomy"] : opts.reference === "place" ? ["surface"] : [];
+    for (const c of keep) {
+      const a = (v.checks as Record<string, { answer: string; reason: string } | undefined> | undefined)?.[c];
+      if (a?.answer === "no") problems.push(`${c} doesn't match the plan: ${a.reason}`);
+    }
+    return problems;
+  }
   // the planned shot (R3): camera size, pose/facing, first moment of the action; named accessories
   for (const c of ["cameraSize", "pose", "action"] as const) {
     const a = v.checks?.[c];

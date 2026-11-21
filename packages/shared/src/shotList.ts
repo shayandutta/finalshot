@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { verbInText } from "./words";
 import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
@@ -123,7 +124,17 @@ export type Story = z.infer<typeof StorySchema>;
 export const RefSelectionSchema = z.object({
   shots: z.array(z.object({ shotId: z.string().min(1).max(40), images: z.array(z.number().int().min(0).max(40)).max(8), reason: z.string().min(1).max(400) })).max(20),
 });
-export const ScriptSchema = z.object({ scenes: z.array(z.string().min(1).max(2000)).min(1).max(6) });
+// the scene count scales with the film (scriptSceneMax): 20 is only the schema's outer bound
+export const ScriptSchema = z.object({ scenes: z.array(z.string().min(1).max(2000)).min(1).max(20) });
+
+/** Most script scenes for a film: 6, or one per 5 s for longer films (a 60 s film may have 12). */
+export function scriptSceneMax(durationSec: number): number {
+  return Math.max(6, Math.ceil(durationSec / 5));
+}
+export function checkScript(scenes: string[], durationSec: number): string[] {
+  const max = scriptSceneMax(durationSec);
+  return scenes.length > max ? [`write at most ${max} scenes for this ${durationSec}s film (got ${scenes.length})`] : [];
+}
 
 export const ShotListSchema = z.object({
   title: z.string().min(1).max(200),
@@ -137,7 +148,7 @@ export const ShotListSchema = z.object({
   beats: z.array(BeatSchema).max(5).default([]), // A2.5: planned first; every shot maps to one
   // the screenwriter stage's output (set by code, never by the shot-list LLM): shown on the plan card + ledger
   story: StorySchema.optional(),
-  script: z.array(z.string().max(2000)).max(6).optional(),
+  script: z.array(z.string().max(2000)).max(20).optional(),
   // the user's reference photos and what each is for (set by code after planning, never by the LLM)
   references: z.array(z.object({
     assetId: z.string(), assetKey: z.string(), role: z.enum(["location", "character", "subject", "style"]),
@@ -380,8 +391,9 @@ export function shotCountRange(targetSec: number, clipSec?: number): { min: numb
 }
 
 /** Repair-loop check: only the shot COUNT is the planner's job (it never does arithmetic). */
-export function checkTargetLength(list: ShotList, targetSec: number, clipSec?: number): string[] {
-  const { min, max } = shotCountRange(targetSec, clipSec);
+export function checkTargetLength(list: ShotList, targetSec: number, clipSec?: number, range?: { min: number; max: number }): string[] {
+  // a STRUCTURE reference video sets the count (structureShotCount): its range wins over the 3-5 s rule
+  const { min, max } = range ?? shotCountRange(targetSec, clipSec);
   const n = list.shots.length;
   if (n >= min && n <= max) return [];
   return [min === max ? `plan exactly ${min} shot${min > 1 ? "s" : ""} for this ${targetSec}s film` : `plan between ${min} and ${max} shots for this ${targetSec}s film`];
@@ -501,4 +513,26 @@ export function structureShotCount(refShots: number, targetSec: number, clipSec:
  */
 export function normalizePlan<T extends Pick<ShotList, "shots">>(list: T): T {
   return { ...list, shots: list.shots.map((s) => (s.motion === "ambient" && (s.characterIds.length || s.subjectIds.length) ? { ...s, motion: "live" as const } : s)) };
+}
+
+/**
+ * Footwear fits the scene (supervisor review item 5): "barefoot" only when the user's text says so.
+ * Four characters in the 2026-11-21 storyboard run were planned barefoot without being asked.
+ */
+export function checkFootwear(list: Pick<ShotList, "characters">, userText: string): string[] {
+  if (/\bbare\s*-?\s*f(oo|ee)t(ed)?\b|\bbarefoot/i.test(userText)) return [];
+  return list.characters
+    .filter((c) => /\bbare\s*-?\s*f(oo|ee)t|barefoot/i.test(c.appearance?.footwear ?? ""))
+    .map((c) => `${c.name}'s footwear is "barefoot" but the user never asked for bare feet: give shoes that fit the place and what they do (hiking boots, trainers, slippers or socks at home)`);
+}
+
+/**
+ * R1 action locks: the user's own verb reaches a shot's action in some form ("walks" -> "walking"),
+ * so the planner can't paraphrase it away ("walks" -> "strides", "drives" -> "accelerates").
+ */
+export function checkActionLocks(list: Pick<ShotList, "locks" | "shots">): string[] {
+  const text = list.shots.map((s) => `${s.action} ${s.firstFrame}`).join(" ");
+  return list.locks
+    .filter((l) => l.kind === "action" && !verbInText(l.text, text))
+    .map((l) => `the user asked for the action "${l.text}"; use the user's own words for it (any verb form, e.g. "${l.text}") in the "action" of the shot(s) it applies to`);
 }
