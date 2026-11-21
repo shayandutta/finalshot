@@ -133,16 +133,23 @@ def container_spend(app_names=None, since: float = 0.0, scaledown: int = 30, now
     return total, rows
 
 
+class GuardStop(RuntimeError):
+    """The guard stopped the app (raised instead of exiting when on_halt="raise")."""
+
+
 class Watchdog:
     """Driver side: a hard stop that also covers containers which never answer. Before each call and every
     10 s while calls run, spend = max(meter since start, wall clock since the first call x rate) + prior;
     over the cap -> stop the app and exit."""
 
-    def __init__(self, app_names: list, cap_usd: float, prior_usd: float, usd_per_sec: float, scaledown: int = 30, app_id: str | None = None):
+    def __init__(self, app_names: list, cap_usd: float, prior_usd: float, usd_per_sec: float, scaledown: int = 30, app_id: str | None = None,
+                 on_halt: str = "exit"):
         self.app_names, self.cap, self.prior, self.rate, self.scaledown = app_names, cap_usd, prior_usd, usd_per_sec, scaledown
         self.since = time.time()
         self.first_call: float | None = None
         self.app_id = app_id
+        self.on_halt = on_halt  # "exit" (runners) or "raise" (self-tests)
+        self.halted: str | None = None
         self.failed_calls = 0
         self._stop = threading.Event()
         threading.Thread(target=self._loop, daemon=True).start()
@@ -180,6 +187,9 @@ class Watchdog:
 
             r = subprocess.run([os.environ.get("MODAL_CLI", "modal"), "app", "stop", "-y", self.app_id], capture_output=True, text=True)
             print(f"guard: modal app stop {self.app_id}: {'ok' if r.returncode == 0 else r.stderr.strip()[:200]}", flush=True)
+        self.halted = why
+        if self.on_halt == "raise":
+            raise GuardStop(why)
         os._exit(3)
 
     def _loop(self):

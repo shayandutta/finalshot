@@ -22,6 +22,8 @@ import time
 
 import modal
 
+from guard import GuardStop, Metered, Watchdog, _meter, container_spend, gpu_kwargs
+
 app = modal.App("frameloop-video")
 weights = modal.Volume.from_name("frameloop-weights", create_if_missing=True)
 H100_USD_PER_SEC = 0.001097  # modal.com/pricing, 2026-11-20
@@ -41,7 +43,11 @@ image = (
         "diffusers @ git+https://github.com/huggingface/diffusers@main",
     )
     .env({"HF_HOME": "/weights/hf", "HF_HUB_ENABLE_HF_TRANSFER": "1"})
+    .add_local_python_source("guard")  # the budget guard (modal/guard.py), in every container
 )
+
+APP_NAME = "frameloop-video"
+VIDEO_STARTUP_TIMEOUT = 900  # boot + ~70 GB of weights; slower than this counts as a failed start
 
 LTX_REPO = "Lightricks/LTX-2"
 WAN_REPO = "Wan-AI/Wan2.2-I2V-A14B-Diffusers"
@@ -99,10 +105,16 @@ def _image(b64: str, width: int, height: int):
 
 
 # memory: CPU offload keeps the idle parts (text encoder, the other expert) in host RAM
-@app.cls(image=image, gpu="H100", volumes={"/weights": weights}, timeout=1800, scaledown_window=60, memory=98304, max_containers=1)
-class Ltx2:
+@app.cls(image=image, volumes={"/weights": weights}, memory=98304,
+         **gpu_kwargs(gpu="H100", timeout=1800, test=False, max_containers=1, scaledown=60, startup_timeout=VIDEO_STARTUP_TIMEOUT))
+class Ltx2(Metered):
+    app_name, usd_per_sec = APP_NAME, CONTAINER_USD_PER_SEC
+
     @modal.enter()
     def load(self):
+        self.guarded_load(self._load)
+
+    def _load(self):
         import torch
         from diffusers import LTX2ImageToVideoPipeline
 
@@ -124,6 +136,7 @@ class Ltx2:
 
     @modal.method()
     def generate(self, image_b64: str, prompt: str, seconds: float, width: int, height: int, seed: int) -> dict:
+        self.ready()
         import torch
         from diffusers.pipelines.ltx2.utils import DISTILLED_SIGMA_VALUES
 
@@ -142,10 +155,16 @@ class Ltx2:
                 "model": "ltx2-distilled", "audio": audio is not None}
 
 
-@app.cls(image=image, gpu="H100", volumes={"/weights": weights}, timeout=1800, scaledown_window=60, memory=98304, max_containers=1)
-class Wan22:
+@app.cls(image=image, volumes={"/weights": weights}, memory=98304,
+         **gpu_kwargs(gpu="H100", timeout=1800, test=False, max_containers=1, scaledown=60, startup_timeout=VIDEO_STARTUP_TIMEOUT))
+class Wan22(Metered):
+    app_name, usd_per_sec = APP_NAME, CONTAINER_USD_PER_SEC
+
     @modal.enter()
     def load(self):
+        self.guarded_load(self._load)
+
+    def _load(self):
         import torch
         from diffusers import WanImageToVideoPipeline
 
@@ -169,6 +188,7 @@ class Wan22:
 
     @modal.method()
     def generate(self, image_b64: str, prompt: str, seconds: float, width: int, height: int, seed: int) -> dict:
+        self.ready()
         import torch
 
         t0 = time.time()
@@ -182,17 +202,32 @@ class Wan22:
                 "model": "wan22-lightning", "audio": False}
 
 
-@app.cls(image=image, gpu=["L4", "A10"], volumes={"/weights": weights}, timeout=600, scaledown_window=30, memory=24576, cpu=2, max_containers=1)
-class Klein4b:
+@app.cls(image=image, volumes={"/weights": weights}, memory=24576, cpu=2,
+         **gpu_kwargs(gpu=["L4", "A10"], timeout=600, test=False, max_containers=1, scaledown=30, startup_timeout=300))
+class Klein4b(Metered):
     """Keyframes: FLUX.2 [klein] 4B with Cloudflare's settings (fixed 4 steps, guidance 1.0, the worker's
     size and seed, up to 4 reference images <= 512 px), so results compare with the Cloudflare baseline.
-    4B transformer + Qwen3 text encoder (~17 GB bf16) fit an L4's 24 GB without offload."""
+    4B transformer + Qwen3 text encoder (~17 GB bf16) fit an L4's 24 GB without offload.
+    selftest=True: a separate container pool whose load always fails, metered under its own name, so the
+    guard's self-test can never disable the real app."""
+
+    usd_per_sec = KLEIN_USD_PER_SEC
+    selftest: bool = modal.parameter(default=False)
+
+    @property
+    def app_name(self):  # noqa: D401
+        return f"{APP_NAME}-selftest" if self.selftest else APP_NAME
 
     @modal.enter()
     def load(self):
+        self.guarded_load(self._load)
+
+    def _load(self):
         import torch
         from diffusers import Flux2KleinPipeline
 
+        if self.selftest:
+            raise ImportError("guard self-test: forced load failure")
         t0 = time.time()
         self.pipe = Flux2KleinPipeline.from_pretrained(KLEIN_REPO, torch_dtype=torch.bfloat16).to("cuda")
         self.load_seconds = time.time() - t0
@@ -200,6 +235,7 @@ class Klein4b:
 
     @modal.method()
     def generate(self, images_b64: list, prompt: str, width: int, height: int, seed: int) -> dict:
+        self.ready()
         import torch
         from PIL import Image
 
@@ -269,6 +305,13 @@ def api():
         call = cls().generate.spawn(job.image_b64, job.prompt, job.seconds, job.width, job.height, job.seed)
         return {"call_id": call.object_id, "submitted_at": time.time()}
 
+    @web.get("/usage")
+    def usage(since: float = 0.0):
+        """Budget guard: worst-case GPU $ of this app's containers started since `since` (unix s), from
+        container start (meter + heartbeats), so callers can stop on real GPU time."""
+        total, rows = container_spend([APP_NAME], since=since)
+        return {"usd": round(total, 4), "containers": len(rows), "running": sum(1 for r in rows if r.get("state") in ("starting", "ready"))}
+
     @web.get("/result/{call_id}")
     def result(call_id: str):
         call = modal.FunctionCall.from_id(call_id)
@@ -307,3 +350,48 @@ def smoke_klein(n: int = 3):
             f.write(base64.b64decode(out["image_b64"]))
         print(json.dumps({"i": i, "gen_s": round(out["gen_seconds"], 2), "load_s": round(out["load_seconds"], 1), "cold": out["cold"], "usd": round(usd, 5)}))
     print(f"total ~${total:.4f} (+ {30} s warm window)")
+
+
+@app.local_entrypoint()
+def guard_selftest():
+    """modal run modal/frameloop_video.py::guard_selftest  (~$0.02, an ephemeral copy of this app, L4 only)
+    1. a real klein start + image: metered from container start under frameloop-video, state ready
+    2. the selftest klein pool (load always fails): 1st call refused, 2nd call refused -> the caller stops
+       the app (modal app stop) and the guard reports it; the real app's failure counter is untouched
+    Prints GUARD SELF-TEST PASSED / FAILED."""
+    import json as _json
+
+    d = _meter()
+    for k in (f"disabled:{APP_NAME}-selftest", f"fails:{APP_NAME}-selftest"):
+        d.pop(k, None)
+    os.environ.setdefault("MODAL_CLI", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".venv-modal", "bin", "modal"))
+    t0 = time.time()
+    checks = {}
+    # 1. success path
+    out = Klein4b().generate.remote([], "Photograph of a red bicycle leaning on a white wall, 35mm film look", 512, 512, 1)
+    _, rows = container_spend([APP_NAME], since=t0 - 5)
+    checks["real start metered from container start"] = any(r.get("state") == "ready" for r in rows) and out.get("image_b64", "") != ""
+    real_fails_before = int(d.get(f"fails:{APP_NAME}", 0))
+    # 2. failure path
+    wd = Watchdog([f"{APP_NAME}-selftest"], cap_usd=0.10, prior_usd=0.0, usd_per_sec=KLEIN_USD_PER_SEC, scaledown=30, app_id=app.app_id, on_halt="raise")
+    refused = 0
+    try:
+        for i in range(3):
+            try:
+                wd.call(Klein4b(selftest=True).generate.remote, ([], "x", 64, 64, 0), 0.001, f"selftest call {i + 1}")
+            except GuardStop:
+                raise
+            except Exception as e:  # noqa: BLE001
+                refused += "guard self-test: forced load failure" in str(e)
+    except GuardStop:
+        pass
+    # the 2nd refusal is the one that trips the stop (GuardStop), so count it from the watchdog
+    checks["failed calls refused with the load error"] = refused >= 1 and wd.failed_calls >= 2
+    checks["caller stopped the app after 2 failed calls"] = bool(wd.halted) and "2 failed calls" in wd.halted
+    checks["real app's failure counter untouched"] = int(d.get(f"fails:{APP_NAME}", 0)) == real_fails_before
+    total, _ = container_spend([APP_NAME, f"{APP_NAME}-selftest"], since=t0 - 5)
+    for k in (f"disabled:{APP_NAME}-selftest", f"fails:{APP_NAME}-selftest"):
+        d.pop(k, None)
+    print(_json.dumps(checks, indent=1))
+    print(f"worst-case cost of this self-test: ${total:.4f}")
+    print("GUARD SELF-TEST PASSED" if all(checks.values()) else "GUARD SELF-TEST FAILED")
