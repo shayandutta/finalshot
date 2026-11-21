@@ -25,7 +25,8 @@ evals/results/
 evals/continuity/
 evals/compare/
 .next-accept/
-out/
+out/*
+!out/spend/
 .venv-modal/
 __pycache__/
 
