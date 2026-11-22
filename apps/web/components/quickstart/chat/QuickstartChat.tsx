@@ -14,6 +14,7 @@ import { Composer, type ComposerHandle } from "./Composer";
 import { DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, VIDEO_CHOICES, type VideoChoice } from "@frameloop/shared";
 import { MovieCard } from "./MovieCard";
 import { PlanCard } from "./PlanCard";
+import { StoryboardCard } from "./StoryboardCard";
 
 /** Slot sizes/offsets measured from the reference: a 410px centre film, two smaller ones each side, tucked behind. */
 const SLOTS = [
@@ -200,8 +201,12 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                     try { const s = await api.approveSession(session.id); setSession(s); }
                     catch (e) { toast.error((e as Error).message); }
                   }} />;
+                // Part D: the keyframe storyboard (approve / redo / edit, Animate, Cancel film) above the movie card
                 if (m.kind === "progress") return m.id === lastProgress
-                  ? <MovieCard key={m.id} projectId={session.projectId} sessionId={session.id} title={session.plan?.title ?? ""} aspect={session.aspect} onRemade={reload} />
+                  ? <div key={m.id} className="space-y-5">
+                      {session.plan && (session.status === "generating" || session.status === "done") && <StoryboardCard session={session} onSession={setSession} />}
+                      <MovieCard projectId={session.projectId} sessionId={session.id} title={session.plan?.title ?? ""} aspect={session.aspect} onRemade={reload} />
+                    </div>
                   : null;
                 return <p key={m.id} className="text-[15px] text-bone">{m.text}</p>;
               })}

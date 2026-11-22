@@ -75,6 +75,7 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
           {draft.shots.map((shot, i) => (
             <ShotCard key={shot.id} shot={shot} index={i} count={draft.shots.length} list={draft}
               onChange={(patch) => setShots(draft.shots.map((s, j) => (j === i ? { ...s, ...patch } : s)))}
+              onListChange={setDraft}
               onMove={(d) => { const n = [...draft.shots]; [n[i], n[i + d]] = [n[i + d]!, n[i]!]; setShots(n); }}
               onRemove={() => setShots(draft.shots.filter((_, j) => j !== i))} />
           ))}
@@ -90,7 +91,7 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
       {live && !msg.superseded && (
         <div className="border-t border-line px-7 py-5">
           {approved ? (
-            <p className="flex items-center gap-2 text-[14px] text-smoke"><Check size={14} aria-hidden /> Approved · {status === "done" ? "generated" : "generating"}</p>
+            <p className="flex items-center gap-2 text-[14px] text-smoke"><Check size={14} aria-hidden /> Approved · storyboard below</p>
           ) : edit ? (
             <div className="flex flex-wrap items-center gap-4">
               <button disabled={busy || problems.length > 0} onClick={async () => { setBusy(true); try { await onSave(draft); setEdit(false); } finally { setBusy(false); } }} className="h-11 rounded-[6px] bg-bone px-5 text-[15px] font-medium text-kohl disabled:opacity-40">Save plan</button>
@@ -109,6 +110,7 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
               </button>
               {status === "ready" && <button onClick={() => setEdit(true)} className="h-11 rounded-[6px] border border-line-strong px-5 text-[15px] text-bone hover:bg-ink-2">Edit</button>}
               {tooLow && <span className="text-[14px] text-warn">Needs ~{credits} credits, you have {balance}</span>}
+              <span className="w-full text-[13px] text-smoke">Keyframes first: you approve or redo each one, and videos start only when you press Animate.</span>
               {estimate?.regenerate !== undefined && (
                 <span className="text-[14px] text-smoke">{estimate.regenerate === 0 ? "Nothing changed: everything is reused" : `Regenerates ${estimate.regenerate} · reuses ${estimate.reused}`}</span>
               )}

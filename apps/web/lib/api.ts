@@ -70,6 +70,14 @@ export const api = {
   editPlan: (id: string, plan: ShotList) => request<Session>("PUT", `/quickstart/sessions/${id}/plan`, { plan }),
   approveSession: (id: string) => request<Session & { jobs: number }>("POST", `/quickstart/sessions/${id}/approve`),
   remake: (id: string) => request<Session & { jobs: number; skipped: number }>("POST", `/quickstart/sessions/${id}/remake`, undefined, idem()),
+  /** Part D storyboard: approve a keyframe (or a shot video for Re-render final) */
+  setApproval: (nodeId: string, approved: boolean | null) => request<{ nodeId: string; approved: boolean | null; effective: boolean }>("PATCH", `/nodes/${nodeId}/approval`, { approved }),
+  /** a new take of one keyframe only (its approval is cleared) */
+  redoKeyframe: (nodeId: string) => request<{ jobIds: string[]; skipped: { nodeId: string; reason: string }[]; estimatedCredits: number }>("POST", `/nodes/${nodeId}/redo`, undefined, idem()),
+  /** "Animate approved shots": the only path to video */
+  animate: (sessionId: string) => request<Session & { jobs: number; animated: number; filmQueued: boolean }>("POST", `/quickstart/sessions/${sessionId}/animate`, undefined, idem()),
+  /** "Cancel film": stops every queued/running job of the film */
+  cancelFilm: (sessionId: string) => request<Session & { cancelled: number; providerNotCancelled: string[] }>("POST", `/quickstart/sessions/${sessionId}/cancel`),
   filmDownload: (projectId: string) => request<{ url: string; filename: string }>("GET", `/projects/${projectId}/film/download`),
   hero: () => request<HeroFilm[]>("GET", "/quickstart/hero"),
   uploadReference: async (file: File) => {

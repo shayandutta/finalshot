@@ -14,6 +14,10 @@ export interface ApiNode {
   modelId: string;
   outputKey: string | null;
   outputUrl: string | null;
+  /** Part D: shot keyframe approved for Animate (storyboard); shot video in/out of Re-render final */
+  approved?: boolean | null;
+  /** the plan's shot / place / person id this node was built from */
+  planKey?: string | null;
   /** shot video: living-still preview while the real clip renders */
   previewUrl?: string | null;
   createdAt: string;
