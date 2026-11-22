@@ -1,5 +1,5 @@
 import type { GenInput } from "@frameloop/providers";
-import { asksForCameraLook, motionPrompt, realisticPrompt, type Camera, type NodeType } from "@frameloop/shared";
+import { asksForCameraLook, eyeLineFor, motionPrompt, realisticPrompt, type Camera, type NodeType } from "@frameloop/shared";
 
 /**
  * Graph-derived context for a keyframe (never params: params are hashed). lastFrame: the first input image is
@@ -101,8 +101,14 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       // A3 notes (2026-11-21): nobody looks into the camera unless the shot asks for it; props keep the
       // state the earlier shots at this place left them in (the eaten paratha stays eaten)
       const people = Number(params.people ?? 0) > 0;
-      const gaze = people && !asksForCameraLook([params.firstFrame, params.action, params.framingText].filter(Boolean).join(" "))
-        ? ["Nobody looks into the camera: eyes stay on the action, the place or each other"] : [];
+      const noLensLook = people && !asksForCameraLook([params.firstFrame, params.action, params.framingText].filter(Boolean).join(" "));
+      // prevention first (Shayan 2026-11-22, Ridge s3): close/medium faces turn three-quarter or profile and look
+      // at a NAMED target; a face square to the camera is where the image model makes eye contact
+      const near = params.camera === "close" || params.camera === "medium";
+      const target = String(params.eyeLine ?? "") || eyeLineFor(String(params.firstFrame ?? ""), String(params.action ?? "")) || "the action in front of them";
+      const gaze = !noLensLook ? [] : near
+        ? [`The face is in three-quarter view or in profile, never square to the camera; the eyes look at ${target.replace(/[.\s]+$/, "")}, never into the lens`]
+        : ["Nobody looks into the camera: eyes stay on the action, the place or each other"];
       const earlier = ctx.priorState
         ? [`Earlier in this scene: ${ctx.priorState.replace(/\.+$/, "")}. Every object keeps the state it has by now: anything eaten, bitten, torn, opened, poured or moved stays that way`] : [];
       return realisticPrompt({

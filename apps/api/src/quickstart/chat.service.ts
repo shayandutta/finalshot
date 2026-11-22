@@ -4,7 +4,7 @@ import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, devel
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
-  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
+  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -331,7 +331,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
-          check: (l) => { const full = ShotListSchema.parse(l); return [...checkShotList(normalizePlan(full), { story: true, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange), ...planTextChecks(full, text), ...checkContinuity(full)]; },
+          check: (l) => { const full = ShotListSchema.parse(l); return [...checkShotList(normalizePlan(full), { story: true, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange), ...planTextChecks(full, text), ...checkContinuity(full), ...checkEyeLines(full, text)]; },
           maxRepairs: 4,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)
@@ -344,7 +344,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
-        const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...planTextChecks(planned, text), ...checkContinuity(planned)];
+        const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...planTextChecks(planned, text), ...checkContinuity(planned), ...checkEyeLines(planned, text)];
         if (problems.length) throw new Error(problems[0]);
         return { value: null, note: repairs ? `Fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : "schema and references valid" };
       });

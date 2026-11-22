@@ -24,8 +24,8 @@ const kf = (params: Record<string, unknown>) => ({ type: "shot_keyframe", params
 
 describe("keyframe prompt: A3 notes (gaze, props keep their state)", () => {
   it("nobody looks into the camera unless the shot asks for it", () => {
-    expect(buildPrompt(kf({ firstFrame: "Medium shot. He tears the paratha with both hands" }), [])).toMatch(/Nobody looks into the camera/);
-    expect(buildPrompt(kf({ firstFrame: "Close-up. She looks straight into the camera" }), [])).not.toMatch(/Nobody looks into the camera/);
+    expect(buildPrompt(kf({ firstFrame: "Medium shot. He tears the paratha with both hands" }), [])).toMatch(/never into the lens|Nobody looks into the camera/); // medium: the eye-line rule (2026-11-22)
+    expect(buildPrompt(kf({ firstFrame: "Close-up. She looks straight into the camera" }), [])).not.toMatch(/never into the lens|Nobody looks into the camera/);
     expect(buildPrompt(kf({ people: 0, firstFrame: "The empty kitchen" }), [])).not.toMatch(/Nobody looks into the camera/);
   });
   it("carries the earlier state of the scene into every later shot at the place", () => {

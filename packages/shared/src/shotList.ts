@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { asksForCameraLook } from "./continuity";
 import { verbInText } from "./words";
 import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
 
@@ -722,6 +723,31 @@ export function checkAnimalContact(list: CastList): string[] {
       const who = walkers.map((c) => list.characters.find((x) => x.id === c)?.name ?? c).join(", ");
       errors.push(`shot ${shot.id} has ${who} in close contact with ${animal.name} ("${CONTACT.exec(shot.action)![0]}"): the video model merges bodies that touch. Put the person on the animal, the animal alone, or a clear gap of several body lengths, and say which in the action`);
     }
+  }
+  return errors;
+}
+
+
+const FACES_CAMERA = /\b(front(?:al)?(?:[- ]on)? (?:angle|view)|from the front|facing (?:the )?(?:camera|lens|viewer)|faces (?:the )?(?:camera|lens)|head-on|straight-on|frontal)\b/i;
+
+/**
+ * Eye lines (Shayan 2026-11-22, prevention first): a person in a close or medium shot faces three-quarter or
+ * profile and looks at something NAMED (the horizon, an object, the other person). A face to the camera only
+ * when the idea or the shot asks for a look into the lens (a talking-to-camera ad). Ridge at Dawn s3 planned a
+ * front-angle close-up and the image stared into the lens; flash-lite could not catch it.
+ */
+export function checkEyeLines(list: Pick<ShotList, "shots" | "characters">, userText: string): string[] {
+  const errors: string[] = [];
+  for (const shot of list.shots) {
+    if (!shot.characterIds.length || (shot.camera !== "close" && shot.camera !== "medium")) continue;
+    const text = `${shot.firstFrame ?? ""} ${shot.action}`;
+    if (asksForCameraLook(userText) || asksForCameraLook(text)) continue;
+    const who = shot.characterIds.map((c) => list.characters.find((x) => x.id === c)?.name ?? c).join(" and ");
+    if (shot.facing === "camera" || FACES_CAMERA.test(shot.firstFrame ?? "")) {
+      errors.push(`shot ${shot.id} is a ${shot.camera} shot where ${who} faces the camera: the video model then looks into the lens. Use three-quarter or profile (set "facing" to "side", say "three-quarter view" or "in profile" in firstFrame, no "front angle") and name what ${who} looks at`);
+    }
+    // a missing eye-line target is NOT a repair (a real planner reply left it out in 10 of 14 shots: repairs would
+    // fail plans); the planner prompt asks for it and the keyframe prompt falls back to eyeLineFor's default
   }
   return errors;
 }
