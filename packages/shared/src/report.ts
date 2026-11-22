@@ -42,7 +42,8 @@ export interface ReportShot {
 export interface RunReport {
   projectId: string;
   title: string;
-  film: { nodeId: string; status: string; url: string | null } | null;
+  /** finish: the A7 finishing record of the take the film node holds; null when finishing was off for it */
+  film: { nodeId: string; status: string; url: string | null; finish: { applied: boolean; reason: string | null } | null } | null;
   filmTakes: { jobId: string; url: string; createdAt: string; seconds: number | null; judgeWeaker: boolean }[]; // every finished film, newest first
   shots: ReportShot[];
   totals: {

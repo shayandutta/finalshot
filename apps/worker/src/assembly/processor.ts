@@ -4,7 +4,7 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { LAST_FRAME_DRIFT, videoSizeFor } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { assembleFilm } from "./assemble";
 import { formatEdl, type Edl } from "./edl";
@@ -48,7 +48,7 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
 
   await prisma.job.update({ where: { id: job.id }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
   await prisma.node.update({ where: { id: job.nodeId }, data: { status: "running" } });
-  await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0 });
+  await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0, message: EDITING_MESSAGE });
 
   const clips = await Promise.all(ordered.map((s) => deps.storage.get(s.outputKey!)));
   // R5: the film size comes from the plan (aspect + the live video model's resolution), never from
@@ -79,6 +79,8 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   let output = film;
   if (finishOn) {
     const segments = filmSegments(await Promise.all(clips.map(clipTiming)));
+    // the result page shows "Finishing" from here (filmProgress in @frameloop/shared)
+    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0.8, message: FINISHING_MESSAGE });
     const finished = await finishFilm(film, segments, { enabled: true, finisher: finisherFromEnv(process.env), logger: log, options: finishOptions(process.env) });
     output = finished.film;
     // keep BOTH files: the raw film next to the finished one, so the first video runs can compare them

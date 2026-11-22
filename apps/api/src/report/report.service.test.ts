@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { captureCredits, createPrisma, DEV_USER_ID, holdCredits, loadEnv, releaseCredits } from "@frameloop/db";
 import type { PrismaService } from "../prisma.service";
 import type { StorageService } from "../storage.service";
-import { ReportService } from "./report.service";
+import { filmFinish, ReportService } from "./report.service";
 
 /**
  * Report numbers from a hand-made history:
@@ -92,5 +92,27 @@ describe("run report", () => {
     expect(totals.credits).toEqual({ charged: 5 + 12 + 5 + 12 + 5 + 16, released: 16, held: 0 });
     expect(totals.jobs).toMatchObject({ failed: 1, retries: 2 });
     expect(totals.llm).toMatchObject({ calls: 2, failedCalls: 1, byPurpose: { continuity: 1, fixplan: 1 } });
+  });
+});
+
+describe("film finishing record (PHASE 2a)", () => {
+  const take = (outputKey: string, finish?: object) => ({ kind: "assembly" as const, outputKey, request: finish ? { finish } : {} });
+  it("reads the record of the take the film node holds, never another take's", () => {
+    const jobs = [take("films/old.mp4", { applied: false, reason: "timed out" }), take("films/new.mp4", { applied: true, rawKey: "films/new.raw.mp4" })];
+    expect(filmFinish(jobs, "films/new.mp4")).toEqual({ applied: true, reason: null }); // the raw key is not exposed
+    expect(filmFinish(jobs, "films/old.mp4")).toEqual({ applied: false, reason: "timed out" });
+  });
+  it("finishing off for that take, or no film yet: null", () => {
+    expect(filmFinish([take("films/a.mp4")], "films/a.mp4")).toBeNull();
+    expect(filmFinish([take("films/a.mp4", { applied: true })], null)).toBeNull();
+  });
+  it("the report's film carries it", async () => {
+    const film = await prisma.node.findFirstOrThrow({ where: { projectId, type: "final_film" } });
+    const key = `projects/${projectId}/nodes/${film.id}/finished.mp4`;
+    await prisma.node.update({ where: { id: film.id }, data: { outputKey: key } });
+    await prisma.job.create({ data: { projectId, nodeId: film.id, kind: "assembly", provider: "ffmpeg", costEstimate: 0, inputHash: "f", idempotencyKey: randomUUID(), status: "succeeded", outputKey: key,
+      request: { finish: { applied: false, provider: "modal-finish", reason: "finisher returned 500" } } } });
+    const r = await reports.build(user, projectId);
+    expect(r.film).toMatchObject({ nodeId: film.id, url: `http://minio/${key}`, finish: { applied: false, reason: "finisher returned 500" } });
   });
 });
