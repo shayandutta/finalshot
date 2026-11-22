@@ -5,6 +5,7 @@ import { ChainTransport, MemoryExhaustionStore, type ChainLink, type ExhaustionS
 import { dirname, join } from "node:path";
 import { FixtureTransport } from "./fixture";
 import { GeminiTransport, vertexFromEnv } from "./gemini";
+import { appendVertexSpend, vertexSpentUsd } from "./vertexSpend";
 import { BudgetExceededError, type LlmErrorEvent, type LlmTransport } from "./types";
 import type { LlmCallRecord, LlmHooks } from "./client";
 
@@ -32,7 +33,9 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     // one shared "model X is out until T" registry (Redis in the apps; memory otherwise)
     const store = opts.store ?? new MemoryExhaustionStore();
     const vertex = vertexFromEnv();
-    const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, ...(vertex ? { vertex } : {}), textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
+    // Vertex is paid: every call in the ledger, VERTEX_MAX_USD (default $30) pauses jobs (Shayan 2026-11-22)
+    const vertexBudget = vertex ? { capUsd: vertexCap(), spentUsd: () => vertexSpentUsd(ledgerPath()), onSpend: (s: Parameters<typeof appendVertexSpend>[1]) => appendVertexSpend(ledgerPath(), s) } : undefined;
+    const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, ...(vertex ? { vertex, vertexBudget } : {}), textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
     // Claude needs a key (read by the SDK from the environment, never logged)
     const hasClaude = !!process.env.ANTHROPIC_API_KEY;
     const claudeFor = (model: string) => new ClaudeTransport({ model, onSpend: appendClaudeSpend, capUsd: claudeCaps(cfg).total, spentUsd: () => claudeSpentUsd(), store,
@@ -54,6 +57,12 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     return new RoutedTransport(gemini, { continuity: judging, ...Object.fromEntries(CLAUDE_PLANNING_PURPOSES.map((p) => [p, planning])) });
   }
   return new FixtureTransport(findFixtures());
+}
+
+/** Vertex hard cap in $ (env VERTEX_MAX_USD, default 30). */
+export function vertexCap(env: Record<string, string | undefined> = process.env): number {
+  const v = env.VERTEX_MAX_USD;
+  return v === undefined || v === "" || Number.isNaN(Number(v)) ? 30 : Number(v);
 }
 
 /**

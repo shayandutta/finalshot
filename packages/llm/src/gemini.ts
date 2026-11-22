@@ -5,6 +5,10 @@ let genai: Promise<GenAIModule> | undefined;
 const loadGenAI = () => (genai ??= import("@google/genai"));
 import { QuotaExceededError, type LlmErrorEvent, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
 import { is429Daily, ModelExhaustedError, nextPacificMidnight, type ExhaustionStore } from "./quota";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { isVertexBillingError, VertexPausedError, vertexCostUsd } from "./vertexSpend";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -42,7 +46,9 @@ export class GeminiTransport implements LlmTransport {
     apiKey: string; textModel: string;
     /** Gemini on Vertex AI (GEMINI_BACKEND=vertex): project + location; auth = Application Default Credentials
      *  (GOOGLE_APPLICATION_CREDENTIALS, read by the SDK) or a Vertex API key. Unset = Google AI Studio. */
-    vertex?: { project: string; location: string; apiKey?: string }; visionModel: string; maxRetries?: number; baseDelayMs?: number;
+    vertex?: { project: string; location: string; apiKey?: string; keyFile?: string }; visionModel: string;
+    /** Vertex is paid: the cap ($) and the spend so far; every call is reported to onSpend (the ledger). */
+    vertexBudget?: { capUsd: number; spentUsd: () => number; onSpend: (s: { purpose: string; model: string; inputTokens: number; outputTokens: number; costUsd: number }) => void }; maxRetries?: number; baseDelayMs?: number;
     onError?: (e: LlmErrorEvent) => void;
     generateContent?: GenerateContent; // tests: a fake API
     sleep?: (ms: number) => Promise<void>; // tests: no real waiting
@@ -70,6 +76,11 @@ export class GeminiTransport implements LlmTransport {
   private async call(req: LlmRequest, model: string): Promise<LlmResponse> {
     const now = () => this.opts.now?.() ?? Date.now();
     // zero calls to a model we know is out (daily quota or the 60 s after a repeated per-minute limit)
+    const budget = this.opts.vertex ? this.opts.vertexBudget : undefined;
+    if (budget) {
+      const spent = budget.spentUsd();
+      if (spent >= budget.capUsd) throw new VertexPausedError("cap", `$${spent.toFixed(4)} of VERTEX_MAX_USD $${budget.capUsd} spent`);
+    }
     const out = await this.opts.store?.until(model);
     if (out) throw new ModelExhaustedError(model, out, "marked out in the quota registry");
     const parts = [
@@ -98,15 +109,18 @@ export class GeminiTransport implements LlmTransport {
             temperature: req.purpose === "continuity" ? 0 : 0.4, // the judge should give the same verdict for the same frames
           },
         });
-        return {
-          text: res.text ?? "",
-          inputTokens: res.usageMetadata?.promptTokenCount ?? 0,
-          outputTokens: res.usageMetadata?.candidatesTokenCount ?? 0,
-          model,
-        };
+        const inputTokens = res.usageMetadata?.promptTokenCount ?? 0;
+        // thinking tokens are billed as output
+        const outputTokens = (res.usageMetadata?.candidatesTokenCount ?? 0) + ((res.usageMetadata as { thoughtsTokenCount?: number } | undefined)?.thoughtsTokenCount ?? 0);
+        budget?.onSpend({ purpose: req.purpose, model, inputTokens, outputTokens, costUsd: vertexCostUsd(model, inputTokens, outputTokens) });
+        return { text: res.text ?? "", inputTokens, outputTokens: res.usageMetadata?.candidatesTokenCount ?? 0, model };
       } catch (err) {
         const status = typeof (err as { status?: unknown }).status === "number" ? (err as { status: number }).status : 0;
         const message = String((err as Error).message ?? err).replaceAll(this.opts.apiKey || "\u0000", "***").replaceAll(this.opts.vertex?.apiKey || "\u0000", "***");
+        if (budget && isVertexBillingError(status, message)) {
+          report0(this.opts.onError, req.purpose, model, attempt, status, message);
+          throw new VertexPausedError("billing", message.slice(0, 200));
+        }
         const quota = status === 429 || /RESOURCE_EXHAUSTED/.test(message);
         // no answer at all (DNS down, connection reset, "fetch failed"): 3 tries with backoff, then fail (2026-11-21 outage)
         const network = !status && /fetch failed|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_|socket hang up/i.test(`${message} ${String((err as { cause?: { code?: string } }).cause?.code ?? "")}`);
@@ -171,9 +185,10 @@ export class GeminiTransport implements LlmTransport {
 
 
 /** The SDK's client options: Google AI Studio (API key) or Vertex AI (project + location; ADC or a Vertex API key). */
-export function genAIClientOptions(o: { apiKey: string; vertex?: { project: string; location: string; apiKey?: string } }): Record<string, unknown> {
+export function genAIClientOptions(o: { apiKey: string; vertex?: { project: string; location: string; apiKey?: string; keyFile?: string } }): Record<string, unknown> {
   if (!o.vertex) return { apiKey: o.apiKey };
-  return { vertexai: true, project: o.vertex.project, location: o.vertex.location, ...(o.vertex.apiKey ? { apiKey: o.vertex.apiKey } : {}) };
+  return { vertexai: true, project: o.vertex.project, location: o.vertex.location, ...(o.vertex.apiKey ? { apiKey: o.vertex.apiKey } : {}),
+    ...(o.vertex.keyFile && !o.vertex.apiKey ? { googleAuthOptions: { keyFilename: o.vertex.keyFile, scopes: ["https://www.googleapis.com/auth/cloud-platform"] } } : {}) };
 }
 
 /**
@@ -181,7 +196,14 @@ export function genAIClientOptions(o: { apiKey: string; vertex?: { project: stri
  * process environment like the Claude caps (the apps' parsed env does not carry these keys).
  * GEMINI_BACKEND=vertex -> { project, location, apiKey? }; anything else -> undefined (AI Studio, unchanged).
  */
-export function vertexFromEnv(env: Record<string, string | undefined> = process.env): { project: string; location: string; apiKey?: string } | undefined {
+export function vertexFromEnv(env: Record<string, string | undefined> = process.env, exists: (p: string) => boolean = existsSync): { project: string; location: string; apiKey?: string; keyFile?: string } | undefined {
   if ((env.GEMINI_BACKEND ?? "").trim().toLowerCase() !== "vertex") return undefined;
-  return { project: env.GOOGLE_CLOUD_PROJECT ?? "", location: env.GOOGLE_CLOUD_LOCATION || "global", ...(env.VERTEX_API_KEY ? { apiKey: env.VERTEX_API_KEY } : {}) };
+  // the service-account key (never logged or committed): GOOGLE_APPLICATION_CREDENTIALS, else ~/.config/farsight/vertex.json
+  const fallback = join(env.HOME ?? homedir(), ".config", "farsight", "vertex.json");
+  const keyFile = env.GOOGLE_APPLICATION_CREDENTIALS || (exists(fallback) ? fallback : undefined);
+  return { project: env.GOOGLE_CLOUD_PROJECT ?? "", location: env.GOOGLE_CLOUD_LOCATION || "global", ...(env.VERTEX_API_KEY ? { apiKey: env.VERTEX_API_KEY } : {}), ...(keyFile ? { keyFile } : {}) };
+}
+
+function report0(onError: ((e: LlmErrorEvent) => void) | undefined, purpose: string, model: string, attempt: number, status: number, message: string) {
+  onError?.({ purpose, model, attempt, status: status || undefined, message, final: true });
 }

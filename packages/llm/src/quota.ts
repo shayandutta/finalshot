@@ -114,6 +114,7 @@ export class ChainTransport implements LlmTransport {
         this.errors.set(link.model, 0);
         return res;
       } catch (err) {
+        if ((err as Error)?.name === "VertexPausedError") throw err; // paused for Shayan: no other model takes over
         const quota = err instanceof QuotaExceededError || err instanceof BudgetExceededError;
         const paid = link.capUsd !== undefined;
         const n = (this.errors.get(link.model) ?? 0) + 1;
