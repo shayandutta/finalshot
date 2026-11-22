@@ -224,7 +224,8 @@ export async function priorStateFor(deps: Deps, node: Node): Promise<string | un
 /** Part A4: the composition the judge described for the shot right before this one (any place), from its gate record. */
 async function previousComposition(deps: Deps, node: Node): Promise<Composition | undefined> {
   const [first] = await earlierShots(deps, node);
-  if (!first) return undefined;
+  // only within one place: the same framing across a cut to a new place is a deliberate match cut (Shayan 2026-11-23)
+  if (!first || !first.samePlace) return undefined;
   const job = await deps.prisma.job.findFirst({ where: { nodeId: first.node.id, kind: "generation" }, orderBy: { createdAt: "desc" }, select: { request: true } });
   const gate = (job?.request as { gate?: { composition?: Composition }[] } | null)?.gate;
   return gate?.filter((g) => g.composition).at(-1)?.composition;
