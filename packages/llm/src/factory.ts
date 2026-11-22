@@ -34,7 +34,8 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
     // Claude needs a key (read by the SDK from the environment, never logged)
     const hasClaude = !!process.env.ANTHROPIC_API_KEY;
-    const claudeFor = (model: string) => new ClaudeTransport({ model, onSpend: appendClaudeSpend, capUsd: cfg.CLAUDE_MAX_USD ?? 8, spentUsd: () => claudeSpentUsd() });
+    const claudeFor = (model: string) => new ClaudeTransport({ model, onSpend: appendClaudeSpend, capUsd: cfg.CLAUDE_MAX_USD ?? 8, spentUsd: () => claudeSpentUsd(), store,
+      onSchemaRejected: (message) => appendInvalidReply({ purpose: "schema", model, attempt: 0, text: "", errors: [`structured outputs rejected our schema: ${message}`] }) });
     const note = (from: string, to: string | null, why: string) => opts.onError?.({ purpose: "continuity", model: from, attempt: 0, message: `${from} unavailable (${why}); ${to ? `switching to ${to}` : "no model left: waiting for the quota reset"}`, final: false });
     // judging: flash -> flash-lite -> Claude Sonnet (Claude only when both Gemini models are out; $3/day cap)
     const lite = cfg.GEMINI_JUDGE_FALLBACK_MODEL || cfg.GEMINI_TEXT_MODEL;
@@ -69,6 +70,17 @@ export function appendClaudeSpend(s: ClaudeSpend, file = ledgerPath()): void {
     time: new Date().toISOString(), app: "anthropic", item: `${s.purpose} (${s.model})`, guardUsd: null, jobUsd: Math.round(s.costUsd * 1e6) / 1e6,
     source: "Claude API usage", tokens: { input: s.inputTokens, output: s.outputTokens, cacheRead: s.cacheReadTokens, cacheWrite: s.cacheWriteTokens }, schemaFallback: s.schemaFallback,
   }) + "\n");
+}
+
+/**
+ * Every invalid LLM reply, raw, one JSON line per reply in out/llm/replies/<UTC date>.jsonl (git-ignored):
+ * failures become replayable fixtures (2026-11-22: the Claude A/B's failed replies were never stored).
+ */
+export function appendInvalidReply(r: { purpose: string; model: string; attempt: number; text: string; errors: string[]; projectId?: string }, dir = join(dirname(ledgerPath()), "..", "llm", "replies")): void {
+  try {
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, `${new Date().toISOString().slice(0, 10)}.jsonl`), JSON.stringify({ time: new Date().toISOString(), ...r, text: r.text.slice(0, 60_000), errors: r.errors.slice(0, 40) }) + "\n");
+  } catch { /* recording never breaks a call */ }
 }
 
 /** Today's (UTC) Claude $, from the ledger: the daily cap is checked against this before every call. */
@@ -130,6 +142,7 @@ export function budgetHooks(store: LlmCallStore, maxUsd: number, opts: { dailyCa
       if (spent >= maxUsd) throw new BudgetExceededError(spent, maxUsd);
     },
     afterCall: (call) => store.record(call),
+    onInvalid: (reply) => appendInvalidReply(reply),
     ...(store.cacheGet ? { cacheGet: store.cacheGet } : {}),
     ...(store.cachePut ? { cachePut: store.cachePut } : {}),
   };

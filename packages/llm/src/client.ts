@@ -22,6 +22,8 @@ export interface LlmHooks {
   /** Response cache by content hash: a retry re-runs only the step that failed (story/script are reused). */
   cacheGet?(key: string): Promise<string | null>;
   cachePut?(key: string, purpose: string, text: string): Promise<void>;
+  /** Every reply that failed validation, raw (2026-11-22: the A/B's failed replies were never stored). */
+  onInvalid?(reply: { purpose: string; model: string; attempt: number; text: string; errors: string[]; projectId?: string }): void;
 }
 
 /** Steps whose answer depends only on their input: cached by content hash. The shot list is not
@@ -46,6 +48,8 @@ export interface StructuredRequest<T> {
   check?: (value: T) => string[];
   /** Repairs before giving up (default MAX_REPAIRS); the planner's story rules need a few more. */
   maxRepairs?: number;
+  /** Map free-form values onto the schema before validation (e.g. "eye-level" -> eye_level). */
+  normalize?: (json: unknown) => unknown;
 }
 
 /** USD per million tokens. The Gemini free tier is $0, so the defaults are 0. */
@@ -79,7 +83,7 @@ export class LlmClient {
     if (key) {
       const hit = await this.hooks.cacheGet!(key).catch(() => null);
       if (hit) {
-        const cached = validate(schema as z.ZodType<z.infer<S>>, hit, req.check);
+        const cached = validate(schema as z.ZodType<z.infer<S>>, hit, req.check, req.normalize);
         if (cached.errors.length === 0) return { value: cached.value as z.infer<S>, repairs: 0, model: "cache" };
       }
     }
@@ -88,8 +92,9 @@ export class LlmClient {
       await this.hooks.beforeCall?.({ projectId: req.projectId, purpose: req.purpose });
       const res = await this.transport.complete({ purpose: req.purpose, system: req.system, prompt, images: req.images, jsonSchema, attempt, ...(req.model ? { model: req.model } : {}) });
 
-      const result = validate(schema as z.ZodType<z.infer<S>>, res.text, req.check);
+      const result = validate(schema as z.ZodType<z.infer<S>>, res.text, req.check, req.normalize);
       errors = result.errors;
+      if (errors.length) try { this.hooks.onInvalid?.({ purpose: req.purpose, model: res.model, attempt, text: res.text, errors, projectId: req.projectId }); } catch { /* recording never breaks a call */ }
       await this.hooks.afterCall?.({
         projectId: req.projectId,
         purpose: req.purpose,
@@ -122,14 +127,14 @@ const NOT_JSON = "the reply was not valid JSON; return a single JSON object and 
 export const JSON_RESENDS = 2;
 
 /** Parse + Zod + extra checks. Returns readable errors instead of throwing. */
-export function validate<T>(schema: z.ZodType<T>, text: string, check?: (v: T) => string[]): { value?: T; errors: string[] } {
+export function validate<T>(schema: z.ZodType<T>, text: string, check?: (v: T) => string[], normalize?: (json: unknown) => unknown): { value?: T; errors: string[] } {
   let json: unknown;
   try {
     json = JSON.parse(stripFences(text));
   } catch {
     return { errors: [NOT_JSON] };
   }
-  const parsed = schema.safeParse(json);
+  const parsed = schema.safeParse(normalize ? normalize(json) : json);
   if (!parsed.success) {
     return { errors: parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`) };
   }

@@ -4,7 +4,7 @@ import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, devel
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
-  durationsFromPacing, normalizePlan, checkScript, checkFootwear, checkActionLocks, checkDirections, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
+  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -321,16 +321,21 @@ export class QuickstartChatService implements OnModuleDestroy {
         return { value: { story, script }, note: `${story ? `"${story.title}" · ` : inputKind === "idea" ? "full story: no story step · " : ""}${script.length} scene${script.length > 1 ? "s" : ""}` };
       });
       const { value: planned, repairs } = await step("plan", async () => {
-        const r = await plannerLlm.structured(ShotListSchema, {
+        // the planner's own schema: without the fields code fills in (story, script, references), so it is
+        // smaller for structured outputs; free-form camera words are normalised before validation
+        const r = await plannerLlm.structured(ShotListPlannerSchema, {
+          normalize: normalizeShotListJson,
           purpose: "shotlist",
           system: SHOTLIST_SYSTEM,
           prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
-          check: (l) => [...checkShotList(normalizePlan(l), { story: true }), ...lengthCheck(l, s.durationSec, clipSec, shotRange), ...planTextChecks(l, text)],
+          // lengths are assigned by code after this step: no total-duration check in the repair loop
+          check: (l) => { const full = ShotListSchema.parse(l); return [...checkShotList(normalizePlan(full), { story: true, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange), ...planTextChecks(full, text)]; },
           maxRepairs: 4,
         });
-        r.value = normalizePlan(r.value);
-        return { value: r, note: `${r.value.characters.length} characters · ${r.value.locations.length} locations · ${r.value.shots.length} shots` };
+        // the full plan (code-set fields get their defaults; code fills them in next)
+        const full = { ...r, value: normalizePlan(ShotListSchema.parse(r.value)) };
+        return { value: full, note: `${full.value.characters.length} characters · ${full.value.locations.length} locations · ${full.value.shots.length} shots` };
       });
       // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role
       let timed = { ...assignDurations(planned, s.durationSec, clipSec), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}) };
@@ -487,6 +492,9 @@ function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: numb
   // a structure reference's shot count (shotRange) wins over the 3-5 s rule, as the prompt says
   return env.LLM_PROVIDER === "fixture" ? [] : checkTargetLength(list, target, clipSec, range);
 }
+
+/** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, references: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

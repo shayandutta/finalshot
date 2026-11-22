@@ -1,0 +1,86 @@
+{
+ "title": "Reconstructed",
+ "logline": "x",
+ "realPeople": [],
+ "characters": [
+  {
+   "id": "c1",
+   "name": "The Old Man",
+   "description": "An old fisherman.",
+   "appearance": {
+    "face": "weathered",
+    "hair": "grey",
+    "build": "thin",
+    "outfit": "khaki shirt and trousers",
+    "footwear": "leather boots",
+    "accessories": []
+   }
+  }
+ ],
+ "subjects": [],
+ "locations": [
+  {
+   "id": "l1",
+   "name": "Desert",
+   "description": "Open dunes of fine sand.",
+   "interior": false,
+   "light": "Low warm sunset light from the west."
+  }
+ ],
+ "locks": [],
+ "beats": [
+  {
+   "id": "b1",
+   "kind": "hook",
+   "text": "x",
+   "importance": 1
+  },
+  {
+   "id": "b2",
+   "kind": "payoff",
+   "text": "y",
+   "importance": 3
+  }
+ ],
+ "shots": [
+  {
+   "id": "sh1",
+   "order": 1,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 1, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 1.",
+   "camera": "close-up",
+   "angle": "eye-level",
+   "facing": "three-quarter",
+   "cameraMove": "push in",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh2",
+   "order": 2,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 2, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 2.",
+   "camera": "Medium Shot",
+   "angle": "Low Angle",
+   "facing": "side",
+   "cameraMove": "handheld",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b2"
+  }
+ ],
+ "_label": "RECONSTRUCTED from the recorded error text ('shots.0.angle: Invalid option: expected one of eye_level|low|high|overhead'), not the raw reply. Free-form camera words a model writes without the schema."
+}

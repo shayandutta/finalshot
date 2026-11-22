@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { ModelExhaustedError, nextPacificMidnight, type ExhaustionStore } from "./quota";
 import { BudgetExceededError, QuotaExceededError, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
 
 /**
@@ -43,6 +44,10 @@ export interface ClaudeOptions {
   spentUsd?: () => number;
   /** tests: a fake client */
   client?: Pick<Anthropic, "beta">;
+  /** the API rejected our JSON Schema for structured outputs: its message (recorded for diagnosis) */
+  onSchemaRejected?: (message: string) => void;
+  /** the shared quota registry: a billing / credit error marks this model out (no retries) */
+  store?: ExhaustionStore;
 }
 
 /** Usage -> $ (uncached input, cache reads and writes, output). */
@@ -60,6 +65,12 @@ export function strictSchema(node: unknown): unknown {
   return out;
 }
 
+/** "Your credit balance is too low", 402, billing / plan limits: Claude is out until someone tops it up. */
+export function isAnthropicBillingError(err: unknown): boolean {
+  const e = err as { status?: number; message?: string };
+  return e?.status === 402 || /credit balance|billing|purchase credits|plans? (&|and) billing|spend limit|usage limit/i.test(String(e?.message ?? ""));
+}
+
 export class ClaudeTransport implements LlmTransport {
   readonly name = "claude";
   private readonly client: Pick<Anthropic, "beta">;
@@ -70,7 +81,17 @@ export class ClaudeTransport implements LlmTransport {
     this.client = opts.client ?? new Anthropic(opts.apiKey ? { apiKey: opts.apiKey } : {});
   }
 
+  /** A billing/credit error: mark this model out in the registry (until the next quota reset) and stop. */
+  private async quotaOut(err: unknown, model: string): Promise<void> {
+    if (!isAnthropicBillingError(err)) return;
+    const until = nextPacificMidnight();
+    await this.opts.store?.mark(model, until, `Anthropic billing: ${String((err as Error).message).slice(0, 200)}`);
+    throw new ModelExhaustedError(model, until, "Anthropic credit/billing limit (top up to continue)");
+  }
+
   async complete(req: LlmRequest): Promise<LlmResponse> {
+    const out = await this.opts.store?.until(this.opts.model);
+    if (out) throw new ModelExhaustedError(this.opts.model, out, "marked out in the quota registry");
     if (this.opts.capUsd !== undefined && this.opts.spentUsd) {
       const spent = this.opts.spentUsd();
       if (spent >= this.opts.capUsd) throw new BudgetExceededError(spent, this.opts.capUsd);
@@ -80,6 +101,9 @@ export class ClaudeTransport implements LlmTransport {
       ...(req.images ?? []).map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mimeType as "image/png", data: img.data.toString("base64") } })),
       { type: "text" as const, text: req.prompt },
     ];
+    // without structured outputs the model must still see the schema: as text in the prompt
+    const schemaText = req.jsonSchema ? `\n\nReply with ONE JSON object that matches this JSON Schema exactly (field names and enum values as written):\n${JSON.stringify(req.jsonSchema)}` : "";
+    const withText: Anthropic.Beta.BetaContentBlockParam[] = [...content.slice(0, -1), { type: "text" as const, text: `${req.prompt}${schemaText}` }];
     const send = (withSchema: boolean) =>
       this.client.beta.messages.create({
         model,
@@ -91,7 +115,7 @@ export class ClaudeTransport implements LlmTransport {
           effort: this.opts.effort ?? "medium",
           ...(withSchema && req.jsonSchema ? { format: { type: "json_schema", schema: strictSchema(req.jsonSchema) } } : {}),
         },
-        messages: [{ role: "user", content }],
+        messages: [{ role: "user", content: withSchema ? content : withText }],
       } as never) as Promise<Anthropic.Beta.BetaMessage>;
 
     let schemaFallback = false;
@@ -99,11 +123,18 @@ export class ClaudeTransport implements LlmTransport {
     try {
       res = await send(true);
     } catch (err) {
-      // the schema itself was rejected (too complex for structured outputs): plain JSON, Zod validates
+      await this.quotaOut(err, model);
+      // the schema itself was rejected (too complex for structured outputs): plain JSON with the schema as text
       if (req.jsonSchema && err instanceof Anthropic.BadRequestError && /schema|output_config|format/i.test(err.message)) {
         schemaFallback = true;
         this.schemaFallbacks++;
-        res = await send(false);
+        this.opts.onSchemaRejected?.(err.message.slice(0, 1000));
+        try {
+          res = await send(false);
+        } catch (err2) {
+          await this.quotaOut(err2, model);
+          throw err2;
+        }
       } else throw err;
     }
 

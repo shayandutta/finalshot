@@ -171,7 +171,8 @@ export const MIN_SHOT_SEC = 3;
  * means valid. These messages are fed back to the LLM in the repair loop,
  * so they are written as instructions it can act on.
  */
-export function checkShotList(list: ShotList, opts: { story?: boolean } = {}): string[] {
+/** durations: false in the planner's repair loop, where lengths are not set yet (code assigns them afterwards). */
+export function checkShotList(list: ShotList, opts: { story?: boolean; durations?: boolean } = {}): string[] {
   const errors: string[] = [];
   if (opts.story) errors.push(...checkStory(list));
   const charIds = new Set(list.characters.map((c) => c.id));
@@ -250,7 +251,9 @@ export function checkShotList(list: ShotList, opts: { story?: boolean } = {}): s
   }
 
   const total = list.shots.reduce((sum, s) => sum + s.durationSec, 0);
-  if (total > MAX_FILM_SECONDS) errors.push(`total duration is ${total}s; it must be at most ${MAX_FILM_SECONDS}s`);
+  // the model's own durationSec is ignored (assignDurations sets every length), so this is only checked
+  // after code assigned them; in the repair loop it rejected 14-16-shot structure plans at the default 5 s
+  if (opts.durations !== false && total > MAX_FILM_SECONDS) errors.push(`total duration is ${total}s; it must be at most ${MAX_FILM_SECONDS}s`);
   return errors;
 }
 
@@ -569,4 +572,39 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
   return list.shots
     .filter((s) => DIRECTED.test(s.action) && !DIRECTION.test(s.action))
     .map((s) => `shot ${s.id} "${DIRECTED.exec(s.action)![0]}" has no direction: say which way in its action ("climbs UP the rock towards the summit")`);
+}
+
+/**
+ * Planner replies without a schema (or from a different model) use free-form camera words: "eye-level",
+ * "close-up", "push in", "three-quarter". Map them to our enums BEFORE validation (gallery-ice-cream-
+ * kidnapper-structure failed 4 repairs on "shots.0.angle: Invalid option"). Unknown values are left as they
+ * are, so Zod still reports them.
+ */
+const SYNONYMS: Record<string, Record<string, string>> = {
+  camera: { wide: "wide", wide_shot: "wide", establishing: "wide", establishing_shot: "wide", long_shot: "wide", extreme_wide: "wide", full_shot: "wide",
+    medium: "medium", medium_shot: "medium", mid: "medium", mid_shot: "medium", medium_wide: "medium", medium_close: "medium", medium_close_up: "medium", cowboy: "medium",
+    close: "close", close_up: "close", closeup: "close", extreme_close_up: "close", ecu: "close", cu: "close", insert: "close", detail: "close",
+    over_shoulder: "over_shoulder", over_the_shoulder: "over_shoulder", ots: "over_shoulder", over_shoulder_shot: "over_shoulder" },
+  angle: { eye_level: "eye_level", eyelevel: "eye_level", eye: "eye_level", straight_on: "eye_level", neutral: "eye_level",
+    low: "low", low_angle: "low", worm_s_eye: "low", worms_eye: "low", high: "high", high_angle: "high",
+    overhead: "overhead", top_down: "overhead", birds_eye: "overhead", bird_s_eye: "overhead", aerial: "overhead" },
+  facing: { camera: "camera", towards_camera: "camera", toward_camera: "camera", front: "camera", frontal: "camera",
+    side: "side", profile: "side", three_quarter: "side", three_quarters: "side", "3_4": "side", away: "away", back: "away", away_from_camera: "away", from_behind: "away" },
+  cameraMove: { static: "static", locked: "static", locked_off: "static", still: "static", none: "static", pan: "pan", tilt: "tilt",
+    dolly_in: "dolly_in", push_in: "dolly_in", push: "dolly_in", dolly_out: "dolly_out", pull_out: "dolly_out", pull_back: "dolly_out",
+    truck: "truck", trucking: "truck", pedestal: "pedestal", crane: "crane", jib: "crane", orbit: "orbit", arc: "orbit", helical: "helical",
+    tracking: "tracking", track: "tracking", tracking_shot: "tracking", follow: "tracking", drone: "drone", aerial: "drone", handheld: "handheld", hand_held: "handheld" },
+  motion: { live: "live", ambient: "ambient", still: "ambient" },
+};
+function canon(field: string, v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  const table = SYNONYMS[field]!;
+  const slug = v.trim().toLowerCase().replace(/['’]/g, "_").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return table[slug] ?? table[slug.replace(/_(shot|angle|view|move)$/, "")] ?? v;
+}
+export function normalizeShotListJson(json: unknown): unknown {
+  if (!json || typeof json !== "object") return json;
+  const j = json as { shots?: unknown[] };
+  if (!Array.isArray(j.shots)) return json;
+  return { ...j, shots: j.shots.map((s) => (s && typeof s === "object" ? Object.fromEntries(Object.entries(s as Record<string, unknown>).map(([k, v]) => [k, SYNONYMS[k] ? canon(k, v) : v])) : s)) };
 }

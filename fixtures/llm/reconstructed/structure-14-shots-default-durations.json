@@ -1,0 +1,314 @@
+{
+ "title": "Reconstructed",
+ "logline": "x",
+ "realPeople": [],
+ "characters": [
+  {
+   "id": "c1",
+   "name": "The Old Man",
+   "description": "An old fisherman.",
+   "appearance": {
+    "face": "weathered",
+    "hair": "grey",
+    "build": "thin",
+    "outfit": "khaki shirt and trousers",
+    "footwear": "leather boots",
+    "accessories": []
+   }
+  }
+ ],
+ "subjects": [],
+ "locations": [
+  {
+   "id": "l1",
+   "name": "Desert",
+   "description": "Open dunes of fine sand.",
+   "interior": false,
+   "light": "Low warm sunset light from the west."
+  }
+ ],
+ "locks": [],
+ "beats": [
+  {
+   "id": "b1",
+   "kind": "hook",
+   "text": "x",
+   "importance": 1
+  },
+  {
+   "id": "b2",
+   "kind": "payoff",
+   "text": "y",
+   "importance": 3
+  }
+ ],
+ "shots": [
+  {
+   "id": "sh1",
+   "order": 1,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 1, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 1.",
+   "camera": "medium",
+   "angle": "low",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh2",
+   "order": 2,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 2, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 2.",
+   "camera": "close",
+   "angle": "high",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh3",
+   "order": 3,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 3, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 3.",
+   "camera": "wide",
+   "angle": "eye_level",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh4",
+   "order": 4,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 4, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 4.",
+   "camera": "medium",
+   "angle": "low",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh5",
+   "order": 5,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 5, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 5.",
+   "camera": "close",
+   "angle": "high",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh6",
+   "order": 6,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 6, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 6.",
+   "camera": "wide",
+   "angle": "eye_level",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh7",
+   "order": 7,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 7, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 7.",
+   "camera": "medium",
+   "angle": "low",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh8",
+   "order": 8,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 8, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 8.",
+   "camera": "close",
+   "angle": "high",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh9",
+   "order": 9,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 9, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 9.",
+   "camera": "wide",
+   "angle": "eye_level",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh10",
+   "order": 10,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 10, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 10.",
+   "camera": "medium",
+   "angle": "low",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh11",
+   "order": 11,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 11, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 11.",
+   "camera": "close",
+   "angle": "high",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh12",
+   "order": 12,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 12, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 12.",
+   "camera": "wide",
+   "angle": "eye_level",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh13",
+   "order": 13,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 13, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 13.",
+   "camera": "medium",
+   "angle": "low",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b1"
+  },
+  {
+   "id": "sh14",
+   "order": 14,
+   "characterIds": [
+    "c1"
+   ],
+   "subjectIds": [],
+   "locationId": "l1",
+   "firstFrame": "Wide shot 14, the man on the dunes, facing the sea.",
+   "action": "The man walks across the dunes, step 14.",
+   "camera": "close",
+   "angle": "high",
+   "facing": "side",
+   "cameraMove": "static",
+   "weight": 1,
+   "durationSec": 5,
+   "motion": "live",
+   "beatId": "b2"
+  }
+ ],
+ "_label": "RECONSTRUCTED from the recorded error text ('total duration is 70s; it must be at most 60s'), not the raw reply (raw replies were not stored on 2026-11-22). 14 shots with the model's default durationSec 5."
+}
