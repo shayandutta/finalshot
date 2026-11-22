@@ -76,8 +76,8 @@
   },
   {
     "id": "cafe-news",
-    "title": "Café news",
-    "text": "Two friends sit at a café table. One of them shares big news; the other reacts. Dialogue close-ups on each face.",
+    "title": "Caf\u00e9 news",
+    "text": "Two friends sit at a caf\u00e9 table. One of them shares big news; the other reacts. Dialogue close-ups on each face.",
     "aspect": "16:9",
     "durationSec": 15,
     "locks": {
@@ -199,6 +199,26 @@
     "durationSec": 5,
     "locks": {
       "setting": "indoor"
+    },
+    "kind": "golden"
+  },
+  {
+    "id": "micro-drama",
+    "title": "Platform (micro-drama)",
+    "text": "MICRO-DRAMA, 30 s, 16:9. Fictional cast: MIRA, a traveller with a wheeled suitcase and a wristwatch on her left wrist; AARAV, a photographer with a camera on a chest strap and a creased cream envelope. Place: an Indian railway platform in late afternoon; a train waits with its doors open in every shot and never moves.\n1. WIDE 4 s, slow push-in: Mira beside her suitcase watches the train, then checks her watch.\n2. MEDIUM 4 s, handheld: Aarav hurries onto the platform from the stairs, out of breath, envelope in hand. Caption: \"I thought I missed you.\"\n3. OVER-THE-SHOULDER from behind Aarav, 4 s: Mira turns, guarded. Caption: \"You nearly did.\"\n4. CLOSE on hands, 3 s: he holds out the worn envelope; she hesitates, takes it. Caption: \"I wrote this months ago.\"\n5. MEDIUM CLOSE on Mira, 4 s: she holds the unopened envelope and looks up. Caption: \"Why didn't you send it?\"\n6. CLOSE on Aarav, 4 s: he lowers his eyes, then meets hers. Caption: \"I didn't know how to say I was sorry.\"\n7. INSERT over Mira's shoulder, 3 s: she reads a few lines, then folds the letter. Caption: \"You can tell me now.\"\n8. WIDE 4 s, slow push-in: they sit on the bench with a small gap between them, the train behind them; Mira gives a small hopeful smile.\nRules: no narration or music; nobody looks into the camera; restrained acting; the letter keeps its state (opened stays opened, folded stays folded).",
+    "aspect": "16:9",
+    "durationSec": 30,
+    "inputKind": "script",
+    "locks": {
+      "camera": [
+        "slow push-in",
+        "handheld"
+      ],
+      "actions": [
+        "checks her watch",
+        "reads"
+      ],
+      "mainSubjectLive": true
     },
     "kind": "golden"
   }
