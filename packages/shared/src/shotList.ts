@@ -607,8 +607,9 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
  * - screen direction: back-to-back shots in one place moving opposite ways (ltr then rtl) cross the line,
  *   unless the later shot's change is the action itself ("action": they turn back).
  */
-export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects">>): string[] {
+export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations">>): string[] {
   const errors: string[] = [];
+  if (list.locations) errors.push(...checkPlaceFit(list as Pick<ShotList, "shots" | "locations">));
   if (list.characters && list.subjects) errors.push(...checkPairs(list as CastList), ...checkAnimalContact(list as CastList));
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
   const opposite = (a?: ScreenDirection | null, b?: ScreenDirection | null) => (a === "ltr" && b === "rtl") || (a === "rtl" && b === "ltr");
@@ -748,6 +749,48 @@ export function checkEyeLines(list: Pick<ShotList, "shots" | "characters">, user
     }
     // a missing eye-line target is NOT a repair (a real planner reply left it out in 10 of 14 shots: repairs would
     // fail plans); the planner prompt asks for it and the keyframe prompt falls back to eyeLineFor's default
+  }
+  return errors;
+}
+
+
+/** Kinds of place a shot can be set in (general nouns; one group = one kind of place). */
+const PLACE_GROUPS: [string, RegExp][] = ([
+  ["sea cliff", /\b(sea )?cliffs?\b/], ["beach", /\b(beach|shore|coast(line)?)\b/], ["forest", /\b(forest|woods|woodland)\b/],
+  ["lake", /\b(frozen )?lakes?\b/], ["river", /\b(river|stream|creek)\b/], ["mountain pass", /\b(mountain )?pass\b/],
+  ["summit", /\b(summit|peak|ridge)\b/], ["desert", /\b(desert|dunes?)\b/], ["salt flat", /\bsalt flats?\b/],
+  ["meadow", /\b(meadow|field|prairie)\b/], ["garden", /\bgarden\b/], ["house", /\b(house|cottage|cabin|hut|home)\b/],
+  ["room", /\b(room|kitchen|bedroom|hall(way)?)\b/], ["street", /\b(street|alley|road|avenue)\b/], ["market", /\b(market|bazaar)\b/],
+  ["bridge", /\bbridge\b/], ["cave", /\bcaves?\b/], ["valley", /\b(valley|canyon|gorge)\b/], ["glacier", /\b(glacier|ice field|tundra)\b/],
+  ["harbour", /\b(harbou?r|pier|dock|port)\b/], ["station", /\b(station|platform)\b/], ["temple", /\b(temple|church|shrine|castle)\b/],
+] as [string, RegExp][]).map(([n, r]) => [n, new RegExp(r.source, "i")]);
+const placesIn = (text: string) => PLACE_GROUPS.filter(([, r]) => r.test(text)).map(([n]) => n);
+const SEVERAL = /\b(transition\w*|then|followed by|gives? way to|leading (in)?to|later|and finally)\b/i;
+/** The setting clause of a first frame: what comes after "stands at / in / on / before / outside / near ..." */
+const SETTING = /\b(?:at|in|on|before|outside|inside|near|beside|by|across|through|along)\s+(?:the\s+|a\s+|an\s+)?(?:edge of (?:a|the)\s+)?([^,.;]{3,60})/gi;
+
+/**
+ * Part A1/C (Lantern Keeper 2026-11-22): one location per place. The planner merged a salt flat, a snowy pass, a sea
+ * cliff and a pine forest into ONE location, so its one plate (a snowy lake) anchored every shot; a shot with no
+ * location lost the scene light. Repairs: a location that describes several places is split; a shot set in a place
+ * its location does not describe gets its own location; a shot with people always has a location.
+ */
+export function checkPlaceFit(list: Pick<ShotList, "shots" | "locations">): string[] {
+  const errors: string[] = [];
+  for (const l of list.locations) {
+    const kinds = placesIn(`${l.name} ${l.description}`);
+    if (kinds.length >= 2 && SEVERAL.test(l.description)) errors.push(`location ${l.id} "${l.name}" describes several places (${kinds.join(", ")}): make one location per place, each with its own description, and set each shot in its own place`);
+  }
+  for (const shot of list.shots) {
+    const loc = list.locations.find((l) => l.id === shot.locationId);
+    if (!loc) {
+      if (list.locations.length && (shot.characterIds.length || shot.subjectIds.length)) errors.push(`shot ${shot.id} has no location: give it one ("locationId"), a new one if it is a new place, so it gets that place and its light`);
+      continue;
+    }
+    const here = new Set(placesIn(`${loc.name} ${loc.description}`));
+    const settings = [...(shot.firstFrame ?? "").matchAll(SETTING)].map((m) => m[1]!);
+    const named = [...new Set(settings.flatMap(placesIn))].filter((k) => !here.has(k));
+    if (here.size && named.length) errors.push(`shot ${shot.id} is set at a ${named[0]} but its location ${loc.id} "${loc.name}" is ${[...here].join(" / ")}: give the shot a location for that place (a new location if needed)`);
   }
   return errors;
 }

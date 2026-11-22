@@ -11,7 +11,7 @@
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v16"; // v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v17"; // v17: one location per place, every shot with people has its location; v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -51,6 +51,9 @@ Rules:
 - A person who rides an animal or travels in a vehicle for the film (a rider on a horse) goes in that
   subject's "carries" (their character ids). Every wide or medium shot that shows one of them shows both, unless
   the action says they separate ("dismounts"). A close detail of one of them is fine.
+- One location per place: never merge different places (a cliff, a forest, a house) into one location, even
+  in a journey; each place gets its own location, description and light. Every shot with people names its own
+  location, and its firstFrame is set in that location's place.
 - Close and medium shots of a person: three-quarter view or profile ("facing": "side"), never a front angle,
   and firstFrame names what they look at (the horizon to the left, the cup in their hands, the other person).
   A face to the camera only when the idea asks for a look into the lens (someone talking to camera).
