@@ -1,5 +1,5 @@
 import { filterTriggers, realisticPrompt } from "./realism";
-import { isNear, isWideSize, SIZE_WORDS, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
+import { inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
 
 /**
  * Part B: the keyframe (FLUX) and Wan prompts COMPILED from a shot's resolved spec (shotSpec.ts), by code. Same spec
@@ -33,12 +33,52 @@ function who(spec: ResolvedSpec): string {
   return "";
 }
 
+const HORIZON_WORDS: Record<NonNullable<ResolvedSpec["horizon"]>, string> = { low: "the horizon low in the frame, mostly sky above", middle: "the horizon across the middle of the frame", high: "the horizon high in the frame, mostly ground below" };
+
 /** "Composition: a wide shot, eye level, camera at eye height; The Woman in the centre of the frame, seen from behind; ..." */
 export function compositionLine(spec: ResolvedSpec): string {
   const subject = who(spec);
-  const small = isWideSize(spec.size) && spec.size !== "medium_wide" && (spec.style === "calm_wide" || spec.size === "extreme_wide") ? ", small in the frame with the place filling most of the picture" : "";
+  // Part 2 item 3: "small in the frame" is a number the judge measures (at most 20% of the frame's height)
+  const legacySmall = isWideSize(spec.size) && spec.size !== "medium_wide" && (spec.style === "calm_wide" || spec.size === "extreme_wide");
+  const small = spec.subjectMaxPct ? `, small in the frame: at most ${spec.subjectMaxPct === 20 ? "one fifth" : `${spec.subjectMaxPct}%`} of the frame's height, with the place filling most of the picture`
+    : legacySmall ? ", small in the frame with the place filling most of the picture" : "";
   const placement = subject ? `; ${subject} ${THIRD_WORDS[spec.third]}${spec.people || spec.subjects.length ? `, ${FACING_WORDS[spec.facing]}` : ""}${small}; ${spec.people ? HEADROOM_WORDS[spec.headroom] : ""}` : "";
-  return `Composition: ${SIZE_WORDS[spec.size]}, ${ANGLE_WORDS[spec.angle]}, the camera at ${HEIGHT_WORDS[spec.cameraHeight]}${placement}`.replace(/;\s*$/, "");
+  // Part 2 item 2: the layout varies across a repeated motif (horizon height, leading lines)
+  const layout = [spec.horizon ? HORIZON_WORDS[spec.horizon] : "", spec.leadingLines ? `${trim(spec.leadingLines)} leading the eye to ${subject || "the centre of interest"}` : ""].filter(Boolean).join("; ");
+  return `Composition: ${SIZE_WORDS[spec.size]}, ${ANGLE_WORDS[spec.angle]}, the camera at ${HEIGHT_WORDS[spec.cameraHeight]}${placement}`.replace(/;\s*$/, "") + (layout ? `; ${layout}` : "");
+}
+
+/** Part 2 item 7: the hero close-up's look (85 mm, shallow depth of field, light motivated by a real source in the scene). */
+export function heroLine(spec: ResolvedSpec): string {
+  const source = spec.light ? `the light motivated by the scene's own light (${trim(spec.light)})` : "the light motivated by a real source in the scene, falling softly across the face";
+  return `Hero close-up: an 85mm portrait-lens look, very shallow depth of field, the background melting into soft out-of-focus shapes, ${source}`;
+}
+
+/**
+ * Part 2 item 8: 1-2 concrete, energetic environment motions for every Wan prompt, chosen by code from the place and
+ * its light (first matches win; same spec, same words). Wan animates what the prompt names: without them the world froze.
+ */
+const ENV_MOTIONS: [RegExp, string][] = [
+  [/\b(?:rain|drizzle|downpour|storm)\b/i, "rain streaks down through the light and splashes on the ground"],
+  [/\b(?:snow|blizzard|snowy|frost)\b/i, "snowflakes blow across the frame in gusts"],
+  [/\b(?:sea|ocean|waves?|surf|shore|beach|coast|cliff)\b/i, "waves roll in and break into white foam"],
+  [/\b(?:lake|river|stream|water|harbou?r|canal)\b/i, "the water ripples and glints, the wind running across its surface"],
+  [/\b(?:mist|fog|misty|foggy|haze|dawn|steam)\b/i, "mist drifts low across the ground"],
+  [/\b(?:blossoms?|cherry|petals?|orchard|garden|flowers?)\b/i, "petals drift down and swirl past the lens"],
+  [/\b(?:forest|woods?|trees?|autumn|leaves|park)\b/i, "wind gusts shake the branches and leaves flutter down past the lens"],
+  [/\b(?:field|meadow|grass|prairie|steppe|wheat|hill)\b/i, "wind gusts ripple through the grass in waves"],
+  [/\b(?:desert|dunes?|sand|salt flat)\b/i, "the wind blows thin streams of sand across the ground"],
+  [/\b(?:street|city|market|station|road|traffic|crowd)\b/i, "people and cars pass close to the lens, blurred"],
+  [/\b(?:candles?|fire|fireplace|lantern|torch|flames?)\b/i, "flames flicker and throw moving light"],
+  [/\b(?:mountain|ridge|peak|pass|summit)\b/i, "clouds race across the sky and wind tugs at loose cloth"],
+  [/\b(?:sky|clouds?|sunset|dusk|twilight)\b/i, "clouds drift steadily across the sky"],
+];
+export function environmentMotions(spec: Pick<ResolvedSpec, "place" | "light" | "time" | "people">): string[] {
+  const text = [spec.place?.name, spec.place?.description, spec.light, spec.time].filter(Boolean).join(" ");
+  const out: string[] = [];
+  for (const [re, m] of ENV_MOTIONS) { if (out.length < 2 && re.test(text) && !out.includes(m)) out.push(m); }
+  if (out.length) return out;
+  return spec.place?.interior ? ["dust motes drift through the light and a curtain stirs in a draught"] : ["a breeze moves through the scene and the clouds drift"];
 }
 
 /** Where the eyes go (the eye-line rule, moved here from the keyframe prompt). */
@@ -60,8 +100,11 @@ export interface KeyframeExtras {
 /** The keyframe prompt, compiled from the spec. */
 export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}): string {
   const frame = trim(x.firstFrame ?? spec.actionStart);
-  // Part C Script mode: the user's script for this shot, word for word, before the planner's first frame
-  const scripted = spec.scriptText ? [`The script for this shot, word for word: ${trim(spec.scriptText)}`, `The first instant of it: ${frame}`] : [frame];
+  // Part C Script mode: the user's script for this shot, word for word, before the planner's first frame. Part 2
+  // item 4: only its words up to the change (the keyframe is the START; "He opens it" goes to the video only)
+  const scriptStart = spec.scriptText && spec.actionLater ? splitStartAndChange(spec.scriptText).start : spec.scriptText;
+  const scripted = scriptStart ? [`${spec.actionLater ? "The opening moment of the script for this shot" : "The script for this shot"}, word for word: ${trim(scriptStart)}`, `The first instant of it: ${frame}`] : [frame];
+  const states = new Map((spec.objectStates ?? []).map((o) => [o.id, o]));
   const earlier = x.priorState ? [`Earlier in this scene: ${trim(x.priorState)}. Every object keeps the state it has by now: anything eaten, bitten, torn, opened, poured or moved stays that way`] : [];
   const gaze = gazeLine(spec, false);
   const subject = [
@@ -74,7 +117,9 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     ...(spec.mood && spec.mood !== spec.emotion ? [`Mood: ${spec.mood}`] : []),
     ...(gaze ? [gaze] : []),
     ...spec.wardrobe.map((w) => `The person: ${trim(w.look)}. Wardrobe, exactly the same in every shot: ${trim(w.outfit)}`),
-    ...spec.subjects.map((s) => `In the frame: ${s.name}: ${trim(s.description)}`),
+    // an object whose start state differs from its reference is described in words, in that state (its image is not sent)
+    ...spec.subjects.map((s) => { const o = states.get(s.id); return o ? `In the frame: ${s.name}, ${o.start} at this instant: ${trim(inState(s.description, s.name, { start: o.start, reference: o.reference ?? "" }))}` : `In the frame: ${s.name}: ${trim(s.description)}`; }),
+    ...(spec.hero ? [heroLine(spec)] : []),
     ...spec.anchors.map((a) => `Continuity: ${trim(a)}, exactly as in every other shot`),
     ...(spec.negatives.includes("people") && !spec.people ? ["The place is empty: only the place itself is in the frame"] : []),
   ].map(trim).filter(Boolean).join(". ");
@@ -86,7 +131,7 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
   ].filter(Boolean).join(". ");
   return realisticPrompt({
     subject,
-    setting: p ? `Setting${p.interior === false ? ", outdoors in the open air" : ""}: ${p.name}: ${trim(p.description)}${p.crowd ? ". Bystanders in the background" : ""}` : undefined,
+    setting: p ? `Setting${p.interior === false ? ", outdoors in the open air" : ""}: ${p.name}: ${trim(p.description)}${p.crowd ? ". Bystanders in the background" : ""}${spec.setDressing ? `. Set dressing: ${trim(spec.setDressing)}` : ""}` : undefined,
     light: light || undefined,
     extra: [lensLine(spec.lensMm)],
   });
@@ -99,12 +144,21 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
   const subject = who(spec);
   const frame = `${SIZE_WORDS[spec.size].replace(/ \(.*\)$/, "")}, ${ANGLE_WORDS[spec.angle]}${subject ? `, ${subject} ${THIRD_WORDS[spec.third]}${spec.people || spec.subjects.length ? `, ${FACING_WORDS[spec.facing]}` : ""}` : ""}`;
   const gaze = gazeLine(spec, true);
+  // Part 3: a push-through ends pushing INTO an object; the next shot emerges from the same object
+  const through = [
+    ...(spec.transitionIn === "push_through" ? [`The shot begins pulled back out of ${trim(spec.actionStart).replace(/^./, (c) => c.toLowerCase())}, the camera emerging from it`] : []),
+    ...(spec.transitionOut === "push_through" ? [`The camera keeps pushing forward until ${spec.actionEnd ? trim(spec.actionEnd).replace(/^./, (c) => c.toLowerCase()) : "the object in front of it"} fills the whole frame`] : []),
+  ];
   const parts = [
     `Camera: ${trim(camera)}`,
+    ...through,
     ...(spec.framingText ? [`Framing: ${spec.framingText}`] : []),
     frame.charAt(0).toUpperCase() + frame.slice(1),
     trim(x.action ?? spec.action),
+    // Part 2 item 4: the change the keyframe left out (the script's later words) happens here
+    ...(spec.actionLater && !(x.action ?? spec.action).toLowerCase().includes(trim(spec.actionLater).toLowerCase()) ? [`Then: ${trim(spec.actionLater)}`] : []),
     ...(spec.actionEnd ? [`It ends with: ${trim(spec.actionEnd)}`] : []),
+    `${spec.people || spec.subjects.length ? "Around them" : "In the scene"}: ${environmentMotions(spec).join("; ")}`,
     ...(gaze ? [gaze] : []),
     ...spec.wardrobe.map((w) => `${w.name} wears exactly: ${trim(w.outfit)}`),
     ...spec.anchors.map((a) => `Continuity: ${trim(a)}`),

@@ -23,6 +23,24 @@ export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
 export const PLAN_STYLES = ["default", "calm_wide"] as const;
 export type PlanStyle = (typeof PLAN_STYLES)[number];
+/** Part 2: where the horizon sits in the frame (composition varies it across a motif). */
+export const HORIZONS = ["low", "middle", "high"] as const;
+export type Horizon = (typeof HORIZONS)[number];
+/**
+ * Part 3: how a shot hands over to the next one. cut = a plain cut; match_cut = this shot's end pose/shape is the
+ * next shot's start pose/shape in a different world; push_through = the camera pushes into an object and the next
+ * shot emerges from the same object; whip_pan = a fast pan + motion blur out of this shot into the next (editor
+ * only); object_wipe = a page/curtain/shape sweeps across the frame (editor template); morph = a generated 1-2 s
+ * bridge from this shot's last frame to the next shot's first frame (Wan first-last-frame; NOT deployed yet).
+ */
+export const TRANSITIONS = ["cut", "match_cut", "push_through", "whip_pan", "object_wipe", "morph"] as const;
+export type Transition = (typeof TRANSITIONS)[number];
+export const WIPE_STYLES = ["page", "curtain", "shape"] as const;
+export type WipeStyle = (typeof WIPE_STYLES)[number];
+/** Part 2: "small in the frame" = the subject is at most this share of the frame's height. */
+export const SMALL_SUBJECT_MAX_PCT = 20;
+/** Part 2 rhythm: on-screen lengths are whole half-seconds (a flash burst is 0.5 s, cut from a longer clip). */
+export const FLASH_SEC = 0.5;
 
 /** The mapping table: preset -> Wan-friendly wording (plain, physical, one move, positive phrasing). */
 export const WAN_MOVE: Record<CameraPreset, string> = {
@@ -62,6 +80,22 @@ export const ShotSpecSchema = z.object({
   eyeLine: z.string().max(200).optional(), // what the person looks at (named), never the camera unless asked
   mood: z.string().max(120).optional(),
   negatives: z.array(z.string().min(1).max(80)).max(8).optional(), // what must not appear
+  // Part 2 composition: a motif repeats, the layout varies (horizon height, third, leading lines)
+  horizon: z.enum(HORIZONS).optional(),
+  leadingLines: z.string().max(160).optional(), // what leads the eye to the subject ("the wet road", "a row of lamps")
+  small: z.boolean().optional(), // the subject is small in the frame: at most 20% of the frame's height
+  setDressing: z.string().max(300).optional(), // interiors: practicals switched on, furniture, small props
+  // Part 2 rhythm (the editor applies them): the on-screen length when shorter than the clip (acceleration down to
+  // 0.5 s flash bursts, cut from a longer clip), a speed change (0.5 = half speed, 2 = double), a silence beat
+  cutSec: z.number().min(FLASH_SEC).max(5).multipleOf(FLASH_SEC).optional(),
+  speed: z.number().min(0.25).max(4).optional(),
+  silence: z.boolean().optional(),
+  // Part 3: how this shot hands over to the next one (default "cut")
+  transitionOut: z.enum(TRANSITIONS).optional(),
+  wipe: z.enum(WIPE_STYLES).optional(), // object_wipe only: which template sweeps across
+  // the edit lock: the spec fields the user edited on the card; they win over the script and the planner and a
+  // re-plan never changes them (mergeUserEdits)
+  userFields: z.array(z.string().max(40)).max(40).optional(),
 });
 export type ShotSpecInput = z.infer<typeof ShotSpecSchema>;
 
@@ -104,8 +138,23 @@ export const ResolvedSpecSchema = z.object({
   negatives: z.array(z.string()),
   scriptText: z.string().optional(),
   people: z.number().int(),
-  // where each field came from: "plan" (written by the planner), "script" (the user's script), "derived" (code default)
-  sources: z.record(z.string(), z.enum(["plan", "script", "derived"])),
+  // Part 2 (optional, set only when they apply, so older specs keep their hashes)
+  horizon: z.enum(HORIZONS).optional(),
+  leadingLines: z.string().optional(),
+  subjectMaxPct: z.number().int().optional(), // "small in the frame": the subject's height, at most this % of the frame
+  setDressing: z.string().optional(), // interiors: what dresses the room (lived-in unless the plan asks for an empty one)
+  hero: z.boolean().optional(), // the film's one emotional close-up: 85 mm look, shallow depth of field, motivated light
+  actionLater: z.string().optional(), // the script's words after the first instant (the change): video only, never the keyframe
+  objectStates: z.array(z.object({ id: z.string(), name: z.string(), start: z.string(), reference: z.string().optional() })).optional(),
+  cutSec: z.number().optional(),
+  speed: z.number().optional(),
+  silence: z.boolean().optional(),
+  transitionOut: z.enum(TRANSITIONS).optional(), // omitted = cut
+  wipe: z.enum(WIPE_STYLES).optional(),
+  transitionIn: z.enum(TRANSITIONS).optional(), // the previous shot's transitionOut (push_through / match_cut shape this shot's start)
+  // where each field came from: "user" (edited on the card: locked), "plan" (written by the planner), "script" (the
+  // user's script), "derived" (code default)
+  sources: z.record(z.string(), z.enum(["user", "plan", "script", "derived"])),
 });
 export type ResolvedSpec = z.infer<typeof ResolvedSpecSchema>;
 
@@ -169,9 +218,80 @@ export function presetFor(move: string | undefined, direction?: string | null): 
   }
 }
 
+/**
+ * Part 2 item 4: an object's visible STATE (open / closed, lit / unlit, full / empty, folded / unfolded, switched on /
+ * off, whole / broken). Red Umbrella (2026-11-23): the shot needed a CLOSED umbrella, its reference showed it open, and
+ * the image model drew two umbrellas. Each state names its opposite; a state word counts only next to the object's noun.
+ */
+const STATES: [string, RegExp][] = [
+  ["open", /\b(?:open(?:ed)?|unfurled)\b/i], ["closed", /\b(?:closed|shut|furled)\b/i],
+  ["lit", /\b(?:lit|burning|glowing|aflame)\b/i], ["unlit", /\b(?:unlit|blown out|dark|cold)\b/i],
+  ["full", /\b(?:full|filled)\b/i], ["empty", /\bempty\b/i],
+  ["folded", /\bfolded\b/i], ["unfolded", /\b(?:unfolded|spread out)\b/i],
+  ["switched on", /\b(?:switched on|turned on)\b/i], ["switched off", /\b(?:switched off|turned off)\b/i],
+  ["whole", /\b(?:whole|intact|unbroken)\b/i], ["broken", /\b(?:broken|shattered|cracked)\b/i],
+];
+const OPPOSITE: Record<string, string> = { open: "closed", closed: "open", lit: "unlit", unlit: "lit", full: "empty", empty: "full", folded: "unfolded", unfolded: "folded", "switched on": "switched off", "switched off": "switched on", whole: "broken", broken: "whole" };
+const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The object's noun: the last word of its name ("Red Umbrella" -> "umbrella"). */
+const nounOf = (name: string) => (name.trim().split(/\s+/).at(-1) ?? name).toLowerCase().replace(/[^a-z-]/g, "");
+
+/** The state the text gives the named object, or undefined: a state word within three words before or after its noun. */
+export function objectStateIn(text: string, name: string): string | undefined {
+  const noun = nounOf(name);
+  if (!noun) return undefined;
+  const near = new RegExp(`((?:\\S+\\s+){0,3})\\b${escapeRe(noun)}s?\\b((?:[\\s,]+\\S+){0,3})`, "gi");
+  let best: { at: number; state: string } | undefined;
+  for (const m of text.matchAll(near)) {
+    // "it opens" is the change, not a state: only adjectives / participles count (STATES has no "opens")
+    const window = `${m[1] ?? ""} ${(m[2] ?? "").split(/[.;!?]/)[0]}`;
+    for (const [state, re] of STATES) {
+      const hit = re.exec(window);
+      if (hit && (!best || m.index! < best.at)) best = { at: m.index!, state };
+    }
+    if (best) break;
+  }
+  return best?.state;
+}
+
+/**
+ * The object's start state differs from the state its reference shows (open umbrella reference, closed umbrella shot):
+ * the reference image is NOT sent (the model would draw both), the object is described in words in its start state.
+ */
+export function stateConflict(referenceText: string, startText: string, name: string): { start: string; reference: string } | undefined {
+  const start = objectStateIn(startText, name), reference = objectStateIn(referenceText, name);
+  return start && reference && OPPOSITE[start] === reference ? { start, reference } : undefined;
+}
+
+/** The reference description rewritten to the start state ("an open red umbrella" -> "a closed red umbrella"). */
+export function inState(description: string, name: string, c: { start: string; reference: string }): string {
+  const re = STATES.find(([st]) => st === c.reference)![1];
+  const noun = nounOf(name);
+  // only the state word next to the noun changes
+  return description.replace(new RegExp(`((?:\\S+\\s+){0,3})\\b${escapeRe(noun)}`, "i"), (m) => m.replace(re, c.start))
+    .replace(new RegExp(`(\\b${escapeRe(noun)}s?\\b(?:[\\s,]+\\S+){0,3})`, "i"), (m) => m.replace(re, c.start))
+    .replace(/\ban (?=closed|unlit|full|folded|unfolded|switched|whole|broken)/i, "a ").replace(/\ba (?=open|empty|unlit|unfolded)/i, "an ");
+}
+
+/** A change happens in this sentence: the action, not the first instant (opens, lights, pours, picks up, then, suddenly). */
+const CHANGE = /\b(?:then|suddenly|opens|closes|shuts|lights|blows out|pours|fills|empties|folds|unfolds|picks up|puts (?:down|on|away)|lifts|raises|lowers|drops|throws|turns (?:on|off|round|around|to)|switches|starts|begins|breaks|tears|rips|unfurls|furls|reveals|appears|walks (?:off|away|out)|leaves)\b/i;
+
+/**
+ * Part 2 item 4: the script's words split into the first instant (the keyframe) and what changes later (video only).
+ * "A man stands holding a closed umbrella. He opens it." -> start "A man stands holding a closed umbrella", later
+ * "He opens it". The first sentence always stays; a later sentence or clause with a change verb starts the change.
+ */
+export function splitStartAndChange(text: string): { start: string; later?: string } {
+  const parts = text.trim().split(/(?<=[.!?])\s+|,\s+(?=(?:and\s+)?then\b)|\s+and then\s+/i).map((t) => t.trim()).filter(Boolean);
+  const i = parts.findIndex((t, k) => k > 0 && CHANGE.test(t));
+  if (i <= 0) return { start: text.trim() };
+  return { start: parts.slice(0, i).join(" "), later: parts.slice(i).join(" ") };
+}
+
 const TIME_OF_DAY = /\b(blue dusk|dawn|sunrise|morning|midday|noon|afternoon|golden hour|sunset|dusk|twilight|evening|night|midnight|blue hour)\b/i;
 
-type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style">> & Pick<ShotList, "shots">;
+type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats">> & Pick<ShotList, "shots">;
 
 /**
  * Every field of a shot's spec, set: the planner's value, else the script's words (Script mode: the script wins over
@@ -179,8 +299,11 @@ type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" |
  */
 export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
   const s: ShotSpecInput = shot.spec ?? {};
-  const src: Record<string, "plan" | "script" | "derived"> = {};
+  const src: Record<string, "user" | "plan" | "script" | "derived"> = {};
+  const user = new Set(s.userFields ?? []);
   const pick = <T>(field: string, script: T | undefined, plan: T | undefined, derived: T): T => {
+    // the edit lock: a field the user edited on the card wins over the script and the planner
+    if (plan !== undefined && user.has(field)) { src[field] = "user"; return plan; }
     if (script !== undefined) { src[field] = "script"; return script; }
     if (plan !== undefined) { src[field] = "plan"; return plan; }
     src[field] = "derived"; return derived;
@@ -209,7 +332,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
   if (lightChange) src.lightChange = s.lightChange ? "plan" : "derived";
   const time = s.time ?? (script ? TIME_OF_DAY.exec(script)?.[0]?.toLowerCase() : undefined) ?? (loc?.light ? TIME_OF_DAY.exec(loc.light)?.[0]?.toLowerCase() : undefined);
   if (time) src.time = s.time ? "plan" : "derived";
-  src.actionStart = s.actionStart ? "plan" : "derived"; // an edited FIRST INSTANT wins over the node's old first frame
+  src.actionStart = s.actionStart ? (user.has("actionStart") ? "user" : "plan") : "derived"; // an edited FIRST INSTANT wins over the node's old first frame
 
   const chars = (list.characters ?? []).filter((c) => shot.characterIds.includes(c.id));
   const subjects = (list.subjects ?? []).filter((x) => shot.subjectIds.includes(x.id));
@@ -218,6 +341,33 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     .map((a) => a.text);
   // derived negatives: an empty place stays empty (Desert Sunset sh6: the keyframe added a camel)
   const negatives = [...(s.negatives ?? []), ...(people === 0 && subjects.length === 0 ? ["people", "animals"] : [])];
+  const size0 = size;
+  // Part 2 item 4: the keyframe shows the START; the script's later words (the change) go to the video only
+  const split = script ? splitStartAndChange(script) : undefined;
+  const actionStart = s.actionStart ?? shot.firstFrame;
+  const startText = `${split?.start ?? ""} ${actionStart}`;
+  // a hero object whose start state differs from its reference's (open reference, closed shot): words, not the image
+  const objectStates = subjects.flatMap((x) => {
+    const c = stateConflict(x.description, startText, x.name);
+    return c ? [{ id: x.id, name: x.name, start: c.start, reference: c.reference }] : [];
+  });
+  // Part 2 item 3: "small in the frame" = the subject at most 20% of the frame's height (the plan's flag, the user's
+  // words, an extreme wide, or a calm-wide wide shot of someone)
+  const smallWords = /\b(?:small|tiny) in the frame\b|\btiny figure\b|\bdwarfed by\b/i.test(`${script} ${shot.framingText ?? ""} ${shot.firstFrame}`);
+  const shown = people > 0 || subjects.length > 0;
+  const small = shown && (s.small ?? (smallWords || size0 === "extreme_wide" || (list.style === "calm_wide" && size0 === "wide")));
+  // Part 2 item 7: the film's one emotional close-up (calm wide: its only close-up; else a close-up on the payoff beat)
+  const closeSizes = (x: Shot) => { const z = x.spec?.size ?? CAMERA_TO_SIZE[x.camera]; return z === "close" || z === "extreme_close"; };
+  const isClose = size0 === "close" || size0 === "extreme_close";
+  const closeUps = ordered.filter(closeSizes);
+  const hero = isClose && shown && (list.style === "calm_wide" ? closeUps.length === 1 : closeUps.length === 1 && closeUps[0]!.id === shot.id && !!shot.beatId && list.beats?.find((b) => b.id === shot.beatId)?.kind === "payoff");
+  // Part 2 item 6: an interior is dressed and lived-in unless the plan asks for an empty / derelict room
+  const emptyRoom = /\b(?:empty|bare|derelict|abandoned|deserted|unfurnished|vacant|stripped)\b/i.test(`${loc?.description ?? ""} ${actionStart}`);
+  const setDressing = loc?.interior === true ? (s.setDressing ?? (emptyRoom ? undefined : "lived-in and fully furnished: practical lamps switched on and glowing, furniture in place, small everyday props on the surfaces")) : s.setDressing;
+  if (setDressing) src.setDressing = s.setDressing ? (user.has("setDressing") ? "user" : "plan") : "derived";
+  // Part 3: what the previous shot hands over (a push-through or match cut shapes this shot's first instant)
+  const prev = ordered[ordered.findIndex((x) => x.id === shot.id) - 1];
+  const transitionIn = prev?.spec?.transitionOut && prev.spec.transitionOut !== "cut" ? prev.spec.transitionOut : undefined;
 
   return {
     v: 2,
@@ -233,14 +383,14 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     size,
     angle: shot.angle,
     cameraHeight: pick("cameraHeight", undefined, s.cameraHeight, HEIGHT_FOR[shot.angle] ?? "eye"),
-    lensMm: pick("lensMm", undefined, s.lensMm, LENS_FOR[size]),
+    lensMm: pick("lensMm", undefined, s.lensMm, hero ? 85 : LENS_FOR[size]),
     third,
     facing,
     headroom: pick("headroom", undefined, s.headroom, size === "close" || size === "extreme_close" ? "tight" : isWideSize(size) && size !== "medium_wide" ? "generous" : "normal"),
     move: pick("move", undefined, s.move, presetFor(shot.cameraMove, shot.direction)),
     ...(shot.cameraMoveText ? { moveText: shot.cameraMoveText } : {}),
     ...(shot.framingText ? { framingText: shot.framingText } : {}),
-    actionStart: s.actionStart ?? shot.firstFrame,
+    actionStart,
     action: shot.action,
     ...((s.actionEnd ?? shot.endState) ? { actionEnd: (s.actionEnd ?? shot.endState)! } : {}),
     ...(eyeLine ? { eyeLine } : {}),
@@ -250,6 +400,19 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     negatives: [...new Set(negatives)],
     ...(shot.scriptText ? { scriptText: shot.scriptText } : {}),
     people,
+    ...(s.horizon ? { horizon: pick("horizon", undefined, s.horizon, "middle" as Horizon) } : {}),
+    ...(s.leadingLines ? { leadingLines: s.leadingLines } : {}),
+    ...(small ? { subjectMaxPct: SMALL_SUBJECT_MAX_PCT } : {}),
+    ...(setDressing ? { setDressing } : {}),
+    ...(hero ? { hero: true } : {}),
+    ...(split?.later ? { actionLater: split.later } : {}),
+    ...(objectStates.length ? { objectStates } : {}),
+    ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}),
+    ...(s.speed !== undefined && s.speed !== 1 ? { speed: s.speed } : {}),
+    ...(s.silence ? { silence: true } : {}),
+    ...(s.transitionOut && s.transitionOut !== "cut" ? { transitionOut: s.transitionOut } : {}),
+    ...(s.transitionOut === "object_wipe" ? { wipe: s.wipe ?? "page" } : {}),
+    ...(transitionIn ? { transitionIn } : {}),
     sources: src,
   };
 }
@@ -258,17 +421,27 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
 export const usesSpec = (list: Pick<ShotList, "specVersion">) => list.specVersion === 2;
 
 /**
- * Composition variety (Part B): no two consecutive shots in the same place share size + third + facing (the same picture twice).
+ * Composition variety (Part B, Part 2 item 2): no two consecutive shots in the same place share size + third + facing
+ * (the same picture twice). Across a cut to a new place a repeated framing is a MOTIF, not a copied layout: size + third
+ * + facing + horizon may not all repeat (vary the horizon height, the third or the leading lines), unless the shot is
+ * a planned match cut or the repeated field is locked on the card (the user edited it, or the script set it).
  */
 export function checkComposition(list: PlanLike): string[] {
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
   const errors: string[] = [];
+  const locked = (r: ResolvedSpec, f: string) => r.sources[f] === "user" || r.sources[f] === "script";
   for (let i = 1; i < shots.length; i++) {
-    // only within one place: the same framing across a cut to a new place is a deliberate match cut (Shayan 2026-11-23)
-    if (!shots[i]!.locationId || shots[i - 1]!.locationId !== shots[i]!.locationId) continue;
-    const a = resolveSpec(list, shots[i - 1]!), b = resolveSpec(list, shots[i]!);
-    if (a.size === b.size && a.third === b.third && a.facing === b.facing) {
+    const pa = shots[i - 1]!, pb = shots[i]!;
+    const samePlace = !!pb.locationId && pa.locationId === pb.locationId;
+    const a = resolveSpec(list, pa), b = resolveSpec(list, pb);
+    if (!(a.size === b.size && a.third === b.third && a.facing === b.facing)) continue;
+    if (["size", "third", "facing"].some((f) => locked(b, f))) continue;
+    if (samePlace) {
       errors.push(`shots ${a.shotId} and ${b.shotId} follow each other with the same composition (size ${b.size}, subject in the ${b.third} third, facing ${b.facing}); change ${b.shotId}'s "spec.size", "spec.third" or "spec.facing"`);
+    } else if (!pb.locationId || !pa.locationId) {
+      continue;
+    } else if (a.transitionOut !== "match_cut" && (a.horizon ?? "middle") === (b.horizon ?? "middle") && !locked(b, "horizon")) {
+      errors.push(`shots ${a.shotId} and ${b.shotId} repeat the same layout in a new place (size ${b.size}, ${b.third} third, facing ${b.facing}, horizon ${b.horizon ?? "middle"}); keep the motif but vary the layout: set ${b.shotId}'s "spec.horizon" (low / middle / high), move the subject to another third, or give it "spec.leadingLines"; or make ${a.shotId} a "match_cut" ("spec.transitionOut")`);
     }
   }
   return errors;
@@ -313,4 +486,35 @@ export function checkCalmWide(list: PlanLike): string[] {
   const moving = specs.filter((s) => s.move !== "static" && s.move !== "push_in" && s.move !== "pull_out" && !s.moveText);
   if (moving.length) errors.push(`calm wide style: the camera is locked off ("spec.move": "static", at most a slow push_in or pull_out); change ${moving.map((s) => s.shotId).join(", ")}`);
   return errors;
+}
+
+/**
+ * The edit lock (Shayan 2026-11-23: what he edits on a card wins and stays fixed). Pure. A card edit sets the field and
+ * records it in spec.userFields; clearing a field ("auto") releases it.
+ */
+export function withUserEdit<K extends keyof ShotSpecInput>(spec: ShotSpecInput | undefined, field: K, value: ShotSpecInput[K] | "" | undefined): ShotSpecInput | undefined {
+  const next = { ...(spec ?? {}) } as Record<string, unknown>;
+  const fields = new Set(spec?.userFields ?? []);
+  if (value === "" || value === undefined || (Array.isArray(value) && value.length === 0)) { delete next[field]; fields.delete(field); }
+  else { next[field] = value; fields.add(field); }
+  if (fields.size) next.userFields = [...fields].sort(); else delete next.userFields;
+  return Object.keys(next).length ? (next as ShotSpecInput) : undefined;
+}
+
+/**
+ * A re-plan only fills what the user left empty: every field in a shot's spec.userFields keeps the user's value (shots
+ * matched by id; a shot the re-plan removed is gone). Pure.
+ */
+export function mergeUserEdits<T extends Pick<ShotList, "shots">>(previous: Pick<ShotList, "shots"> | undefined, next: T): T {
+  if (!previous) return next;
+  const before = new Map(previous.shots.map((s) => [s.id, s.spec]));
+  return {
+    ...next,
+    shots: next.shots.map((shot) => {
+      const old = before.get(shot.id);
+      if (!old?.userFields?.length) return shot;
+      const kept = Object.fromEntries(old.userFields.filter((f) => f in old).map((f) => [f, (old as Record<string, unknown>)[f]]));
+      return { ...shot, spec: { ...(shot.spec ?? {}), ...kept, userFields: old.userFields } };
+    }),
+  };
 }

@@ -458,6 +458,14 @@ export function minShotsWithHandles(targetSec: number, clipSec: number): number 
   return 1 + Math.ceil(Math.max(0, Math.round(targetSec) - clipSec) / Math.max(1, clipSec - 1));
 }
 
+/** Part 2 calm wide: 4-5 s holds (Shayan 2026-11-23: 6-7 shots per 30 s). */
+export const CALM_HOLD_SEC = [4, 5] as const;
+export function calmWideShotRange(targetSec: number, clipSec: number = CALM_HOLD_SEC[1]): { min: number; max: number } {
+  const hi = Math.min(clipSec, CALM_HOLD_SEC[1]);
+  const min = Math.max(1, Math.ceil(Math.round(targetSec) / hi));
+  return { min, max: Math.min(MAX_SHOTS, Math.max(min, Math.floor(Math.round(targetSec) / CALM_HOLD_SEC[0]))) };
+}
+
 /** The payoff shot: the last shot of the payoff beat, else the film's last shot. */
 export function payoffShotId(list: Pick<ShotList, "shots" | "beats">): string | undefined {
   const ordered = [...list.shots].sort((a, b) => a.order - b.order);
@@ -480,20 +488,27 @@ export function checkTargetLength(list: ShotList, targetSec: number, clipSec?: n
  * Returns a copy whose durations sum exactly to the target when that is possible.
  */
 export function assignDurations(list: ShotList, targetSec: number, clipSec?: number): ShotList {
-  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  const all = [...list.shots].sort((a, b) => a.order - b.order);
   if (clipSec) {
+    // Part 2 rhythm: a shot with a planned on-screen length shorter than its clip (spec.cutSec: acceleration, a 0.5 s
+    // flash burst) is cut from a longer clip: the clip keeps a handle, the film counts only its cutSec
+    const flash = new Map(all.filter((s) => s.spec?.cutSec !== undefined && s.spec.cutSec < clipSec).map((s) => [s.id, Math.min(clipSec, Math.max(MIN_SHOT_SEC, Math.ceil(s.spec!.cutSec! + 1)))]));
+    const shots = all.filter((s) => !flash.has(s.id));
+    if (!shots.length) return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: flash.get(s.id)! })) };
     // A2.5 pacing: every shot starts at the shortest useful clip (3 s, or an even share when the film
     // is shorter), then the rest goes to the shots of the most important beats first, each up to the
     // model's clip length. Sums exactly to the target whenever n is within shotCountRange.
     const n = shots.length;
-    const T = Math.max(1, Math.round(targetSec));
-    const lo = Math.min(MIN_SHOT_SEC, Math.max(1, Math.floor(T / n)));
+    const T = Math.max(1, Math.round(targetSec - all.reduce((t, s) => t + (flash.has(s.id) ? s.spec!.cutSec! : 0), 0)));
+    // calm wide (Part 2): 4-5 s holds; the editor keeps at least planned - 0.5 s, so a 5 s clip still has a handle
+    const calm = list.style === "calm_wide";
+    const lo = Math.min(calm ? CALM_HOLD_SEC[0] : MIN_SHOT_SEC, Math.max(1, Math.floor(T / n)));
     const len = new Map(shots.map((s) => [s.id, lo]));
     const importance = (s: Shot) => list.beats.find((b) => b.id === s.beatId)?.importance ?? s.weight ?? 1;
     const ranked = shots.map((s, i) => ({ s, i })).sort((a, b) => importance(b.s) - importance(a.s) || a.i - b.i).map((x) => x.s);
     // handles: every shot but the payoff stops 1 s short of the clip length (the editor trims inside it)
-    const payoff = payoffShotId(list);
-    const cap = (s: Shot) => (s.id === payoff ? clipSec : Math.max(lo, clipSec - 1));
+    const payoff = payoffShotId({ ...list, shots }); // a flash shot is never the payoff hold
+    const cap = (s: Shot) => (s.id === payoff || calm ? clipSec : Math.max(lo, clipSec - 1));
     let left = T - lo * n;
     for (const s of ranked) {
       if (left <= 0) break;
@@ -501,8 +516,9 @@ export function assignDurations(list: ShotList, targetSec: number, clipSec?: num
       len.set(s.id, lo + add);
       left -= add;
     }
-    return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: len.get(s.id)! })) };
+    return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: flash.get(s.id) ?? len.get(s.id)! })) };
   }
+  const shots = all;
   const w = (x: Shot) => list.beats.find((b) => b.id === x.beatId)?.importance ?? x.weight ?? 1; // beat importance first
   const total = shots.reduce((s, x) => s + w(x), 0);
   const raw = shots.map((x) => (targetSec * w(x)) / total);

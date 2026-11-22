@@ -1,6 +1,6 @@
 "use client";
 import {
-  addLocation, appearanceText, usesSpec, CAMERA_HEIGHTS, CAMERA_PRESETS, CAMERAS, HEADROOMS, resolveSpec, SHOT_SIZES, SPEC_FACINGS, THIRDS,
+  addLocation, appearanceText, usesSpec, CAMERA_HEIGHTS, CAMERA_PRESETS, CAMERAS, HEADROOMS, resolveSpec, SHOT_SIZES, SPEC_FACINGS, THIRDS, withUserEdit,
   type NewLocation, type ShotList, type ShotSpecInput,
 } from "@frameloop/shared";
 import { ArrowDown, ArrowUp, ChevronDown, Lock, MapPinPlus, Trash2, Unlock } from "lucide-react";
@@ -45,11 +45,8 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
   const resolved = (() => { try { return resolveSpec(list, shot); } catch { return null; } })();
   const shown = resolved as unknown as Record<string, unknown> | null;
   const fromScript = (f: string) => resolved?.sources[f] === "script";
-  const setSpec = <K extends keyof ShotSpecInput>(k: K, v: ShotSpecInput[K] | "" | undefined) => {
-    const next = { ...spec } as Record<string, unknown>;
-    if (v === "" || v === undefined || (Array.isArray(v) && v.length === 0)) delete next[k]; else next[k] = v;
-    onChange({ spec: Object.keys(next).length ? (next as ShotSpecInput) : undefined });
-  };
+  // the edit lock: a field edited here is recorded in spec.userFields, wins over the planner and survives a re-plan
+  const setSpec = <K extends keyof ShotSpecInput>(k: K, v: ShotSpecInput[K] | "" | undefined) => onChange({ spec: withUserEdit(shot.spec, k, v) });
   const toggleChar = (id: string) =>
     onChange({ characterIds: shot.characterIds.includes(id) ? shot.characterIds.filter((c) => c !== id) : [...shot.characterIds, id] });
   const loc = list.locations.find((l) => l.id === shot.locationId);
