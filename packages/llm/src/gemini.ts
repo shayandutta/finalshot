@@ -39,7 +39,10 @@ export class GeminiTransport implements LlmTransport {
   private client: InstanceType<GenAIModule["GoogleGenAI"]> | undefined;
 
   constructor(private readonly opts: {
-    apiKey: string; textModel: string; visionModel: string; maxRetries?: number; baseDelayMs?: number;
+    apiKey: string; textModel: string;
+    /** Gemini on Vertex AI (GEMINI_BACKEND=vertex): project + location; auth = Application Default Credentials
+     *  (GOOGLE_APPLICATION_CREDENTIALS, read by the SDK) or a Vertex API key. Unset = Google AI Studio. */
+    vertex?: { project: string; location: string; apiKey?: string }; visionModel: string; maxRetries?: number; baseDelayMs?: number;
     onError?: (e: LlmErrorEvent) => void;
     generateContent?: GenerateContent; // tests: a fake API
     sleep?: (ms: number) => Promise<void>; // tests: no real waiting
@@ -50,7 +53,9 @@ export class GeminiTransport implements LlmTransport {
     /** shared "model X is out until T" registry (Redis in the apps): never call a model known to be out */
     store?: ExhaustionStore;
   }) {
-    if (!opts.apiKey) throw new Error("GEMINI_API_KEY is not set (or use LLM_PROVIDER=fixture)");
+    if (opts.vertex) {
+      if (!opts.vertex.project || !opts.vertex.location) throw new Error("GEMINI_BACKEND=vertex needs GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION");
+    } else if (!opts.apiKey) throw new Error("GEMINI_API_KEY is not set (or use LLM_PROVIDER=fixture)");
     if (!opts.textModel || !opts.visionModel) {
       throw new Error("set GEMINI_TEXT_MODEL and GEMINI_VISION_MODEL to exact model ids from Google AI Studio");
     }
@@ -76,7 +81,7 @@ export class GeminiTransport implements LlmTransport {
     let generate = this.opts.generateContent;
     if (!generate) {
       const { GoogleGenAI } = await loadGenAI();
-      this.client ??= new GoogleGenAI({ apiKey: this.opts.apiKey });
+      this.client ??= new GoogleGenAI(genAIClientOptions(this.opts));
       const c = this.client;
       generate = (args) => c.models.generateContent(args as Parameters<typeof c.models.generateContent>[0]);
     }
@@ -101,7 +106,7 @@ export class GeminiTransport implements LlmTransport {
         };
       } catch (err) {
         const status = typeof (err as { status?: unknown }).status === "number" ? (err as { status: number }).status : 0;
-        const message = String((err as Error).message ?? err).replaceAll(this.opts.apiKey, "***");
+        const message = String((err as Error).message ?? err).replaceAll(this.opts.apiKey || "\u0000", "***").replaceAll(this.opts.vertex?.apiKey || "\u0000", "***");
         const quota = status === 429 || /RESOURCE_EXHAUSTED/.test(message);
         // no answer at all (DNS down, connection reset, "fetch failed"): 3 tries with backoff, then fail (2026-11-21 outage)
         const network = !status && /fetch failed|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_|socket hang up/i.test(`${message} ${String((err as { cause?: { code?: string } }).cause?.code ?? "")}`);
@@ -162,4 +167,21 @@ export class GeminiTransport implements LlmTransport {
       }
     }
   }
+}
+
+
+/** The SDK's client options: Google AI Studio (API key) or Vertex AI (project + location; ADC or a Vertex API key). */
+export function genAIClientOptions(o: { apiKey: string; vertex?: { project: string; location: string; apiKey?: string } }): Record<string, unknown> {
+  if (!o.vertex) return { apiKey: o.apiKey };
+  return { vertexai: true, project: o.vertex.project, location: o.vertex.location, ...(o.vertex.apiKey ? { apiKey: o.vertex.apiKey } : {}) };
+}
+
+/**
+ * Which Gemini backend (Shayan 2026-11-22: Vertex on a Cloud trial so flash judges every time). Read from the
+ * process environment like the Claude caps (the apps' parsed env does not carry these keys).
+ * GEMINI_BACKEND=vertex -> { project, location, apiKey? }; anything else -> undefined (AI Studio, unchanged).
+ */
+export function vertexFromEnv(env: Record<string, string | undefined> = process.env): { project: string; location: string; apiKey?: string } | undefined {
+  if ((env.GEMINI_BACKEND ?? "").trim().toLowerCase() !== "vertex") return undefined;
+  return { project: env.GOOGLE_CLOUD_PROJECT ?? "", location: env.GOOGLE_CLOUD_LOCATION || "global", ...(env.VERTEX_API_KEY ? { apiKey: env.VERTEX_API_KEY } : {}) };
 }

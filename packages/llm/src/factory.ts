@@ -4,7 +4,7 @@ import { CLAUDE_PLANNING_PURPOSES, ClaudeTransport, FallbackTransport, RoutedTra
 import { ChainTransport, MemoryExhaustionStore, type ChainLink, type ExhaustionStore } from "./quota";
 import { dirname, join } from "node:path";
 import { FixtureTransport } from "./fixture";
-import { GeminiTransport } from "./gemini";
+import { GeminiTransport, vertexFromEnv } from "./gemini";
 import { BudgetExceededError, type LlmErrorEvent, type LlmTransport } from "./types";
 import type { LlmCallRecord, LlmHooks } from "./client";
 
@@ -31,7 +31,8 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
   if (cfg.LLM_PROVIDER === "gemini") {
     // one shared "model X is out until T" registry (Redis in the apps; memory otherwise)
     const store = opts.store ?? new MemoryExhaustionStore();
-    const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
+    const vertex = vertexFromEnv();
+    const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, ...(vertex ? { vertex } : {}), textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
     // Claude needs a key (read by the SDK from the environment, never logged)
     const hasClaude = !!process.env.ANTHROPIC_API_KEY;
     const claudeFor = (model: string) => new ClaudeTransport({ model, onSpend: appendClaudeSpend, capUsd: claudeCaps(cfg).total, spentUsd: () => claudeSpentUsd(), store,
