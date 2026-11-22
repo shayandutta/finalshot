@@ -105,7 +105,7 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       if (params.styleAssetKey) images.push(`Image ${n++} sets the colour grade, light and mood to match`);
       // Part B: a v2 plan's keyframe prompt is COMPILED from the shot's resolved spec (packages/shared compilePrompt.ts)
       const spec = (node.params as { spec?: ResolvedSpec }).spec;
-      if (spec) return compileKeyframePrompt(spec, { images, ...(ctx.priorState ? { priorState: ctx.priorState } : {}), ...(params.firstFrame ? { firstFrame: String(params.firstFrame) } : {}) });
+      if (spec) return compileKeyframePrompt(spec, { images, ...(ctx.priorState ? { priorState: ctx.priorState } : {}), ...(params.firstFrame && (spec.sources?.actionStart !== "plan" && !(spec.actionStart && spec.actionStart !== params.firstFrame)) ? { firstFrame: String(params.firstFrame) } : {}) });
       const frame = String(params.firstFrame ?? `${camera.replace("_", " ")} shot. ${String(params.action ?? "")}`);
       // Part C Script mode: the user's script for this shot, word for word, before the planner's first frame
       const scripted = params.scriptText ? [`The script for this shot, word for word: ${String(params.scriptText).replace(/[.\s]+$/, "")}`, `The first instant of it: ${frame.replace(/[.\s]+$/, "")}`] : [frame];

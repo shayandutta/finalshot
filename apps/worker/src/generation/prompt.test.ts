@@ -110,11 +110,16 @@ describe("Shot Spec v2: prompts compiled from params.spec", () => {
   const plan = ShotListSchema.parse(JSON.parse(readFileSync(join(root, "evals/judge/regressions/lantern/plan-good.json"), "utf8")));
   const list = applyScript(plan, parseScript(readFileSync(join(root, "evals/judge/regressions/lantern/script.txt"), "utf8")));
   const spec = resolveSpec(list, list.shots[0]!);
-  it("keyframe: the image lines from the graph + the compiled prompt; the node's own firstFrame wins", () => {
+  it("keyframe: the image lines from the graph + the compiled prompt; the node's firstFrame is used when FIRST INSTANT was not edited", () => {
     const sheet = { type: "character_sheet", params: { kind: "person", description: "The Woman: an old woman" }, seed: 1 };
-    const p = buildPrompt({ type: "shot_keyframe", params: { camera: "wide", people: 1, action: "x", firstFrame: "Edited first frame.", spec }, seed: 1 }, [sheet as never], { priorState: "The lantern is lit." });
-    expect(p).toBe(compileKeyframePrompt(spec, { images: ["Image 1 is a face reference for identity only: The Woman's face and hair; their pose, clothes and place in the frame come from the description below"], priorState: "The lantern is lit.", firstFrame: "Edited first frame." }));
-    expect(p).toContain("The first instant of it: Edited first frame");
+    const p = buildPrompt({ type: "shot_keyframe", params: { camera: "wide", people: 1, action: "x", firstFrame: spec.actionStart, spec }, seed: 1 }, [sheet as never], { priorState: "The lantern is lit." });
+    expect(p).toBe(compileKeyframePrompt(spec, { images: ["Image 1 is a face reference for identity only: The Woman's face and hair; their pose, clothes and place in the frame come from the description below"], priorState: "The lantern is lit.", firstFrame: spec.actionStart }));
+  });
+  it("an edited FIRST INSTANT (spec.actionStart differs from the node's old firstFrame) wins (Shayan 2026-11-23: edits were ignored)", () => {
+    const edited = { ...spec, actionStart: "His right hand grips the umbrella handle." };
+    const p = buildPrompt({ type: "shot_keyframe", params: { camera: "wide", people: 1, action: "x", firstFrame: "Old planner first frame.", spec: edited }, seed: 1 }, []);
+    expect(p).toContain("His right hand grips the umbrella handle");
+    expect(p).not.toContain("Old planner first frame");
   });
   it("video: compiled from the spec, with the node's motionPrompt as the action", () => {
     const p = buildPrompt({ type: "shot_video", params: { motionPrompt: "She raises the lantern.", durationSec: 4, spec }, seed: 1 }, []);

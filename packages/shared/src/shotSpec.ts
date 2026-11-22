@@ -209,6 +209,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
   if (lightChange) src.lightChange = s.lightChange ? "plan" : "derived";
   const time = s.time ?? (script ? TIME_OF_DAY.exec(script)?.[0]?.toLowerCase() : undefined) ?? (loc?.light ? TIME_OF_DAY.exec(loc.light)?.[0]?.toLowerCase() : undefined);
   if (time) src.time = s.time ? "plan" : "derived";
+  src.actionStart = s.actionStart ? "plan" : "derived"; // an edited FIRST INSTANT wins over the node's old first frame
 
   const chars = (list.characters ?? []).filter((c) => shot.characterIds.includes(c.id));
   const subjects = (list.subjects ?? []).filter((x) => shot.subjectIds.includes(x.id));
