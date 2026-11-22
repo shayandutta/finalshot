@@ -30,7 +30,8 @@ MOTIONFIX_REPO = "rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix"
 MOTIONFIX_HIGH, MOTIONFIX_LOW = "wan2.2_i2v_lightx2v_motion_fix_high.safetensors", "wan2.2_i2v_lightx2v_motion_fix_low.safetensors"
 motion_image = image.add_local_python_source("frameloop_video")
 # optical flow runs on a small CPU box (the GPU image ends with local files, so no pip step can follow them)
-flow_image = modal.Image.debian_slim(python_version="3.11").pip_install("opencv-python-headless==4.10.0.84", "numpy<2.1")
+flow_image = (modal.Image.debian_slim(python_version="3.11").pip_install("opencv-python-headless==4.10.0.84", "numpy<2.1")
+              .add_local_python_source("frameloop_video", "guard"))  # this file imports both at the top
 
 # variant -> (adapters + weights or None for LoRAs off, steps, cfg high, cfg low, size, first guess gen s per 3 s clip)
 VARIANTS = {
@@ -39,9 +40,9 @@ VARIANTS = {
     "b_cfg_high": ({"lightning": 0.7, "lightning_2": 1.0}, 8, 3.0, 1.0, (1280, 720), 240.0),
     "d_no_lightning": (None, 20, 3.5, 3.5, (832, 480), 350.0),
 }
-ORDER = [("a_today", s) for s in ("desert-s2", "reader-lavender", "umbrella-birch")] + \
-        [("c_slowmofix", s) for s in ("desert-s2", "reader-lavender", "umbrella-birch")] + \
-        [("b_cfg_high", s) for s in ("desert-s2", "reader-lavender", "umbrella-birch")] + [("d_no_lightning", "desert-s2")]
+# the desert shot under every variant first (a full comparison on one shot), then the others while the cap allows
+ORDER = [(v, "desert-s2") for v in ("a_today", "c_slowmofix", "b_cfg_high", "d_no_lightning")] + \
+        [(v, s) for s in ("reader-lavender", "umbrella-birch") for v in ("a_today", "c_slowmofix", "b_cfg_high")]
 SEED = 4242
 COLD_GUESS_S = 45 + 120  # boot + load (bake-off: load ~72 s) + the slow-mo fix LoRA download
 
@@ -173,6 +174,16 @@ def main(inputs: str, out: str, cap: float = 2.0, only: str = ""):
             results.append(rec)
             continue
         s = spec[shot]
+        done = os.path.join(out, "raw", f"{shot}--{variant}.mp4")
+        if os.path.exists(done):  # made by an earlier run: keep it, only measure it
+            rec.update(file=done, reused=True)
+            try:
+                rec.update(flow_stats.remote(open(done, "rb").read()))
+            except Exception as e:  # noqa: BLE001
+                rec["flow_error"] = str(e)[:200]
+            print(json.dumps(rec), flush=True)
+            results.append(rec)
+            continue
         img = base64.b64encode(open(os.path.join(inputs, s["image"]), "rb").read()).decode()
         c0 = time.time()
         r = wd.call(m.generate.remote, (img, s["prompt"], float(s["seconds"]), variant, SEED), est, f"{variant} {shot}")
