@@ -4,9 +4,11 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { videoSizeFor } from "@frameloop/shared";
+import { LAST_FRAME_DRIFT, videoSizeFor } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { assembleFilm } from "./assemble";
+import { formatEdl, type Edl } from "./edl";
+import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import { clipTiming, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv, rawFilmKey } from "./finish";
 
 const WAIT_MS = 3_000;
@@ -24,7 +26,7 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   if (!job || job.status === "succeeded" || job.status === "failed") return;
   const log = deps.logger.child({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId });
 
-  const filmParams = job.node.params as { shotOrder?: string[]; onlyOrdered?: boolean; finish?: boolean };
+  const filmParams = job.node.params as { shotOrder?: string[]; onlyOrdered?: boolean; finish?: boolean; editorPass?: boolean };
   const shots = (await prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } }))
     .map((e) => e.from)
     // Re-render final: only the approved shots (listed in shotOrder) make the film
@@ -56,11 +58,26 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
   const live = ordered.find((s) => s.modelId !== "still:ffmpeg");
   const size = videoSizeFor(project?.aspect, live?.modelId);
-  const film = await assembleFilm(clips, size, probes.map((p) => p.audio));
+  const finishOn = finishEnabled(process.env, filmParams.finish);
+  // editor pass (docs/EDITOR_PASS.md): off by default (EDITOR_PASS=1 or params.editorPass); off -> the plain stitch
+  let edit: { film: Buffer; edl: Edl } | { skipped: string } | null = null;
+  if (editorPassEnabled(process.env, filmParams.editorPass)) {
+    const shotsIn = await editShots(deps, job.projectId, ordered, clips, probes.map((p) => p.audio));
+    // the A7 finisher grades with the same v2 LUT: grade once only
+    edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn, { size, grade: !finishOn }).catch((err: Error) => ({ skipped: `editor pass failed: ${err.message.slice(0, 300)}` }));
+    if ("skipped" in edit) log.warn({ reason: edit.skipped }, "editor pass skipped; plain stitch");
+    else log.info({ edl: formatEdl(edit.edl) }, "film cut from the EDL");
+  }
+  const film = edit && "film" in edit ? edit.film : await assembleFilm(clips, size, probes.map((p) => p.audio));
   log.info({ shots: ordered.length, bytes: film.length }, "film assembled");
+  if (edit) {
+    const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, ...("edl" in edit ? { edl: edit.edl } : { edlSkipped: edit.skipped }) } as object } });
+    job.request = { ...request, ...("edl" in edit ? { edl: edit.edl } : { edlSkipped: edit.skipped }) } as typeof job.request;
+  }
   // A7 finishing: off by default (FINISH_ENABLED=1 or params.finish); off -> the film above, untouched
   let output = film;
-  if (finishEnabled(process.env, filmParams.finish)) {
+  if (finishOn) {
     const segments = filmSegments(await Promise.all(clips.map(clipTiming)));
     const finished = await finishFilm(film, segments, { enabled: true, finisher: finisherFromEnv(process.env), logger: log, options: finishOptions(process.env) });
     output = finished.film;
@@ -89,4 +106,37 @@ export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }
     }
     throw err;
   }
+}
+
+/**
+ * What the editor needs per shot: its keyframe, planned length, whether it is the payoff (the hero),
+ * whether time passes before it (plan field, step 4: read if present) and whether the clip check flagged
+ * drift. Any shot without a keyframe -> { skipped } and the plain stitch.
+ */
+async function editShots(deps: Deps, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<EditShot[] | { skipped: string }> {
+  const { prisma, storage } = deps;
+  const session = await prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
+  const plan = (session?.plan ?? null) as { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean }[] } | null;
+  const out: EditShot[] = [];
+  for (const [i, v] of ordered.entries()) {
+    const kf = (await prisma.edge.findFirst({ where: { toNodeId: v.id, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
+    if (!kf?.outputKey) return { skipped: `shot ${v.planKey ?? v.id} has no keyframe to measure against` };
+    const shot = plan?.shots?.find((s) => s.id === v.planKey);
+    const beat = plan?.beats?.find((b) => b.id === shot?.beatId);
+    const check = await prisma.continuityResult.findFirst({ where: { nodeId: v.id }, orderBy: { createdAt: "desc" }, select: { criteria: true } });
+    const last = (check?.criteria as { lastFrame?: number } | null)?.lastFrame;
+    out.push({
+      id: v.planKey ?? v.id,
+      plannedSec: Number((v.params as { durationSec?: number }).durationSec ?? 5),
+      payoff: beat ? beat.kind === "payoff" || beat.importance === 3 : false,
+      timePasses: shot?.timePasses === true,
+      clip: clips[i]!,
+      keyframe: await storage.get(kf.outputKey),
+      clipFlaggedDrift: typeof last === "number" && last < LAST_FRAME_DRIFT,
+      hasAudio: audio[i],
+    });
+  }
+  // one hero only: the first payoff shot (else buildEdl takes the last shot)
+  const hero = out.findIndex((s) => s.payoff);
+  return out.map((s, i) => ({ ...s, payoff: i === hero }));
 }
