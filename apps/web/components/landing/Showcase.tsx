@@ -21,7 +21,7 @@ function Lightbox({ tile, onClose }: { tile: Tile; onClose: () => void }) {
     return () => { window.removeEventListener("keydown", onKey); prev?.focus(); };
   }, [onClose]);
   return (
-    <div ref={box} role="dialog" aria-modal="true" aria-label={tile.title} className="fixed inset-0 z-[70] grid place-items-center bg-black/80 p-[4vw] backdrop-blur-md" onClick={onClose}>
+    <div ref={box} role="dialog" aria-modal="true" aria-label={tile.title} className="fixed inset-0 z-[70] grid place-items-center bg-kohl/80 p-[4vw] backdrop-blur-md" onClick={onClose}>
       <div className="relative w-full max-w-6xl overflow-hidden rounded-[var(--radius)]" onClick={(e) => e.stopPropagation()}>
         <MediaSlot media={{ ...tile.media, ratio: "16/9" }} />
         <button onClick={onClose} className="pill pill-glass absolute right-4 top-4"><X size={15} aria-hidden /> Close</button>
@@ -42,7 +42,7 @@ export function Showcase({ data }: { data: Landing["showcase"] }) {
             <Reveal key={t.title} delay={i * 0.07}>
               <button onClick={() => setOpen(t)} className="group relative block w-full overflow-hidden rounded-[var(--radius)] text-left transition-transform duration-300 hover:scale-[1.02] focus-visible:scale-[1.02]" aria-label={`Play ${t.title}`}>
                 <MediaSlot media={t.media} showLabel={false} />
-                <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/80 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-kohl/80 to-transparent" />
                 <span className="glass-2 absolute left-1/2 top-1/2 grid h-14 w-20 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-2xl opacity-80 transition-opacity group-hover:opacity-100">
                   <Play size={20} aria-hidden fill="currentColor" />
                 </span>

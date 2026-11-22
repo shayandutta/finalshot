@@ -2,7 +2,7 @@
 import type { MediaSlotData } from "@frameloop/shared";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useState } from "react";
-import { GlassRing } from "./GlassRing";
+import { Mark } from "../brand/Brand";
 import { MediaSlot } from "./MediaSlot";
 import { EASE } from "./Reveal";
 
@@ -47,7 +47,7 @@ export function QuickstartDiagram({ prompt }: { prompt: string }) {
       </motion.div>
       <motion.div {...node(1)} className="relative grid aspect-square place-items-center overflow-hidden rounded-2xl">
         <MediaSlot media={s("diagram.agent", "1/1", "Agent")} fill showLabel={false} />
-        <div className="glass-2 relative grid h-2/3 w-2/3 place-items-center rounded-2xl"><GlassRing size={64} /></div>
+        <div className="glass-2 relative grid h-2/3 w-2/3 place-items-center rounded-2xl"><Mark className="h-16 w-auto" /></div>
         <span className="label absolute bottom-3 text-[10px] text-text-muted">Agent</span>
       </motion.div>
       <motion.div {...node(2)}><Tag>Final film</Tag><MediaSlot media={s("diagram.qfilm", "16/9", "Final film")} showLabel={false} className="rounded-lg" /></motion.div>
@@ -79,7 +79,7 @@ export function CheckFixDiagram() {
             {!b.ok && <motion.div className="absolute inset-0 bg-[radial-gradient(60%_60%_at_50%_40%,rgb(255_255_255/0.10),transparent)]" animate={{ opacity: fixed ? 1 : 0 }} transition={{ duration: 0.8 }} />}
             {step > i && (
               <motion.span initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
-                className={`absolute left-1.5 top-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium backdrop-blur ${red ? "border-bad/60 bg-black/50 text-bad" : "border-ok/60 bg-black/50 text-ok"}`}>
+                className={`absolute left-1.5 top-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium backdrop-blur ${red ? "border-bad/60 bg-kohl/50 text-bad" : "border-ok/60 bg-kohl/50 text-ok"}`}>
                 {fixed && !b.ok ? "✓ 9.0 fixed" : b.text}
               </motion.span>
             )}

@@ -32,7 +32,7 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
   const view = movieView(nodes, { finish: report?.film?.nodeId === filmNode?.id ? report?.film?.finish : null, filmMessage: filmNode ? messages[filmNode.id] : null });
   const stage = view.progress;
   useEffect(() => { if (project) api.report(projectId).then(setReport).catch(() => undefined); }, [projectId, stage.label, !!project]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!project) return <div className="h-40 w-full rounded-[6px] border border-[#1F1F1F] bg-[#0C0C0C] shimmer" />;
+  if (!project) return <div className="h-40 w-full rounded-[6px] border border-line bg-ink shimmer" />;
 
   const videos = nodes.filter((n) => n.type === "shot_video");
   const keyframes = nodes.filter((n) => n.type === "shot_keyframe");
@@ -63,16 +63,16 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
   };
 
   return (
-    <section className="w-full overflow-hidden rounded-[6px] border border-[#1F1F1F] bg-[#0C0C0C] motion-safe:animate-[rise_250ms_ease-out]" aria-label="Movie">
-      <header className="flex items-center gap-3 border-b border-[#1A1A1A] px-4 py-3">
-        <Film size={16} className="text-[#BDBDBD]" aria-hidden />
+    <section className="w-full overflow-hidden rounded-[12px] border border-line bg-ink motion-safe:animate-[rise_250ms_ease-out]" aria-label="Movie">
+      <header className="flex items-center gap-3 border-b border-line px-4 py-3">
+        <Film size={16} className="text-bone/80" aria-hidden />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[14px] font-semibold leading-tight">{project.title || title}</p>
-          <p className="text-[12px] text-[#8A8A8A]">{stage.label}</p>
+          <p className="truncate font-serif text-[20px] leading-tight">{project.title || title}</p>
+          <p className="text-[12px] text-smoke">{stage.label}</p>
         </div>
-        {stage.done ? <Check size={16} className="text-[#3DDC84]" aria-label="done" />
+        {stage.done ? <Check size={16} className="text-saffron" aria-label="done" />
           : stage.stopped ? null
-          : <span className="h-4 w-4 rounded-full border-2 border-[#EDEDED]/20 border-t-[#EDEDED] motion-safe:animate-spin" aria-label="working" />}
+          : <span className="h-4 w-4 rounded-full border-2 border-bone/20 border-t-bone motion-safe:animate-spin" aria-label="working" />}
       </header>
 
       <div className="px-4 pb-4 pt-4">
@@ -85,15 +85,15 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
           {view.player ? (
             <video key={view.player.nodeId} src={view.player.url} controls playsInline preload="metadata" data-testid="film-player"
               onLoadedMetadata={(e) => setDuration(Math.round(e.currentTarget.duration))}
-              className="block w-full rounded-[12px] bg-black" style={{ aspectRatio: ratio }} />
+              className="block w-full rounded-[12px] bg-kohl" style={{ aspectRatio: ratio }} />
           ) : (
-            <div className="grid w-full place-items-center rounded-[12px] bg-[#080808] shimmer" style={{ aspectRatio: ratio }}>
+            <div className="grid w-full place-items-center rounded-[12px] bg-kohl shimmer" style={{ aspectRatio: ratio }}>
               <ProgressSteps index={stage.index} label={stage.label} stopped={stage.stopped} />
             </div>
           )}
-          {view.note && <p className="mt-2 text-center text-[12px] text-[#F5B800]">{view.note}</p>}
+          {view.note && <p className="mt-2 text-center text-[12px] text-warn">{view.note}</p>}
           {view.player && (
-            <p className="mt-2 text-center text-[12px] text-[#6A6A6A]">
+            <p className="mt-2 text-center font-mono text-[12px] tabular-nums text-smoke">
               {[duration !== null ? fmt(duration) : null, aspect, report ? (report.totals.usd.total > 0 ? usd(report.totals.usd.total) : "$0") : null].filter(Boolean).join(" · ")}
             </p>
           )}
@@ -104,11 +104,11 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
             {problems.map(({ n, i }) => (
               <li key={n.id} className="flex flex-wrap items-center gap-2">
                 {n.status === "waiting_quota" ? (
-                  <span className="text-[#8A8A8A]">{what(n, i)} · {messages[n.id] ?? "Free limit reached. Resumes after the reset."}</span>
+                  <span className="text-smoke">{what(n, i)} · {messages[n.id] ?? "Free limit reached. Resumes after the reset."}</span>
                 ) : (
                   <>
-                    <span className="text-[#FF8A8A]">{what(n, i)} failed{messages[n.id] ? `: ${messages[n.id]}` : ""}</span>
-                    <button onClick={() => void retry()} className="text-[#EDEDED] underline decoration-[#555] underline-offset-4 hover:decoration-[#EDEDED]">Regenerate?</button>
+                    <span className="text-bad">{what(n, i)} failed{messages[n.id] ? `: ${messages[n.id]}` : ""}</span>
+                    <button onClick={() => void retry()} className="text-bone underline decoration-line-strong underline-offset-4 hover:decoration-bone">Regenerate?</button>
                   </>
                 )}
               </li>
@@ -116,22 +116,22 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
           </ul>
         )}
 
-        <div className="mt-4 border-t border-[#1A1A1A] pt-4">
+        <div className="mt-4 border-t border-line pt-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex gap-2">
-              {FLAGS.canvas && <Link href={`/projects/${projectId}`} className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[#2A2A2A] px-3 text-[13px] hover:bg-[#161616]"><Workflow size={14} aria-hidden /> Edit in Canvas</Link>}
+              {FLAGS.canvas && <Link href={`/projects/${projectId}`} className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-line-strong px-3 text-[13px] hover:bg-ink-2"><Workflow size={14} aria-hidden /> Edit in Canvas</Link>}
               {view.player && !view.player.previous && (
                 <button onClick={() => void remake()} disabled={remaking} title="New video takes from the same plan and images"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[#2A2A2A] px-3 text-[13px] hover:bg-[#161616] disabled:opacity-50"><RotateCcw size={14} aria-hidden /> Remake</button>
+                  className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-line-strong px-3 text-[13px] hover:bg-ink-2 disabled:opacity-50"><RotateCcw size={14} aria-hidden /> Remake</button>
               )}
             </div>
             {view.download && (
-              <button onClick={() => void download()} className="inline-flex h-9 items-center gap-1.5 rounded-[6px] bg-[#EDEDED] px-3 text-[13px] font-medium text-black hover:bg-white"><Download size={14} aria-hidden /> Download</button>
+              <button onClick={() => void download()} className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-bone px-3 text-[13px] font-medium text-kohl hover:bg-white"><Download size={14} aria-hidden /> Download</button>
             )}
           </div>
 
           {/* clips, keyframes and earlier takes: only here, collapsed by default */}
-          <button onClick={() => setMade((m) => !m)} aria-expanded={made} className="mt-3 flex items-center gap-1 text-[12px] text-[#8A8A8A] hover:text-[#EDEDED]">
+          <button onClick={() => setMade((m) => !m)} aria-expanded={made} className="mt-3 flex items-center gap-1 text-[12px] text-smoke hover:text-bone">
             <ChevronDown size={13} className={`transition-transform ${made ? "" : "-rotate-90"}`} aria-hidden /> Show how it was made
           </button>
           {made && (
@@ -139,14 +139,14 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
               <HowItWasMadePanel projectId={projectId} nodes={nodes} report={report} aspect={aspect} />
               {takes.length > 1 && (
                 <div className="mt-2.5">
-                  <button onClick={() => setHistory((h) => !h)} aria-expanded={history} className="flex items-center gap-1 text-[12px] text-[#BDBDBD] hover:text-[#EDEDED]">
+                  <button onClick={() => setHistory((h) => !h)} aria-expanded={history} className="flex items-center gap-1 text-[12px] text-bone/80 hover:text-bone">
                     <ChevronDown size={13} className={`transition-transform ${history ? "" : "-rotate-90"}`} aria-hidden /> Generation history
                   </button>
                   {history && (
                     <ul className="mt-2 space-y-1 text-[12px]">
                       {takes.map((t, k) => (
                         <li key={t.jobId}>
-                          <a href={t.url} target="_blank" rel="noreferrer" className="text-[#8A8A8A] hover:text-[#EDEDED]">
+                          <a href={t.url} target="_blank" rel="noreferrer" className="text-smoke hover:text-bone">
                             Take {takes.length - k} · {new Date(t.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}{k === 0 ? " · current" : ""}{t.judgeWeaker ? " · weaker judge" : ""}
                           </a>
                         </li>
@@ -163,20 +163,25 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
   );
 }
 
-/** Planning -> Frames -> Shots x/N -> Editing -> Finishing: done steps bright, the current one labelled. */
+/**
+ * Planning -> Frames -> Shots x/N -> Editing -> Finishing: done steps bright, the current one labelled,
+ * and one thin progress line under them (the brand gradient, filled to the current step).
+ */
 function ProgressSteps({ index, label, stopped }: { index: number; label: string; stopped: boolean }) {
+  const pct = Math.min(100, Math.round(((index + (stopped ? 0 : 0.5)) / PROGRESS_STEPS.length) * 100));
   return (
-    <div className="px-4 text-center" role="status" aria-label={label}>
+    <div className="w-full max-w-[460px] px-4 text-center" role="status" aria-label={label}>
       <ol className="flex flex-wrap items-center justify-center gap-1.5 text-[12px]">
         {PROGRESS_STEPS.map((step, i) => (
           <li key={step} className="flex items-center gap-1.5">
-            {i > 0 && <span className="text-[#3A3A3A]" aria-hidden>→</span>}
-            <span className={i < index ? "text-[#BDBDBD]" : i === index ? (stopped ? "text-[#FF8A8A]" : "font-medium text-[#EDEDED]") : "text-[#4A4A4A]"}>
+            {i > 0 && <span className="text-line-strong" aria-hidden>→</span>}
+            <span className={i < index ? "text-bone/80" : i === index ? (stopped ? "text-bad" : "font-medium text-bone") : "text-smoke"}>
               {i === index && step === "Shots" ? label.replace(/^Stopped at /, "") : step}
             </span>
           </li>
         ))}
       </ol>
+      <div className="progress-track mx-auto mt-3 w-full" aria-hidden><div className={`progress-fill ${stopped ? "!bg-bad" : ""}`} style={{ width: `${pct}%` }} /></div>
     </div>
   );
 }

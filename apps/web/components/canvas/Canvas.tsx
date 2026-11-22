@@ -117,7 +117,7 @@ export function Canvas({ projectId, initialNodeId }: { projectId: string; initia
         <div className="relative flex-1">
           <AddNodeBar onAdd={(t) => void addNode(t)} />
           {mockNodes > 0 && (
-            <div className="absolute right-4 top-4 z-10 flex max-w-md items-center gap-3 rounded-[var(--radius)] border border-warn/40 bg-black/70 p-3 text-xs text-text-muted">
+            <div className="absolute right-4 top-4 z-10 flex max-w-md items-center gap-3 rounded-[var(--radius)] border border-warn/40 bg-kohl/70 p-3 text-xs text-text-muted">
               <span>{mockNodes} node{mockNodes > 1 ? "s use" : " uses"} placeholder (mock) models. Real models: Cloudflare images + Kaggle video (needs <code>PROVIDER_MODE=free</code>).</span>
               <button className="pill pill-solid h-8 shrink-0 text-xs" onClick={() => api.useCurrentModels(projectId).then((r) => {
                 toast[r.switched ? "success" : "message"](r.switched ? `${r.switched} nodes switched · ${r.staleNodeIds.length} stale (~${r.estimatedCredits} credits). Press Regenerate stale.` : "Already on the current models (is PROVIDER_MODE=free?)");

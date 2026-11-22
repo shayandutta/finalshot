@@ -37,11 +37,14 @@ function HeroStrip({ films }: { films: HeroFilm[] }) {
   if (n === 0) return null;
   const cards = SLOTS.map((slot) => ({ slot, v: at + slot.offset }));
   return (
-    <div className="relative mx-auto h-[244px] w-full max-w-[1010px]" aria-label="Films made with frameloop">
-      {cards.map(({ slot, v }) => {
-        const film = films[((v % n) + n) % n]!;
-        return <HeroCard key={v} film={film} slot={slot} center={slot.offset === 0} onPick={() => setAt(v)} />;
-      })}
+    // below 640px the strip is scaled down from its top centre and clipped at the sides
+    <div className="relative mx-auto h-[176px] w-full max-w-[1010px] max-sm:overflow-hidden sm:h-[244px]" aria-label="Films made with farsight">
+      <div className="absolute inset-x-0 top-0 h-[244px] origin-top max-sm:scale-[0.72]">
+        {cards.map(({ slot, v }) => {
+          const film = films[((v % n) + n) % n]!;
+          return <HeroCard key={v} film={film} slot={slot} center={slot.offset === 0} onPick={() => setAt(v)} />;
+        })}
+      </div>
     </div>
   );
 }
@@ -55,7 +58,7 @@ function HeroCard({ film, slot, center, onPick }: { film: HeroFilm; slot: (typeo
   }, [center]);
   return (
     <button type="button" onClick={center ? undefined : onPick} aria-label={center ? film.title : `Show ${film.title}`} tabIndex={center ? -1 : 0}
-      className={`absolute top-1/2 overflow-hidden rounded-[14px] border border-[#262626] bg-[#0A0A0A] p-0 shadow-[0_20px_60px_rgba(0,0,0,0.6)] transition-[left,width,height,filter] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${center ? "cursor-default" : "cursor-pointer brightness-75 hover:brightness-100"}`}
+      className={`absolute top-1/2 overflow-hidden rounded-[14px] border border-line bg-ink p-0 shadow-[0_20px_60px_rgba(0,0,0,0.6)] transition-[left,width,height,filter] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${center ? "cursor-default" : "cursor-pointer brightness-75 hover:brightness-100"}`}
       style={{ width: slot.w, height: slot.h, left: `calc(50% + ${slot.x}px - ${slot.w / 2}px)`, transform: "translateY(-50%)", zIndex: 10 - Math.abs(slot.offset) }}>
       <video ref={video} src={film.url} poster={film.poster} muted loop playsInline preload="metadata" className="pointer-events-none h-full w-full object-cover" />
     </button>
@@ -156,7 +159,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const latestPlan = [...(session?.messages ?? [])].reverse().find((m) => m.kind === "plan" && !m.superseded)?.id;
   const lastProgress = [...(session?.messages ?? [])].reverse().find((m) => m.kind === "progress")?.id;
   const empty = !loading && !session;
-  const card = "flex h-16 items-center gap-3 rounded-[14px] border border-[#242424] bg-[#0C0C0C]/90 px-3 text-left hover:border-[#333] hover:bg-[#111]";
+  const card = "flex h-16 items-center gap-3 rounded-[14px] border border-line bg-ink/90 px-3 text-left hover:border-line-strong hover:bg-ink-2";
 
   return (
     <AppShell plan={session?.status === "planning" ? null : session?.plan}>
@@ -165,11 +168,11 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
           {empty ? (
             <div className={`mx-auto flex min-h-full max-w-[1010px] flex-col px-4 pb-16 ${films.length ? "pt-4" : "justify-center"}`}>
               <HeroStrip films={films} />
-              <h1 className={`text-center text-[44px] font-semibold leading-[1.1] tracking-[-0.02em] ${films.length ? "mt-[46px]" : ""}`}>What&apos;s your film about?</h1>
-              <div className={`mx-auto mt-[42px] grid w-full max-w-[802px] gap-[9px] ${FLAGS.canvas ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
-                {FLAGS.canvas && <Link href="/studio" className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#2A2A2A] bg-[#141414]"><Workflow size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Canvas</span><span className="text-[13px] text-[#8A8A8A]">Build with full control</span></span></Link>}
-                <Link href="/studio" className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#2A2A2A] bg-[#141414]"><Film size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Films</span><span className="text-[13px] text-[#8A8A8A]">Watch what you&apos;ve made</span></span></Link>
-                <button onClick={() => setTutorials(true)} className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#2A2A2A] bg-[#141414]"><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-[#8A8A8A]">Learn by making an example</span></span></button>
+              <h1 className={`text-center font-serif text-[clamp(44px,6.4vw,76px)] font-normal leading-[1.02] tracking-[-0.015em] text-bone ${films.length ? "mt-[34px] sm:mt-[40px]" : ""}`}>What&apos;s your <em className="italic">film</em> about?</h1>
+              <div className={`mx-auto mt-[32px] grid w-full max-w-[802px] gap-[9px] ${FLAGS.canvas ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+                {FLAGS.canvas && <Link href="/studio" className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line-strong bg-ink-2"><Workflow size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Canvas</span><span className="text-[13px] text-smoke">Build with full control</span></span></Link>}
+                <Link href="/studio" className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line-strong bg-ink-2"><Film size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Films</span><span className="text-[13px] text-smoke">Watch what you&apos;ve made</span></span></Link>
+                <button onClick={() => setTutorials(true)} className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line-strong bg-ink-2"><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-smoke">Learn by making an example</span></span></button>
               </div>
               <div className="mx-auto mt-[21px] w-full max-w-[802px]">
                 <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={setInputKind} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
@@ -177,7 +180,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
             </div>
           ) : (
             <div className="mx-auto max-w-[850px] space-y-5 px-4 pb-52 pt-4" aria-live="polite">
-              {loading && <div className="h-24 rounded-2xl border border-[#242424] shimmer" />}
+              {loading && <div className="h-24 rounded-2xl border border-line shimmer" />}
               {session?.messages.map((m) => {
                 if (m.role === "user") return (
                   <div key={m.id} className="flex flex-col items-end gap-2">
@@ -185,7 +188,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                       // eslint-disable-next-line @next/next/no-img-element
                       <img key={a.id} src={a.url} alt="reference" className="h-16 w-16 rounded-lg object-cover" />
                     ))}</div>}
-                    <p className="max-w-[80%] rounded-full bg-[#1A1A1A] px-5 py-2.5 text-[15px]">{m.text}</p>
+                    <p className="max-w-[80%] rounded-full bg-ink-2 px-5 py-2.5 text-[15px]">{m.text}</p>
                   </div>
                 );
                 if (m.kind === "steps") return <AgentStepCard key={m.id} msg={m} />;
@@ -199,14 +202,14 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 if (m.kind === "progress") return m.id === lastProgress
                   ? <MovieCard key={m.id} projectId={session.projectId} sessionId={session.id} title={session.plan?.title ?? ""} aspect={session.aspect} onRemade={reload} />
                   : null;
-                return <p key={m.id} className="text-[15px] text-[#EDEDED]">{m.text}</p>;
+                return <p key={m.id} className="text-[15px] text-bone">{m.text}</p>;
               })}
             </div>
           )}
         </div>
-        {showJump && <button aria-label="Scroll to latest" onClick={() => { nearBottom.current = true; thread.current?.scrollTo({ top: thread.current.scrollHeight, behavior: "smooth" }); setShowJump(false); }} className="absolute bottom-40 left-1/2 z-10 grid h-10 w-10 -translate-x-1/2 place-items-center rounded-full bg-white text-black shadow-lg"><ArrowDown size={18} /></button>}
+        {showJump && <button aria-label="Scroll to latest" onClick={() => { nearBottom.current = true; thread.current?.scrollTo({ top: thread.current.scrollHeight, behavior: "smooth" }); setShowJump(false); }} className="absolute bottom-40 left-1/2 z-10 grid h-10 w-10 -translate-x-1/2 place-items-center rounded-full bg-bone text-kohl shadow-lg"><ArrowDown size={18} /></button>}
         {!empty && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/90 to-transparent pb-5 pt-16">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-kohl via-kohl/90 to-transparent pb-5 pt-16">
             <div className="pointer-events-auto mx-auto max-w-[820px] px-4">
               <Composer ref={composer} hero={false} disabled={session?.status === "planning" || session?.status === "generating"} lockSettings aspect={session?.aspect ?? aspect} duration={session?.durationSec ?? duration} videoModel={session?.videoModel ?? videoModel} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
             </div>

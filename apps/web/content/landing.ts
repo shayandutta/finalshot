@@ -8,8 +8,8 @@ import { LandingSchema, type Landing, type MediaSlotData } from "@frameloop/shar
 const slot = (slot: string, kind: MediaSlotData["kind"], ratio: MediaSlotData["ratio"], alt: string): MediaSlotData => ({ slot, kind, ratio, alt });
 
 export const landing: Landing = LandingSchema.parse({
-  nav: { wordmark: "frameloop", links: [{ label: "Showcase", href: "#showcase" }], cta: { label: "Open Studio", href: "/studio" } },
-  hero: { media: slot("hero.background", "video", "21/9", "A film made with frameloop"), headline: ["Every shot,", "*checked.*"], scrollLabel: "Scroll to the next section" },
+  nav: { wordmark: "farsight", links: [{ label: "Showcase", href: "#showcase" }], cta: { label: "Open Studio", href: "/studio" } },
+  hero: { media: slot("hero.background", "video", "21/9", "A film made with farsight"), headline: ["Every shot,", "*checked.*"], scrollLabel: "Scroll to the next section" },
   rotator: { before: "Make your", words: ["wildest", "quietest", "longest", "first"], after: "film" },
   quote: {
     line: "“The lamp has been dark for nine years. Tonight, Mara climbs the cliff to light it.”",
@@ -26,7 +26,7 @@ export const landing: Landing = LandingSchema.parse({
     samplePrompt: "a lighthouse keeper's last night, in four shots",
   },
   showcase: {
-    headline: ["Made with *frameloop.*"],
+    headline: ["Made with *farsight.*"],
     tiles: ["The Last Lighthouse", "Salt and Static", "Night Ferry", "The Orchard Map", "Glasshouse", "Second Signal"].map((title, i) => ({
       title,
       media: slot(`showcase.${i + 1}`, "video", "16/9", `${title}, a short film`),

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { adminApi } from "@/lib/adminApi";
-import { GlassRing } from "../landing/GlassRing";
+import { Mark } from "../brand/Brand";
 
 const NAV = [
   { href: "/admin/pages", label: "Landing page" },
@@ -27,7 +27,7 @@ export function AdminShell({ title, actions, children }: { title: string; action
     <div className="wrap min-h-screen pb-24">
       <nav className="flex flex-wrap items-center justify-between gap-3 py-5" aria-label="Admin">
         <div className="flex flex-wrap items-center gap-2">
-          <Link href="/admin/pages" className="mr-4 flex items-center gap-2.5 text-[17px] font-medium tracking-tight"><GlassRing size={24} /> admin</Link>
+          <Link href="/admin/pages" className="mr-4 flex items-center gap-2.5 text-[17px] font-medium tracking-tight"><Mark className="h-6 w-auto" /> admin</Link>
           {NAV.filter((n) => !n.admin || me?.role === "ADMIN").map((n) => (
             <Link key={n.href} href={n.href} aria-current={path === n.href ? "page" : undefined} className={`pill h-9 text-sm ${path === n.href ? "pill-solid" : "pill-glass"}`}>{n.label}</Link>
           ))}

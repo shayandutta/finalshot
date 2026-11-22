@@ -34,8 +34,8 @@ export function MediaPicker({ slot, onChange }: { slot: MediaSlotData; onChange:
       {slot.assetId && <button type="button" onClick={() => onChange({ ...slot, assetId: undefined })} className="pill pill-glass h-8 text-xs">Clear</button>}
 
       {open && (
-        <div role="dialog" aria-modal="true" aria-label={`Choose ${slot.kind}`} className="fixed inset-0 z-[80] grid place-items-center bg-black/70 p-6" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
-          <div className="max-h-[80vh] w-full max-w-4xl overflow-y-auto rounded-[var(--radius)] border border-[var(--border)] bg-[#111] p-5">
+        <div role="dialog" aria-modal="true" aria-label={`Choose ${slot.kind}`} className="fixed inset-0 z-[80] grid place-items-center bg-kohl/70 p-6" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+          <div className="max-h-[80vh] w-full max-w-4xl overflow-y-auto rounded-[var(--radius)] border border-[var(--border)] bg-ink p-5">
             <div className="mb-4 flex items-center justify-between">
               <p className="display text-2xl">Choose a {slot.kind}</p>
               <button onClick={() => setOpen(false)} className="pill pill-glass h-8" aria-label="Close"><X size={14} /></button>

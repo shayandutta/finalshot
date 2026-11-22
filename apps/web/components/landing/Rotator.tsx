@@ -24,7 +24,7 @@ export function Rotator({ rotator, quote }: { rotator: Landing["rotator"]; quote
       <div className="wrap">
         <h2 ref={ref} className="display t-section" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
           {rotator.before}{" "}
-          <motion.span layout transition={{ duration: 0.5, ease: EASE }} className="inline-flex overflow-hidden rounded-[0.18em] bg-[#1a1a1a] px-[0.18em] align-baseline">
+          <motion.span layout transition={{ duration: 0.5, ease: EASE }} className="inline-flex overflow-hidden rounded-[0.18em] bg-ink-2 px-[0.18em] align-baseline">
             <AnimatePresence mode="popLayout" initial={false}>
               <motion.span
                 key={word}

@@ -74,7 +74,7 @@ export default function AdminMedia() {
                   <img src={m.posterUrl} alt={m.altText || ""} className="absolute inset-0 h-full w-full object-cover" />
                 )}
                 {m.previewUrl && <video src={m.previewUrl} muted loop playsInline className="absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity hover:opacity-100" onMouseEnter={(e) => void e.currentTarget.play()} onMouseLeave={(e) => e.currentTarget.pause()} />}
-                <span className={`label absolute left-2 top-2 rounded-full bg-black/60 px-2 py-1 text-[10px] ${m.status === "failed" ? "text-bad" : ""}`}>{m.kind} · {m.status}</span>
+                <span className={`label absolute left-2 top-2 rounded-full bg-kohl/60 px-2 py-1 text-[10px] ${m.status === "failed" ? "text-bad" : ""}`}>{m.kind} · {m.status}</span>
               </div>
               <p className={`truncate p-3 text-sm ${m.altText ? "" : "text-warn"}`}>{m.altText || "needs alt text"}</p>
             </button>
@@ -83,7 +83,7 @@ export default function AdminMedia() {
       </ul>
 
       {open && (
-        <aside role="dialog" aria-modal="true" aria-label="Media details" className="fixed inset-y-0 right-0 z-[80] w-full max-w-md overflow-y-auto border-l border-[var(--border)] bg-[#0f0f0f] p-6" onKeyDown={(e) => e.key === "Escape" && setOpen(null)}>
+        <aside role="dialog" aria-modal="true" aria-label="Media details" className="fixed inset-y-0 right-0 z-[80] w-full max-w-md overflow-y-auto border-l border-[var(--border)] bg-ink p-6" onKeyDown={(e) => e.key === "Escape" && setOpen(null)}>
           <div className="flex items-center justify-between"><p className="display text-2xl">Details</p><button onClick={() => setOpen(null)} className="pill pill-glass h-8" aria-label="Close"><X size={14} /></button></div>
           <div className="slot-ph relative mt-5 aspect-video overflow-hidden rounded-lg">
             {open.kind === "video" && open.url ? <video src={open.url} poster={open.posterUrl ?? undefined} controls className="absolute inset-0 h-full w-full object-contain" />

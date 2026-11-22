@@ -29,10 +29,10 @@ function Pill({ icon, label, value, options, disabled, onChange }: {
   icon: React.ReactNode; label: string; value: string; options: { value: string; label: string; title?: string }[]; disabled?: boolean; onChange: (v: string) => void;
 }) {
   return (
-    <label title={options.find((o) => o.value === value)?.title} className={`relative inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1A1A1A] pl-3 pr-8 text-[13px] text-[#CFCFCF] ${disabled ? "opacity-60" : "hover:bg-[#232323]"}`}>
+    <label title={options.find((o) => o.value === value)?.title} className={`relative inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-ink-2 pl-3 pr-8 text-[13px] text-bone/85 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-saffron ${disabled ? "opacity-60" : "hover:border-line-strong hover:bg-ink-3"}`}>
       {icon}
       <span aria-hidden>{options.find((o) => o.value === value)?.label ?? value}</span>
-      <ChevronDown size={13} className="pointer-events-none absolute right-2.5 text-[#8A8A8A]" aria-hidden />
+      <ChevronDown size={13} className="pointer-events-none absolute right-2.5 text-smoke" aria-hidden />
       <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default">
         {options.map((o) => <option key={o.value} value={o.value} title={o.title}>{o.title ? `${o.label} · ${o.title}` : o.label}</option>)}
       </select>
@@ -126,24 +126,24 @@ export const Composer = forwardRef<ComposerHandle, {
   return (
     <div className="relative">
       {askFace && (
-        <div role="alertdialog" aria-modal="true" aria-labelledby="face-q" className="fixed inset-0 z-[90] grid place-items-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-[380px] rounded-[10px] border border-[#242424] bg-[#0E0E0E] p-5">
+        <div role="alertdialog" aria-modal="true" aria-labelledby="face-q" className="fixed inset-0 z-[90] grid place-items-center bg-kohl/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-[380px] rounded-[10px] border border-line bg-ink p-5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={askFace.url} alt="" className="mx-auto h-28 w-28 rounded-[8px] object-cover" />
             <p id="face-q" className="mt-4 text-center text-[16px] font-medium">Is this you, or do you have this person&apos;s permission?</p>
-            <p className="mt-1.5 text-center text-[13px] text-[#8A8A8A]">We only use photos of real people with their consent.</p>
+            <p className="mt-1.5 text-center text-[13px] text-smoke">We only use photos of real people with their consent.</p>
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <button autoFocus onClick={() => void answerFace(false)} className="h-10 rounded-[6px] border border-[#2A2A2A] text-[14px] hover:bg-[#161616]">No, remove it</button>
-              <button onClick={() => void answerFace(true)} className="h-10 rounded-[6px] bg-[#EDEDED] text-[14px] font-medium text-black hover:bg-white">Yes, continue</button>
+              <button autoFocus onClick={() => void answerFace(false)} className="h-10 rounded-[6px] border border-line-strong text-[14px] hover:bg-ink-2">No, remove it</button>
+              <button onClick={() => void answerFace(true)} className="h-10 rounded-[6px] bg-bone text-[14px] font-medium text-kohl hover:bg-white">Yes, continue</button>
             </div>
           </div>
         </div>
       )}
       {menu && (
-        <div role="menu" className="absolute bottom-full left-0 z-20 mb-3 w-[420px] max-w-full rounded-2xl border border-[#2A2A2A] bg-[#141414] p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-          <button role="menuitem" onClick={() => { setMenu(false); fileInput.current?.click(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-[#1E1E1E]">
-            <Paperclip size={18} className="text-[#BDBDBD]" aria-hidden />
-            <span className="text-[16px] text-[#EDEDED]">Upload</span><span className="text-[15px] text-[#8A8A8A]">A reference image or video (MP4 / MOV, up to 2 min)</span>
+        <div role="menu" className="absolute bottom-full left-0 z-20 mb-3 w-[420px] max-w-full rounded-2xl border border-line-strong bg-ink-2 p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <button role="menuitem" onClick={() => { setMenu(false); fileInput.current?.click(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-ink-3">
+            <Paperclip size={18} className="text-bone/80" aria-hidden />
+            <span className="text-[16px] text-bone">Upload</span><span className="text-[15px] text-smoke">A reference image or video (MP4 / MOV, up to 2 min)</span>
           </button>
         </div>
       )}
@@ -152,15 +152,15 @@ export const Composer = forwardRef<ComposerHandle, {
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
         onDrop={(e) => { e.preventDefault(); setDragging(false); void attach(onlyImages(e.dataTransfer.files)); }}
         onPaste={(e) => { const imgs = onlyImages(e.clipboardData.files); if (imgs.length) { e.preventDefault(); void attach(imgs); } }}
-        className={`border bg-[#111111]/95 transition-colors focus-within:border-[#3A3A3A] ${dragging ? "border-[#8A8A8A] bg-[#161616]" : "border-[#262626]"} ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
-        {dragging && <p className="mb-2 px-2 text-[13px] text-[#BDBDBD]">Drop the image or video to attach it</p>}
+        className={`border bg-ink/95 transition-colors focus-within:border-saffron/60 ${dragging ? "border-line-strong bg-ink-2" : "border-line"} ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
+        {dragging && <p className="mb-2 px-2 text-[13px] text-bone/80">Drop the image or video to attach it</p>}
         {video && <VideoStrip video={video} onRole={(role) => setVideo((v) => (v ? { ...v, role } : v))} onRemove={() => { void api.deleteAsset(video.id).catch(() => undefined); setVideo(null); }} />}
         {files.length > 0 && (
           <div className="mb-3 flex gap-2">{files.map((f) => (
             <div key={f.id} className="relative">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={f.url} alt="reference" className="h-14 w-14 rounded-lg object-cover" />
-              <button aria-label="Remove reference" onClick={() => setFiles((x) => x.filter((y) => y.id !== f.id))} className="absolute -right-1 -top-1 rounded-full bg-black p-0.5"><X size={12} /></button>
+              <button aria-label="Remove reference" onClick={() => setFiles((x) => x.filter((y) => y.id !== f.id))} className="absolute -right-1 -top-1 rounded-full bg-kohl p-0.5"><X size={12} /></button>
             </div>
           ))}</div>
         )}
@@ -169,13 +169,13 @@ export const Composer = forwardRef<ComposerHandle, {
           placeholder={hero ? "Describe your idea or paste your script" : "Type your message..."}
           onChange={(e) => { setText(e.target.value); grow(e.target); }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
-          className={`composer-input w-full resize-none bg-transparent px-2 text-[15px] leading-[22px] text-[#EDEDED] placeholder:text-[#6A6A6A] focus:outline-none ${hero ? "min-h-[54px]" : ""}`}
+          className={`composer-input w-full resize-none bg-transparent px-2 text-[15px] leading-[22px] text-bone placeholder:text-smoke focus:outline-none ${hero ? "min-h-[54px]" : ""}`}
         />
-        <div className="mt-2 flex items-center gap-2">
+        <div className="mt-2 flex items-start gap-2">
           <button type="button" aria-label="Attach" aria-haspopup="menu" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu((m) => !m); }}
-            className="grid h-9 w-9 place-items-center rounded-full bg-[#1A1A1A] text-[#EDEDED] hover:bg-[#262626]"><Plus size={17} /></button>
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-line bg-ink-2 text-bone hover:bg-ink-3"><Plus size={17} /></button>
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {hero && onInputKind && (
               // ViMax's two ways in: a short idea (we write the story and script) or your own full script
               <Pill icon={<FileText size={14} aria-hidden />} label="What you typed" value={inputKind} onChange={(v) => onInputKind(v as "idea" | "script")}
@@ -189,12 +189,12 @@ export const Composer = forwardRef<ComposerHandle, {
               options={(DURATIONS as readonly number[]).includes(duration) ? DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })) : [...DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })), { value: String(duration), label: `${duration}s` }]} />
             {hero ? (
               <button onClick={() => void send()} disabled={!canSend}
-                className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[14px] font-medium transition-colors ${canSend ? "bg-[#EDEDED] text-black hover:bg-white" : "bg-[#222] text-[#5A5A5A]"}`}>
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[14px] font-medium transition-colors ${canSend ? "btn-eye" : "bg-ink-2 text-smoke"}`}>
                 Plan my video <ArrowRight size={15} aria-hidden />
               </button>
             ) : (
               <button onClick={() => void send()} disabled={!canSend} aria-label="Send"
-                className={`grid h-9 w-9 place-items-center rounded-full ${canSend ? "bg-[#EDEDED] text-black" : "bg-[#222] text-[#5A5A5A]"}`}><ArrowUp size={16} /></button>
+                className={`grid h-9 w-9 place-items-center rounded-full ${canSend ? "bg-bone text-kohl hover:bg-white" : "bg-ink-2 text-smoke"}`}><ArrowUp size={16} /></button>
             )}
           </div>
         </div>
@@ -207,18 +207,18 @@ export const Composer = forwardRef<ComposerHandle, {
 function VideoStrip({ video, onRole, onRemove }: { video: { id: string; role: VideoRole; view: RefVideoAnalysisView | null }; onRole: (r: VideoRole) => void; onRemove: () => void }) {
   const v = video.view;
   return (
-    <div className="mb-3 rounded-[12px] border border-[#242424] bg-[#0C0C0C] p-2.5">
+    <div className="mb-3 rounded-[12px] border border-line bg-ink p-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[13px] text-[#CFCFCF]">Reference video</span>
+        <span className="text-[13px] text-bone/80">Reference video</span>
         {(["structure", "style", "motion"] as const).map((r) => (
           <button key={r} title={ROLE_NOTE[r]} aria-pressed={video.role === r} onClick={() => onRole(r)}
-            className={`h-7 rounded-full px-3 text-[12px] capitalize ${video.role === r ? "bg-[#EDEDED] text-black" : "bg-[#1A1A1A] text-[#CFCFCF] hover:bg-[#232323]"}`}>{r}</button>
+            className={`h-7 rounded-full px-3 text-[12px] capitalize ${video.role === r ? "bg-bone text-kohl" : "bg-ink-2 text-bone/80 hover:bg-ink-3"}`}>{r}</button>
         ))}
-        <span className="text-[12px] text-[#8A8A8A]">{ROLE_NOTE[video.role]}</span>
-        <button aria-label="Remove reference video" onClick={onRemove} className="ml-auto rounded-full p-1 text-[#8A8A8A] hover:text-white"><X size={14} /></button>
+        <span className="text-[12px] text-smoke">{ROLE_NOTE[video.role]}</span>
+        <button aria-label="Remove reference video" onClick={onRemove} className="ml-auto rounded-full p-1 text-smoke hover:text-bone"><X size={14} /></button>
       </div>
-      {!v || v.status === "analyzing" ? <p className="mt-2 text-[12px] text-[#8A8A8A]">Finding its shots…</p>
-        : v.status === "failed" ? <p className="mt-2 text-[12px] text-[#f66]">{v.error ?? "Could not analyze this video"}</p>
+      {!v || v.status === "analyzing" ? <p className="mt-2 text-[12px] text-smoke">Finding its shots…</p>
+        : v.status === "failed" ? <p className="mt-2 text-[12px] text-bad">{v.error ?? "Could not analyze this video"}</p>
         : (
           <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
             {v.shots.map((s) => {
@@ -226,8 +226,8 @@ function VideoStrip({ video, onRole, onRemove }: { video: { id: string; role: Vi
               return (
                 <figure key={s.index} className="w-[92px] shrink-0">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {t ? <img src={t.url} alt={`shot ${s.index + 1}`} className="h-[52px] w-[92px] rounded-[6px] object-cover" /> : <div className="h-[52px] w-[92px] rounded-[6px] bg-[#1A1A1A]" />}
-                  <figcaption className="mt-0.5 text-[11px] leading-tight text-[#8A8A8A]">{s.durationSec.toFixed(1)}s{s.size ? ` · ${s.size}` : ""}{s.cameraMove !== "static" ? ` · ${s.cameraMove.replace("_", " ")}` : ""}</figcaption>
+                  {t ? <img src={t.url} alt={`shot ${s.index + 1}`} className="h-[52px] w-[92px] rounded-[6px] object-cover" /> : <div className="h-[52px] w-[92px] rounded-[6px] bg-ink-2" />}
+                  <figcaption className="mt-0.5 text-[11px] leading-tight text-smoke">{s.durationSec.toFixed(1)}s{s.size ? ` · ${s.size}` : ""}{s.cameraMove !== "static" ? ` · ${s.cameraMove.replace("_", " ")}` : ""}</figcaption>
                 </figure>
               );
             })}

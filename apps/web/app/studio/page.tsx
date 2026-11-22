@@ -43,9 +43,9 @@ export default function Studio() {
   return (
     <AppShell stars={false}>
       <div className="h-full overflow-y-auto">
-      <main className="wrap pb-32 pt-[clamp(72px,10vh,120px)]">
-        <p className="label text-text-muted">frameloop · studio</p>
-        <h1 className="display t-section mt-4">Your <span className="accent-word">films</span></h1>
+      <main className="wrap pb-32 pt-[clamp(32px,10vh,120px)]">
+        <p className="label text-smoke">farsight · studio</p>
+        <h1 className="t-section mt-4 font-serif font-normal leading-[0.95] tracking-[-0.02em]">Your <em className="italic">films</em></h1>
 
         <form onSubmit={create} className="mt-14 flex items-center gap-2 rounded-full border border-[var(--border)] bg-white/[0.04] p-2 pl-6 focus-within:border-[var(--border-strong)]">
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Name a new film…" aria-label="New film title"

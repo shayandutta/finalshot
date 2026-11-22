@@ -50,7 +50,7 @@ export function PipelineRail({ events, compact = false }: { events: PublicPipeli
           );
         })}
       </ol>
-      <div className={`mt-6 overflow-y-auto rounded-xl border border-[var(--border)] bg-black/40 p-4 font-mono text-[12px] leading-relaxed ${compact ? "max-h-[50vh]" : "max-h-72"}`} aria-live="polite">
+      <div className={`mt-6 overflow-y-auto rounded-xl border border-[var(--border)] bg-kohl/40 p-4 font-mono text-[12px] leading-relaxed ${compact ? "max-h-[50vh]" : "max-h-72"}`} aria-live="polite">
         {events.length === 0 && <p className="text-text-muted">--:--:-- waiting for the first step…</p>}
         {events.map((e, i) => (
           <p key={i} className={e.status === "failed" || e.continuity?.score === "red" ? "text-bad" : e.stage === "waiting_quota" ? "text-warn" : "text-text-muted"}>

@@ -25,7 +25,7 @@ export function FilmView({ projectId }: { projectId: string }) {
     <div className="min-h-screen">
       <PageHeader projectId={projectId} title={report.title} kicker="film" />
       <main className="mx-auto max-w-5xl space-y-6 p-6">
-        <div className="aspect-[832/480] overflow-hidden rounded-card border border-border bg-black">
+        <div className="aspect-[832/480] overflow-hidden rounded-card border border-border bg-kohl">
           {report.film?.url ? (
             <video ref={player} src={report.film.url} controls playsInline className="h-full w-full" />
           ) : (

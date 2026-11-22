@@ -74,7 +74,7 @@ export function LivePipeline({ data }: { data: Landing["live"] }) {
               <ol className="flex flex-wrap items-center gap-2 opacity-60" aria-label="Pipeline stages">
                 {data.stages.map((s, i) => <li key={s} className="flex items-center gap-2"><span className="pill pill-glass h-9 text-sm text-text-muted">{s}</span>{i < data.stages.length - 1 && <span aria-hidden className="h-px w-6 bg-[var(--border-strong)]" />}</li>)}
               </ol>
-              <div className="mt-8 rounded-xl border border-[var(--border)] bg-black/40 p-5 font-mono text-[13px] text-text-muted"><p><span className="text-[var(--text-dim)]">--:--:--</span> {data.emptyNote}</p></div>
+              <div className="mt-8 rounded-xl border border-[var(--border)] bg-kohl/40 p-5 font-mono text-[13px] text-text-muted"><p><span className="text-[var(--text-dim)]">--:--:--</span> {data.emptyNote}</p></div>
             </>
           ) : (
             <PipelineRail events={events} />

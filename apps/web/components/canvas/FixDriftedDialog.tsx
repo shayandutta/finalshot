@@ -32,7 +32,7 @@ export function FixDriftedDialog({ projectId, onClose, onDone }: { projectId: st
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="fix-title" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-kohl/50 p-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="fix-title" onKeyDown={(e) => e.key === "Escape" && onClose()}>
       <div className="flex max-h-[85vh] w-full max-w-2xl flex-col glass-3 rounded-card">
         <header className="flex items-center justify-between border-b border-border px-5 py-3">
           <h2 id="fix-title" className="flex items-center gap-2 font-semibold"><Wrench size={16} className="text-accent" /> Fix drifted shots</h2>

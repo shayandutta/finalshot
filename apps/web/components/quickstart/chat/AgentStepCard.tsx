@@ -38,16 +38,16 @@ export function AgentStepCard({ msg }: { msg: ChatMessage }) {
 
   if (done && !open) {
     return (
-      <button onClick={() => setOpen(true)} className="flex items-center gap-2 text-[15px] text-[#8A8A8A] hover:text-[#EDEDED]" aria-expanded={false}>
-        <Check size={15} className="text-[#3DDC84]" aria-hidden /> {msg.summary ?? `Movie planning · ${elapsed}s`} <ChevronDown size={14} aria-hidden />
+      <button onClick={() => setOpen(true)} className="flex items-center gap-2 text-[15px] text-smoke hover:text-bone" aria-expanded={false}>
+        <Check size={15} className="text-ok" aria-hidden /> {msg.summary ?? `Movie planning · ${elapsed}s`} <ChevronDown size={14} aria-hidden />
       </button>
     );
   }
   return (
-    <section className="w-full max-w-[384px] rounded-[6px] border border-[#1F1F1F] bg-[#0C0C0C] px-4 py-3.5 motion-safe:animate-[rise_250ms_ease-out]" aria-label="Movie planning">
+    <section className="w-full max-w-[384px] rounded-[10px] border border-line bg-ink px-4 py-3.5 motion-safe:animate-[rise_250ms_ease-out]" aria-label="Movie planning">
       <header className="mb-3 flex items-center justify-between">
         <span className="text-[15px]">Movie planning</span>
-        <span className="text-[14px] text-[#8A8A8A]" aria-label={`${elapsed} seconds`}>{elapsed}s</span>
+        <span className="text-[14px] text-smoke" aria-label={`${elapsed} seconds`}>{elapsed}s</span>
       </header>
       <ol className="space-y-2">
         {ROWS.map((row) => {
@@ -56,12 +56,12 @@ export function AgentStepCard({ msg }: { msg: ChatMessage }) {
           return (
             <li key={row.label} className="flex items-start gap-3 text-[14px]">
               <span className="mt-[3px] grid h-4 w-4 shrink-0 place-items-center" aria-hidden>
-                {st === "done" && <Check size={14} className="text-[#BDBDBD] motion-safe:animate-[pop_200ms_ease-out]" />}
-                {st === "active" && <span className="h-3.5 w-3.5 rounded-full border-2 border-[#EDEDED]/25 border-t-[#EDEDED] motion-safe:animate-spin" />}
-                {st === "error" && <X size={15} className="text-[#FF5A5A]" />}
-                {st === "pending" && <span className="h-1.5 w-1.5 rounded-full bg-[#3A3A3A]" />}
+                {st === "done" && <Check size={14} className="text-bone/80 motion-safe:animate-[pop_200ms_ease-out]" />}
+                {st === "active" && <span className="h-3.5 w-3.5 rounded-full border-2 border-bone/25 border-t-bone motion-safe:animate-spin" />}
+                {st === "error" && <X size={15} className="text-bad" />}
+                {st === "pending" && <span className="h-1.5 w-1.5 rounded-full bg-line-strong" />}
               </span>
-              <span className={st === "active" ? "text-[#EDEDED]" : st === "pending" ? "text-[#4A4A4A]" : st === "error" ? "text-[#FF5A5A]" : "text-[#CFCFCF]"}>
+              <span className={st === "active" ? "text-bone" : st === "pending" ? "text-smoke" : st === "error" ? "text-bad" : "text-bone/80"}>
                 {row.label}
                 {note && (st === "error" || failed) && <span className="block text-[13px]">{note}</span>}
               </span>

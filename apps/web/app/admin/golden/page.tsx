@@ -60,16 +60,16 @@ function IdeaCard({ runId, idea, onRated }: { runId: string; idea: GoldenIdeaRun
         {m && <span className="text-sm text-text-muted">{m.locksPassed}/{m.locksTotal} checks · film {m.filmTotal ? `${m.filmPassed}/${m.filmTotal}` : "–"} · dupes {m.duplicateKeyframes} · stills {m.mainSubjectStills} · ${m.costUsd.toFixed(2)} · {m.minutes} min</span>}
       </div>
       <p className="mt-1 text-sm text-text-muted">{idea.text}</p>
-      {idea.status !== "done" && <p className="mt-2 text-sm text-[#f66]">{idea.status}: {idea.error}</p>}
-      {idea.diff.length > 0 && <p className="mt-2 text-sm text-[#fc6]">{idea.diff.join(" · ")}</p>}
-      {idea.hasFilm && <video src={f("film.mp4")} controls preload="none" className="mt-4 max-h-[480px] rounded-[12px] bg-black" />}
-      {idea.filmProblems && idea.filmProblems.length > 0 && <p className="mt-2 text-sm text-[#fc6]">Film: {idea.filmProblems.join(" · ")}</p>}
+      {idea.status !== "done" && <p className="mt-2 text-sm text-bad">{idea.status}: {idea.error}</p>}
+      {idea.diff.length > 0 && <p className="mt-2 text-sm text-warn">{idea.diff.join(" · ")}</p>}
+      {idea.hasFilm && <video src={f("film.mp4")} controls preload="none" className="mt-4 max-h-[480px] rounded-[12px] bg-kohl" />}
+      {idea.filmProblems && idea.filmProblems.length > 0 && <p className="mt-2 text-sm text-warn">Film: {idea.filmProblems.join(" · ")}</p>}
       {board.some((b) => b.beat) ? (
         // A2.5 storyboard: shots in film order, the beat label under each
         <div className="mt-4 flex gap-3 overflow-x-auto pb-2">
           {board.map((b) => (
             <figure key={b.shotId} className="w-[220px] shrink-0">
-              {b.file ? <img src={f(b.file)} alt={b.shotId} className="w-full rounded-[8px]" /> : <div className="grid h-[124px] place-items-center rounded-[8px] bg-black/40 text-sm text-[#f66]">not made</div>}
+              {b.file ? <img src={f(b.file)} alt={b.shotId} className="w-full rounded-[8px]" /> : <div className="grid h-[124px] place-items-center rounded-[8px] bg-kohl/40 text-sm text-bad">not made</div>}
               <figcaption className="mt-1 text-xs text-text-muted"><b className="text-text">{(b.beat ?? "no beat").toUpperCase()}</b> · {b.shotId} · {b.camera} · {b.durationSec}s<br />{b.text}</figcaption>
             </figure>
           ))}
@@ -95,7 +95,7 @@ function IdeaCard({ runId, idea, onRated }: { runId: string; idea: GoldenIdeaRun
         <table className="mt-2 w-full text-sm">
           <tbody>{idea.ledger.map((x) => (
             <tr key={x.id} className="border-b border-[var(--border)] align-top">
-              <td className={`py-1 pr-3 ${x.ok === null ? "text-text-muted" : x.ok ? "text-[#5c5]" : "text-[#f66]"}`}>{x.ok === null ? "–" : x.ok ? "PASS" : "FAIL"}</td>
+              <td className={`py-1 pr-3 ${x.ok === null ? "text-text-muted" : x.ok ? "text-ok" : "text-bad"}`}>{x.ok === null ? "–" : x.ok ? "PASS" : "FAIL"}</td>
               <td className="py-1 pr-3">{x.label}</td><td className="py-1 text-text-muted">{x.detail}</td>
             </tr>
           ))}</tbody>
@@ -147,7 +147,7 @@ function Gallery({ items, ideas, onChange }: { items: GoldenGalleryItem[]; ideas
       <div className="mt-6 grid gap-6 sm:grid-cols-2">
         {items.map((g) => (
           <div key={g.id} className="rounded-[var(--radius)] border border-[var(--border)] p-4">
-            <video src={g.url} controls preload="none" className="max-h-[420px] w-full rounded-[10px] bg-black" />
+            <video src={g.url} controls preload="none" className="max-h-[420px] w-full rounded-[10px] bg-kohl" />
             <p className="mt-2 text-sm">{g.source}{g.description ? ` · ${g.description}` : ""}</p>
             <div className="mt-2 flex items-center gap-2 text-sm">
               <span className="text-text-muted">Compare with</span>

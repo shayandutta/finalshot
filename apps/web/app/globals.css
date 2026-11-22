@@ -1,30 +1,46 @@
 @import "tailwindcss";
 
 /*
- * Darkroom design tokens (SPEC_ADDENDUM B3). Components use these only,
+ * farsight design tokens (brand/styles.css, on top of SPEC_ADDENDUM B3). Components use these only,
  * never raw hex. Dark is the default; [data-theme="light"] is "daylight".
  */
 :root {
-  /* VISUAL_PASS §1: near-black stage, warm off-white type, hairlines; glass only over media */
-  --bg: #0a0a0a;
-  --surface-1: rgb(255 255 255 / 0.04);
-  --surface-2: rgb(255 255 255 / 0.06);
-  --surface-3: rgb(255 255 255 / 0.09);
+  /* farsight brand tokens (source: brand/styles.css) */
+  --kohl: #0e0b14; /* page: the kajal black around the third eye */
+  --ink: #17121f; /* raised surfaces */
+  --ink-2: #211a2b; /* derived: chips, hover on surfaces */
+  --ink-3: #2b2337; /* derived: hover on chips */
+  --bone: #f2eee6; /* text */
+  --smoke: #9a93a0; /* secondary text */
+  --saffron: #ff9933;
+  --rani: #ff2e63;
+  --line: rgba(242, 238, 230, 0.12);
+  --line-strong: rgba(242, 238, 230, 0.28);
+  --eye: linear-gradient(135deg, var(--saffron), var(--rani)); /* only: primary action + small accents */
+  --sans: "Inter Tight Variable", "Inter Tight", system-ui, sans-serif;
+  --serif: "Instrument Serif", Georgia, serif;
+  --mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  /* semantic tokens of the app, mapped onto the brand */
+  --bg: var(--kohl);
+  --surface-1: rgb(242 238 230 / 0.04);
+  --surface-2: rgb(242 238 230 / 0.06);
+  --surface-3: rgb(242 238 230 / 0.09);
   --glass-blur-1: 16px;
   --glass-blur-2: 20px;
   --glass-blur-3: 24px;
-  --glass-highlight: rgb(255 255 255 / 0.18);
-  --glass-border: rgb(255 255 255 / 0.10);
-  --border: rgb(255 255 255 / 0.10);
-  --border-strong: rgb(255 255 255 / 0.18);
-  --text: #efeee8;
-  --text-muted: #8b8a85;
-  --text-faint: #8b8a85;
-  --text-dim: #7c7b77; /* inactive tabs: still >= 4.5:1 on the stage */
-  --accent: #efeee8; /* the solid off-white pill */
-  --accent-fg: #0a0a0a;
-  --gold: rgb(200 169 106 / 0.6);
-  --live: #ff5a5a;
+  --glass-highlight: rgb(242 238 230 / 0.14);
+  --glass-border: var(--line);
+  --border: var(--line);
+  --border-strong: var(--line-strong);
+  --text: var(--bone);
+  --text-muted: var(--smoke);
+  --text-faint: var(--smoke);
+  --text-dim: var(--smoke); /* 6.6:1 on kohl */
+  --accent: var(--bone); /* the solid bone pill */
+  --accent-fg: var(--kohl);
+  --gold: rgb(255 153 51 / 0.6);
+  --live: var(--rani);
   --ok: #5fd39a;
   --warn: #f0c65a;
   --bad: #ff7d72;
@@ -71,35 +87,48 @@
   --color-warn: var(--warn);
   --color-bad: var(--bad);
   --color-info: var(--info);
+  --color-kohl: var(--kohl);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-bone: var(--bone);
+  --color-smoke: var(--smoke);
+  --color-saffron: var(--saffron);
+  --color-rani: var(--rani);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --radius-card: var(--radius);
   --radius-chip: var(--radius-sm);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --font-serif: var(--font-instrument-serif);
-  --font-display: var(--font-inter-tight);
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+  --font-serif: var(--serif);
+  --font-display: var(--sans);
   --color-text-dim: var(--text-dim);
 }
 
 body {
   color: var(--text);
   background: var(--bg);
+  font-family: var(--sans);
+  font-feature-settings: "ss01", "cv11";
 }
+::selection { background: var(--rani); color: var(--kohl); }
 
 /* Type scale (VISUAL_PASS §1) */
-.display { font-family: var(--font-inter-tight), sans-serif; font-weight: 550; letter-spacing: -0.05em; line-height: 0.9; }
+.display { font-family: var(--sans); font-weight: 550; letter-spacing: -0.05em; line-height: 0.9; }
 .t-hero { font-size: clamp(64px, 10vw, 200px); }
 .t-section { font-size: clamp(52px, 8vw, 160px); }
 .t-tab { font-size: clamp(40px, 5vw, 96px); }
-.label { font-family: var(--font-geist-mono), monospace; font-size: 11px; text-transform: uppercase; letter-spacing: 0.2em; }
-.accent-word { font-family: var(--font-instrument-serif), serif; font-style: italic; font-weight: 400; letter-spacing: -0.02em; }
+.label { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.2em; }
+.accent-word { font-family: var(--serif); font-style: italic; font-weight: 400; letter-spacing: -0.02em; }
 .wrap { max-width: 1600px; margin-inline: auto; padding-inline: 6vw; }
 .section-pad { padding-block: clamp(120px, 18vh, 220px); }
 
 /* Pills (VISUAL_PASS §1): glass for nav/secondary, solid off-white for the primary CTA */
 .pill { display: inline-flex; align-items: center; gap: 0.5rem; height: 44px; padding-inline: 20px; border-radius: 999px; font-size: 15px; font-weight: 500; transition: background 200ms, transform 200ms; }
-.pill-glass { background: rgb(255 255 255 / 0.06); border: 1px solid var(--border); color: var(--text); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
-.pill-glass:hover { background: rgb(255 255 255 / 0.12); }
-.pill-solid { background: var(--text); color: #0a0a0a; }
+.pill-glass { background: rgb(242 238 230 / 0.06); border: 1px solid var(--border); color: var(--text); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.pill-glass:hover { background: rgb(242 238 230 / 0.12); }
+.pill-solid { background: var(--bone); color: var(--kohl); }
 .pill-solid:hover { transform: translateY(-1px); }
 
 /* Film grain across the site (SVG noise, ~3%): a static page background, painted once (no fixed overlay layer) */
@@ -110,8 +139,8 @@ body {
 .grain { display: none; }
 
 /* Media slot placeholder: an unlit stage, never a broken image */
-.slot-ph { background: linear-gradient(160deg, #141414, #0d0d0d); }
-.slot-ph::before { content: ""; position: absolute; inset: 0; background: radial-gradient(45% 45% at 40% 40%, rgb(239 238 232 / 0.06), transparent 70%); }
+.slot-ph { background: var(--ink); }
+.slot-ph::before { content: ""; position: absolute; inset: 0; background: radial-gradient(45% 45% at 40% 40%, rgb(242 238 230 / 0.05), transparent 70%); }
 /* only the big full-bleed stages drift (a handful on the page, not every card) */
 .slot-ph.drift::before { inset: -30%; animation: drift 20s ease-in-out infinite alternate; will-change: transform; }
 @keyframes drift { from { transform: translate(-12%, -8%); } to { transform: translate(14%, 10%); } }
@@ -121,7 +150,7 @@ body {
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes pop { from { transform: scale(0.8); } to { transform: scale(1); } }
 /* shimmering dotted-noise placeholder for tiles that are generating */
-.shimmer { background: radial-gradient(rgb(255 255 255 / 0.06) 1px, transparent 1px) 0 0 / 6px 6px, linear-gradient(100deg, #0f0f0f 30%, #1a1a1a 50%, #0f0f0f 70%) 0 0 / 300% 100%; animation: shimmer 1.6s linear infinite; }
+.shimmer { background: radial-gradient(rgb(242 238 230 / 0.06) 1px, transparent 1px) 0 0 / 6px 6px, linear-gradient(100deg, var(--ink) 30%, var(--ink-2) 50%, var(--ink) 70%) 0 0 / 300% 100%; animation: shimmer 1.6s linear infinite; }
 @keyframes shimmer { to { background-position: 0 0, -150% 0; } }
 @media (prefers-reduced-motion: reduce) { .shimmer { animation: none; } }
 
@@ -140,10 +169,10 @@ body {
 
 /* Fallback: no backdrop-filter, or the user prefers less transparency -> solid tinted panels */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .glass-1, .glass-2, .glass-3 { background: #14181d; }
+  .glass-1, .glass-2, .glass-3 { background: var(--ink); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .glass-1, .glass-2, .glass-3 { background: #14181d; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .glass-1, .glass-2, .glass-3 { background: var(--ink); backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 
 /* X-ray (key X): glass turns clear and outlines the machine underneath */
@@ -158,7 +187,7 @@ body {
 .live-dot { animation: live-pulse 1.6s ease-in-out infinite; }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--saffron);
   outline-offset: 2px;
 }
 
@@ -180,7 +209,7 @@ body {
   --xy-node-boxshadow-selected: none;
 }
 .react-flow__edge.dimmed path { opacity: 0.15; }
-.react-flow__edge.live path { stroke: var(--accent); }
+.react-flow__edge.live path { stroke: var(--saffron); }
 
 /* thin tungsten line sweeping along a running node's bottom edge (B5) */
 @keyframes sweep {
@@ -200,3 +229,19 @@ html { scroll-behavior: smooth; }
 
 /* Composer text areas: the caret already shows focus; the box itself lights up (focus-within) */
 .composer-input:focus-visible { outline: none; }
+
+/* ───────── farsight ───────── */
+/* the one gradient: the primary action ("Plan my video", "New") */
+.btn-eye { background: var(--eye); color: var(--kohl); font-weight: 600; transition: filter 150ms, transform 150ms; }
+.btn-eye:hover { filter: brightness(1.08); }
+.btn-eye:active { transform: translateY(1px); }
+/* small accent: a 2px gradient bar on the active nav item */
+.nav-active::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--eye); }
+/* small accent: the progress line under the film progress steps */
+.progress-track { height: 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.progress-fill { height: 100%; border-radius: 2px; background: var(--eye); transition: width 400ms ease; }
+.lockup { display: inline-flex; align-items: flex-end; gap: 9px; }
+.lockup-mark { height: 26px; width: auto; }
+.lockup-word { height: 17px; width: auto; color: var(--bone); }
+/* light theme: the solid pill is ink on paper */
+[data-theme="light"] .pill-solid { background: var(--text); color: #fff; }
