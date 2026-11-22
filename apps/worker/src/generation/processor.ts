@@ -14,6 +14,7 @@ import { renderPreviews } from "./preview";
 import { previousShotLastFrame, type LastFrame } from "./lastFrame";
 import { projectHashes, transferKeys } from "@frameloop/db";
 import { env } from "../env";
+import { pauseForNetwork } from "../network";
 
 const PARENT_WAIT_MS = 2_000;
 type Gate = Awaited<ReturnType<typeof gateKeyframe>>;
@@ -318,6 +319,8 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
       await waitForQuota(deps, bull, message, token);
       throw new DelayedError();
     }
+    // our network is down (nothing reached the provider): pause and resume, never fail or fall back for it
+    if (await pauseForNetwork(deps, bull, err, token)) throw new DelayedError();
     const lastAttempt = bull.attemptsMade + 1 >= (bull.opts.attempts ?? 1);
     if (err instanceof PermanentError || lastAttempt) {
       // a video clip the GPU could not make becomes a living still of its keyframe (never a missing shot).

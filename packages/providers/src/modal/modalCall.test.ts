@@ -39,3 +39,24 @@ describe("modalCall network retries", () => {
     expect(reset.calls()).toBe(1);
   });
 });
+
+describe("network down (Shayan 2026-11-22: pause and resume, don't fail)", async () => {
+  const { NetworkDownError, networkPause, NETWORK_PAUSE_MAX_MS } = await import("../types");
+  it("a call that never connects after all tries is NetworkDownError (nothing reached Modal)", async () => {
+    const f = fetchSeq(netErr("ENOTFOUND"), netErr("ENOTFOUND"), netErr("ENOTFOUND"));
+    const err = await modalCall({ ...base, fetchFn: f.fn }, "/result/x").catch((e) => e);
+    expect(err).toBeInstanceOf(NetworkDownError);
+    expect(err.message).toMatch(/fetch failed \(ENOTFOUND\)/);
+  });
+  it("a dropped connection (ECONNRESET) is NOT network-down: it may have reached Modal", async () => {
+    const f = fetchSeq(netErr("ECONNRESET"));
+    const err = await modalCall({ ...base, fetchFn: f.fn }, "/submit", { method: "POST", body: "{}" }).catch((e) => e);
+    expect(err).toBeInstanceOf(TransientError);
+    expect(err).not.toBeInstanceOf(NetworkDownError);
+  });
+  it("jobs wait 60 s at a time, up to 2 h, then give up", () => {
+    expect(networkPause(undefined, 1000)).toEqual({ delayMs: 60_000, pausedSince: 1000 });
+    expect(networkPause(1000, 1000 + NETWORK_PAUSE_MAX_MS - 1)?.pausedSince).toBe(1000);
+    expect(networkPause(1000, 1000 + NETWORK_PAUSE_MAX_MS)).toBeNull();
+  });
+});

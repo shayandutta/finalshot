@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { createMockJob, mockPath } from "../local/jobStore";
-import { PermanentError, ProviderQuotaError, TransientError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
+import { NetworkDownError, PermanentError, ProviderQuotaError, TransientError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
 import { modalAppNameFromUrl, modalBreaker, type ModalBreaker } from "./breaker";
 
 export type ModalVideoModel = "ltx2" | "wan22";
@@ -67,7 +67,10 @@ export async function modalCall(
       if (attempt >= delays.length || !retryable(err, method)) {
         // name the network cause (ECONNRESET, UND_ERR_SOCKET, ...): "fetch failed" alone hid why finishing failed
         const code = (err as { cause?: { code?: string } }).cause?.code;
-        throw new TransientError(`Modal request failed: ${(err as Error).message}${code ? ` (${code})` : ""}`);
+        const msg = `Modal request failed: ${(err as Error).message}${code ? ` (${code})` : ""}`;
+        // never connected after all tries: our network is down (nothing started) -> the job pauses, not fails
+        if (code !== undefined && NEVER_CONNECTED.has(code)) throw new NetworkDownError(msg, code);
+        throw new TransientError(msg);
       }
       await new Promise((r) => setTimeout(r, delays[attempt]));
     }

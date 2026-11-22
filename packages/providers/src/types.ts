@@ -44,6 +44,28 @@ export class TransientError extends Error {
   }
 }
 
+/**
+ * Our own network is down (DNS / no route / connect timeout): the request never reached the provider, so
+ * nothing was started or billed. Jobs PAUSE and resume when the network is back instead of failing
+ * (Shayan, 2026-11-22: the Mac's network dropped twice in one afternoon; a finish shipped unfinished).
+ */
+export class NetworkDownError extends TransientError {
+  constructor(message: string, readonly code: string) {
+    super(message);
+    this.name = "NetworkDownError";
+  }
+}
+
+/** How long a job waits for the network before it is treated as an ordinary failure. */
+export const NETWORK_PAUSE_MAX_MS = 2 * 3600_000;
+export const NETWORK_RETRY_EVERY_MS = 60_000;
+
+/** Pause decision for a job that hit NetworkDownError: wait (ms) or give up (null) after NETWORK_PAUSE_MAX_MS. */
+export function networkPause(pausedSince: number | undefined, now = Date.now()): { delayMs: number; pausedSince: number } | null {
+  const since = pausedSince ?? now;
+  return now - since >= NETWORK_PAUSE_MAX_MS ? null : { delayMs: NETWORK_RETRY_EVERY_MS, pausedSince: since };
+}
+
 /** Retrying will not help: bad input, content refused, unknown job. */
 export class PermanentError extends Error {
   constructor(message: string) {

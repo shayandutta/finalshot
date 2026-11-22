@@ -1,4 +1,4 @@
-import { ModalFinishAdapter, type FilmFinisher, type FilmSegment, type FinishOptions } from "@frameloop/providers";
+import { ModalFinishAdapter, NetworkDownError, type FilmFinisher, type FilmSegment, type FinishOptions } from "@frameloop/providers";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -108,6 +108,8 @@ export async function finishFilm(
     opts.logger?.info({ seconds: r.seconds, size: r.size, usd: r.usd }, "film finished");
     return { film: r.bytes, record: { applied: true, provider: opts.finisher.id, seconds: r.seconds, size: r.size, usd: r.usd } };
   } catch (err) {
+    // our network is down: the assembly job pauses and finishes later (never ships unfinished for that)
+    if (err instanceof NetworkDownError) throw err;
     const reason = (err as Error).message.slice(0, 500);
     opts.logger?.warn({ reason }, "film not finished; keeping the assembled film");
     return { film, record: { applied: false, provider: opts.finisher.id, reason } };

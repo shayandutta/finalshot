@@ -6,6 +6,7 @@ import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
 import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
+import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
 import { formatEdl, type Edl } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
@@ -116,6 +117,8 @@ export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }
     await processAssembly(deps, bull, token);
   } catch (err) {
     if (err instanceof DelayedError) throw err;
+    // finishing could not reach Modal (our network): pause and redo the film when it is back, never ship it unfinished
+    if (await pauseForNetwork(deps, bull, err, token)) throw new DelayedError();
     const last = bull.attemptsMade + 1 >= (bull.opts.attempts ?? 1);
     if (err instanceof PermanentError || last) {
       await failJob(deps, bull.data.jobId, (err as Error).message);
