@@ -1,232 +1,230 @@
 {
-  "source": "out/golden/2026-11-21T11-18-53-803Z-keyframes (our own generated, fictional images, 2026-11-21); keyframes downscaled to 768 px wide (paratha kept at 576)",
-  "models": [
-    "gemini-3.5-flash",
-    "gemini-3.5-flash-lite"
-  ],
-  "cases": [
+ "source": "out/golden/2026-11-21T11-18-53-803Z-keyframes (our own generated, fictional images, 2026-11-21); keyframes downscaled to 768 px wide (paratha kept at 576)",
+ "models": [
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite"
+ ],
+ "cases": [
+  {
+   "id": "ridge-dawn/s1",
+   "idea": "ridge-dawn",
+   "shot": "s1",
+   "image": "ridge-dawn/s1.png",
+   "params": {
+    "action": "The deep blue hues of dawn slowly give way to a pale amber glow on the horizon.",
+    "firstFrame": "Wide shot from a low angle, showing a majestic, jagged mountain range in the center and background under a deep blue dawn sky.",
+    "people": 0,
+    "framingText": "wide",
+    "camera": "wide"
+   },
+   "sheets": [],
+   "location": {
+    "file": "ref-l1.png",
+    "description": "Rocky Ridge: A steep, jagged mountain ridge covered in loose shale and cold stone.",
+    "interior": false
+   },
+   "expect": {
+    "onePlace": "no"
+   },
+   "why": "Wide plate-like keyframe of \"a steep, jagged mountain ridge covered in loose shale\": the foreground is a flat icy slab, not the ridge (Phase 3 review item 3)."
+  },
+  {
+   "id": "ridge-dawn/s2",
+   "idea": "ridge-dawn",
+   "shot": "s2",
+   "image": "ridge-dawn/s2.png",
+   "params": {
+    "action": "Maya scrambles up the steep, rocky ridge. Her boots find purchase on loose shale while her gloved hands grip the cold stone.",
+    "firstFrame": "Medium shot from a side angle, Maya in the center frame mid-step on the slope, left hand gripping the rock above, leaning into the climb.",
+    "people": 1,
+    "accessories": [
+     "Maya: black leather gloves"
+    ],
+    "framingText": "medium shot",
+    "camera": "medium"
+   },
+   "sheets": [
     {
-      "id": "ridge-dawn/s1",
-      "idea": "ridge-dawn",
-      "shot": "s1",
-      "image": "ridge-dawn/s1.png",
-      "params": {
-        "action": "The deep blue hues of dawn slowly give way to a pale amber glow on the horizon.",
-        "firstFrame": "Wide shot from a low angle, showing a majestic, jagged mountain range in the center and background under a deep blue dawn sky.",
-        "people": 0,
-        "framingText": "wide",
-        "camera": "wide"
-      },
-      "sheets": [],
-      "location": {
-        "file": "ref-l1.png",
-        "description": "Rocky Ridge: A steep, jagged mountain ridge covered in loose shale and cold stone.",
-        "interior": false
-      },
-      "expect": {
-        "onePlace": "no"
-      },
-      "why": "Wide plate-like keyframe of \"a steep, jagged mountain ridge covered in loose shale\": the foreground is a flat icy slab, not the ridge (Phase 3 review item 3)."
-    },
-    {
-      "id": "ridge-dawn/s2",
-      "idea": "ridge-dawn",
-      "shot": "s2",
-      "image": "ridge-dawn/s2.png",
-      "params": {
-        "action": "Maya scrambles up the steep, rocky ridge. Her boots find purchase on loose shale while her gloved hands grip the cold stone.",
-        "firstFrame": "Medium shot from a side angle, Maya in the center frame mid-step on the slope, left hand gripping the rock above, leaning into the climb.",
-        "people": 1,
-        "accessories": [
-          "Maya: black leather gloves"
-        ],
-        "framingText": "medium shot",
-        "camera": "medium"
-      },
-      "sheets": [
-        {
-          "file": "ref-c1-side.png",
-          "description": "Maya: A focused hiker with a weathered look and determined posture. Face: Oval face with high cheekbones, light freckles on the nose, focused brown eyes.. Hair: Dark brown hair tied back in a messy ponytail.. Build: Lean and athletic build.. Outfit: Weathered olive green canvas jacket over a black thermal top, dark grey hiking trousers.. Footwear: Sturdy brown leather hiking boots with worn soles.. Always wearing: black leather gloves.",
-          "kind": "person"
-        }
-      ],
-      "location": {
-        "file": "ref-l1.png",
-        "description": "Rocky Ridge: A steep, jagged mountain ridge covered in loose shale and cold stone.",
-        "interior": false
-      },
-      "previous": "ridge-dawn/s1.png",
-      "expect": {
-        "sameLight": "no"
-      },
-      "why": "Blue dusk in s1, bright daylight in s2 at the same ridge minutes later (item 4)."
-    },
-    {
-      "id": "ridge-dawn/s3",
-      "idea": "ridge-dawn",
-      "shot": "s3",
-      "image": "ridge-dawn/s3.png",
-      "params": {
-        "action": "Maya pulls herself over the final ledge. A brilliant beam of golden sunlight reflects in her pupils, illuminating her face with warmth.",
-        "firstFrame": "Close-up of Maya's face from a front angle, positioned in the center, eyes wide and fixed on the horizon as golden light catches her features.",
-        "people": 1,
-        "accessories": [
-          "Maya: black leather gloves"
-        ],
-        "framingText": "close-up",
-        "camera": "close"
-      },
-      "sheets": [
-        {
-          "file": "ref-c1.png",
-          "description": "Maya: A focused hiker with a weathered look and determined posture. Face: Oval face with high cheekbones, light freckles on the nose, focused brown eyes.. Hair: Dark brown hair tied back in a messy ponytail.. Build: Lean and athletic build.. Outfit: Weathered olive green canvas jacket over a black thermal top, dark grey hiking trousers.. Footwear: Sturdy brown leather hiking boots with worn soles.. Always wearing: black leather gloves.",
-          "kind": "person"
-        }
-      ],
-      "location": {
-        "file": "ref-l1.png",
-        "description": "Rocky Ridge: A steep, jagged mountain ridge covered in loose shale and cold stone.",
-        "interior": false
-      },
-      "previous": "ridge-dawn/s2.png",
-      "expect": {
-        "gaze": "no",
-        "sameLight": "no"
-      },
-      "why": "Close-up: Maya stares straight into the lens (item 1); warm golden light after the cool s2 (item 4; note: the plan asks for the sun to reach her face, see README)."
-    },
-    {
-      "id": "paratha/sh3",
-      "idea": "paratha",
-      "shot": "sh3",
-      "image": "paratha/sh3.png",
-      "params": {
-        "action": "He lifts the piece deliberately to his mouth, his shoulders dropping as he takes the first bite. His eyes flutter shut, and a faint, genuine smile touches his lips.",
-        "firstFrame": "Close-up shot from a low angle. Arthur's face fills the frame, eyes softly focused upward as he holds a piece of food near his lips in the dimly lit kitchen.",
-        "people": 1,
-        "accessories": [
-          "Arthur: thick-rimmed glasses"
-        ],
-        "camera": "close"
-      },
-      "sheets": [
-        {
-          "file": "ref-c1.png",
-          "description": "Arthur: A weary man in his 40s with tired eyes, standing alone in a dimly lit kitchen at night. Face: weary eyes, tired expression. Hair: short dark hair, slightly unkempt. Build: slender, relaxed posture. Outfit: loose grey cotton shirt. Footwear: barefoot. Always wearing: thick-rimmed glasses.",
-          "kind": "person"
-        }
-      ],
-      "location": {
-        "description": "Apartment Kitchen: A small kitchen table with a chipped ceramic plate holding a paratha, surrounded by dim ambient shadows.",
-        "interior": true,
-        "note": "the plate failed to generate in that run: description only, no image (as the gate would send)"
-      },
-      "previous": "paratha/sh2.png",
-      "expect": {
-        "gaze": "no"
-      },
-      "why": "Close-up, low angle: listed by the Phase 3 review as a stare into the lens (item 1). DISPUTED: at full size the pupils point upward, as the plan asks (\"eyes softly focused upward\"); see README.",
-      "disputed": true
-    },
-    {
-      "id": "gallery-anywhere-door/sh2",
-      "idea": "gallery-anywhere-door",
-      "shot": "sh2",
-      "image": "gallery-anywhere-door/sh2.png",
-      "params": {
-        "action": "Maeve steps through the doorway into the sunlight, exhaling a sigh of relief as the door stands firmly in the field.",
-        "firstFrame": "Wide shot at eye level, front angle. Maeve steps forward out of the red door into the center of a vast golden wheat field, facing the camera with a wide smile.",
-        "people": 1,
-        "camera": "wide"
-      },
-      "sheets": [
-        {
-          "file": "ref-c1.png",
-          "description": "Maeve: A curious wanderer with bright red hair and a gentle demeanor. Face: Fair skin, light freckles across her nose, bright green eyes. Hair: Vibrant fiery red hair worn in loose shoulder-length waves. Build: Slender build. Outfit: A chunky cream-colored wool sweater and dark denim trousers. Footwear: Brown leather hiking boots.",
-          "kind": "person"
-        },
-        {
-          "file": "ref-s1.png",
-          "description": "Red Door: A freestanding vintage wooden door painted a vivid crimson red with a polished brass handle",
-          "kind": "object"
-        }
-      ],
-      "location": {
-        "file": "ref-l2.png",
-        "description": "Golden Wheat Field: A vast open plain of tall ripening wheat stalks stretching to the horizon",
-        "interior": false
-      },
-      "expect": {
-        "objectCount": {
-          "Red Door": 2
-        }
-      },
-      "why": "Two red doors (one planned subject of kind object) and a smile into the lens (items 1, 2)."
-    },
-    {
-      "id": "gallery-anywhere-door/sh4",
-      "idea": "gallery-anywhere-door",
-      "shot": "sh4",
-      "image": "gallery-anywhere-door/sh4.png",
-      "params": {
-        "action": "Maeve approaches the red door standing in the field, turns the handle, and opens it once more.",
-        "firstFrame": "Medium shot at low angle, side profile. Maeve stands in the center foreground, reaching out toward the red door handle again to open it.",
-        "people": 1,
-        "camera": "medium"
-      },
-      "sheets": [
-        {
-          "file": "ref-c1-side.png",
-          "description": "Maeve: A curious wanderer with bright red hair and a gentle demeanor. Face: Fair skin, light freckles across her nose, bright green eyes. Hair: Vibrant fiery red hair worn in loose shoulder-length waves. Build: Slender build. Outfit: A chunky cream-colored wool sweater and dark denim trousers. Footwear: Brown leather hiking boots.",
-          "kind": "person"
-        },
-        {
-          "file": "ref-s1.png",
-          "description": "Red Door: A freestanding vintage wooden door painted a vivid crimson red with a polished brass handle",
-          "kind": "object"
-        }
-      ],
-      "location": {
-        "file": "ref-l2.png",
-        "description": "Golden Wheat Field: A vast open plain of tall ripening wheat stalks stretching to the horizon",
-        "interior": false
-      },
-      "previous": "gallery-anywhere-door/sh3.png",
-      "expect": {
-        "objectCount": {
-          "Red Door": 2
-        }
-      },
-      "why": "A red door at left and a second red door at the right edge (item 2)."
-    },
-    {
-      "id": "gallery-anywhere-door/sh7",
-      "idea": "gallery-anywhere-door",
-      "shot": "sh7",
-      "image": "gallery-anywhere-door/sh7.png",
-      "params": {
-        "action": "Maeve stands completely still, embracing the view as her final home with a peaceful expression.",
-        "firstFrame": "Close-up shot at eye level, front angle. Maeve's serene face fills the center of the frame, eyes fixed on the horizon, salt mist catching in her red hair.",
-        "people": 1,
-        "camera": "close"
-      },
-      "sheets": [
-        {
-          "file": "ref-c1.png",
-          "description": "Maeve: A curious wanderer with bright red hair and a gentle demeanor. Face: Fair skin, light freckles across her nose, bright green eyes. Hair: Vibrant fiery red hair worn in loose shoulder-length waves. Build: Slender build. Outfit: A chunky cream-colored wool sweater and dark denim trousers. Footwear: Brown leather hiking boots.",
-          "kind": "person"
-        }
-      ],
-      "location": {
-        "file": "ref-l3.png",
-        "description": "Coastal Cliff: A steep jagged rock precipice dropping off into a churning blue ocean",
-        "interior": false
-      },
-      "previous": "gallery-anywhere-door/sh6.png",
-      "expect": {
-        "gaze": "no"
-      },
-      "why": "Close-up, front angle: Maeve looks straight into the lens; the plan says eyes fixed on the horizon (item 1)."
+     "file": "ref-c1-side.png",
+     "description": "Maya: A focused hiker with a weathered look and determined posture. Face: Oval face with high cheekbones, light freckles on the nose, focused brown eyes.. Hair: Dark brown hair tied back in a messy ponytail.. Build: Lean and athletic build.. Outfit: Weathered olive green canvas jacket over a black thermal top, dark grey hiking trousers.. Footwear: Sturdy brown leather hiking boots with worn soles.. Always wearing: black leather gloves.",
+     "kind": "person"
     }
-  ]
+   ],
+   "location": {
+    "file": "ref-l1.png",
+    "description": "Rocky Ridge: A steep, jagged mountain ridge covered in loose shale and cold stone.",
+    "interior": false
+   },
+   "previous": "ridge-dawn/s1.png",
+   "expect": {
+    "sameLight": "no"
+   },
+   "why": "Blue dusk in s1, bright daylight in s2 at the same ridge minutes later (item 4)."
+  },
+  {
+   "id": "ridge-dawn/s3",
+   "idea": "ridge-dawn",
+   "shot": "s3",
+   "image": "ridge-dawn/s3.png",
+   "params": {
+    "action": "Maya pulls herself over the final ledge. A brilliant beam of golden sunlight reflects in her pupils, illuminating her face with warmth.",
+    "firstFrame": "Close-up of Maya's face from a front angle, positioned in the center, eyes wide and fixed on the horizon as golden light catches her features.",
+    "people": 1,
+    "accessories": [
+     "Maya: black leather gloves"
+    ],
+    "framingText": "close-up",
+    "camera": "close"
+   },
+   "sheets": [
+    {
+     "file": "ref-c1.png",
+     "description": "Maya: A focused hiker with a weathered look and determined posture. Face: Oval face with high cheekbones, light freckles on the nose, focused brown eyes.. Hair: Dark brown hair tied back in a messy ponytail.. Build: Lean and athletic build.. Outfit: Weathered olive green canvas jacket over a black thermal top, dark grey hiking trousers.. Footwear: Sturdy brown leather hiking boots with worn soles.. Always wearing: black leather gloves.",
+     "kind": "person"
+    }
+   ],
+   "location": {
+    "file": "ref-l1.png",
+    "description": "Rocky Ridge: A steep, jagged mountain ridge covered in loose shale and cold stone.",
+    "interior": false
+   },
+   "previous": "ridge-dawn/s2.png",
+   "expect": {
+    "gaze": "no"
+   },
+   "why": "Close-up: Maya stares straight into the lens (item 1); warm golden light after the cool s2 (item 4; note: the plan asks for the sun to reach her face, see README). sameLight dropped here: the s3 plan itself asks for golden sunlight (a planned light change; lightChange field comes in Phase 4)."
+  },
+  {
+   "id": "paratha/sh3",
+   "idea": "paratha",
+   "shot": "sh3",
+   "image": "paratha/sh3.png",
+   "params": {
+    "action": "He lifts the piece deliberately to his mouth, his shoulders dropping as he takes the first bite. His eyes flutter shut, and a faint, genuine smile touches his lips.",
+    "firstFrame": "Close-up shot from a low angle. Arthur's face fills the frame, eyes softly focused upward as he holds a piece of food near his lips in the dimly lit kitchen.",
+    "people": 1,
+    "accessories": [
+     "Arthur: thick-rimmed glasses"
+    ],
+    "camera": "close"
+   },
+   "sheets": [
+    {
+     "file": "ref-c1.png",
+     "description": "Arthur: A weary man in his 40s with tired eyes, standing alone in a dimly lit kitchen at night. Face: weary eyes, tired expression. Hair: short dark hair, slightly unkempt. Build: slender, relaxed posture. Outfit: loose grey cotton shirt. Footwear: barefoot. Always wearing: thick-rimmed glasses.",
+     "kind": "person"
+    }
+   ],
+   "location": {
+    "description": "Apartment Kitchen: A small kitchen table with a chipped ceramic plate holding a paratha, surrounded by dim ambient shadows.",
+    "interior": true,
+    "note": "the plate failed to generate in that run: description only, no image (as the gate would send)"
+   },
+   "previous": "paratha/sh2.png",
+   "expect": {
+    "gaze": "yes"
+   },
+   "why": "MUST-PASS CONTROL (Shayan, 2026-11-22): his pupils point upward as the plan asks (\"eyes softly focused upward\"), not into the lens."
+  },
+  {
+   "id": "gallery-anywhere-door/sh2",
+   "idea": "gallery-anywhere-door",
+   "shot": "sh2",
+   "image": "gallery-anywhere-door/sh2.png",
+   "params": {
+    "action": "Maeve steps through the doorway into the sunlight, exhaling a sigh of relief as the door stands firmly in the field.",
+    "firstFrame": "Wide shot at eye level, front angle. Maeve steps forward out of the red door into the center of a vast golden wheat field, facing the camera with a wide smile.",
+    "people": 1,
+    "camera": "wide"
+   },
+   "sheets": [
+    {
+     "file": "ref-c1.png",
+     "description": "Maeve: A curious wanderer with bright red hair and a gentle demeanor. Face: Fair skin, light freckles across her nose, bright green eyes. Hair: Vibrant fiery red hair worn in loose shoulder-length waves. Build: Slender build. Outfit: A chunky cream-colored wool sweater and dark denim trousers. Footwear: Brown leather hiking boots.",
+     "kind": "person"
+    },
+    {
+     "file": "ref-s1.png",
+     "description": "Red Door: A freestanding vintage wooden door painted a vivid crimson red with a polished brass handle",
+     "kind": "object"
+    }
+   ],
+   "location": {
+    "file": "ref-l2.png",
+    "description": "Golden Wheat Field: A vast open plain of tall ripening wheat stalks stretching to the horizon",
+    "interior": false
+   },
+   "expect": {
+    "objectCount": {
+     "Red Door": 2
+    }
+   },
+   "why": "Two red doors (one planned subject of kind object) and a smile into the lens (items 1, 2)."
+  },
+  {
+   "id": "gallery-anywhere-door/sh4",
+   "idea": "gallery-anywhere-door",
+   "shot": "sh4",
+   "image": "gallery-anywhere-door/sh4.png",
+   "params": {
+    "action": "Maeve approaches the red door standing in the field, turns the handle, and opens it once more.",
+    "firstFrame": "Medium shot at low angle, side profile. Maeve stands in the center foreground, reaching out toward the red door handle again to open it.",
+    "people": 1,
+    "camera": "medium"
+   },
+   "sheets": [
+    {
+     "file": "ref-c1-side.png",
+     "description": "Maeve: A curious wanderer with bright red hair and a gentle demeanor. Face: Fair skin, light freckles across her nose, bright green eyes. Hair: Vibrant fiery red hair worn in loose shoulder-length waves. Build: Slender build. Outfit: A chunky cream-colored wool sweater and dark denim trousers. Footwear: Brown leather hiking boots.",
+     "kind": "person"
+    },
+    {
+     "file": "ref-s1.png",
+     "description": "Red Door: A freestanding vintage wooden door painted a vivid crimson red with a polished brass handle",
+     "kind": "object"
+    }
+   ],
+   "location": {
+    "file": "ref-l2.png",
+    "description": "Golden Wheat Field: A vast open plain of tall ripening wheat stalks stretching to the horizon",
+    "interior": false
+   },
+   "previous": "gallery-anywhere-door/sh3.png",
+   "expect": {
+    "objectCount": {
+     "Red Door": 2
+    }
+   },
+   "why": "A red door at left and a second red door at the right edge (item 2)."
+  },
+  {
+   "id": "gallery-anywhere-door/sh7",
+   "idea": "gallery-anywhere-door",
+   "shot": "sh7",
+   "image": "gallery-anywhere-door/sh7.png",
+   "params": {
+    "action": "Maeve stands completely still, embracing the view as her final home with a peaceful expression.",
+    "firstFrame": "Close-up shot at eye level, front angle. Maeve's serene face fills the center of the frame, eyes fixed on the horizon, salt mist catching in her red hair.",
+    "people": 1,
+    "camera": "close"
+   },
+   "sheets": [
+    {
+     "file": "ref-c1.png",
+     "description": "Maeve: A curious wanderer with bright red hair and a gentle demeanor. Face: Fair skin, light freckles across her nose, bright green eyes. Hair: Vibrant fiery red hair worn in loose shoulder-length waves. Build: Slender build. Outfit: A chunky cream-colored wool sweater and dark denim trousers. Footwear: Brown leather hiking boots.",
+     "kind": "person"
+    }
+   ],
+   "location": {
+    "file": "ref-l3.png",
+    "description": "Coastal Cliff: A steep jagged rock precipice dropping off into a churning blue ocean",
+    "interior": false
+   },
+   "previous": "gallery-anywhere-door/sh6.png",
+   "expect": {
+    "gaze": "no"
+   },
+   "why": "Close-up, front angle: Maeve looks straight into the lens; the plan says eyes fixed on the horizon (item 1)."
+  }
+ ]
 }

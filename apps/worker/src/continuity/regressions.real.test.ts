@@ -25,7 +25,7 @@ const real = process.env.LIVE_TESTS === "1" && !!process.env.GEMINI_API_KEY;
 const dir = resolve(process.cwd(), "../../evals/judge/regressions");
 const PRODUCT_JUDGE = "gemini-3.5-flash";
 
-type Expect = { gaze?: "no"; sameLight?: "no"; onePlace?: "no"; objectCount?: Record<string, number> };
+type Expect = { gaze?: "no" | "yes"; sameLight?: "no"; onePlace?: "no"; objectCount?: Record<string, number> };
 interface Case {
   id: string; image: string; previous?: string; expect: Expect; why: string; disputed?: boolean;
   params: { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string; camera?: string };
