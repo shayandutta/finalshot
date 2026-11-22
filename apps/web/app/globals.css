@@ -7,15 +7,15 @@
 :root {
   /* farsight brand tokens (source: brand/styles.css) */
   --kohl: #000000; /* page: pure black (Shayan, 2026-11-22); brand kohl was #0e0b14 */
-  --ink: #17121f; /* raised surfaces */
-  --ink-2: #211a2b; /* derived: chips, hover on surfaces */
-  --ink-3: #2b2337; /* derived: hover on chips */
+  --ink: #111111; /* raised surfaces: neutral charcoal on pure black (Shayan: no purple) */
+  --ink-2: #1a1a1a; /* chips, hover on surfaces */
+  --ink-3: #242424; /* hover on chips */
   --bone: #f2eee6; /* text */
-  --smoke: #9a93a0; /* secondary text */
+  --smoke: #9b9b9b; /* secondary text: neutral grey (7.6:1 on black, 6.9:1 on ink) */
   --saffron: #ff9933;
   --rani: #ff2e63;
-  --line: rgba(242, 238, 230, 0.12);
-  --line-strong: rgba(242, 238, 230, 0.28);
+  --line: rgba(255, 255, 255, 0.10);
+  --line-strong: rgba(255, 255, 255, 0.22);
   --eye: linear-gradient(135deg, var(--saffron), var(--rani)); /* only: primary action + small accents */
   --sans: "Inter Tight Variable", "Inter Tight", system-ui, sans-serif;
   --serif: "Instrument Serif", Georgia, serif;
