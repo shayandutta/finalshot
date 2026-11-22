@@ -142,6 +142,18 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
     throw err;
   }
   const problems = keyframeGateProblems(verdict, planned, gateOpts);
+  // Part A5: the weaker judge is inconsistent at temperature 0, so when it is the judge a keyframe that passed its hard
+  // checks is read a SECOND time (pinned, its own cache key); a hard problem in either read fails it
+  if (LITE_JUDGES.has(verdict.model ?? "") && !problems.some((p) => !isSoftProblem(p))) {
+    try {
+      const again = await judgeShot(deps.llm, { ...input, vote: 2, model: verdict.model });
+      const second = keyframeGateProblems({ ...again, animals: verdict.animals, creatures: verdict.creatures }, planned, gateOpts).filter((p) => !isSoftProblem(p));
+      problems.push(...second.map((p) => `${p} (2nd read by ${verdict.model})`));
+    } catch (err) {
+      if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`keyframe check waiting for judge quota: ${err.message}`, err.retryAfterMs);
+      throw err;
+    }
+  }
   // Part A4 (Lantern Keeper): the same subject third, facing, size and camera height as the shot right before = regenerate
   const prevComp = await previousComposition(deps, args.node);
   if (sameComposition(verdict.composition, prevComp)) problems.push(`composition doesn't match the plan: it repeats the previous shot (subject ${prevComp!.subject} third, facing ${prevComp!.facing}, ${prevComp!.size}, ${prevComp!.height} camera): move the subject, change the size or the angle`);
@@ -331,6 +343,9 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
   const flat = saturated > 0.5 && share > ONE_HUE_SHARE;
   return { warnings: flat ? [`one-colour light (${Math.round(share * 100)}% of the colour in one hue band)`] : [], hueShare: Math.round(share * 1000) / 1000 };
 }
+
+/** Part A5: judges whose hard checks are read twice (flash-lite: opposite answers on the same image, 2026-11-22). */
+export const LITE_JUDGES = new Set(["gemini-3.5-flash-lite"]);
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
 export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition) doesn't match the plan|^accessory missing|^prop missing/.test(p);
