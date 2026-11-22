@@ -1,10 +1,21 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { ContinuityResult, Job } from "@frameloop/db";
-import type { ReportAttempt, ReportShot, ReportVerdict, RunReport } from "@frameloop/shared";
+import type { FilmFinish, ReportAttempt, ReportShot, ReportVerdict, RunReport } from "@frameloop/shared";
 import { PrismaService } from "../prisma.service";
 import { isWeakerJudge, round4 } from "@frameloop/shared";
 import { shotApprovals } from "../jobs/approval";
 import { StorageService } from "../storage.service";
+
+/**
+ * The A7 finishing record of the take the film node holds (the assembly job that wrote its outputKey):
+ * null when finishing was off for it. The raw (unfinished) file's key stays server-side.
+ */
+export function filmFinish(jobs: Pick<Job, "kind" | "outputKey" | "request">[], filmKey: string | null): FilmFinish | null {
+  if (!filmKey) return null;
+  const take = jobs.find((j) => j.kind === "assembly" && j.outputKey === filmKey);
+  const rec = (take?.request as { finish?: { applied?: boolean; reason?: string } } | null)?.finish;
+  return rec && typeof rec.applied === "boolean" ? { applied: rec.applied, reason: rec.reason ?? null } : null;
+}
 
 const verdict = (r: ContinuityResult): ReportVerdict => ({ score: r.score, model: r.judgeModel, weaker: isWeakerJudge(r.judgeModel), sameFace: r.sameFace, reason: r.reason, checkedAt: r.createdAt.toISOString() });
 
@@ -92,7 +103,7 @@ export class ReportService {
     return {
       projectId,
       title: project.title,
-      film: film ? { nodeId: film.id, status: film.status, url: film.outputKey ? await this.storage.storage.presignedUrl(film.outputKey, 3600) : null } : null,
+      film: film ? { nodeId: film.id, status: film.status, url: film.outputKey ? await this.storage.storage.presignedUrl(film.outputKey, 3600) : null, finish: filmFinish(jobs, film.outputKey) } : null,
       shots,
       filmTakes: await Promise.all(
         jobs.filter((j) => j.kind === "assembly" && j.status === "succeeded" && j.outputKey).reverse().map(async (j) => ({

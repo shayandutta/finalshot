@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { createPrisma, DEV_USER_ID, loadEnv, projectHashes } from "@frameloop/db";
 import { FixtureTransport, LlmClient } from "@frameloop/llm";
 import { ProviderRegistry } from "@frameloop/providers";
@@ -88,6 +89,26 @@ describe("Quickstart session (Q2)", () => {
     const title = (await prisma.project.findUniqueOrThrow({ where: { id: s.projectId } })).title;
     expect(filename).toBe(filmFileName(title));
     expect(decodeURIComponent(url)).toContain(`attachment; filename="${filename}"`);
+  });
+
+  it("Download serves the file the player shows: the film node's (finished) file, never the raw film or a clip (PHASE 2a)", async () => {
+    const s = await planned();
+    await chat.approve(user, s.id);
+    await finishAll(s.projectId);
+    // the worker with FINISH_ENABLED=1: the node holds the finished film, the raw one sits next to it
+    const film = await prisma.node.findFirstOrThrow({ where: { projectId: s.projectId, type: "final_film" } });
+    const finished = `projects/${s.projectId}/nodes/${film.id}/finished.mp4`, raw = `projects/${s.projectId}/nodes/${film.id}/finished.raw.mp4`;
+    await prisma.node.update({ where: { id: film.id }, data: { outputKey: finished } });
+    await prisma.job.create({ data: { projectId: s.projectId, nodeId: film.id, kind: "assembly", provider: "ffmpeg", costEstimate: 0, inputHash: "take", idempotencyKey: `test-${randomUUID()}`, status: "succeeded", outputKey: finished,
+      request: { finish: { applied: true, provider: "modal-finish", size: [1920, 1080], rawKey: raw } } } });
+
+    const { url } = await chat.download(user, s.projectId);
+    const path = new URL(url).pathname;
+    // the player plays the node's outputUrl, presigned from node.outputKey (projects.controller): same key
+    expect(path.endsWith(`/${finished}`)).toBe(true);
+    expect(path).not.toContain("raw");
+    const clips = await prisma.node.findMany({ where: { projectId: s.projectId, type: "shot_video" } });
+    for (const c of clips) expect(path.endsWith(`/${c.outputKey}`)).toBe(false);
   });
 
   it("a follow-up plan on a generated film regenerates only what changed (real estimate first)", async () => {
