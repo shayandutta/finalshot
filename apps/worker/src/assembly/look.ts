@@ -50,7 +50,7 @@ export function labStats(rgb24: Uint8Array | Buffer): LabStats {
   const sum: Lab = [0, 0, 0], sq: Lab = [0, 0, 0];
   for (let i = 0; i < n; i++) {
     const lab = rgbToLab([rgb24[i * 3]! / 255, rgb24[i * 3 + 1]! / 255, rgb24[i * 3 + 2]! / 255]);
-    for (let c = 0; c < 3; c++) { sum[c] += lab[c]!; sq[c] += lab[c]! * lab[c]!; }
+    for (let c = 0; c < 3; c++) { sum[c] = sum[c]! + lab[c]!; sq[c] = sq[c]! + lab[c]! * lab[c]!; }
   }
   const mean = sum.map((s) => s / n) as Lab;
   const std = sq.map((s, c) => Math.sqrt(Math.max(0, s / n - mean[c]! ** 2))) as Lab;

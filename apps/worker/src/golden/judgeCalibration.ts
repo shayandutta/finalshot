@@ -32,6 +32,7 @@ async function main() {
     orderBy: { finishedAt: "desc" }, take: 400, include: { node: true },
   });
   type Verdict = { model?: string; checks?: Record<string, { answer: string }> };
+  type Tally = { same: number; total: number; errors: number; per: Record<string, { same: number; total: number }> };
   const items = jobs
     .map((j) => ({ job: j, last: ((j.request as { gate?: Verdict[] } | null)?.gate ?? []).filter((g) => g.model === "gemini-3.5-flash" && g.checks).at(-1) }))
     .filter((x) => x.last)
@@ -39,18 +40,18 @@ async function main() {
   console.log(`${items.length} keyframes with a stored flash verdict`);
   const parentsOf = async (id: string) => (await prisma.edge.findMany({ where: { toNodeId: id }, include: { from: true } })).map((e) => e.from);
 
-  const gemini = createTransport({ ...(process.env as never), LLM_PROVIDER: "gemini", LLM_PLANNER: "gemini" });
+  const gemini = createTransport({ ...(process.env as Record<string, string>), LLM_PROVIDER: "gemini", LLM_PLANNER: "gemini" } as never);
   const claude = (model: string) => new ClaudeTransport({ model, effort: "low", onSpend: (s) => appendClaudeSpend(s), capUsd: CAP, spentUsd: () => claudeSpentUsd() });
   const judges: [string, LlmTransport][] = [
     ...(argv.includes("--skip-lite") ? [] : [["gemini-3.5-flash-lite", pinned(gemini, "gemini-3.5-flash-lite")] as [string, LlmTransport]]),
     ["claude-haiku-5-5", claude("claude-haiku-5-5")],
     ["claude-sonnet-5-5", claude("claude-sonnet-5-5")],
   ];
-  const results: Record<string, { same: number; total: number; errors: number; per: Record<string, { same: number; total: number }> }> = {};
+  const results: Record<string, Tally> = {};
   for (const [name, transport] of judges) {
     const llm = new LlmClient(transport);
     const deps = { prisma, storage, llm, logger } as never;
-    const r = (results[name] = { same: 0, total: 0, errors: 0, per: {} });
+    const r: Tally = (results[name] = { same: 0, total: 0, errors: 0, per: {} });
     for (const it of items) {
       try {
         const g = await gateKeyframe(deps, { node: it.job.node, parents: await parentsOf(it.job.nodeId), image: await storage.get(it.job.node.outputKey!), projectId: it.job.projectId });
