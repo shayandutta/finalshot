@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Timer, X } from "lucide-react";
+import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Sparkles, Timer, X } from "lucide-react";
 import { DURATIONS, VIDEO_CHOICES } from "@frameloop/shared";
 import type { RefVideoAnalysisView } from "@/lib/api";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -48,9 +48,10 @@ export const Composer = forwardRef<ComposerHandle, {
   hero: boolean; disabled: boolean; aspect: string; duration: number; videoModel: string; lockSettings?: boolean;
   inputKind?: "idea" | "script"; onInputKind?: (k: "idea" | "script") => void;
   planStyle?: "default" | "calm_wide"; onPlanStyle?: (s: "default" | "calm_wide") => void;
+  concepts?: boolean; onConcepts?: (on: boolean) => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
   onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }) => Promise<void>;
-}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, onAspect, onDuration, onVideoModel, onSend }, ref) {
+}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
   const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
@@ -186,6 +187,11 @@ export const Composer = forwardRef<ComposerHandle, {
               // Part B planner style: calm wide = fewer, longer, mostly wide locked-off shots and one close-up
               <Pill icon={<Crop size={14} aria-hidden />} label="Style" value={planStyle} onChange={(v) => onPlanStyle(v as "default" | "calm_wide")}
                 options={[{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }]} />
+            )}
+            {hero && onConcepts && (
+              // Part 1 Creative Director: 3 concepts first, you pick one (Idea: on by default; Script: an optional layer, off)
+              <Pill icon={<Sparkles size={14} aria-hidden />} label="Concepts" value={concepts ? "on" : "off"} onChange={(v) => onConcepts(v === "on")}
+                options={[{ value: "on", label: "Concepts", title: inputKind === "script" ? "3 concept layers for your script (your words stay as written); you pick one" : "3 concepts first, scored by a judge; you pick one" }, { value: "off", label: "No concepts", title: "Plan straight away" }]} />
             )}
             <Pill icon={<Clapperboard size={14} aria-hidden />} label="Video model" value={videoModel} disabled={lockSettings} onChange={onVideoModel}
               options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />

@@ -10,6 +10,7 @@ import { connectLive, type EventSourceCtor } from "@frameloop/shared";
 import { api, type HeroFilm, type Session } from "@/lib/api";
 import { FLAGS } from "@/lib/flags";
 import { AgentStepCard } from "./AgentStepCard";
+import { ConceptCard } from "./ConceptCard";
 import { Composer, type ComposerHandle } from "./Composer";
 import { DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, VIDEO_CHOICES, type VideoChoice } from "@frameloop/shared";
 import { MovieCard } from "./MovieCard";
@@ -80,6 +81,9 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const [duration, setDuration] = useState<number>(DEFAULT_DURATION);
   const [inputKind, setInputKind] = useState<"idea" | "script">("idea");
   const [planStyle, setPlanStyle] = useState<"default" | "calm_wide">("default");
+  // Part 1: concepts first in Idea mode; in Script mode an optional layer, off unless picked
+  const [concepts, setConcepts] = useState(true);
+  const pickInputKind = (k: "idea" | "script") => { setInputKind(k); setConcepts(k === "idea"); };
   // the video model pick is remembered on this device (default: Wan2.2 on Modal)
   const [videoModel, setVideoModelState] = useState<string>(DEFAULT_VIDEO_MODEL);
   useEffect(() => {
@@ -152,7 +156,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, ...(planStyle === "calm_wide" ? { style: planStyle } : {}), attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, ...(planStyle === "calm_wide" ? { style: planStyle } : {}), ...(concepts ? { concepts: true } : {}), attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));
@@ -177,7 +181,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 <button onClick={() => setTutorials(true)} className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line-strong bg-ink-2"><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-smoke">Learn by making an example</span></span></button>
               </div>
               <div className="mx-auto mt-[21px] w-full max-w-[802px]">
-                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={setInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
+                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={pickInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} concepts={concepts} onConcepts={setConcepts} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
               </div>
             </div>
           ) : (
@@ -194,6 +198,14 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                   </div>
                 );
                 if (m.kind === "steps") return <AgentStepCard key={m.id} msg={m} />;
+                if (m.kind === "concepts" && m.offer) {
+                  const live = session.status === "concepts" && !m.superseded;
+                  const act = (fn: () => Promise<Session>) => async () => { try { nearBottom.current = true; setSession(await fn()); } catch (e) { toast.error((e as Error).message); } };
+                  return <ConceptCard key={m.id} msg={m} live={live}
+                    onUse={(i) => act(() => api.chooseConcept(session.id, { index: i }))()}
+                    onRegenerate={act(() => api.regenerateConcepts(session.id))}
+                    onSkip={m.offer.mode === "script" ? act(() => api.chooseConcept(session.id, { skip: true })) : undefined} />;
+                }
                 if (m.kind === "plan") return <PlanCard key={m.id} msg={m} aspect={session.aspect} limits={session.limits} estimate={m.id === latestPlan ? session.estimate : null} live={m.id === latestPlan} status={session.status} balance={balance}
                   onSave={async (plan) => { try { setSession(await api.editPlan(session.id, plan)); toast.success("Plan updated"); } catch (e) { toast.error((e as Error).message); } }}
                   onMakeFictional={async (names) => { try { setSession(await api.sendMessage(session.id, `Replace ${names.join(", ")} with fictional people who look clearly different; keep everything else the same.`, [])); } catch (e) { toast.error((e as Error).message); } }}

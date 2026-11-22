@@ -9,6 +9,7 @@ const secs = (a?: string, b?: string) => (a ? Math.max(0, Math.round(((b ? Date.
 const ROWS = [
   { label: "Reading conversation", ids: ["read"] },
   { label: "Understanding request", ids: ["understand"] },
+  { label: "Developing concepts", ids: ["concept"] },
   { label: "Planning storyboard", ids: ["plan", "check", "estimate"] },
   { label: "Saving response", ids: ["save"] },
 ] as const;
@@ -50,7 +51,7 @@ export function AgentStepCard({ msg }: { msg: ChatMessage }) {
         <span className="text-[14px] text-smoke" aria-label={`${elapsed} seconds`}>{elapsed}s</span>
       </header>
       <ol className="space-y-2">
-        {ROWS.map((row) => {
+        {ROWS.filter((row) => steps.some((s) => (row.ids as readonly string[]).includes(s.id))).map((row) => {
           const st = rowStatus(steps, row.ids);
           const note = steps.filter((s) => (row.ids as readonly string[]).includes(s.id) && s.note && s.status !== "pending").at(-1)?.note;
           return (
