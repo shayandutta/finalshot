@@ -73,7 +73,7 @@ describe("judge v13: lens (wide-angle distortion / low-angle close face)", () =>
 describe("judge v14: gaze at the pupils, hero objects counted, ground on wide keyframes, sameLight", () => {
   it("bumps the version (it is part of the cache key)", async () => {
     const { CONTINUITY_PROMPT_VERSION } = await import("./continuity");
-    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v17");
+    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v18");
     // v15: gaze from the image, not the plan (Red Door sh7: a plan said "embracing the view", the face stared into the lens)
     expect(CONTINUITY_SYSTEM).toMatch(/from the IMAGE, never from the plan/);
     // general wording only: no example from a regression case (doors) in the prompt

@@ -87,7 +87,8 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       let n = 1;
       // the previous shot's last frame goes first, so an adapter's reference cap (4) never drops it
       if (ctx.lastFrame) images.push(lastFrameLine(n++));
-      for (const x of parents.filter((q) => q.type === "character_sheet")) {
+      // a text-only reference (an object in another state than its reference shows) gets no "Image N" line
+      for (const x of parents.filter((q) => q.type === "character_sheet" && !(q as { textOnly?: boolean }).textOnly)) {
         const kind = String(p(x).kind ?? "person");
         const view = String(p(x).view ?? "front");
         images.push(kind === "person" && view === "back"

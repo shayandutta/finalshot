@@ -1,6 +1,6 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -25,7 +25,7 @@ export interface GateResult {
   warnings: string[]; // shown, not blocking (e.g. one-colour light)
   hueShare: number;
   planned: number;
-  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "checks" | "accessories" | "objects" | "model" | "shotMatch" | "interior">;
+  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "checks" | "accessories" | "objects" | "model" | "shotMatch" | "interior" | "subjectHeightPct">;
   duplicateOf?: { nodeId: string; similarity: number };
   /** a hard fail (wrong medium, people count, indoor/outdoor, duplicate): never picked */
   hard: boolean;
@@ -45,7 +45,9 @@ export const ONE_HUE_SHARE = 0.92;
 /** What a keyframe's judge call needs from the graph: the node's params, its reference parents, the previous shot. */
 export interface KeyframeJudgeContext {
   image: Buffer;
-  params: { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string; camera?: string; others?: string[]; light?: string };
+  params: { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string; camera?: string; others?: string[]; light?: string; spec?: ResolvedSpec };
+  /** Part 2: which try this is (1 = first): subject scale and prop colour are soft on the first try, hard after */
+  attempt?: number;
   /** character_sheet parents (people, and the hero objects / products / vehicles the shot plans); image when generated */
   sheets: { params: { description?: string; kind?: string }; image?: Buffer }[];
   location?: { params: { description?: string; name?: string; interior?: boolean; crowd?: boolean; light?: string }; image?: Buffer };
@@ -78,6 +80,10 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
   // One-shot subjects are text only (kind unknown): each may be an animal, so they widen the allowance.
   const animals = c.sheets.filter((s) => s.params.kind === "animal").map((s) => text(s.params)).filter(Boolean);
   const allowance = (params.others ?? []).length;
+  // Part 2 (judge v18): small in the frame (<= 20%), the START state, no production equipment, a dressed interior
+  const spec = params.spec;
+  const startState = spec ? startStateText(spec) : undefined;
+  const dressed = interior === true && spec?.setDressing ? ` | an interior, furnished and lived-in (${spec.setDressing}): an empty, bare or derelict room is "no"` : "";
   const input: JudgeInput = {
     frames: [c.image],
     sheets: c.sheets.flatMap((s) => (s.image ? [s.image] : [])),
@@ -86,7 +92,10 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     locationText: location ? text(location.params) : undefined,
     composition: true, // Part A4: compared with the previous shot's
     // Part A2/A3 (Lantern Keeper): the keyframe must be in THIS shot's place and at THIS shot's time and light
-    ...(location || params.firstFrame ? { placeTruth: [params.firstFrame, location ? `${String(location.params.name ?? "")}: ${text(location.params)}` : ""].filter(Boolean).join(" | ") } : {}),
+    ...(location || params.firstFrame ? { placeTruth: [params.firstFrame, location ? `${String(location.params.name ?? "")}: ${text(location.params)}` : ""].filter(Boolean).join(" | ") + dressed } : {}),
+    ...(spec?.subjectMaxPct ? { subjectScale: true } : {}),
+    ...(startState ? { startState } : {}),
+    equipment: true,
     ...(params.light || location?.params.light ? { lightTruth: String(params.light ?? location?.params.light) } : {}),
     action: String(params.action ?? ""),
     shotPlan: params.firstFrame, // R3: judged against its own planned first frame
@@ -107,15 +116,25 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     ...(c.model ? { model: c.model } : {}),
     ...(c.projectId ? { projectId: c.projectId } : {}),
   };
-  const gateOpts: KeyframeGateOpts = { ...(interior !== undefined ? { interior } : {}), crowd, animals: { planned: animals.length, allowance }, creatureLabel: "animal" };
+  const gateOpts: KeyframeGateOpts = { ...(interior !== undefined ? { interior } : {}), crowd, animals: { planned: animals.length, allowance }, creatureLabel: "animal", ...(spec?.subjectMaxPct ? { subjectMaxPct: spec.subjectMaxPct } : {}), ...(c.attempt ? { attempt: c.attempt } : {}) };
   const count: BodyCountInput = { image: c.image, ...(c.model ? { model: c.model } : {}), ...(c.projectId ? { projectId: c.projectId } : {}) };
   return { input, planned, crowd, ...(interior !== undefined ? { interior } : {}), gateOpts, count };
+}
+
+/**
+ * Part 2 item 4: the start state the keyframe must show, when the shot has a change (its script's later words, an end
+ * state, or a hero object in a state other than its reference's). Pure.
+ */
+export function startStateText(spec: ResolvedSpec): string | undefined {
+  const objects = (spec.objectStates ?? []).map((o) => `the ${o.name} is ${o.start} (exactly one ${o.name})`);
+  if (!spec.actionLater && !spec.actionEnd && !objects.length) return undefined;
+  return [spec.actionStart.trim().replace(/[.\s]+$/, ""), ...objects].join("; ") + `. Not yet: ${(spec.actionLater ?? spec.actionEnd ?? "the change").trim().replace(/[.\s]+$/, "")}`;
 }
 
 /** The keyframe's verdict with the body count merged in (animals seen, each one's heads/bodies/legs). Pure. */
 export const withBodyCount = (v: ShotVerdict, counted: BodyCountReply): ShotVerdict => ({ ...v, ...bodyCountFields(counted) });
 
-export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node[]; image: Buffer; projectId: string }): Promise<GateResult> {
+export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node[]; image: Buffer; projectId: string; attempt?: number }): Promise<GateResult> {
   // references are checked on their own: photograph, and exactly one person (character) or none (place)
   if (args.node.type === "character_sheet" || args.node.type === "location_ref") return gateReference(deps, args);
   const sheets = args.parents.filter((p) => p.type === "character_sheet");
@@ -131,6 +150,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
     priorState: await priorStateFor(deps, args.node),
     model: project?.judgeModel ?? undefined,
     projectId: args.projectId,
+    ...(args.attempt ? { attempt: args.attempt } : {}),
   });
   let verdict: ShotVerdict;
   try {
@@ -349,11 +369,11 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 export const LITE_JUDGES = new Set(["gemini-3.5-flash-lite"]);
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
-export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition) doesn't match the plan|^accessory missing|^prop missing/.test(p);
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour) doesn't match the plan|^accessory missing|^prop missing/.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
-  const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition } = v;
-  return { ok: problems.length === 0, problems, hard: problems.some((p) => !isSoftProblem(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, ...(objects ? { objects } : {}), ...(composition ? { composition } : {}), model, shotMatch, interior } };
+  const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition, subjectHeightPct } = v;
+  return { ok: problems.length === 0, problems, hard: problems.some((p) => !isSoftProblem(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, ...(objects ? { objects } : {}), ...(composition ? { composition } : {}), ...(subjectHeightPct !== undefined ? { subjectHeightPct } : {}), model, shotMatch, interior } };
 }
 
 /** On with a real judge. Canned fixture replies cannot count people, so mock runs skip it unless KEYFRAME_GATE=1 (tests). */

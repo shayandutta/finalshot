@@ -44,3 +44,13 @@ export function referenceRetryLine(params: { kind?: string }): string {
   if (kind === "animal") return " One whole animal with one head, one body and its natural number of legs, standing in full side profile, alone on a plain backdrop.";
   return ` One single ${kind}, whole, shown once, alone on a plain backdrop.`;
 }
+
+/**
+ * Part 2 item 4 (Red Umbrella, 2026-11-23): the object references NOT to send with a keyframe: a hero object whose
+ * start state in this shot differs from the state its reference shows (spec.objectStates, matched by plan id). Pure.
+ */
+export function stateConflictRefs<P extends { type: string; planKey?: string | null; params: unknown }>(spec: { objectStates?: { id: string }[] } | undefined, refs: P[]): P[] {
+  const ids = new Set((spec?.objectStates ?? []).map((o) => o.id));
+  if (!ids.size) return [];
+  return refs.filter((p) => p.type === "character_sheet" && ((p.params as { kind?: string }).kind ?? "person") !== "person" && !!p.planKey && ids.has(p.planKey));
+}

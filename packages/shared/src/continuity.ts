@@ -18,7 +18,7 @@ export const CHECKS = ["photograph", "peopleCount", "cameraSize", "pose", "actio
 export type CheckName = (typeof CHECKS)[number];
 export type Answer = "yes" | "no" | "n/a";
 /** Asked only when the plan gives what to compare against (n/a otherwise); a "no" means regenerate. */
-export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight", "onePlace", "lens", "backdrop", "placeTruth", "lightTruth"] as const;
+export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight", "onePlace", "lens", "backdrop", "placeTruth", "lightTruth", "startState", "equipment"] as const;
 
 /** Does the shot itself ask for a look into the camera? Otherwise nobody looks into the lens (A3 notes, 2026-11-21). */
 export function asksForCameraLook(text: string): boolean {
@@ -134,7 +134,10 @@ export const ContinuityReplySchema = z.object({
   // one yes/no per named accessory the plan lists (glasses, a red scarf): a miss means regenerate
   accessories: z.array(z.object({ item: z.string().min(1).max(120), answer: z.enum(["yes", "no"]), reason: z.string().min(1).max(160) })).optional(),
   // judge v14: one count per HERO OBJECT the shot plans (a red door): every visible copy counts, like people
-  objects: z.array(z.object({ item: z.string().min(1).max(120), count: z.number().int().min(0).max(20), reason: z.string().min(1).max(160) })).optional(),
+  // judge v18 (Part 2 item 5): each hero object's colour as planned ("yes" / "no"; "n/a" when none is in frame)
+  objects: z.array(z.object({ item: z.string().min(1).max(120), count: z.number().int().min(0).max(20), colour: z.enum(["yes", "no", "n/a"]).optional(), reason: z.string().min(1).max(160) })).optional(),
+  // judge v18 (Part 2 item 3): the main subject's height as a % of the frame's height (asked when the plan wants it small)
+  subjectHeightPct: z.number().int().min(0).max(100).optional(),
   // judge v16 (Desert Sunset): every animal in the busiest shot frame, every copy counts (compared with the plan)
   animals: z.number().int().min(0).max(50).optional(),
   // judge v16: one body count per planned person/animal to count: copies, heads, bodies, legs
@@ -160,16 +163,31 @@ export type ContinuityScore = "green" | "amber" | "red";
  */
 export const PROP_KINDS = ["object", "product", "vehicle"] as const;
 export const isPropKind = (kind?: string | null) => !!kind && (PROP_KINDS as readonly string[]).includes(kind);
-export type ObjectCount = { item: string; count: number; reason: string };
+export type ObjectCount = { item: string; count: number; colour?: "yes" | "no" | "n/a"; reason: string };
 
-/** The planned count of every hero object is 1: a copy (2+) is a hard fail, none in frame a soft one. */
+/**
+ * The planned count of every hero object is 1: a copy (2+) is a hard fail, none in frame a soft one. Part 2 item 5:
+ * a hero prop in the wrong colour is a soft problem ("prop colour"); the gate makes it hard after the first try.
+ */
 export function objectCountProblems(objects: ObjectCount[] | undefined): { hard: string[]; soft: string[] } {
   const hard: string[] = [], soft: string[] = [];
   for (const o of objects ?? []) {
     if (o.count > 1) hard.push(`${o.count} × ${o.item} in frame, 1 planned (${o.reason})`);
     else if (o.count === 0) soft.push(`prop missing: ${o.item} (${o.reason})`);
+    if (o.count > 0 && o.colour === "no") soft.push(`prop colour doesn't match the plan: ${o.item} (${o.reason})`);
   }
   return { hard, soft };
+}
+
+/**
+ * Part 2 item 3: "small in the frame" asked = the subject's height at most maxPct of the frame (20%). Over it is a
+ * soft problem on the first try (regenerate) and a hard one after (never picked). Pure.
+ */
+export function subjectScaleProblem(heightPct: number | undefined, maxPct: number | undefined, attempt = 1): string | undefined {
+  if (maxPct === undefined || heightPct === undefined || heightPct <= maxPct) return undefined;
+  return attempt <= 1
+    ? `subject scale doesn't match the plan: the subject is ${heightPct}% of the frame's height, at most ${maxPct}% planned (small in the frame)`
+    : `subject too large: ${heightPct}% of the frame's height, at most ${maxPct}% planned (small in the frame), again after a retry`;
 }
 
 export interface ShotVerdict {
@@ -184,6 +202,7 @@ export interface ShotVerdict {
   accessories?: { item: string; answer: "yes" | "no"; reason: string }[];
   objects?: ObjectCount[]; // judge v14: how many of each planned hero object the frame shows
   composition?: Composition; // Part A4
+  subjectHeightPct?: number; // judge v18: the main subject's height in % of the frame (asked when it is planned small)
   animals?: number; // judge v16: every animal in the frame (compared with the plan by the gate)
   creatures?: CreatureCount[]; // judge v16: copies, heads, bodies, legs of each planned person/animal counted
   people: number;
@@ -224,6 +243,10 @@ export interface KeyframeGateOpts {
   animals?: { planned: number; allowance?: number };
   /** v16: what the counted bodies are (problem text): animals in keyframes and animal sheets, a person on a person sheet */
   creatureLabel?: "animal" | "person";
+  /** Part 2: the subject is planned small: its height at most this % of the frame */
+  subjectMaxPct?: number;
+  /** Part 2: which try this keyframe is (1 = first): scale and prop colour are soft on the first try, hard after */
+  attempt?: number;
 }
 
 /**
@@ -279,7 +302,10 @@ export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts
     if (a?.answer === "no") problems.push(`${c} doesn't match the plan: ${a.reason}`);
   }
   for (const a of v.accessories ?? []) if (a.answer === "no") problems.push(`accessory missing: ${a.item}`);
-  problems.push(...props.soft);
+  const scale = subjectScaleProblem(v.subjectHeightPct, opts.subjectMaxPct, opts.attempt);
+  if (scale) problems.push(scale);
+  // a wrong-coloured hero prop: soft on the first try, hard after (the retry said the colour)
+  problems.push(...props.soft.map((p) => ((opts.attempt ?? 1) > 1 && p.startsWith("prop colour") ? p.replace("prop colour doesn't match the plan", "wrong prop colour again after a retry") : p)));
   if (v.score === "red" && problems.length === 0) problems.push(v.reason);
   return problems;
 }
@@ -320,6 +346,7 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
     ...(reply.accessories ? { accessories: reply.accessories } : {}),
     ...(reply.objects ? { objects: reply.objects } : {}),
     ...(reply.composition ? { composition: reply.composition } : {}),
+    ...(reply.subjectHeightPct !== undefined ? { subjectHeightPct: reply.subjectHeightPct } : {}),
     ...(reply.animals !== undefined ? { animals: reply.animals } : {}),
     ...(reply.creatures ? { creatures: reply.creatures } : {}),
     people: reply.people,
