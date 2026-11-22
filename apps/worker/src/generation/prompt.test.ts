@@ -60,3 +60,22 @@ describe("place images: the described ground right up to the camera (Ridge at Da
     expect(p).toMatch(/The ground right up to the camera is the terrain described: Ridge: a steep, frost-covered rocky ridge/);
   });
 });
+
+describe("animal references (Desert Sunset item 2): a natural pose, one animal standing in full side profile", () => {
+  const sheet = (params: Record<string, unknown>) => buildPrompt({ type: "character_sheet", params, seed: 1 }, []);
+  it("an animal is photographed standing, in full side profile, whole, alone: never a front/side/back set", () => {
+    const p = sheet({ kind: "animal", description: "Beast: a grey beast" });
+    expect(p).toMatch(/one animal standing naturally on all its legs, in full side profile/);
+    expect(p).toMatch(/The whole animal is visible from head to tail and down to its feet/);
+    expect(p).toMatch(/Exactly one animal with one head and one body, shown once, the only thing in the frame/);
+    expect(p).toMatch(/Plain light-grey studio backdrop/);
+    expect(p).not.toMatch(/facing the camera|seen from behind|person/);
+  });
+  it("an animal sheet stays the side profile even if a view is set; people keep front/side/back", () => {
+    expect(sheet({ kind: "animal", description: "Beast: a grey beast", view: "back" })).toMatch(/in full side profile/);
+    expect(sheet({ kind: "person", description: "Mara: a hiker" })).toMatch(/one person standing alone, facing the camera/);
+    expect(sheet({ kind: "person", description: "Mara: a hiker", view: "side" })).toMatch(/in profile, facing left/);
+    expect(sheet({ kind: "person", description: "Mara: a hiker", view: "back" })).toMatch(/seen from behind/);
+    expect(sheet({ kind: "vehicle", description: "Van: a blue van" })).toMatch(/Photograph of one vehicle, whole and centred/);
+  });
+});
