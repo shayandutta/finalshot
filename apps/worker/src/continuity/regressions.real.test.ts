@@ -1,10 +1,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { budgetHooks, createTransport, LlmClient } from "@frameloop/llm";
-import { keyframeGateProblems, type ShotVerdict } from "@frameloop/shared";
+import { animalGateProblems, bodyCountFields, keyframeGateProblems, type ShotVerdict } from "@frameloop/shared";
 import { describe, expect, it } from "vitest";
-import { isSoftProblem, keyframeJudgeInput, referenceGateProblems, referenceJudgeInput, type ReferenceJudgeContext } from "../generation/keyframeGate";
-import { judgeShot, judgeWithRetry } from "./judge";
+import { isSoftProblem, keyframeJudgeInput, referenceGateProblems, referenceJudgeInput, withBodyCount, type ReferenceJudgeContext } from "../generation/keyframeGate";
+import { countBodies, judgeShot, judgeWithRetry } from "./judge";
 
 /**
  * LIVE judge regressions (Phase 3 review, 2026-11-22): real keyframes the judge passed although they
@@ -22,7 +22,8 @@ import { judgeShot, judgeWithRetry } from "./judge";
  * product judge); flash-lite's answers on those are recorded only. "disputed" cases are recorded only.
  * Desert Sunset (Shayan's review items 1-3, 2026-11-22): REFERENCE cases ("reference": the sheet's node type and
  * params) are asked exactly what the reference gate asks (referenceJudgeInput) and expect the whole gate to
- * fail or pass; keyframe cases with "animalHard" expect a HARD gate problem about an animal. Both asserted on
+ * fail or pass; keyframe cases with "animalHard" expect a HARD gate problem about an animal, from the separate
+ * no-plan body count (countBodies, 1 call; a case expecting only that skips the big judge). Both asserted on
  * every model (the product falls back to flash-lite when flash is out of quota).
  */
 const real = process.env.LIVE_TESTS === "1" && !!process.env.GEMINI_API_KEY;
@@ -91,17 +92,29 @@ describe.skipIf(!real)("judge regressions, Phase 3 review (real Gemini, free tie
         model,
       });
       const { input, planned } = (ref ?? kf)!;
-      const gateOf = (v: ShotVerdict) => ref ? referenceGateProblems(v, ref) : keyframeGateProblems(v, planned, { ...(kf!.interior !== undefined ? { interior: kf!.interior } : {}), crowd: kf!.crowd });
+      // v16: a keyframe's animals come from the separate no-plan body count (countBodies), as in the gate. It is
+      // asked only by cases that expect an animal problem; a case expecting nothing else skips the big judge
+      // (its answers cannot change an animal problem), to save free quota.
+      const counts = !!kf && "animalHard" in c.expect;
+      const countOnly = counts && Object.keys(c.expect).every((k) => k === "animalHard");
+      let gate: string[];
       let v: ShotVerdict;
       try {
-        v = await judgeWithRetry(() => judgeShot(llm, input));
+        const counted = counts ? await judgeWithRetry(() => countBodies(llm, kf!.count)) : undefined;
+        if (countOnly) {
+          v = { score: "green", sameFace: 10, outfitMatches: true, settingConsistent: true, reason: "body count only", medium: "photograph", criteria: {} as ShotVerdict["criteria"], people: counted!.people, samePersonRepeated: false, ...bodyCountFields(counted!), model };
+          gate = animalGateProblems(v, kf!.gateOpts);
+        } else {
+          const judged = await judgeWithRetry(() => judgeShot(llm, input));
+          v = counted ? withBodyCount(judged, counted) : judged;
+          gate = ref ? referenceGateProblems(v, ref) : keyframeGateProblems(v, planned, kf!.gateOpts);
+        }
       } catch (err) {
         const msg = String((err as Error).message).slice(0, 200);
         for (const check of Object.keys(c.expect)) rows.push({ case: c.id, model, check, asserted: false, unavailable: msg });
         console.log(`UNAVAILABLE ${c.id} · ${model}: ${msg}`);
         continue;
       }
-      const gate = gateOf(v);
       const answers = { people: v.people, samePersonRepeated: v.samePersonRepeated, objects: (v as { objects?: unknown }).objects, animals: (v as { animals?: unknown }).animals, creatures: (v as { creatures?: unknown }).creatures, checks: v.checks, gate, model: v.model };
       for (const [check, want] of Object.entries(c.expect) as [keyof Expect, Expect[keyof Expect]][]) {
         const miss = missOf(v, check, want, planned, gate);

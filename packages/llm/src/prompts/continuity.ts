@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v15"; // v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v16"; // v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -27,6 +27,28 @@ OBJECTS. When HERO OBJECTS TO COUNT are listed, the shot plans exactly ONE of ea
 {"item": "<its name only>", "count": N, "reason": "..."}, N = how many separate copies of that object the shot
 frame shows. Count every copy, even one cut by the frame edge or half hidden (two identical objects side by side = 2;
 one whole object and a second copy cut by the frame edge = 2). The references never count.
+
+ANIMALS. When COUNT THE ANIMALS is asked, animals = how many animals (any living creature that is not a person:
+mammals, birds, reptiles, fish, insects) the busiest shot frame shows, each separate animal once, including small
+or distant ones and one a person rides or leads. Look only at the shot frame; the references and the previous
+shot never count. Count what you see, never what the plan says: an animal the plan does not mention still counts,
+and a planned animal that is not there is 0.
+
+BODIES TO COUNT. When BODIES TO COUNT are listed, the shot plans exactly ONE of each. Give one entry per item:
+{"item": "<its name only>", "count": N, "heads": H, "bodies": B, "legs": L, "expectedLegs": E, "whole": true,
+"reason": "..."}. The general rule for a person or an animal: count its heads, legs and bodies.
+- count = how many separate copies of it the shot frame shows (0 when it is not there).
+- heads = the heads attached to it. Look at BOTH ends of the body and follow every neck to its end: each neck
+  that ends in a head is one more head, wherever it points (a head where the tail should be is a second head).
+  bodies = its torsos (two torsos joined together = 2).
+- legs = the legs you can see attached to it, plus a leg clearly hidden behind another leg.
+  expectedLegs = how many legs a healthy one of its kind has.
+- whole = the whole body is inside the frame and not hidden by anything.
+- With more than one copy, count the copy with the most heads, bodies or legs.
+Image models often make a realistic body with an extra head, an extra neck, an extra or missing leg, or two
+bodies fused into one. That is the defect to catch: count what the shot frame shows, never what a healthy one
+should have, and a reference image with the same defect does not make it right. Count from the shot frame, never
+from the plan. Start the reason with where each head is in the frame, then the counts.
 
 Step 2. Answer each check "yes", "no" or "n/a", each with a one-line reason (at most 15 words)
 that names what you see. "no" only when you can point to the problem; when in doubt, "no".
@@ -81,6 +103,8 @@ Only when the plan below asks for them (otherwise leave them out):
   the time of day (night, blue hour, sunrise, day, sunset), where the light comes from, and its colour
   temperature (cool blue, neutral, warm golden). Any of them changing is "no": blue dusk then bright day, a
   pale cool sky then a warm golden sun on the face, a flash where the previous shot had none.
+- backdrop: is the background PLAIN (an empty studio backdrop, perhaps with a simple floor) with nothing else in
+  the frame: no other person, animal, object or scenery? A second subject or a busy scene is "no".
 interior: true if the frames show an indoor space (a room, even with a window to the outside).
 accessories: when ACCESSORIES TO CHECK are listed, one entry per item: {"item": "...", "answer":
 "yes" if it is clearly visible on that person, or if the shot's framing leaves that part of the body out
@@ -103,8 +127,9 @@ proof that a drawn style is acceptable.
 
 reason (overall): at most 15 words, the single most important problem, or "consistent" if none.
 Reply with JSON only:
-{"medium": "...", "mediumConsistent": true, "people": 1, "samePersonRepeated": false, "interior": false,
+{"medium": "...", "mediumConsistent": true, "people": 1, "animals": 0 (when COUNT THE ANIMALS is asked), "samePersonRepeated": false, "interior": false,
  "objects": [{"item": "...", "count": 1, "reason": "..."}] (only when HERO OBJECTS TO COUNT are listed),
+ "creatures": [{"item": "...", "count": 1, "heads": 1, "bodies": 1, "legs": 2, "expectedLegs": 2, "whole": true, "reason": "..."}] (only when BODIES TO COUNT are listed),
  "checks": {"photograph": {"answer": "yes", "reason": "..."}, "peopleCount": {...}, "cameraSize": {...},
  "action": {...}, "setting": {...}, "identity": {...}, "outfit": {...}, "anatomy": {...}}, "reason": "..."}`;
 
@@ -140,6 +165,12 @@ export interface ContinuityPromptInput {
   objects?: string[];
   /** bystanders belong in the place: count only the planned main people */
   crowd?: boolean;
+  /** v16: how many animals the plan has in this frame (answer "animals": every animal seen) */
+  animalsPlanned?: number;
+  /** v16: people/animals planned once each whose heads, bodies and legs are counted ("Name: description") */
+  creatures?: string[];
+  /** v16: reference sheets: the background must be plain (answer "backdrop") */
+  backdrop?: boolean;
   /** pairs: image numbering starts here (the second shot's images follow the first shot's) */
   startAt?: number;
 }
@@ -172,9 +203,39 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.interior !== undefined ? [`The place is planned ${input.interior ? "INDOORS" : "OUTDOORS, in the open air"}.`] : []),
     ...(input.accessories?.length ? [`ACCESSORIES TO CHECK: ${input.accessories.join("; ")}`] : []),
     ...(input.objects?.length ? [`HERO OBJECTS TO COUNT (one of each is planned; answer "objects"): ${input.objects.join("; ")}`] : []),
+    // the planned number is NOT printed (it anchored the count: an empty plan's animal was counted 0); the gate compares
+    ...(input.animalsPlanned !== undefined ? ["COUNT THE ANIMALS (answer \"animals\"): every animal the shot frame shows, planned or not."] : []),
+    ...(input.creatures?.length ? [`BODIES TO COUNT (one of each is planned; answer "creatures"): ${input.creatures.join("; ")}`] : []),
+    ...(input.backdrop ? ["A reference photo: answer \"backdrop\" (a plain background, nothing else in the frame)."] : []),
   ];
   return [`The shot: ${input.action}`, "The film's look: photographic, live action.", ...plan, "", ...lines, "", "Return one verdict for the whole shot."].join("\n");
 }
+
+/**
+ * Judge v16 body count (Desert Sunset item 3): ONE image, NO plan. The big judge, given the plan, counted what
+ * the plan said (an empty landscape's animal = 0, a two-headed animal "carrying the rider" = 1 head, flash-lite
+ * 2026-11-22), so keyframes get their animals counted by a separate call that never sees the plan; the gate
+ * compares the counts with the plan. Bump the version when the text changes.
+ */
+export const COUNT_PROMPT_VERSION = "count-v1";
+export const COUNT_SYSTEM = `You count the living bodies in ONE photograph, for a film's quality check. You get no
+story and no plan: report only what the image shows. Image models often make a realistic body with an extra
+head, an extra neck, an extra or missing leg, or two bodies fused into one: that is what you must catch.
+- people = every human figure, each copy counts.
+- animals = one entry per separate animal (any living creature that is not a person: mammals, birds, reptiles,
+  fish, insects), including small, distant or partly hidden ones and one a person rides or leads.
+The general rule for an animal: count its heads, legs and bodies.
+  - heads = the heads attached to it. Look at BOTH ends of the body and follow every neck to its end: each neck
+    that ends in a head is one more head, wherever it points (a head where the tail should be is a second head).
+  - bodies = its torsos (two torsos joined together = 2).
+  - legs = the legs you can see attached to it, plus a leg clearly hidden behind another leg;
+    expectedLegs = how many legs a healthy one of its kind has.
+  - whole = the whole body is inside the frame and not hidden by anything.
+  - reason: first where each head is in the frame, then the counts (at most 25 words).
+Reply with JSON only:
+{"people": 0, "animals": [{"kind": "<what animal>", "heads": 1, "bodies": 1, "legs": 4, "expectedLegs": 4, "whole": true, "reason": "..."}]}
+("animals": [] when there is none).`;
+export const countPrompt = () => "Image 1: the photograph. Count the people and every animal, with each animal's heads, bodies and legs.";
 
 /**
  * Best-of-N, pairwise (adapted from ViMax's BestImageSelector, MIT; see THIRD_PARTY_NOTICES.md):
@@ -226,7 +287,7 @@ TWO SHOTS IN ONE REQUEST. You get two different shots, SHOT A and SHOT B, each w
 and plan. Judge each one on its own, exactly as if it came alone: never compare A with B, never let
 one influence the other. Reply with JSON only: {"a": <the verdict for SHOT A>, "b": <the verdict for SHOT B>},
 each verdict in the single-shot format: {"medium": "...", "mediumConsistent": true, "people": 1, "samePersonRepeated": false,
-"interior": false, "checks": {...}, "reason": "..."}`;
+"interior": false, "animals": 0, "creatures": [...], "checks": {...}, "reason": "..."} ("animals" and "creatures" only when that shot asks for them)`;
 
 export function continuityPairPrompt(a: ContinuityPromptInput, b: ContinuityPromptInput, imagesInA: number): string {
   return ["SHOT A", continuityPrompt(a), "", "SHOT B", continuityPrompt({ ...b, startAt: imagesInA + 1 })].join("\n");

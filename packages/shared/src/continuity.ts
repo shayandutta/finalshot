@@ -18,7 +18,7 @@ export const CHECKS = ["photograph", "peopleCount", "cameraSize", "pose", "actio
 export type CheckName = (typeof CHECKS)[number];
 export type Answer = "yes" | "no" | "n/a";
 /** Asked only when the plan gives what to compare against (n/a otherwise); a "no" means regenerate. */
-export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight", "onePlace", "lens"] as const;
+export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight", "onePlace", "lens", "backdrop"] as const;
 
 /** Does the shot itself ask for a look into the camera? Otherwise nobody looks into the lens (A3 notes, 2026-11-21). */
 export function asksForCameraLook(text: string): boolean {
@@ -33,6 +33,76 @@ export type Criterion = (typeof CRITERIA)[number];
 export type Criteria = Record<Criterion, number>;
 
 const check = z.object({ answer: z.enum(["yes", "no", "n/a"]), reason: z.string().min(1).max(160) });
+/**
+ * Judge v16 (Desert Sunset, 2026-11-22: a two-headed animal passed as a reference and was copied into the shots).
+ * One entry per planned person/animal the judge is asked to count. count = separate copies in the frame; heads,
+ * bodies and legs = what the (most deformed) copy shows; expectedLegs = a healthy one of its kind; whole = the
+ * whole body is inside the frame and not hidden (only then is a missing head or leg a defect).
+ */
+export const CreatureCountSchema = z.object({
+  item: z.string().min(1).max(120),
+  count: z.number().int().min(0).max(20),
+  heads: z.number().int().min(0).max(10),
+  bodies: z.number().int().min(0).max(10),
+  legs: z.number().int().min(0).max(40),
+  expectedLegs: z.number().int().min(0).max(40),
+  whole: z.boolean(),
+  reason: z.string().min(1).max(160),
+});
+export type CreatureCount = z.infer<typeof CreatureCountSchema>;
+
+/**
+ * The body counts that are wrong, as HARD problems ("animal ..." / "person ..."): a copy, a missing planned
+ * one, more than one head or body, or a leg count other than its kind's (fewer only counts when the whole body
+ * is visible: a close-up or a hidden leg is not a defect). Pure.
+ */
+export function creatureProblems(creatures: CreatureCount[] | undefined, label: "animal" | "person" = "animal"): string[] {
+  const out: string[] = [];
+  for (const c of creatures ?? []) {
+    const what = `${label} ${c.item}`;
+    if (c.count === 0) { out.push(`${what} missing: planned once, not in frame (${c.reason})`); continue; }
+    if (c.count > 1) out.push(`${what} copied: ${c.count} in frame, 1 planned (${c.reason})`);
+    if (c.heads > 1 || (c.heads === 0 && c.whole)) out.push(`${what} anatomy: ${c.heads} heads, 1 expected (${c.reason})`);
+    if (c.bodies > 1) out.push(`${what} anatomy: ${c.bodies} bodies, 1 expected (${c.reason})`);
+    if (c.legs > c.expectedLegs || (c.legs < c.expectedLegs && c.whole)) out.push(`${what} anatomy: ${c.legs} legs, ${c.expectedLegs} expected (${c.reason})`);
+  }
+  return out;
+}
+
+/**
+ * An animal the plan does not have (Desert Sunset s6: an empty landscape showed an animal) is a HARD problem.
+ * allowance = one-shot subjects the plan names as text only (they may be animals). Pure.
+ */
+export function unplannedAnimalProblems(animals: number | undefined, planned: number, allowance = 0): string[] {
+  if (animals === undefined) return [];
+  if (animals > planned + allowance) return [`animal not planned: ${animals} ${animals === 1 ? "animal" : "animals"} in frame, ${planned} planned`];
+  // a planned animal that is not there (only when the counts are per animal seen, as the body count gives them)
+  if (animals < planned) return [`animal missing: ${animals} in frame, ${planned} planned`];
+  return [];
+}
+
+/**
+ * Judge v16 body count: one image, no plan (COUNT_SYSTEM). Each animal seen, with its own heads/bodies/legs.
+ */
+export const BodyCountReplySchema = z.object({
+  people: z.number().int().min(0).max(50),
+  animals: z.array(z.object({
+    kind: z.string().min(1).max(80),
+    heads: z.number().int().min(0).max(10),
+    bodies: z.number().int().min(0).max(10),
+    legs: z.number().int().min(0).max(40),
+    expectedLegs: z.number().int().min(0).max(40),
+    whole: z.boolean(),
+    reason: z.string().min(1).max(200),
+  })).max(50),
+});
+export type BodyCountReply = z.infer<typeof BodyCountReplySchema>;
+
+/** The body count as verdict fields: every animal seen is one creature (count 1) checked for heads/bodies/legs. Pure. */
+export function bodyCountFields(r: BodyCountReply): { animals: number; creatures: CreatureCount[] } {
+  return { animals: r.animals.length, creatures: r.animals.map((a) => ({ item: a.kind, count: 1, heads: a.heads, bodies: a.bodies, legs: a.legs, expectedLegs: a.expectedLegs, whole: a.whole, reason: a.reason.slice(0, 160) })) };
+}
+
 export const ContinuityReplySchema = z.object({
   medium: z.enum(MEDIUMS),
   mediumConsistent: z.boolean(), // false if any frame is drawn in a different medium/style than the others
@@ -49,6 +119,10 @@ export const ContinuityReplySchema = z.object({
   accessories: z.array(z.object({ item: z.string().min(1).max(120), answer: z.enum(["yes", "no"]), reason: z.string().min(1).max(160) })).optional(),
   // judge v14: one count per HERO OBJECT the shot plans (a red door): every visible copy counts, like people
   objects: z.array(z.object({ item: z.string().min(1).max(120), count: z.number().int().min(0).max(20), reason: z.string().min(1).max(160) })).optional(),
+  // judge v16 (Desert Sunset): every animal in the busiest shot frame, every copy counts (compared with the plan)
+  animals: z.number().int().min(0).max(50).optional(),
+  // judge v16: one body count per planned person/animal to count: copies, heads, bodies, legs
+  creatures: z.array(CreatureCountSchema).optional(),
   reason: z.string().min(1).max(200),
 });
 export type ContinuityReply = z.infer<typeof ContinuityReplySchema>;
@@ -93,6 +167,8 @@ export interface ShotVerdict {
   checks?: Checks; // judge v3: the yes/no answers with reasons
   accessories?: { item: string; answer: "yes" | "no"; reason: string }[];
   objects?: ObjectCount[]; // judge v14: how many of each planned hero object the frame shows
+  animals?: number; // judge v16: every animal in the frame (compared with the plan by the gate)
+  creatures?: CreatureCount[]; // judge v16: copies, heads, bodies, legs of each planned person/animal counted
   people: number;
   samePersonRepeated: boolean;
   model?: string; // which model judged (a "-lite" fallback is a weaker judge)
@@ -121,12 +197,35 @@ export function applyKeyframeCheck(v: ShotVerdict, sim: { first: number; last: n
 /** flash-lite (the quota fallback) misses outfit changes: its verdicts are labelled weaker. */
 export const isWeakerJudge = (model?: string | null) => !!model && /lite/i.test(model);
 
+export interface KeyframeGateOpts {
+  photographic?: boolean;
+  interior?: boolean;
+  crowd?: boolean;
+  /** a reference image, not a shot: which kind ("animal" = an animal's character sheet, v16) */
+  reference?: "character" | "animal" | "place" | "object";
+  /** v16: animals the plan has in this frame (reference sheets) + one-shot text subjects that may be animals */
+  animals?: { planned: number; allowance?: number };
+  /** v16: what the counted bodies are (problem text): animals in keyframes and animal sheets, a person on a person sheet */
+  creatureLabel?: "animal" | "person";
+}
+
+/**
+ * v16: the body-count part of the gate alone (all HARD): wrong heads/bodies/legs of a counted person or animal,
+ * and animals in the frame against the plan. A crowded place (a busy market) may show animals among the bystanders.
+ */
+export function animalGateProblems(v: Pick<ShotVerdict, "animals" | "creatures">, opts: Pick<KeyframeGateOpts, "animals" | "crowd" | "creatureLabel">): string[] {
+  return [
+    ...creatureProblems(v.creatures, opts.creatureLabel ?? "animal"),
+    ...(opts.animals && !opts.crowd ? unplannedAnimalProblems(v.animals, opts.animals.planned, opts.animals.allowance) : []),
+  ];
+}
+
 /**
  * Keyframe gate (HOTFIX): a keyframe goes to video only if it is a photograph, shows exactly
  * the people planned for the shot (no copies of one person) and the judge does not call it red.
  * Returns the problems; empty = pass.
  */
-export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: { photographic?: boolean; interior?: boolean; crowd?: boolean; reference?: "character" | "place" | "object" } = {}): string[] {
+export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: KeyframeGateOpts = {}): string[] {
   // hero objects (v14): the judge counts only the objects the shot plans, so any count it returns is checked
   const problems: string[] = [];
   // hard fails (red)
@@ -137,12 +236,16 @@ export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts
   if (opts.interior !== undefined && v.interior !== undefined && v.interior !== opts.interior) problems.push(opts.interior ? "outdoors, but the place is indoors" : "indoors, but the place is outdoors");
   const props = objectCountProblems(v.objects);
   problems.push(...props.hard); // a copied hero object is the same failure as a copied person: hard
+  // judge v16 (Desert Sunset): wrong head/leg/body counts of a counted person or animal, and an animal the
+  // plan does not have, are hard (a two-headed animal, an animal in a planned empty landscape)
+  problems.push(...animalGateProblems(v, opts));
   // references are not shots (supervisor review 1a/1b, 2026-11-21): a place plate is an EMPTY place
   // (never judged on a shot's size, pose or action: "Arthur is missing" failed paratha's kitchen), and a
   // character sheet is judged on identity, outfit and anatomy only ("studio floor instead of sprinting
-  // across water" killed ocean-runner's sheet)
+  // across water" killed ocean-runner's sheet). v16: an animal reference is judged on anatomy (its "no" was
+  // ignored before: the two-headed animal's anatomy "no" passed) and every sheet on a plain backdrop.
   if (opts.reference) {
-    const keep: readonly string[] = opts.reference === "character" ? ["identity", "outfit", "anatomy"] : opts.reference === "place" ? ["surface", "onePlace"] : [];
+    const keep: readonly string[] = opts.reference === "character" ? ["identity", "outfit", "anatomy", "backdrop"] : opts.reference === "animal" ? ["anatomy", "backdrop"] : opts.reference === "place" ? ["surface", "onePlace"] : ["backdrop"];
     for (const c of keep) {
       const a = (v.checks as Record<string, { answer: string; reason: string } | undefined> | undefined)?.[c];
       if (a?.answer === "no") problems.push(`${c} doesn't match the plan: ${a.reason}`);
@@ -176,11 +279,13 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
   const no = CHECKS.filter((k) => c[k]?.answer === "no");
   const missing = [...(reply.accessories ?? []).filter((a) => a.answer === "no"), ...EXTRA_CHECKS.filter((k) => c[k]?.answer === "no").map((k) => ({ item: k, reason: c[k]!.reason }))];
   const props = objectCountProblems(reply.objects);
-  const hard = (photographic && reply.medium !== "photograph") || !reply.mediumConsistent || reply.samePersonRepeated || no.some((k) => HARD.includes(k)) || props.hard.length > 0;
+  const bodies = creatureProblems(reply.creatures);
+  const hard = (photographic && reply.medium !== "photograph") || !reply.mediumConsistent || reply.samePersonRepeated || no.some((k) => HARD.includes(k)) || props.hard.length > 0 || bodies.length > 0;
   const first = no[0];
   const score: ContinuityScore = hard ? "red" : no.length || missing.length || props.soft.length ? "amber" : "green";
   const reason = photographic && reply.medium !== "photograph" ? `looks like ${reply.medium.replace("_", " ")}, not a photograph · ${reply.reason}`
     : !reply.mediumConsistent ? `frames switch medium or style · ${reply.reason}`
+    : bodies[0] ? bodies[0]
     : props.hard[0] && !first ? props.hard[0]
     : first ? `${LABEL[first]}: ${c[first].reason}` : missing[0] ? `missing ${missing[0].item}: ${missing[0].reason}` : reply.reason;
   const pts = (k: CheckName) => (c[k]?.answer === "no" ? 3 : 10);
@@ -197,6 +302,8 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
     checks: c,
     ...(reply.accessories ? { accessories: reply.accessories } : {}),
     ...(reply.objects ? { objects: reply.objects } : {}),
+    ...(reply.animals !== undefined ? { animals: reply.animals } : {}),
+    ...(reply.creatures ? { creatures: reply.creatures } : {}),
     people: reply.people,
     samePersonRepeated: reply.samePersonRepeated,
     interior: reply.interior,
