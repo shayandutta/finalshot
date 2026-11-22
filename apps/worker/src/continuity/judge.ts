@@ -24,6 +24,7 @@ export interface JudgeInput {
   gaze?: string; // planned gaze (nobody looks into the camera unless asked)
   priorState?: string; // what earlier shots at this place left behind
   crowd?: boolean; // bystanders belong in the place
+  objects?: string[]; // hero objects the shot plans, one of each ("Red Door: ..."): the judge counts them
 }
 
 /** Frames sampled per shot: start, one third, two thirds, end. */
@@ -57,6 +58,7 @@ function judgeParts(input: JudgeInput) {
     gaze: input.gaze,
     priorState: input.priorState,
     crowd: input.crowd,
+    objects: input.objects,
   };
   return { images, prompt };
 }
@@ -73,6 +75,22 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
     check: checkContinuityReply,
   });
   return { ...scoreShot(value, { photographic: true }), model }; // Q4 adds the look lock; photographic is the default
+}
+
+const OVERLOADED = /\b503\b|UNAVAILABLE|high demand|overloaded/i;
+
+/**
+ * Scripts and live suites (not the product path, which parks work on quota): one judge call; a 503 that
+ * outlived the transport's own retries is tried once more after 30 s instead of being recorded as an error.
+ */
+export async function judgeWithRetry<T>(judge: () => Promise<T>, wait: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<T> {
+  try {
+    return await judge();
+  } catch (err) {
+    if (!OVERLOADED.test(String((err as Error)?.message ?? err))) throw err;
+    await wait(30_000);
+    return judge();
+  }
 }
 
 const PairReplySchema = z.object({ a: ContinuityReplySchema, b: ContinuityReplySchema });
