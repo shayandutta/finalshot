@@ -48,3 +48,15 @@ describe("judge v12: onePlace looks at the foreground ground", () => {
     expect(CONTINUITY_SYSTEM).toMatch(/a road, a car park, a lookout platform/);
   });
 });
+
+describe("editor pass: the cut prompt (§8)", () => {
+  it("names both frames, the end state and whether time passes", async () => {
+    const { CUT_SYSTEM, cutPrompt } = await import("./continuity");
+    const p = cutPrompt({ from: { id: "s2", action: "climbs the ridge", camera: "medium", endState: "one hand on the top ledge" }, to: { id: "s3", action: "reaches the top", camera: "close_up" } });
+    expect(p).toContain("Image 1 = the last frame of shot s2, medium: climbs the ridge (it ends: one hand on the top ledge)");
+    expect(p).toContain("Image 2 = the first frame of shot s3, close_up: reaches the top");
+    expect(p).toContain("No time passes");
+    expect(cutPrompt({ from: { id: "a", action: "x" }, to: { id: "b", action: "y" }, timePasses: true })).toContain("time passes between these shots");
+    for (const k of ["person", "place", "light", "direction"]) expect(CUT_SYSTEM).toContain(`- ${k}:`);
+  });
+});

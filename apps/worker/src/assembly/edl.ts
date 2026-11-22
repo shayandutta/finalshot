@@ -1,0 +1,197 @@
+/**
+ * Editor pass (docs/EDITOR_PASS.md, approved with changes 2026-11-22): the edit decision list (EDL)
+ * and the pure logic behind it. Code builds the EDL from the plan and from measurements; no LLM call,
+ * so the same clips always give the same EDL. Measuring (ffmpeg) lives in measure.ts, cutting in editor.ts.
+ */
+
+export type CutIn = "hard" | "fade_in" | "dissolve";
+export interface EdlEntry {
+  shotId: string;
+  inSec: number; outSec: number; // within the clip, after handles
+  cutIn: CutIn; // how this shot starts
+  cutInSec?: number; // fade / dissolve length
+  reason: string; // "window 0.42-3.92 s, score 0.61 (min SSIM 0.58, motion 0.9%)", ...
+  score?: number; // the window score (0 = no window passed the rules)
+}
+export interface Edl {
+  entries: EdlEntry[];
+  fadeOutSec: number;
+  look: { heroShotId: string; grade: string; grain: number; letterbox?: "2.39:1"; match?: number };
+  plannedSec?: number; // the planned total (sum of the planned shot lengths)
+  filmSec?: number; // the cut's length (frames / 24): within ±TOTAL_TOLERANCE_SEC of plannedSec
+}
+
+/** Wan clips are 81 frames at 16 fps (5 s); shots are <= 4 s so every clip keeps a 1 s handle (§2, revised). */
+export const HANDLE_SEC = 1;
+export const MAX_SHOT_SEC = 4;
+/** Only the payoff shot may use the full clip (up to 5 s). */
+export const PAYOFF_MAX_SEC = 5;
+/** Every frame of the window must stay this close to the keyframe (SSIM at 256x256 gray, §2). */
+export const SSIM_FLOOR = 0.35;
+/**
+ * Motion band, % mean absolute luma difference per frame step at 64x36. Below the band = frozen,
+ * above = a jump. Lower edge measured 2026-11-22 (out/streamB/motion.json, apps/worker/src/evals/editorRidge.ts):
+ * the three Ridge Wan clips (16 fps) step 0.14-2.46 % (p10 0.17 / 0.26 / 0.89 per clip); the two
+ * living stills (24 fps) step 0.03-0.33 % with medians 0.08 and 0.13. The upper edge (6 %) is NOT
+ * MEASURED on a real glitch: it is a generous bound (2.4x the largest Wan step seen).
+ */
+export const MOTION_BAND: [number, number] = [0.15, 6];
+/** §5 transitions. */
+export const FADE_IN_SEC = 0.5;
+export const FADE_OUT_SEC = 0.8;
+export const DISSOLVE_SEC = 0.5;
+export const AUDIO_XFADE_SEC = 0.03;
+/** §3: the film stays within ±0.5 s of the planned total. */
+export const TOTAL_TOLERANCE_SEC = 0.5;
+export const FILM_FPS = 24;
+
+/** Per-frame motion: mean absolute luma difference to the previous frame, in % of full scale. motion[0] = 0. */
+export function frameMotion(frames: Uint8Array[]): number[] {
+  return frames.map((f, i) => {
+    if (i === 0) return 0;
+    const p = frames[i - 1]!;
+    let s = 0;
+    for (let k = 0; k < f.length; k++) s += Math.abs(f[k]! - p[k]!);
+    return (s / f.length / 255) * 100;
+  });
+}
+
+/**
+ * Frames the clip check flagged as drift. The clip check (applyKeyframeCheck) flags a whole clip whose
+ * LAST frame matches its keyframe below LAST_FRAME_DRIFT; inside a flagged clip, the drifted frames are
+ * every frame from the first one that falls below that threshold. An unflagged clip has none.
+ */
+export function driftFrames(ssim: number[], clipFlagged: boolean, threshold: number): boolean[] {
+  if (!clipFlagged) return ssim.map(() => false);
+  const first = ssim.findIndex((s) => s < threshold);
+  return ssim.map((_, i) => first >= 0 && i >= first);
+}
+
+export interface ClipMeasure {
+  fps: number; // the clip's own frame rate (Wan: 16)
+  motion: number[]; // per frame (frameMotion)
+  ssim: number[]; // per frame, to the shot's keyframe
+  drift?: boolean[]; // per frame (driftFrames)
+}
+export interface Window { start: number; frames: number; inSec: number; outSec: number; score: number; minSsim: number; motion: number; inBand: number; broken?: string }
+
+const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
+
+/** Score one window: share of frame steps inside the motion band × the minimum SSIM; 0 if any frame breaks a rule. */
+export function scoreWindow(m: ClipMeasure, start: number, frames: number): Window {
+  const end = start + frames; // exclusive
+  const ssim = m.ssim.slice(start, end);
+  const minSsim = ssim.length ? Math.min(...ssim) : 0;
+  const steps = m.motion.slice(start + 1, end); // the steps inside the window
+  const inBand = steps.length ? steps.filter((x) => x >= MOTION_BAND[0] && x <= MOTION_BAND[1]).length / steps.length : 0;
+  const motion = steps.length ? steps.reduce((a, b) => a + b, 0) / steps.length : 0;
+  const base = { start, frames, inSec: start / m.fps, outSec: end / m.fps, minSsim, motion, inBand };
+  const below = ssim.findIndex((s) => s < SSIM_FLOOR);
+  if (below >= 0) return { ...base, score: 0, broken: `frame ${start + below} SSIM ${round(ssim[below]!)} < ${SSIM_FLOOR}` };
+  const drifted = (m.drift ?? []).slice(start, end).findIndex(Boolean);
+  if (drifted >= 0) return { ...base, score: 0, broken: `frame ${start + drifted} flagged as drift` };
+  return { ...base, score: inBand * minSsim };
+}
+
+/**
+ * The best contiguous window of `lengthSec` inside the clip (highest score, earliest on a tie). When no
+ * window passes the rules, the clip's start (it begins on its keyframe) is kept and the reason says why.
+ */
+export function bestWindow(m: ClipMeasure, lengthSec: number): Window & { reason: string } {
+  const total = m.ssim.length;
+  const frames = Math.min(total, Math.max(1, Math.round(lengthSec * m.fps)));
+  let best: Window | null = null;
+  let firstBroken: Window | null = null;
+  for (let s = 0; s + frames <= total; s++) {
+    const w = scoreWindow(m, s, frames);
+    if (w.broken && !firstBroken) firstBroken = w;
+    if (!w.broken && (!best || w.score > best.score + 1e-9)) best = w;
+  }
+  const fmt = (w: Window) => `window ${w.inSec.toFixed(2)}-${w.outSec.toFixed(2)} s, score ${w.score.toFixed(2)} (min SSIM ${w.minSsim.toFixed(2)}, motion ${w.motion.toFixed(1)}%, ${Math.round(w.inBand * 100)}% of steps in band)`;
+  if (best) return { ...best, reason: fmt(best) };
+  const start = scoreWindow(m, 0, frames);
+  return { ...start, score: 0, reason: `${fmt({ ...start, score: 0 })}; no window passes (${firstBroken?.broken ?? "too short"}), kept the clip's start` };
+}
+
+export interface ShotPlan {
+  id: string;
+  plannedSec: number; // the plan's durationSec
+  clipSec: number; // what the clip really holds
+  payoff?: boolean; // the hero shot (the payoff beat, importance 3); else the last shot
+  timePasses?: boolean; // the plan says time passes before this shot -> dissolve into it (§5)
+}
+
+/**
+ * Each shot's cut length, in film frames (24 fps): the planned length capped at MAX_SHOT_SEC and at the
+ * clip minus its handle; the payoff (or the last shot) may use up to PAYOFF_MAX_SEC of its clip and takes
+ * any shortfall, plus what the dissolves overlap, so the total stays on the plan (§3). `shortSec` > 0 when
+ * the clips cannot reach the plan.
+ */
+export function shotLengths(shots: ShotPlan[]): { frames: number[]; dissolveFrames: number[]; plannedSec: number; filmSec: number; shortSec: number; heroIndex: number } {
+  if (shots.length === 0) throw new Error("no shots");
+  const hero = Math.max(0, shots.findIndex((s) => s.payoff));
+  const heroIndex = shots.some((s) => s.payoff) ? hero : shots.length - 1;
+  const F = (sec: number) => Math.max(1, Math.floor(sec * FILM_FPS + 1e-6));
+  const dissolveFrames = shots.map((s, i) => (i > 0 && s.timePasses ? Math.round(DISSOLVE_SEC * FILM_FPS) : 0));
+  const plannedSec = shots.reduce((a, s) => a + s.plannedSec, 0);
+  const frames = shots.map((s, i) => (i === heroIndex ? 0 : F(Math.min(s.plannedSec, MAX_SHOT_SEC, s.clipSec - HANDLE_SEC))));
+  const h = shots[heroIndex]!;
+  const want = Math.round(plannedSec * FILM_FPS) - frames.reduce((a, b) => a + b, 0) + dissolveFrames.reduce((a, b) => a + b, 0);
+  frames[heroIndex] = Math.max(1, Math.min(want, F(Math.min(PAYOFF_MAX_SEC, h.clipSec))));
+  const filmFrames = frames.reduce((a, b) => a + b, 0) - dissolveFrames.reduce((a, b) => a + b, 0);
+  const filmSec = filmFrames / FILM_FPS;
+  return { frames, dissolveFrames, plannedSec, filmSec, shortSec: Math.max(0, round(plannedSec - filmSec, 3)), heroIndex };
+}
+
+/** Build the EDL: lengths from the plan, windows from the measurements, cuts from the plan (§2-§5). */
+export function buildEdl(shots: (ShotPlan & { measure: ClipMeasure })[], look: Partial<Edl["look"]> = {}): Edl {
+  const L = shotLengths(shots);
+  const entries: EdlEntry[] = shots.map((s, i) => {
+    const sec = L.frames[i]! / FILM_FPS;
+    const w = bestWindow(s.measure, sec);
+    // the window is whole source frames; the cut keeps exactly `sec` of it from its start
+    const inSec = round(w.inSec, 4), outSec = round(Math.min(w.inSec + sec, s.measure.ssim.length / s.measure.fps), 4);
+    const cutIn: CutIn = i === 0 ? "fade_in" : L.dissolveFrames[i] ? "dissolve" : "hard";
+    const cutInSec = cutIn === "fade_in" ? FADE_IN_SEC : cutIn === "dissolve" ? L.dissolveFrames[i]! / FILM_FPS : undefined;
+    const why = [w.reason, i === L.heroIndex ? "hero shot" : "", cutIn === "dissolve" ? "time passes: dissolve" : ""].filter(Boolean).join("; ");
+    return { shotId: s.id, inSec, outSec, cutIn, ...(cutInSec ? { cutInSec } : {}), reason: why, score: round(w.score, 3) };
+  });
+  return {
+    entries,
+    fadeOutSec: FADE_OUT_SEC,
+    look: { heroShotId: shots[L.heroIndex]!.id, grade: "a7-v2", grain: 0, ...look },
+    plannedSec: L.plannedSec,
+    filmSec: L.filmSec,
+  };
+}
+
+/** Film frames of each entry (what the assembly cuts) and the overlap of each dissolve. */
+export function entryFrames(edl: Edl): { frames: number[]; overlap: number[]; total: number } {
+  const frames = edl.entries.map((e) => Math.max(1, Math.round((e.outSec - e.inSec) * FILM_FPS)));
+  const overlap = edl.entries.map((e) => (e.cutIn === "dissolve" ? Math.round((e.cutInSec ?? DISSOLVE_SEC) * FILM_FPS) : 0));
+  return { frames, overlap, total: frames.reduce((a, b) => a + b, 0) - overlap.reduce((a, b) => a + b, 0) };
+}
+
+/** One line per cut, for logs and reports. */
+export function formatEdl(edl: Edl): string {
+  const lines = edl.entries.map((e, i) =>
+    `${i + 1}. ${e.shotId}  in ${e.inSec.toFixed(3)} s  out ${e.outSec.toFixed(3)} s  (${(e.outSec - e.inSec).toFixed(3)} s)  ${e.cutIn}${e.cutInSec ? ` ${e.cutInSec.toFixed(2)} s` : ""}  | ${e.reason}`);
+  lines.push(`fade out ${edl.fadeOutSec.toFixed(2)} s · hero ${edl.look.heroShotId} · grade ${edl.look.grade} · grain ${edl.look.grain}${edl.look.match !== undefined ? ` · match ${edl.look.match}` : ""}${edl.plannedSec !== undefined ? ` · planned ${edl.plannedSec.toFixed(2)} s, film ${(edl.filmSec ?? 0).toFixed(3)} s` : ""}`);
+  return lines.join("\n");
+}
+
+/**
+ * The film frames the cut check (§8) looks at, per cut: the last frame of shot N and the first frame of
+ * shot N+1 as cut (for a dissolve: the frames just outside the overlap, never a mixed frame).
+ */
+export function cutFrameIndices(edl: Edl): { from: string; to: string; last: number; first: number }[] {
+  const { frames, overlap } = entryFrames(edl);
+  const out: { from: string; to: string; last: number; first: number }[] = [];
+  let start = 0; // film frame where shot i starts
+  for (let i = 0; i < frames.length - 1; i++) {
+    const nextStart = start + frames[i]! - overlap[i + 1]!;
+    out.push({ from: edl.entries[i]!.shotId, to: edl.entries[i + 1]!.shotId, last: nextStart - 1, first: nextStart + overlap[i + 1]! });
+    start = nextStart;
+  }
+  return out;
+}

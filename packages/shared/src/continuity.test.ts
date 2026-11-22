@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkContinuityReply, scoreShot, type ContinuityReply } from "./continuity";
+import { checkContinuityReply, CutReplySchema, cutsSummary, cutVerdict, scoreShot, type ContinuityReply } from "./continuity";
 
 const yes = (reason: string) => ({ answer: "yes" as const, reason });
 const r = (over: Partial<ContinuityReply> = {}): ContinuityReply => ({
@@ -108,5 +108,24 @@ describe("A3 notes: gaze and props", () => {
     expect(asksForCameraLook("Medium shot, he speaks to camera")).toBe(true);
     expect(asksForCameraLook("He looks at the paratha on the plate")).toBe(false);
     expect(asksForCameraLook("Close-up, facing the camera, eyes on the letter")).toBe(false);
+  });
+});
+
+describe("editor pass: cut continuity (§8)", () => {
+  const yes = { answer: "yes" as const, reason: "same" };
+  it("a cut is continuous when no check is 'no' (n/a does not fail it)", () => {
+    const v = cutVerdict("s1", "s2", CutReplySchema.parse({ person: yes, place: yes, light: { answer: "n/a", reason: "night to night" }, direction: yes, reason: "flows" }));
+    expect(v.continuous).toBe(true);
+    expect(v.problems).toEqual([]);
+  });
+  it("each 'no' is a named problem, and the summary counts k/n", () => {
+    const bad = cutVerdict("s2", "s3", { person: yes, place: yes, light: { answer: "no", reason: "dawn became noon" }, direction: { answer: "no", reason: "walks left, then right" }, reason: "jumps" });
+    expect(bad.continuous).toBe(false);
+    expect(bad.problems).toEqual(["light: dawn became noon", "direction: walks left, then right"]);
+    const ok = cutVerdict("s1", "s2", { person: yes, place: yes, light: yes, direction: yes, reason: "ok" });
+    expect(cutsSummary([ok, bad])).toEqual({ passed: 1, total: 2, label: "cuts continuous: 1/2" });
+  });
+  it("the reply schema rejects a missing check", () => {
+    expect(CutReplySchema.safeParse({ person: yes, place: yes, light: yes, reason: "x" }).success).toBe(false);
   });
 });

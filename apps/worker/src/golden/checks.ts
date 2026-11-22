@@ -1,4 +1,4 @@
-import { clipPlan, verbInText, videoSizeFor } from "@frameloop/shared";
+import { clipPlan, cutsSummary, verbInText, videoSizeFor } from "@frameloop/shared";
 import { join } from "node:path";
 import { imageSsim } from "./media";
 import type { LedgerEntry, Metrics, RunRecord } from "./types";
@@ -197,6 +197,12 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
     { id: "film.removable", label: "Film: no shot could be removed without losing anything", ok: f.removable.answer !== "yes", detail: `${f.removable.shot ? `${f.removable.shot}: ` : ""}${f.removable.reason}` },
     { id: "film.payoff", label: "Film: does the ending pay off the opening?", ok: f.payoff.answer !== "no", detail: f.payoff.reason },
   ] : [];
+  // editor pass §8: the cut check, its own film-level line (cached on the run, never mixed into the locks)
+  if (run.cutVerdicts?.length) {
+    const c = cutsSummary(run.cutVerdicts);
+    const bad = run.cutVerdicts.filter((v) => !v.continuous);
+    film.push({ id: "film.cuts", label: "Film: do the cuts feel continuous?", ok: bad.length === 0, detail: `${c.label}${bad.length ? ` · ${bad.map((v) => `${v.from}->${v.to} ${v.problems.join("; ")}`).join(" · ")}` : ""}`.slice(0, 400) });
+  }
   e.push(...film);
   const locks = e.filter((x) => x.ok !== null && !x.id.startsWith("film."));
   const cost = run.jobs.reduce((s, j) => s + (j.costUsd ?? 0), 0);
