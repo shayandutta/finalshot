@@ -195,11 +195,11 @@ class FireRed(_Sheet):
 
 ENGINES = {"klein": Klein, "klein_base": KleinBase, "firered": FireRed}
 # cold-call worst case for the watchdog's "next call" estimate (boot + load + one image)
-COLD_USD = {"klein": L4_USD_PER_SEC * 150, "klein_base": L40S_USD_PER_SEC * 300, "firered": H100_USD_PER_SEC * 600}
+COLD_USD = {"klein": L4_USD_PER_SEC * 150, "klein_base": L40S_USD_PER_SEC * 300, "firered": H100_USD_PER_SEC * 300}  # boot + ~57 GB load + one 30-step image
 
 
 @app.local_entrypoint()
-def main(spec: str, out: str, cap: float = 1.10, prior: float = 0.0, rows: str = ""):
+def main(spec: str, out: str, cap: float = 1.10, prior: float = 0.0, rows: str = "", cols: str = "", steps: int = 0):
     """spec.json: {"rows": [{"id", "engine", "width", "height", "steps", "cfg", "cells": [{"col", "prompt", "refs": [paths], "seed"}]}]}"""
     sp = json.load(open(spec))
     os.makedirs(out, exist_ok=True)
@@ -218,6 +218,10 @@ def main(spec: str, out: str, cap: float = 1.10, prior: float = 0.0, rows: str =
             eng = ENGINES[row["engine"]]()
             warm = 0.0
             for c in row["cells"]:
+                if cols and c["col"] not in cols.split(","):
+                    continue
+                if steps:
+                    row["steps"] = steps
                 imgs = [base64.b64encode(open(p, "rb").read()).decode() for p in c["refs"]]
                 est = COLD_USD[row["engine"]] if not warm else warm * eng_rate(row["engine"]) * 1.5
                 t0 = time.time()
