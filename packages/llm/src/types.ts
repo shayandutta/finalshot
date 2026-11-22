@@ -9,6 +9,8 @@ export interface LlmRequest {
   model?: string; // pin the model (no fallback): golden runs judge with one fixed model
   /** a fallback transport is waiting: on quota or 503, fail at once instead of backing off for minutes */
   quickFail?: boolean;
+  /** planning only (Part E, Shayan 2026-11-22): "idea" plans are never made on flash-lite; "script" plans may fall back to it */
+  planMode?: "idea" | "script";
 }
 
 export interface LlmResponse {

@@ -379,6 +379,7 @@ export class QuickstartChatService implements OnModuleDestroy {
         const r = await plannerLlm.structured(ShotListPlannerSchema, {
           normalize: normalizeShotListJson,
           purpose: "shotlist",
+          planMode: scenes.length ? "script" : "idea",
           system: SHOTLIST_SYSTEM,
           prompt: agentPlanPrompt({ ...(style ? { style } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
@@ -414,7 +415,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           ...planned.locations.map((l) => ({ kind: "location" as const, id: l.id, text: `The location image of ${l.name}: ${l.description}` })),
         ];
         if (!people.length) return { value: null, note: "no recurring people: places only" };
-        const picked = await plannerLlm.structured(RefSelectionSchema, { purpose: "refselect", system: REF_SELECT_SYSTEM, prompt: refSelectPrompt({ refs: refs.map((r) => r.text), shots: planned.shots.map((x) => ({ id: x.id, firstFrame: x.firstFrame })) }), projectId }).then((r) => r.value).catch(() => ({ shots: [] }));
+        const picked = await plannerLlm.structured(RefSelectionSchema, { purpose: "refselect", planMode: scenes.length ? "script" : "idea", system: REF_SELECT_SYSTEM, prompt: refSelectPrompt({ refs: refs.map((r) => r.text), shots: planned.shots.map((x) => ({ id: x.id, firstFrame: x.firstFrame })) }), projectId }).then((r) => r.value).catch(() => ({ shots: [] }));
         let chosen = 0;
         for (const shot of planned.shots) {
           const answer = picked.shots.find((x) => x.shotId === shot.id);
