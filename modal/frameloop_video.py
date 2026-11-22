@@ -324,6 +324,15 @@ def api():
         total, rows = container_spend([APP_NAME], since=since)
         return {"usd": round(total, 4), "containers": len(rows), "running": count_running(rows)}
 
+    @web.post("/cancel/{call_id}")
+    def cancel(call_id: str):
+        """Part D "Cancel film": stop a submitted call (its container stops working on it; the guard still meters it)."""
+        try:
+            modal.FunctionCall.from_id(call_id).cancel()
+        except Exception as e:  # noqa: BLE001
+            return {"cancelled": False, "error": str(e)[:300]}
+        return {"cancelled": True}
+
     @web.get("/result/{call_id}")
     def result(call_id: str):
         call = modal.FunctionCall.from_id(call_id)
