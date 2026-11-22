@@ -18,3 +18,4 @@ bootstrap().catch((err) => {
   logger.error({ err }, "api failed to start");
   process.exit(1);
 });
+// reload marker: the API restarts when this file changes (picks up rebuilt workspace packages)
