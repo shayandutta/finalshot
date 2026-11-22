@@ -59,7 +59,7 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; planner?: "claude" }) {
+  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; planner?: "claude"; style?: "default" | "calm_wide" }) {
     if (body.planner === "claude" && !this.llm.claude) throw new UnprocessableEntityException("planner \"claude\" needs ANTHROPIC_API_KEY on the server (see the .env line in the report)");
     if (body.referenceVideo) {
       const v = await this.prisma.db.userAsset.findFirst({ where: { id: body.referenceVideo.assetId, userId, kind: "video" } });
@@ -67,7 +67,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" ? { style: "calm_wide" as const } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -303,11 +303,14 @@ export class QuickstartChatService implements OnModuleDestroy {
       // Part C: Script mode PARSES the user's script (code, not an LLM): its scenes, places, order, durations and
       // own words are kept; the shot count is the script's (one per scene + one per cut it writes), never filler
       const inputKind = (messages.find((m) => m.role === "user") as { inputKind?: string } | undefined)?.inputKind === "script" ? "script" : "idea";
+      // Part B: the planner style (calm wide: the fewest shots the clip length allows, each as long as it can be);
+      // a revision keeps the plan's own style
+      const style = (previous as ShotList | undefined)?.style ?? ((messages.find((m) => m.role === "user") as ChatMessage | undefined)?.style === "calm_wide" ? "calm_wide" as const : undefined);
       const scenes: ScriptScene[] = inputKind === "script" && !previous ? parseScript(text) : [];
       const filmSec = scriptedSeconds(scenes) ?? s.durationSec;
       const shotRange = scenes.length && !structure ? scriptShotRange(scenes) : structure
         ? (() => { const n = structureShotCount(structure.shots.length, s.durationSec, clipSec ?? 5); return { min: n, max: n }; })()
-        : shotCountRange(s.durationSec, clipSec);
+        : calmRange(shotCountRange(s.durationSec, clipSec), style);
       const refNotes = references.map((r) => r.role === "location" ? `The user's photo of the PLACE (it becomes the location; set the film in it${r.interior === false ? ", outdoors" : ""}): ${r.description}`
         : r.role === "style" ? `The user's photo for the COLOURS, LIGHT AND MOOD only: ${r.description}`
         : `The user's photo of a ${r.role === "character" ? "PERSON (their look becomes a character's appearance)" : "SUBJECT (an animal or object to appear in the film)"}: ${r.description}`);
@@ -337,14 +340,14 @@ export class QuickstartChatService implements OnModuleDestroy {
           normalize: normalizeShotListJson,
           purpose: "shotlist",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
+          prompt: agentPlanPrompt({ ...(style ? { style } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
-          check: (l) => { const full = ShotListSchema.parse(l); return [...checkShotList(normalizePlan(full), { story: true, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange), ...planTextChecks(full, text), ...checkContinuity(full), ...checkEyeLines(full, text), ...scriptCheck(scenes, full)]; },
+          check: (l) => { const full = withSpec(ShotListSchema.parse(l), style, previous); return [...checkShotList(normalizePlan(full), { story: true, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange), ...planTextChecks(full, text), ...checkContinuity(full), ...checkEyeLines(full, text), ...scriptCheck(scenes, full)]; },
           maxRepairs: 4,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)
-        const full = { ...r, value: normalizePlan(ShotListSchema.parse(r.value)) };
+        const full = { ...r, value: normalizePlan(withSpec(ShotListSchema.parse(r.value), style, previous)) };
         return { value: full, note: `${full.value.characters.length} characters · ${full.value.locations.length} locations · ${full.value.shots.length} shots` };
       });
       // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role
@@ -518,8 +521,23 @@ function scriptCheck(scenes: ScriptScene[], list: ShotList, opts: { durations?: 
   return checkScriptFidelity(scenes, list, opts);
 }
 
+/**
+ * Part B: code sets the plan's style and its spec version (2 = prompts compiled from shot specs). A revision of an
+ * older plan stays on the older prompts, so its nodes keep their hashes and nothing regenerates for this alone.
+ */
+function withSpec(list: ShotList, style: "calm_wide" | "default" | undefined, previous: unknown): ShotList {
+  const prev = previous as ShotList | undefined;
+  const v2 = prev ? prev.specVersion === 2 : true;
+  return { ...list, ...(v2 ? { specVersion: 2 as const } : {}), ...(style && style !== "default" ? { style } : {}) };
+}
+
+/** Calm wide: the fewest shots the range allows (fewer, longer shots). */
+function calmRange(r: { min: number; max: number }, style: string | undefined) {
+  return style === "calm_wide" ? { min: r.min, max: r.min } : r;
+}
+
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, references: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, references: true, specVersion: true, style: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

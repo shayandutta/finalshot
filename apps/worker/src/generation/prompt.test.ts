@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseScript } from "@frameloop/shared";
+import { applyScript, compileKeyframePrompt, compileVideoPrompt, motionPrompt, parseScript, resolveSpec, ShotListSchema } from "@frameloop/shared";
 import { buildPrompt } from "./prompt";
 
 /** Camera moves kept 10/10: the user's own camera words reach BOTH prompts, verbatim. */
@@ -101,5 +101,27 @@ describe("Script mode: the Lantern script, word for word in each keyframe prompt
   });
   it("Idea mode (no scriptText) is unchanged", () => {
     expect(buildPrompt(kf({ firstFrame: "Medium shot. A man reads." }), [])).not.toMatch(/word for word/);
+  });
+});
+
+/** Part B: a v2 plan's nodes carry the shot's resolved spec; both prompts are then compiled from it. */
+describe("Shot Spec v2: prompts compiled from params.spec", () => {
+  const root = join(__dirname, "../../../..");
+  const plan = ShotListSchema.parse(JSON.parse(readFileSync(join(root, "evals/judge/regressions/lantern/plan-good.json"), "utf8")));
+  const list = applyScript(plan, parseScript(readFileSync(join(root, "evals/judge/regressions/lantern/script.txt"), "utf8")));
+  const spec = resolveSpec(list, list.shots[0]!);
+  it("keyframe: the image lines from the graph + the compiled prompt; the node's own firstFrame wins", () => {
+    const sheet = { type: "character_sheet", params: { kind: "person", description: "The Woman: an old woman" }, seed: 1 };
+    const p = buildPrompt({ type: "shot_keyframe", params: { camera: "wide", people: 1, action: "x", firstFrame: "Edited first frame.", spec }, seed: 1 }, [sheet as never], { priorState: "The lantern is lit." });
+    expect(p).toBe(compileKeyframePrompt(spec, { images: ["Image 1 is a face reference for identity only: The Woman's face and hair; their pose, clothes and place in the frame come from the description below"], priorState: "The lantern is lit.", firstFrame: "Edited first frame." }));
+    expect(p).toContain("The first instant of it: Edited first frame");
+  });
+  it("video: compiled from the spec, with the node's motionPrompt as the action", () => {
+    const p = buildPrompt({ type: "shot_video", params: { motionPrompt: "She raises the lantern.", durationSec: 4, spec }, seed: 1 }, []);
+    expect(p).toBe(compileVideoPrompt(spec, { action: "She raises the lantern." }));
+  });
+  it("a node without spec (older plans) keeps the old prompt", () => {
+    const p = buildPrompt({ type: "shot_video", params: { motionPrompt: "She raises the lantern.", durationSec: 4 }, seed: 1 }, []);
+    expect(p).toBe(motionPrompt("She raises the lantern."));
   });
 });

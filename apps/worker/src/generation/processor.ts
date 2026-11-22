@@ -1,6 +1,6 @@
 import { KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { probeVideo } from "../media/frames";
-import { clipRetakeOn, imageSizeFor, videoSizeFor } from "@frameloop/shared";
+import { clipRetakeOn, compileNegative, imageSizeFor, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
 import { retakeOnce } from "../continuity/retake";
 import { DelayedError, type Job as BullJob } from "bullmq";
@@ -119,6 +119,13 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
     const lf = lastFrameMemo ? await lastFrameMemo : undefined;
     const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...adapter.describeRequest?.(input), ...extra };
+    // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
+    // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log
+    const spec = (input.params as { spec?: ResolvedSpec } | undefined)?.spec;
+    if (spec) {
+      Object.assign(request, { compiled: { from: "shot-spec-v2", shotId: spec.shotId, negative: compileNegative(spec), sources: spec.sources } });
+      log.info({ shotId: spec.shotId, nodeType: job.node.type, prompt: input.prompt, negative: compileNegative(spec) }, "compiled prompt (shot spec v2)");
+    }
     await prisma.job.update({ where: { id: job.id }, data: { request } });
     const { providerJobId: id } = await adapter.submit(input);
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });

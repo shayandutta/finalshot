@@ -1,5 +1,5 @@
 import type { GenInput } from "@frameloop/providers";
-import { asksForCameraLook, eyeLineFor, motionPrompt, realisticPrompt, type Camera, type NodeType } from "@frameloop/shared";
+import { asksForCameraLook, compileKeyframePrompt, compileVideoPrompt, eyeLineFor, motionPrompt, realisticPrompt, type Camera, type NodeType, type ResolvedSpec } from "@frameloop/shared";
 
 /**
  * Graph-derived context for a keyframe (never params: params are hashed). lastFrame: the first input image is
@@ -103,6 +103,9 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
           : `Image ${n++} is the place: keep its layout, light and colours`);
       }
       if (params.styleAssetKey) images.push(`Image ${n++} sets the colour grade, light and mood to match`);
+      // Part B: a v2 plan's keyframe prompt is COMPILED from the shot's resolved spec (packages/shared compilePrompt.ts)
+      const spec = (node.params as { spec?: ResolvedSpec }).spec;
+      if (spec) return compileKeyframePrompt(spec, { images, ...(ctx.priorState ? { priorState: ctx.priorState } : {}), ...(params.firstFrame ? { firstFrame: String(params.firstFrame) } : {}) });
       const frame = String(params.firstFrame ?? `${camera.replace("_", " ")} shot. ${String(params.action ?? "")}`);
       // Part C Script mode: the user's script for this shot, word for word, before the planner's first frame
       const scripted = params.scriptText ? [`The script for this shot, word for word: ${String(params.scriptText).replace(/[.\s]+$/, "")}`, `The first instant of it: ${frame.replace(/[.\s]+$/, "")}`] : [frame];
@@ -134,6 +137,11 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       });
     }
     case "shot_video":
+      // Part B: a v2 plan's Wan prompt is compiled from the spec; the node's motionPrompt (editable) is its action
+      {
+        const spec = (node.params as { spec?: ResolvedSpec }).spec;
+        if (spec) return compileVideoPrompt(spec, { action: String(params.motionPrompt ?? "") || undefined });
+      }
       return motionPrompt(String(params.motionPrompt ?? ""), params.cameraMove ? String(params.cameraMove) : undefined, params.cameraMoveText ? String(params.cameraMoveText) : undefined, params.framingText ? String(params.framingText) : undefined,
         { ...(params.light ? { light: String(params.light) } : {}), ...(params.camera ? { camera: String(params.camera) as Camera } : {}), ...(params.eyeLine ? { eyeLine: String(params.eyeLine) } : {}) });
     default:

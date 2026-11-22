@@ -78,6 +78,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const [aspect, setAspect] = useState("16:9");
   const [duration, setDuration] = useState<number>(DEFAULT_DURATION);
   const [inputKind, setInputKind] = useState<"idea" | "script">("idea");
+  const [planStyle, setPlanStyle] = useState<"default" | "calm_wide">("default");
   // the video model pick is remembered on this device (default: Wan2.2 on Modal)
   const [videoModel, setVideoModelState] = useState<string>(DEFAULT_VIDEO_MODEL);
   useEffect(() => {
@@ -150,7 +151,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, ...(planStyle === "calm_wide" ? { style: planStyle } : {}), attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));
@@ -175,7 +176,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 <button onClick={() => setTutorials(true)} className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line-strong bg-ink-2"><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-smoke">Learn by making an example</span></span></button>
               </div>
               <div className="mx-auto mt-[21px] w-full max-w-[802px]">
-                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={setInputKind} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
+                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={setInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
               </div>
             </div>
           ) : (
