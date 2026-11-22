@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { CLIP_CHECK_SYSTEM, LlmClient, type LlmRequest, type LlmTransport } from "@frameloop/llm";
+import { CLIP_CHECK_SYSTEM, findFixtures, FixtureTransport, LlmClient, type LlmRequest, type LlmTransport } from "@frameloop/llm";
 import { describe, expect, it } from "vitest";
 import { END_MARGIN_SEC, extractFrames, frameTimes } from "../media/frames";
 import { CLIP_FRAMES, clipFailed, clipJudgeInput } from "./clipCheck";
@@ -118,6 +118,14 @@ describe("judgeShot on a clip: continuity call + clip-over-time call", () => {
     const v = await judgeShot(llm, clipJudgeInput(ctx));
     expect(v.score).toBe("green");
     expect(clipFailed(v)).toBe(false);
+  });
+
+  it("the fixture LLM (mock runs, DB-backed tests) answers both calls: a plain clip stays green, [fixture:red] stays amber (as before)", async () => {
+    const llm = new LlmClient(new FixtureTransport(findFixtures()));
+    const person = { ...ctx, sheets: [ctx.sheets[0]!] };
+    expect((await judgeShot(llm, clipJudgeInput(person))).score).toBe("green");
+    const red = clipJudgeInput({ ...person, keyframe: { params: { action: "he turns [fixture:red]", people: 1 } } });
+    expect((await judgeShot(llm, red)).score).toBe("amber");
   });
 
   it("keyframes (no clip plan) make one call, as before", async () => {
