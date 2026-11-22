@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { characterDescription, checkShotList, identityIds, ShotListSchema, stableJson, type ShotList } from "@frameloop/shared";
+import { characterDescription, checkShotList, eyeLineFor, identityIds, ShotListSchema, stableJson, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -135,6 +135,8 @@ const videoParams = (shot: ShotList["shots"][number], list: ShotList) => ({
   // light lock: the scene's light line, word for word as in the keyframe; and the shot size for the lens
   ...(() => { const light = list.locations.find((l) => l.id === shot.locationId)?.light; return light ? { light } : {}; })(),
   camera: shot.camera,
+  // where the people look in the clip (never the camera unless the shot asks): Wan's eye line
+  ...(() => { const e = shot.characterIds.length ? eyeLineFor(shot.firstFrame, shot.action) : undefined; return e ? { eyeLine: e } : {}; })(),
   ...(shot.motion === "ambient" ? { motion: "ambient" as const } : {}),
   ...(shot.cameraMove && shot.cameraMove !== "static" ? { cameraMove: shot.cameraMove } : {}),
   ...(shot.cameraMoveText ? { cameraMoveText: shot.cameraMoveText } : {}),
@@ -156,7 +158,7 @@ const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
 async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number], list: ShotList) {
   const next: Record<string, unknown> = { ...(node.params as Record<string, unknown>), motionPrompt: shot.action, durationSec: shot.durationSec };
   if (shot.motion === "ambient") next.motion = "ambient"; else delete next.motion;
-  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera"] as const) delete next[k];
+  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera", "eyeLine"] as const) delete next[k];
   Object.assign(next, videoParams(shot, list));
   if (stableJson(next) !== stableJson(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
   const live = defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId);

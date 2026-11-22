@@ -103,11 +103,25 @@ export const CAMERA_MOVE_PHRASE: Record<string, string> = {
  * subject motion. The user's own camera words go in unchanged (`moveText`); otherwise the plan's
  * move. Never a stock camera phrase. Positive phrasing only (guidance 1.0: negatives do nothing).
  */
-export function motionPrompt(action: string, move?: string, moveText?: string, framing?: string, scene: { light?: string; camera?: Camera } = {}): string {
+export function motionPrompt(action: string, move?: string, moveText?: string, framing?: string, scene: { light?: string; camera?: Camera; eyeLine?: string } = {}): string {
   const camera = moveText?.trim() ? moveText.trim() : CAMERA_MOVE_PHRASE[move ?? "static"] ?? CAMERA_MOVE_PHRASE.static!;
   // the user's own size/lens/speed words ("slow motion", "macro"), verbatim; then the scene's light line,
   // word for word as in the keyframe (Wan relit Ridge at Dawn without it), and the shot's lens
   const light = scene.light?.trim() ? `Light, the same throughout the shot: ${sentence(scene.light.trim())} ` : "";
   const lens = scene.camera && LENS[scene.camera] ? `${sentence(LENS[scene.camera])} ` : "";
-  return filterTriggers(`Camera: ${sentence(camera)} ${framing?.trim() ? sentence(framing.trim()) + " " : ""}${sentence(action)} ${light}${lens}Natural, unhurried movement, realistic physics. Live-action footage.`);
+  // eye line (Ridge at Dawn s3: the keyframe looked away, Wan turned her to grin into the lens)
+  const eyes = scene.eyeLine?.trim() ? `Their eyes stay on ${scene.eyeLine.trim().replace(/[.\s]+$/, "")} the whole time, never on the camera. ` : "";
+  return filterTriggers(`Camera: ${sentence(camera)} ${framing?.trim() ? sentence(framing.trim()) + " " : ""}${sentence(action)} ${eyes}${light}${lens}Natural, unhurried movement, realistic physics. Live-action footage.`);
+}
+
+/**
+ * Where the people in a shot look (for the Wan prompt's eye line): the planned first frame's "eyes on X" /
+ * "looking at X" / "gazing toward X", else the action in front of them. Undefined when the shot asks for
+ * a look into the camera.
+ */
+export function eyeLineFor(firstFrame: string, action: string): string | undefined {
+  const text = `${firstFrame}. ${action}`; // a full stop between them: the target never runs into the action
+  if (/\b(looks?|looking|stares?|staring|gazes?|gazing)\s+(straight\s+|directly\s+)?(in)?to\s+(the\s+)?(camera|lens)\b/i.test(text)) return undefined;
+  const m = /\b(?:eyes\s+(?:fixed\s+)?on|looking\s+(?:out\s+)?(?:at|toward|towards|over)|gazing\s+(?:out\s+)?(?:at|toward|towards|over)|gaze\s+(?:fixed\s+)?on)\s+([^,.;]{3,80})/i.exec(text);
+  return m ? m[1]!.trim() : "the action in front of them";
 }

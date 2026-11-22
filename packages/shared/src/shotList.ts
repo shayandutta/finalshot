@@ -392,8 +392,24 @@ export function clipPlan(targetSec: number, clipSec: number): number[] {
  */
 export function shotCountRange(targetSec: number, clipSec?: number): { min: number; max: number } {
   // A2.5: about one shot per 3-5 s (each shot is at most one clip of the model)
-  if (clipSec) { const min = Math.ceil(targetSec / clipSec); return { min, max: Math.min(MAX_SHOTS, Math.max(min, Math.floor(targetSec / MIN_SHOT_SEC))) }; }
+  if (clipSec) { const min = minShotsWithHandles(targetSec, clipSec); return { min, max: Math.min(MAX_SHOTS, Math.max(min, Math.floor(targetSec / MIN_SHOT_SEC))) }; }
   return { min: Math.max(1, Math.ceil(targetSec / 8)), max: Math.max(1, Math.floor(targetSec / 3)) };
+}
+
+/**
+ * Editor handles (supervisor, 2026-11-22): a clip is at most clipSec (Wan: 5 s), and every shot except the
+ * payoff keeps >= 1 s of handle inside its clip, so non-payoff shots are at most clipSec - 1 (4 s).
+ * Fewest shots for a film: the payoff takes clipSec, the rest at most clipSec - 1 each.
+ */
+export function minShotsWithHandles(targetSec: number, clipSec: number): number {
+  return 1 + Math.ceil(Math.max(0, Math.round(targetSec) - clipSec) / Math.max(1, clipSec - 1));
+}
+
+/** The payoff shot: the last shot of the payoff beat, else the film's last shot. */
+export function payoffShotId(list: Pick<ShotList, "shots" | "beats">): string | undefined {
+  const ordered = [...list.shots].sort((a, b) => a.order - b.order);
+  const payoff = (list.beats ?? []).find((b) => b.kind === "payoff");
+  return [...ordered].reverse().find((s) => payoff && s.beatId === payoff.id)?.id ?? ordered.at(-1)?.id;
 }
 
 /** Repair-loop check: only the shot COUNT is the planner's job (it never does arithmetic). */
@@ -422,10 +438,13 @@ export function assignDurations(list: ShotList, targetSec: number, clipSec?: num
     const len = new Map(shots.map((s) => [s.id, lo]));
     const importance = (s: Shot) => list.beats.find((b) => b.id === s.beatId)?.importance ?? s.weight ?? 1;
     const ranked = shots.map((s, i) => ({ s, i })).sort((a, b) => importance(b.s) - importance(a.s) || a.i - b.i).map((x) => x.s);
+    // handles: every shot but the payoff stops 1 s short of the clip length (the editor trims inside it)
+    const payoff = payoffShotId(list);
+    const cap = (s: Shot) => (s.id === payoff ? clipSec : Math.max(lo, clipSec - 1));
     let left = T - lo * n;
     for (const s of ranked) {
       if (left <= 0) break;
-      const add = Math.min(clipSec - lo, left);
+      const add = Math.min(cap(s) - lo, left);
       len.set(s.id, lo + add);
       left -= add;
     }
@@ -510,7 +529,7 @@ export function durationsFromPacing(refSec: number[], targetSec: number, clipSec
 
 /** STRUCTURE: the shot count for a film copying a reference with refShots shots. */
 export function structureShotCount(refShots: number, targetSec: number, clipSec: number): number {
-  return Math.min(MAX_SHOTS, Math.max(Math.ceil(targetSec / clipSec), Math.min(refShots, Math.floor(targetSec))));
+  return Math.min(MAX_SHOTS, Math.max(minShotsWithHandles(targetSec, clipSec), Math.min(refShots, Math.floor(targetSec))));
 }
 
 /**

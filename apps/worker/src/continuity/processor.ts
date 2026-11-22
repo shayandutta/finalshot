@@ -1,5 +1,5 @@
 import { CONTINUITY_PROMPT_VERSION, QuotaExceededError } from "@frameloop/llm";
-import { applyKeyframeCheck, type ShotVerdict } from "@frameloop/shared";
+import { applyKeyframeCheck, asksForCameraLook, type ShotVerdict } from "@frameloop/shared";
 import { sha256 } from "@frameloop/shared/hash";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
@@ -72,6 +72,8 @@ export async function processContinuity(deps: Deps, jobId: string): Promise<Shot
       locationText: refs.location ? p(refs.location).description : undefined,
       action: p(refs.keyframe).action ?? "",
       otherShots,
+      // the clip is judged on gaze too (Ridge at Dawn s3: the keyframe looked away, the clip grinned into the lens)
+      ...(refs.characters.length && !asksForCameraLook(`${p(refs.keyframe).firstFrame ?? ""} ${p(refs.keyframe).action ?? ""}`) ? { gaze: "nobody looks into the camera" } : {}),
       projectId: job.projectId,
     });
   }

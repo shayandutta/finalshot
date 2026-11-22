@@ -110,7 +110,7 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
     }
     case "shot_video":
       return motionPrompt(String(params.motionPrompt ?? ""), params.cameraMove ? String(params.cameraMove) : undefined, params.cameraMoveText ? String(params.cameraMoveText) : undefined, params.framingText ? String(params.framingText) : undefined,
-        { ...(params.light ? { light: String(params.light) } : {}), ...(params.camera ? { camera: String(params.camera) as Camera } : {}) });
+        { ...(params.light ? { light: String(params.light) } : {}), ...(params.camera ? { camera: String(params.camera) as Camera } : {}), ...(params.eyeLine ? { eyeLine: String(params.eyeLine) } : {}) });
     default:
       return "";
   }

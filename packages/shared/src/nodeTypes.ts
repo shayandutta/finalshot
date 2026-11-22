@@ -55,6 +55,7 @@ export const ParamsSchemas = {
     framingText: z.string().max(200).optional(), // "slow motion", "macro": the user's words, verbatim
     light: z.string().max(300).optional(), // light lock: the scene's light line, word for word as in the keyframe
     camera: z.enum(CAMERAS).optional(), // the shot size, for the lens line
+    eyeLine: z.string().max(200).optional(), // where the people look (never the camera), for the Wan prompt
   }),
   final_film: z.object({
     // ordered shot_video node ids; empty means "use edge order"

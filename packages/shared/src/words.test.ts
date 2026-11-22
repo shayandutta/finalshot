@@ -77,3 +77,36 @@ describe("Step 2 planner checks", async () => {
     expect(checkShotList(list as never).some((e) => /blinding/.test(e))).toBe(true);
   });
 });
+
+describe("editor handles: every shot but the payoff <= 4 s (Wan clip 5 s, >= 1 s handle)", async () => {
+  const { assignDurations, minShotsWithHandles, shotCountRange } = await import("./shotList");
+  const shot = (i: number, beatId?: string) => ({ id: `s${i}`, order: i, characterIds: [], subjectIds: [], locationId: null, firstFrame: "x", action: "x", camera: "wide", angle: "eye_level", facing: "side", cameraMove: "static", weight: 1, durationSec: 5, motion: "live", ...(beatId ? { beatId } : {}) });
+  it("15 s needs 4 shots now (4 + 4 + 2.. + payoff 5), not 3 x 5 s", () => {
+    expect(minShotsWithHandles(15, 5)).toBe(4);
+    expect(minShotsWithHandles(5, 5)).toBe(1);
+    expect(minShotsWithHandles(30, 5)).toBe(8);
+    expect(shotCountRange(15, 5).min).toBe(4);
+  });
+  it("lengths: non-payoff shots <= 4 s, the payoff may take 5 s, total = target", () => {
+    const list = { title: "t", characters: [], subjects: [], locations: [], locks: [], references: [], realPeople: [],
+      beats: [{ id: "b1", kind: "hook", text: "x", importance: 2 }, { id: "b2", kind: "payoff", text: "x", importance: 3 }],
+      shots: [shot(1, "b1"), shot(2, "b1"), shot(3, "b1"), shot(4, "b2")] };
+    const out = assignDurations(list as never, 15, 5);
+    const len = Object.fromEntries(out.shots.map((s) => [s.id, s.durationSec]));
+    expect(len.s4).toBe(5);
+    for (const id of ["s1", "s2", "s3"]) expect(len[id]).toBeLessThanOrEqual(4);
+    expect(out.shots.reduce((a, s) => a + s.durationSec, 0)).toBe(15);
+  });
+});
+
+describe("eye line in the Wan prompt (Ridge at Dawn s3 grinned into the lens)", async () => {
+  const { eyeLineFor, motionPrompt } = await import("./realism");
+  it("takes the planned target, defaults to the action, and stays out when the shot asks for the lens", () => {
+    expect(eyeLineFor("Close-up, three-quarter, eyes on the sunrise over the range", "She smiles")).toBe("the sunrise over the range");
+    expect(eyeLineFor("Medium shot of her climbing", "She climbs up the rock")).toBe("the action in front of them");
+    expect(eyeLineFor("Close-up. She looks straight into the camera", "")).toBeUndefined();
+  });
+  it("the Wan prompt carries it", () => {
+    expect(motionPrompt("She smiles.", "static", undefined, undefined, { eyeLine: "the sunrise over the range" })).toMatch(/Their eyes stay on the sunrise over the range the whole time, never on the camera\./);
+  });
+});

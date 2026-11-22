@@ -54,19 +54,25 @@ describe("locked character appearance", () => {
 });
 
 describe("target length and delivered length", () => {
-  it("the planner only picks the shot count; code assigns lengths that sum exactly (R7)", () => {
+  it("the planner only picks the shot count; code assigns lengths that sum exactly (R7)", async () => {
     expect(checkTargetLength(base(), 20)).toEqual([]); // 4 shots, 20s: 3..6 shots allowed
     expect(checkTargetLength(base(), 10)[0]).toMatch(/between 2 and 3 shots/); // 4 shots can't be 3s+ each in 10s
     expect(checkTargetLength(base(), 60)[0]).toMatch(/between 8 and 20 shots/);
-    expect(checkTargetLength(base(), 20, 5)).toEqual([]); // Wan, A2.5: 4 to 6 shots of 3-5 s
-    expect(checkTargetLength(base(), 10, 5)[0]).toMatch(/between 2 and 3 shots/); // 4 shots can't be 3 s+ each in 10 s
-    expect(checkTargetLength(base(), 30, 5)[0]).toMatch(/between 6 and 10 shots/); // about one shot per 3-5 s
+    // Wan with editor handles (2026-11-22): every shot <= 4 s except the payoff (5 s)
+    expect(checkTargetLength(base(), 20, 5)[0]).toMatch(/between 5 and 6 shots/); // 4 shots can't fill 20 s at <= 4 s + one 5 s payoff
+    expect(checkTargetLength(base(), 10, 5)[0]).toMatch(/plan exactly 3 shots/); // 4 + ... + 5 needs 3; 4 shots can't be 3 s+ each
+    expect(checkTargetLength(base(), 30, 5)[0]).toMatch(/between 8 and 10 shots/);
     const timed = assignDurations(base(), 20);
     expect(timed.shots.reduce((t, x) => t + x.durationSec, 0)).toBe(20);
     expect(timed.shots.every((x) => x.durationSec >= 3 && x.durationSec <= 8)).toBe(true);
     const weighted = assignDurations({ ...base(), shots: base().shots.map((x, i) => ({ ...x, weight: i === 0 ? 3 : 1 })) }, 20);
     expect(weighted.shots.find((x) => x.order === 1)!.durationSec).toBeGreaterThan(weighted.shots.find((x) => x.order === 2)!.durationSec);
-    expect(assignDurations(base(), 20, 5).shots.every((x) => x.durationSec === 5)).toBe(true);
+    // 5 shots for 20 s on Wan: 4 s each, only the payoff (last) may run the whole 5 s clip
+    const five = { ...base(), shots: [...base().shots, { ...base().shots[0]!, id: "s5", order: 5 }] };
+    const { payoffShotId } = await import("./shotList");
+    const wan = assignDurations(five, 20, 5).shots;
+    expect(wan.reduce((a, x) => a + x.durationSec, 0)).toBe(20);
+    expect(wan.filter((x) => x.durationSec > 4).map((x) => x.id).every((id) => id === payoffShotId(five))).toBe(true);
   });
   it("reports what the provider really delivers", () => {
     expect(deliveredSeconds(base(), { mode: "free", maxClipSec: 3, smokeClipSec: null, minClipSec: 0 })).toBe(12);
@@ -113,10 +119,13 @@ describe("A2 planner rules (ROADMAP R2, R6, R7)", () => {
   });
   it("live shots at the model's native length (R7)", () => {
     const l = ShotListSchema.parse(base());
-    expect(checkTargetLength(l, 10, 5)).toEqual([]); // 2 x 5s
-    expect(checkTargetLength({ ...l, shots: [...l.shots, { ...l.shots[1]!, id: "s3", order: 3 }] }, 10, 5)).toEqual([]); // 3 shots in 10 s is fine now (A2.5)
-    expect(checkTargetLength({ ...l, shots: [l.shots[0]!] }, 10, 5)[0]).toMatch(/between 2 and 3 shots/);
-    expect(assignDurations({ ...l, shots: l.shots.map((x) => ({ ...x, durationSec: 3 })) }, 10, 5).shots.map((x) => x.durationSec)).toEqual([5, 5]);
+    const three = { ...l, shots: [...l.shots, { ...l.shots[1]!, id: "s3", order: 3 }] };
+    expect(checkTargetLength(l, 10, 5)[0]).toMatch(/plan exactly 3 shots/); // 2 x 5 s leaves no handle on the first shot
+    expect(checkTargetLength(three, 10, 5)).toEqual([]);
+    expect(checkTargetLength({ ...l, shots: [l.shots[0]!] }, 10, 5)[0]).toMatch(/plan exactly 3 shots/);
+    const lens = assignDurations(three, 10, 5).shots.map((x) => x.durationSec);
+    expect(lens.reduce((a, b) => a + b, 0)).toBe(10);
+    expect(lens.slice(0, -1).every((x) => x <= 4)).toBe(true); // handles: only the payoff (last) may use the whole clip
   });
 });
 
@@ -181,7 +190,7 @@ describe("A2.5 story & flow", () => {
   });
   it("pacing: the longest clips go to the most important beats", () => {
     const l = story();
-    expect(assignDurations(l, 13, 5).shots.map((s) => s.durationSec)).toEqual([3, 5, 5]); // 5+5+3: the hook (importance 1) gets 3
+    expect(assignDurations(l, 13, 5).shots.map((s) => s.durationSec)).toEqual([4, 4, 5]); // the payoff gets the whole 5 s clip; the rest <= 4 s (1 s handle)
   });
   it("coverage: the key moment with 3+ shots runs wide -> medium -> close", () => {
     const l = story();
@@ -245,6 +254,6 @@ describe("A2.5 reference video STRUCTURE: pacing in code", () => {
     expect(lens.every((l) => l >= 1 && l <= 5)).toBe(true);
     expect(lens[0]!).toBeGreaterThan(lens[3]!); // long shots stay longer than the quick cuts
     expect(structureShotCount(16, 15, 5)).toBe(15); // never more shots than seconds
-    expect(structureShotCount(3, 30, 5)).toBe(6); // never fewer than one 5 s clip per 5 s
+    expect(structureShotCount(3, 30, 5)).toBe(8); // never fewer than the handle minimum: payoff 5 s + 4 s shots
   });
 });
