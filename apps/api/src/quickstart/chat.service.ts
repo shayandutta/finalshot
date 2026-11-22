@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
+import { ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import type { Prisma } from "@frameloop/db";
 import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, developStoryPrompt, screenwriterRequirement, REF_SELECT_SYSTEM, refSelectPrompt, SHOTLIST_SYSTEM, WRITE_SCRIPT_SYSTEM, writeScriptPrompt } from "@frameloop/llm";
 import {
@@ -22,6 +22,7 @@ import { PipelineService } from "../pipeline/pipeline.service";
 import { PrismaService } from "../prisma.service";
 import { StorageService } from "../storage.service";
 import { QuickstartService } from "./quickstart.service";
+import { isResourceOutage, OUTAGE_NOTE, OUTAGE_TEXT } from "./outage";
 
 const now = () => new Date().toISOString();
 const msgId = () => randomUUID().slice(0, 12);
@@ -277,7 +278,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       } catch (err) {
         st.status = "error";
         st.endedAt = now();
-        st.note = (err as Error).message.slice(0, 200);
+        st.note = isResourceOutage(err) ? OUTAGE_NOTE : (err as Error).message.slice(0, 200);
         await this.persistStep(sessionId, projectId, messages, st);
         throw err;
       }
@@ -392,7 +393,9 @@ export class QuickstartChatService implements OnModuleDestroy {
       await this.pipeline?.record(projectId, "shotlist", "succeeded", `${planned.shots.length} shots`);
     } catch (err) {
       const reason = (err as Error).message;
-      messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: `I couldn't finish the plan: ${reason}. ${/quota|budget|cap reached|out until/i.test(reason) ? "Rephrasing won't help: this is a model limit, not your idea. Send it again after the reset." : "Try rephrasing, or send it again."}` });
+      const outage = isResourceOutage(err);
+      if (outage) Logger.warn(`planning stopped (resource outage): ${reason.slice(0, 400)}`, "Chat");
+      messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: outage ? OUTAGE_TEXT : `I couldn't finish the plan: ${reason}. Try rephrasing, or send it again.` });
       await this.save(sessionId, { messages, status: previous ? "ready" : "failed" });
     }
     await this.emit({ type: "plan.ready", projectId, sessionId });
