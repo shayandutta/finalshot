@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { characterDescription, checkShotList, eyeLineFor, identityIds, ShotListSchema, stableJson, type ShotList } from "@frameloop/shared";
+import { characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, ShotListSchema, stableJson, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -175,6 +175,21 @@ async function setParams(tx: Tx, node: NodeRow, params: Record<string, unknown>)
   if (stableJson(next) !== stableJson(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
 }
 
+/**
+ * PHASE 4 free continuity option (docs/EDITOR_PASS.md §7, behind CONTINUITY_LAST_FRAME=1): a shot that
+ * continues the previous one gets the edge previous shot_video -> its shot_keyframe, so the DAG makes the
+ * previous clip first and the keyframe is drawn from its trimmed last frame. The plan field itself never
+ * enters node params (they are hashed): only the continuing shot's keyframe (and what follows from it)
+ * gets a new hash, never every shot. Stale edges go first, so a reordered plan can never form a cycle.
+ */
+async function syncContinuityEdges(tx: Tx, projectId: string, shots: ShotList["shots"], keyframes: { id: string; type: string }[], videos: { id: string; type: string }[], on: boolean) {
+  const want = on ? shots.flatMap((sh, i) => (i > 0 && sh.continues && shots[i - 1]!.locationId === sh.locationId ? [{ from: videos[i - 1]!, to: keyframes[i]! }] : [])) : [];
+  const existing = await tx.edge.findMany({ where: { projectId, from: { type: "shot_video" }, to: { type: "shot_keyframe" } } });
+  const stale = existing.filter((e) => !want.some((w) => w.from.id === e.fromNodeId && w.to.id === e.toNodeId));
+  if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale.map((e) => e.id) } } });
+  for (const w of want) if (!existing.some((e) => e.fromNodeId === w.from.id && e.toNodeId === w.to.id)) await connectIn(tx, projectId, w.from, w.to);
+}
+
 async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
   const nodes = await tx.node.findMany({ where: { projectId }, orderBy: { createdAt: "asc" } });
   const edges = await tx.edge.findMany({ where: { projectId } });
@@ -229,6 +244,7 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
   const free = pairs.filter((p) => !claimed.has(p.video.id) && !p.video.planKey); // legacy nodes without ids: by position
   for (const sh of shots) if (!byId.get(sh.id) && free.length) { const p = free.shift()!; claimed.add(p.video.id); byId.set(sh.id, p); }
   const videos: { id: string; type: string }[] = [];
+  const keyframes: { id: string; type: string }[] = [];
   for (const shot of shots) {
     const old = byId.get(shot.id);
     let kf: { id: string; type: string }, video: { id: string; type: string };
@@ -253,7 +269,9 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale.map((e) => e.id) } } });
     for (const w of want) if (!into.some((e) => e.fromNodeId === w.id)) await connectIn(tx, projectId, w, kf);
     videos.push(video);
+    keyframes.push(kf);
   }
+  await syncContinuityEdges(tx, projectId, shots, keyframes, videos, continuityLastFrameOn(process.env));
   // shots the new plan dropped
   await remove(pairs.filter((p) => !claimed.has(p.video.id)).flatMap((p) => [p.video.id, ...(p.keyframe ? [p.keyframe.id] : [])]));
 
