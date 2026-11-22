@@ -37,7 +37,9 @@
     "golden:calibrate-pairs": "pnpm --filter @frameloop/worker golden:calibrate-pairs --",
     "preflight": "node scripts/preflight.mjs",
     "auto-resume": "scripts/auto-resume.sh",
-    "spend": "node scripts/spend.mjs"
+    "spend": "node scripts/spend.mjs",
+    "busy": "node scripts/busy.mjs",
+    "build:safe": "node scripts/busy.mjs --build"
   },
   "devDependencies": {
     "@prisma/client": "6.19.3",
