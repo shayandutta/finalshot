@@ -22,6 +22,9 @@ Use (inside an app file):
       @modal.enter()
       def load(self):
           self.guarded_load(self._load)        # registers + heartbeats, counts failed starts
+      @modal.exit()
+      def stop(self):
+          self.mark_stopped()                  # /usage stops counting it as running
       @modal.method()
       def run(self, ...):
           self.ready()                         # raises at once if the load failed / app disabled
@@ -36,6 +39,7 @@ import modal
 
 METER = "frameloop-gpu-meter"
 HEARTBEAT_S = 5
+RUNNING_FRESH_S = 15  # a container counts as running only if it beat within this window (3 beats)
 FAILED_STARTS_TO_STOP = 2
 STARTUP_TIMEOUT_S = 600  # image pull + weights load; a start slower than this is a failure
 
@@ -67,13 +71,18 @@ class Metered:
                  "last": self._started, "state": "starting", "day": time.strftime("%Y-%m-%d", time.gmtime())}
         d[self._key] = entry
 
+        self._stopped = False
+
         def beat():
-            while True:
+            while not self._stopped:
                 time.sleep(HEARTBEAT_S)
+                if self._stopped:
+                    return
                 try:
                     cur = d.get(self._key) or entry
                     cur["last"] = time.time()
-                    d[self._key] = cur
+                    if not self._stopped:  # mark_stopped() may have run while we read
+                        d[self._key] = cur
                 except Exception:  # noqa: BLE001
                     pass
 
@@ -106,6 +115,13 @@ class Metered:
         except Exception:  # noqa: BLE001
             pass
 
+    def mark_stopped(self):
+        """Call from @modal.exit: the container is shutting down, so /usage stops counting it as running.
+        Stops the heartbeat first so a late beat cannot revive the entry."""
+        self._stopped = True
+        if getattr(self, "_key", None):
+            self._mark("stopped")
+
     def ready(self):
         if self.load_error:
             raise RuntimeError(f"model not loaded: {self.load_error}")
@@ -131,6 +147,13 @@ def container_spend(app_names=None, since: float = 0.0, scaledown: int = 30, now
         total += usd
         rows.append({**v, "key": k, "usd": round(usd, 4), "seconds": round(end - v["start"], 1)})
     return total, rows
+
+
+def count_running(rows: list, now: float | None = None, fresh_s: float = RUNNING_FRESH_S) -> int:
+    """Containers that are really up: state starting/ready AND a heartbeat within `fresh_s` seconds.
+    A container killed without its exit hook keeps state "ready" but stops beating, so it drops out."""
+    now = now or time.time()
+    return sum(1 for r in rows if r.get("state") in ("starting", "ready") and now - float(r.get("last", r.get("start", 0))) <= fresh_s)
 
 
 class GuardStop(RuntimeError):

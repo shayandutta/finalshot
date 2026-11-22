@@ -22,7 +22,7 @@ import time
 
 import modal
 
-from guard import GuardStop, Metered, Watchdog, _meter, container_spend, gpu_kwargs
+from guard import GuardStop, Metered, Watchdog, _meter, container_spend, count_running, gpu_kwargs
 
 app = modal.App("frameloop-video")
 weights = modal.Volume.from_name("frameloop-weights", create_if_missing=True)
@@ -114,6 +114,10 @@ class Ltx2(Metered):
     def load(self):
         self.guarded_load(self._load)
 
+    @modal.exit()
+    def stop(self):
+        self.mark_stopped()
+
     def _load(self):
         import torch
         from diffusers import LTX2ImageToVideoPipeline
@@ -163,6 +167,10 @@ class Wan22(Metered):
     @modal.enter()
     def load(self):
         self.guarded_load(self._load)
+
+    @modal.exit()
+    def stop(self):
+        self.mark_stopped()
 
     def _load(self):
         import torch
@@ -221,6 +229,10 @@ class Klein4b(Metered):
     @modal.enter()
     def load(self):
         self.guarded_load(self._load)
+
+    @modal.exit()
+    def stop(self):
+        self.mark_stopped()
 
     def _load(self):
         import torch
@@ -310,7 +322,7 @@ def api():
         """Budget guard: worst-case GPU $ of this app's containers started since `since` (unix s), from
         container start (meter + heartbeats), so callers can stop on real GPU time."""
         total, rows = container_spend([APP_NAME], since=since)
-        return {"usd": round(total, 4), "containers": len(rows), "running": sum(1 for r in rows if r.get("state") in ("starting", "ready"))}
+        return {"usd": round(total, 4), "containers": len(rows), "running": count_running(rows)}
 
     @web.get("/result/{call_id}")
     def result(call_id: str):
