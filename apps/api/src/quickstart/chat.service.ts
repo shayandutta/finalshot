@@ -392,7 +392,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       await this.pipeline?.record(projectId, "shotlist", "succeeded", `${planned.shots.length} shots`);
     } catch (err) {
       const reason = (err as Error).message;
-      messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: `I couldn't finish the plan: ${reason}. Try rephrasing, or send it again.` });
+      messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: `I couldn't finish the plan: ${reason}. ${/quota|budget|cap reached|out until/i.test(reason) ? "Rephrasing won't help: this is a model limit, not your idea. Send it again after the reset." : "Try rephrasing, or send it again."}` });
       await this.save(sessionId, { messages, status: previous ? "ready" : "failed" });
     }
     await this.emit({ type: "plan.ready", projectId, sessionId });

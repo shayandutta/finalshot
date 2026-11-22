@@ -94,7 +94,7 @@ export class ClaudeTransport implements LlmTransport {
     if (out) throw new ModelExhaustedError(this.opts.model, out, "marked out in the quota registry");
     if (this.opts.capUsd !== undefined && this.opts.spentUsd) {
       const spent = this.opts.spentUsd();
-      if (spent >= this.opts.capUsd) throw new BudgetExceededError(spent, this.opts.capUsd);
+      if (spent >= this.opts.capUsd) throw new BudgetExceededError(spent, this.opts.capUsd, "Claude daily cap reached (all projects, today, CLAUDE_MAX_USD)");
     }
     const model = this.opts.model;
     const content: Anthropic.Beta.BetaContentBlockParam[] = [
@@ -195,8 +195,15 @@ export class FallbackTransport implements LlmTransport {
     } catch (err) {
       if (!isGeminiUnavailable(err)) throw err;
       this.fallbacks++;
-      this.onFallback?.(req.purpose, String((err as Error).message ?? err).slice(0, 200));
-      return this.fallback.complete({ ...req, model: undefined, quickFail: undefined });
+      const why = String((err as Error).message ?? err).slice(0, 200);
+      this.onFallback?.(req.purpose, why);
+      try {
+        return await this.fallback.complete({ ...req, model: undefined, quickFail: undefined });
+      } catch (fallbackErr) {
+        // say BOTH reasons: "Claude capped" alone hides that Gemini is the one that is out (same error class kept)
+        if (fallbackErr instanceof Error) fallbackErr.message = `Gemini is unavailable (${why}) and the fallback failed: ${fallbackErr.message}`;
+        throw fallbackErr;
+      }
     }
   }
 }

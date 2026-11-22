@@ -45,10 +45,10 @@ export interface LlmErrorEvent {
   final: boolean; // true = the call gave up and the error goes to the caller
 }
 
-/** The project hit MAX_LLM_SPEND_USD. */
+/** A spend cap was hit: the project's MAX_LLM_SPEND_USD, or (scope given) another cap such as Claude's daily cap. */
 export class BudgetExceededError extends Error {
-  constructor(spentUsd: number, maxUsd: number) {
-    super(`LLM budget reached for this project: $${spentUsd.toFixed(4)} of $${maxUsd} spent`);
+  constructor(spentUsd: number, maxUsd: number, scope = "LLM budget reached for this project") {
+    super(`${scope}: $${spentUsd.toFixed(4)} of $${maxUsd} spent`);
     this.name = "BudgetExceededError";
   }
 }

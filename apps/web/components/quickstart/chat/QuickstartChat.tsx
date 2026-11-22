@@ -188,7 +188,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                       // eslint-disable-next-line @next/next/no-img-element
                       <img key={a.id} src={a.url} alt="reference" className="h-16 w-16 rounded-lg object-cover" />
                     ))}</div>}
-                    <p className="max-w-[80%] rounded-full bg-ink-2 px-5 py-2.5 text-[15px]">{m.text}</p>
+                    <p className="max-w-[80%] whitespace-pre-wrap rounded-[22px] bg-ink-2 px-5 py-3 text-[15px] leading-relaxed">{m.text}</p>
                   </div>
                 );
                 if (m.kind === "steps") return <AgentStepCard key={m.id} msg={m} />;

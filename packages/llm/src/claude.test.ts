@@ -108,6 +108,17 @@ describe("quota fallback: Gemini first, Claude when Gemini is out of quota or ov
     }
     expect(seen).toEqual([true, true]);
   });
+  it("when the fallback fails too, the error names both: Gemini out AND the Claude cap (class kept)", async () => {
+    const t = new FallbackTransport(
+      { name: "gemini", complete: async () => { throw new QuotaExceededError("gemini-3.5-flash is out until 2026-11-23T08:00 UTC: daily quota"); } },
+      new ClaudeTransport({ model: "claude-sonnet-5-5", client: fake([{}]).client, capUsd: 0.5, spentUsd: () => 4.194 }),
+    );
+    const err = await t.complete(req).catch((e) => e);
+    expect(err).toBeInstanceOf(BudgetExceededError);
+    expect(err.message).toMatch(/Gemini is unavailable \(gemini-3.5-flash is out until .*daily quota\)/);
+    expect(err.message).toMatch(/Claude daily cap reached \(all projects, today, CLAUDE_MAX_USD\): \$4.1940 of \$0.5/);
+    expect(err.message).not.toMatch(/for this project/);
+  });
   it("any other error is thrown, never hidden by the fallback", async () => {
     const t = new FallbackTransport({ name: "gemini", complete: async () => { throw new Error("400 bad request"); } }, { name: "claude", complete: async () => reply("claude") });
     await expect(t.complete(req)).rejects.toThrow(/400/);
