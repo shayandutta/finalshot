@@ -7,7 +7,8 @@ import { publish } from "../events";
 import { extractFrames, keyframeSimilarity } from "../media/frames";
 import { judgeShot } from "./judge";
 import { loadReferences } from "./references";
-import { CLIP_FRAMES, clipJudgeInput } from "./clipCheck";
+import { CLIP_FRAMES, clipFailed, clipJudgeInput } from "./clipCheck";
+import type { TakeCheck } from "./retake";
 import { fullError } from "../generation/finalize";
 
 /** How long to wait before retrying when the free LLM quota is used up. */
@@ -100,6 +101,13 @@ export function clipJudgeRecord(c: ClipCheck) {
     judgedBy: c.judgedBy, judgeModel: c.verdict.model ?? null, judgeVersion: CLIP_JUDGE_VERSION, frames: CLIP_FRAMES, cached: c.cached,
     score: c.verdict.score, reason: c.verdict.reason, ...(c.verdict.clip ? { clipProblems: c.verdict.clip.hard } : {}),
   };
+}
+
+/** What the CLIP_RETAKE rule needs from a clip check. */
+export function takeCheckOf(c: ClipCheck): TakeCheck {
+  const v = c.verdict;
+  const clipHard = v.clip?.hard.length ?? 0;
+  return { failed: clipFailed(v), score: v.score, hard: clipHard + (v.score === "red" && clipHard === 0 ? 1 : 0), soft: v.clip?.soft.length ?? 0, reason: v.reason, judgedBy: c.judgedBy };
 }
 
 /** The continuity job: check the node's current clip, store the verdict, publish the badge. */

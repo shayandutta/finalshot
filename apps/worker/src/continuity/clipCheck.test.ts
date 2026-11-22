@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { END_MARGIN_SEC, extractFrames, frameTimes } from "../media/frames";
 import { CLIP_FRAMES, clipFailed, clipJudgeInput } from "./clipCheck";
 import { judgeShot } from "./judge";
-import { clipJudgeRecord, stored, type ClipCheck } from "./processor";
+import { clipJudgeRecord, stored, takeCheckOf, type ClipCheck } from "./processor";
 
 const run = promisify(execFile);
 
@@ -148,5 +148,12 @@ describe("what is stored (item 8: judged by)", () => {
   it("the job record says who judged", () => {
     const c: ClipCheck = { verdict: v as never, cacheKey: "k", framesKeys: [], cached: false, judgedBy: "claude" };
     expect(clipJudgeRecord(c)).toMatchObject({ judgedBy: "claude", judgeModel: "claude-sonnet-5-5", frames: CLIP_FRAMES, score: "red", clipProblems: ["x"] });
+  });
+  it("the retake rule sees a failed clip with its hard problems; red for another reason counts as one", () => {
+    const c: ClipCheck = { verdict: v as never, cacheKey: "k", framesKeys: [], cached: false, judgedBy: "claude" };
+    expect(takeCheckOf(c)).toEqual({ failed: true, score: "red", hard: 1, soft: 0, reason: "clip: x", judgedBy: "claude" });
+    const { clip: _c, ...noClip } = v;
+    expect(takeCheckOf({ ...c, verdict: { ...noClip, reason: "not a photograph" } as never }).hard).toBe(1);
+    expect(takeCheckOf({ ...c, verdict: { ...noClip, score: "amber" } as never }).failed).toBe(false);
   });
 });

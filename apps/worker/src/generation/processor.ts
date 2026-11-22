@@ -1,6 +1,8 @@
 import { KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { probeVideo } from "../media/frames";
-import { imageSizeFor, videoSizeFor } from "@frameloop/shared";
+import { clipRetakeOn, imageSizeFor, videoSizeFor } from "@frameloop/shared";
+import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
+import { retakeOnce } from "../continuity/retake";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
@@ -189,6 +191,41 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     }
     return { out, gate };
   };
+  /** Check a finished clip; failed -> one retake (another seed); failed twice -> the better take, flagged. */
+  const clipRetake = async (first: Generated): Promise<Generated> => {
+    const check = async (take: Generated, n: 1 | 2) => {
+      try {
+        const c = await checkClip(deps, { projectId: job.projectId, videoNodeId: job.nodeId, video: take.bytes, jobId: `${job.id}-take${n}` });
+        // stored, so the continuity job on the kept take is a cache hit (no second judge call)
+        await prisma.continuityResult.create({ data: clipResultData(job.nodeId, job.id, c) });
+        log.info({ take: n, providerJobId: take.id, score: c.verdict.score, judgedBy: c.judgedBy, clipProblems: c.verdict.clip?.hard ?? [] }, `clip take ${n} checked (judged by ${c.judgedBy})`);
+        return takeCheckOf(c);
+      } catch (err) {
+        // the judge is out (quota) or failed: never fail a paid clip for it; no retake decision from this take
+        log.warn({ take: n, err: (err as Error).message }, "clip check before keeping the take failed: kept without a retake decision");
+        return null;
+      }
+    };
+    const r = await retakeOnce(first, check, async (why) => {
+      log.warn({ reason: why.reason, judgedBy: why.judgedBy }, "clip failed its check, retaking once");
+      await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Clip check: ${why.reason}. Making it again once.` });
+      const base = await buildInput();
+      // a retake the provider could not make keeps the first take (never a living still instead of a real clip)
+      return generate({ ...base, seed: (base.seed + 7919) % 2_147_483_647 }, { clipRetake: true }).catch((err: Error) => {
+        log.warn({ err: err.message }, "clip retake failed at the provider: keeping the first take");
+        return first;
+      });
+    });
+    const request = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as Record<string, unknown>;
+    const takes = r.checks.map((c, i) => (c ? { take: i + 1, ...c } : { take: i + 1, unchecked: true }));
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, clipTakes: takes, clipKept: { take: r.keptTake, retook: r.retook, flagged: r.flagged } } as never } });
+    if (r.flagged) {
+      const kept = r.checks[r.keptTake - 1];
+      log.warn({ keptTake: r.keptTake, takes }, "clip failed its check twice: kept the better take (flagged)");
+      await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Clip still has problems after one retake: kept the better take (${kept?.reason ?? ""})` });
+    }
+    return r.kept;
+  };
   const saveGates = async (tries: Gate[]) => {
     const request = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as Record<string, unknown>;
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, gate: tries.map(gateRecord) } } }); // item 8: each try says who judged it
@@ -273,6 +310,13 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     }
     await saveGates(tries);
     if (!gate.ok && job.node.type !== "location_ref") throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${gate.problems.join("; ")}`);
+  }
+  // CLIP_RETAKE=1 (item 4, off by default): a clip that fails its check is made again ONCE on this same path
+  // (generate: same adapter, same guard, both takes' cost in attemptCost). Never on a re-entry after the retake was
+  // sent (request.clipRetake): a crashed job polls that retake again instead of paying for a third clip.
+  if (job.node.type === "shot_video" && adapter.capabilities.kind === "video" && job.node.modelId !== STILL_MODEL_ID && clipRetakeOn(process.env)
+    && !(job.request as { clipRetake?: unknown } | null)?.clipRetake) {
+    out = await clipRetake(out);
   }
   }
 
