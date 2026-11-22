@@ -103,12 +103,28 @@ export function bodyCountFields(r: BodyCountReply): { animals: number; creatures
   return { animals: r.animals.length, creatures: r.animals.map((a) => ({ item: a.kind, count: 1, heads: a.heads, bodies: a.bodies, legs: a.legs, expectedLegs: a.expectedLegs, whole: a.whole, reason: a.reason.slice(0, 160) })) };
 }
 
+/** Part A4 (Lantern Keeper): where the main subject sits, which way it faces, the size and the camera height. */
+export const CompositionSchema = z.object({
+  subject: z.enum(["left", "centre", "right", "none"]),
+  facing: z.enum(["left", "right", "camera", "away", "none"]),
+  size: z.enum(["wide", "medium", "close"]),
+  height: z.enum(["low", "eye", "high"]),
+});
+export type Composition = z.infer<typeof CompositionSchema>;
+
+/** Two consecutive keyframes with the same subject third, facing, size and camera height repeat the framing. Pure. */
+export function sameComposition(a?: Composition, b?: Composition): boolean {
+  return !!a && !!b && a.subject !== "none" && a.subject === b.subject && a.facing === b.facing && a.size === b.size && a.height === b.height;
+}
+
 export const ContinuityReplySchema = z.object({
   medium: z.enum(MEDIUMS),
   mediumConsistent: z.boolean(), // false if any frame is drawn in a different medium/style than the others
   people: z.number().int().min(0).max(20), // human figures in the busiest frame; every visible copy counts
   samePersonRepeated: z.boolean(), // the same person appears more than once in one frame (copied front/side/back layout)
   interior: z.boolean(), // the frames show an indoor space (a room, even with a window to the outside)
+  // Part A4: the keyframe's composition, described (pixel similarity missed Lantern's repeated framing)
+  composition: CompositionSchema.optional(),
   checks: z.object({
     ...(Object.fromEntries(CHECKS.map((c) => [c, check])) as Record<CheckName, typeof check>),
     // framing: framed differently from the previous shot; emotion: the face shows the planned emotion;
@@ -167,6 +183,7 @@ export interface ShotVerdict {
   checks?: Checks; // judge v3: the yes/no answers with reasons
   accessories?: { item: string; answer: "yes" | "no"; reason: string }[];
   objects?: ObjectCount[]; // judge v14: how many of each planned hero object the frame shows
+  composition?: Composition; // Part A4
   animals?: number; // judge v16: every animal in the frame (compared with the plan by the gate)
   creatures?: CreatureCount[]; // judge v16: copies, heads, bodies, legs of each planned person/animal counted
   people: number;
@@ -302,6 +319,7 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
     checks: c,
     ...(reply.accessories ? { accessories: reply.accessories } : {}),
     ...(reply.objects ? { objects: reply.objects } : {}),
+    ...(reply.composition ? { composition: reply.composition } : {}),
     ...(reply.animals !== undefined ? { animals: reply.animals } : {}),
     ...(reply.creatures ? { creatures: reply.creatures } : {}),
     people: reply.people,

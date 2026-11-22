@@ -1,6 +1,6 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, type BodyCountReply, type KeyframeGateOpts, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -84,6 +84,7 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     location: location?.image,
     characters: c.sheets.map((s) => text(s.params)),
     locationText: location ? text(location.params) : undefined,
+    composition: true, // Part A4: compared with the previous shot's
     // Part A2/A3 (Lantern Keeper): the keyframe must be in THIS shot's place and at THIS shot's time and light
     ...(location || params.firstFrame ? { placeTruth: [params.firstFrame, location ? `${String(location.params.name ?? "")}: ${text(location.params)}` : ""].filter(Boolean).join(" | ") } : {}),
     ...(params.light || location?.params.light ? { lightTruth: String(params.light ?? location?.params.light) } : {}),
@@ -141,6 +142,9 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
     throw err;
   }
   const problems = keyframeGateProblems(verdict, planned, gateOpts);
+  // Part A4 (Lantern Keeper): the same subject third, facing, size and camera height as the shot right before = regenerate
+  const prevComp = await previousComposition(deps, args.node);
+  if (sameComposition(verdict.composition, prevComp)) problems.push(`composition doesn't match the plan: it repeats the previous shot (subject ${prevComp!.subject} third, facing ${prevComp!.facing}, ${prevComp!.size}, ${prevComp!.height} camera): move the subject, change the size or the angle`);
   // R3 distinctness (programmatic): never the same picture as another shot of this film
   const duplicateOf = await duplicateOfOther(deps, args.node, args.image);
   if (duplicateOf) problems.push(`the same picture as another shot (composition ${duplicateOf.similarity.toFixed(2)}): change size, angle or placement`);
@@ -203,6 +207,15 @@ export async function priorStateFor(deps: Deps, node: Node): Promise<string | un
   const shots = ((session?.plan ?? null) as { shots?: { id: string; endState?: string }[] } | null)?.shots ?? [];
   const endState = shots.find((s) => s.id === prev.node.planKey)?.endState;
   return endState ? String(endState) : undefined;
+}
+
+/** Part A4: the composition the judge described for the shot right before this one (any place), from its gate record. */
+async function previousComposition(deps: Deps, node: Node): Promise<Composition | undefined> {
+  const [first] = await earlierShots(deps, node);
+  if (!first) return undefined;
+  const job = await deps.prisma.job.findFirst({ where: { nodeId: first.node.id, kind: "generation" }, orderBy: { createdAt: "desc" }, select: { request: true } });
+  const gate = (job?.request as { gate?: { composition?: Composition }[] } | null)?.gate;
+  return gate?.filter((g) => g.composition).at(-1)?.composition;
 }
 
 async function previousShotImage(deps: Deps, node: Node): Promise<Buffer | undefined> {
@@ -320,11 +333,11 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 }
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
-export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop) doesn't match the plan|^accessory missing|^prop missing/.test(p);
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition) doesn't match the plan|^accessory missing|^prop missing/.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
-  const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior } = v;
-  return { ok: problems.length === 0, problems, hard: problems.some((p) => !isSoftProblem(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, ...(objects ? { objects } : {}), model, shotMatch, interior } };
+  const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition } = v;
+  return { ok: problems.length === 0, problems, hard: problems.some((p) => !isSoftProblem(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, ...(objects ? { objects } : {}), ...(composition ? { composition } : {}), model, shotMatch, interior } };
 }
 
 /** On with a real judge. Canned fixture replies cannot count people, so mock runs skip it unless KEYFRAME_GATE=1 (tests). */

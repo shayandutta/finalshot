@@ -23,6 +23,7 @@ export interface JudgeInput {
   surface?: string; // what the place/surface must be
   place?: string; // location plates: the setting it must be, as ONE coherent place and terrain
   placeTruth?: string; // Part A2: this shot's own place (hard)
+  composition?: boolean; // Part A4: describe the composition
   lightTruth?: string; // Part A3: this shot's planned time and light (hard)
   lens?: boolean; // close/medium shots of people: wide-angle distortion / low-angle close face
   gaze?: string; // planned gaze (nobody looks into the camera unless asked)
@@ -75,6 +76,7 @@ function judgeParts(input: JudgeInput) {
     surface: input.surface,
     place: input.place,
     placeTruth: input.placeTruth,
+    composition: input.composition,
     lightTruth: input.lightTruth,
     lens: input.lens,
     gaze: input.gaze,

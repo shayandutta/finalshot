@@ -90,6 +90,9 @@ Only when the plan below asks for them (otherwise leave them out):
   torn, a poured glass stays poured)? An object back in its earlier state is "no".
 - samePerson: is the main person the SAME PERSON as in the PREVIOUS SHOT image (same face shape, age,
   features, hair)? A different face, even in the same clothes, is "no". "n/a" when either has nobody.
+COMPOSITION (only when asked: "composition"): {"subject": "left"|"centre"|"right"|"none" (the main subject's third),
+"facing": "left"|"right"|"camera"|"away"|"none" (which way it faces in the frame), "size": "wide"|"medium"|"close",
+"height": "low"|"eye"|"high" (the camera height)}. Describe what the image shows, not the plan.
 - placeTruth: is the frame set in THIS SHOT'S PLACE as described under THIS SHOT'S PLACE? A different kind of
   place (water where the place is rock or a cliff, a garden where it is the front of a building, a forest where it
   is open ground) is "no", even when it looks like another shot of the film.
@@ -163,6 +166,8 @@ export interface ContinuityPromptInput {
   place?: string;
   /** Part A2: this shot's own place (its setting + its location), answer "placeTruth" */
   placeTruth?: string;
+  /** Part A4: describe the composition (answer "composition") */
+  composition?: boolean;
   /** Part A3: this shot's planned time and light, answer "lightTruth" */
   lightTruth?: string;
   /** close/medium shots of people: ask "lens" (wide-angle distortion / low-angle close face) */
@@ -207,6 +212,7 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.surface ? [`PLACE AND SURFACE (answer "surface"): ${input.surface}`] : []),
     ...(input.place ? [`THE SETTING, ONE PLACE AND ONE TERRAIN (answer "onePlace"): ${input.place}`] : []),
     ...(input.placeTruth ? [`THIS SHOT'S PLACE (answer "placeTruth"): ${input.placeTruth}`] : []),
+    ...(input.composition ? ['Answer "composition" for this frame.'] : []),
     ...(input.lightTruth ? [`THIS SHOT'S PLANNED TIME AND LIGHT (answer "lightTruth"): ${input.lightTruth}`] : []),
     ...(input.lens ? ["A close or medium shot of a person: answer \"lens\" (natural portrait lens, no wide-angle distortion)."] : []),
     ...(input.gaze ? [`PLANNED GAZE (answer "gaze"): ${input.gaze}`] : []),
