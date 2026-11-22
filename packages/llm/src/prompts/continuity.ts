@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v16"; // v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v17"; // v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -90,6 +90,12 @@ Only when the plan below asks for them (otherwise leave them out):
   torn, a poured glass stays poured)? An object back in its earlier state is "no".
 - samePerson: is the main person the SAME PERSON as in the PREVIOUS SHOT image (same face shape, age,
   features, hair)? A different face, even in the same clothes, is "no". "n/a" when either has nobody.
+- placeTruth: is the frame set in THIS SHOT'S PLACE as described under THIS SHOT'S PLACE? A different kind of
+  place (water where the place is rock or a cliff, a garden where it is the front of a building, a forest where it
+  is open ground) is "no", even when it looks like another shot of the film.
+- lightTruth: does the light match THIS SHOT'S PLANNED TIME AND LIGHT? Daylight or a bright sky for a dusk, blue
+  hour or night shot, a warm low sun for an overcast or blue-dusk shot, or a light source the plan does not have
+  is "no". Name the time of day you see in the reason.
 - onePlace: is this ONE coherent place with ONE terrain that matches the setting described, INCLUDING THE
   GROUND IN THE FOREGROUND? Look at the ground nearest the camera (the bottom of the frame) and name it in
   the reason: the described terrain must fill it; a road, a car park, a lookout platform, a flat paved or
@@ -155,6 +161,10 @@ export interface ContinuityPromptInput {
   surface?: string;
   /** location plates: the setting, as one coherent place and terrain (answer "onePlace") */
   place?: string;
+  /** Part A2: this shot's own place (its setting + its location), answer "placeTruth" */
+  placeTruth?: string;
+  /** Part A3: this shot's planned time and light, answer "lightTruth" */
+  lightTruth?: string;
   /** close/medium shots of people: ask "lens" (wide-angle distortion / low-angle close face) */
   lens?: boolean;
   /** the planned gaze ("nobody looks into the camera" / "looks into the camera") */
@@ -196,6 +206,8 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.emotion ? [`PLANNED EMOTION (answer "emotion"): ${input.emotion}`] : []),
     ...(input.surface ? [`PLACE AND SURFACE (answer "surface"): ${input.surface}`] : []),
     ...(input.place ? [`THE SETTING, ONE PLACE AND ONE TERRAIN (answer "onePlace"): ${input.place}`] : []),
+    ...(input.placeTruth ? [`THIS SHOT'S PLACE (answer "placeTruth"): ${input.placeTruth}`] : []),
+    ...(input.lightTruth ? [`THIS SHOT'S PLANNED TIME AND LIGHT (answer "lightTruth"): ${input.lightTruth}`] : []),
     ...(input.lens ? ["A close or medium shot of a person: answer \"lens\" (natural portrait lens, no wide-angle distortion)."] : []),
     ...(input.gaze ? [`PLANNED GAZE (answer "gaze"): ${input.gaze}`] : []),
     ...(input.priorState ? [`EARLIER IN THIS SCENE (answer "props": objects keep this state): ${input.priorState}`] : []),

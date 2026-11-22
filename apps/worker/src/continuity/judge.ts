@@ -22,6 +22,8 @@ export interface JudgeInput {
   emotion?: string; // the user's emotion words the face must show
   surface?: string; // what the place/surface must be
   place?: string; // location plates: the setting it must be, as ONE coherent place and terrain
+  placeTruth?: string; // Part A2: this shot's own place (hard)
+  lightTruth?: string; // Part A3: this shot's planned time and light (hard)
   lens?: boolean; // close/medium shots of people: wide-angle distortion / low-angle close face
   gaze?: string; // planned gaze (nobody looks into the camera unless asked)
   priorState?: string; // what earlier shots at this place left behind
@@ -72,6 +74,8 @@ function judgeParts(input: JudgeInput) {
     emotion: input.emotion,
     surface: input.surface,
     place: input.place,
+    placeTruth: input.placeTruth,
+    lightTruth: input.lightTruth,
     lens: input.lens,
     gaze: input.gaze,
     priorState: input.priorState,

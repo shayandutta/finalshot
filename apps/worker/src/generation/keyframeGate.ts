@@ -45,10 +45,10 @@ export const ONE_HUE_SHARE = 0.92;
 /** What a keyframe's judge call needs from the graph: the node's params, its reference parents, the previous shot. */
 export interface KeyframeJudgeContext {
   image: Buffer;
-  params: { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string; camera?: string; others?: string[] };
+  params: { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string; camera?: string; others?: string[]; light?: string };
   /** character_sheet parents (people, and the hero objects / products / vehicles the shot plans); image when generated */
   sheets: { params: { description?: string; kind?: string }; image?: Buffer }[];
-  location?: { params: { description?: string; name?: string; interior?: boolean; crowd?: boolean }; image?: Buffer };
+  location?: { params: { description?: string; name?: string; interior?: boolean; crowd?: boolean; light?: string }; image?: Buffer };
   previous?: Buffer; // the shot just before, at the same place
   priorState?: string;
   model?: string;
@@ -84,6 +84,9 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     location: location?.image,
     characters: c.sheets.map((s) => text(s.params)),
     locationText: location ? text(location.params) : undefined,
+    // Part A2/A3 (Lantern Keeper): the keyframe must be in THIS shot's place and at THIS shot's time and light
+    ...(location || params.firstFrame ? { placeTruth: [params.firstFrame, location ? `${String(location.params.name ?? "")}: ${text(location.params)}` : ""].filter(Boolean).join(" | ") } : {}),
+    ...(params.light || location?.params.light ? { lightTruth: String(params.light ?? location?.params.light) } : {}),
     action: String(params.action ?? ""),
     shotPlan: params.firstFrame, // R3: judged against its own planned first frame
     plannedPeople: planned,
