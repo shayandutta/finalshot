@@ -1,5 +1,5 @@
-import { KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
-import { probeVideo } from "../media/frames";
+import { KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
+import { clipFrameAt, probeVideo } from "../media/frames";
 import { CANCELLED_BY_USER, clipRetakeOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
 import { retakeOnce } from "../continuity/retake";
@@ -10,7 +10,7 @@ import { completeJob, failJob } from "./finalize";
 import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
 import { gateKeyframe, gateRecord, JudgeQuotaError, keyframeGateOn, priorStateFor } from "./keyframeGate";
-import { gateTries, parentState, referenceRetryLine, thirdTry, whenAllTriesFail } from "./referencePolicy";
+import { gateTries, parentState, referenceRetryLine, stateConflictRefs, thirdTry, whenAllTriesFail } from "./referencePolicy";
 import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
 import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
@@ -99,7 +99,11 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // ViMax portraits: a back view (chosen for a shot seen from behind) goes in whole for hair and
   // clothes; a front/side view only as a face crop; facing away never gets a face
   const viewOf = (p: { params: unknown }) => String((p.params as { view?: string }).view ?? "front");
-  const usedRefs = keyframe && kp.facing === "away" ? refNodes.filter((p) => !isPerson(p) || viewOf(p) === "back") : refNodes;
+  const facingRefs = keyframe && kp.facing === "away" ? refNodes.filter((p) => !isPerson(p) || viewOf(p) === "back") : refNodes;
+  // Part 2 item 4 (Red Umbrella): a hero object whose start state differs from its reference (open reference, closed
+  // shot) is NOT sent as an image (the model drew both); the compiled prompt describes it in its start state
+  const stateDropped = keyframe ? stateConflictRefs((job.node.params as { spec?: ResolvedSpec }).spec, facingRefs) : [];
+  const usedRefs = facingRefs.filter((p) => !stateDropped.includes(p));
   // PHASE 4 (CONTINUITY_LAST_FRAME=1): a continuing shot's keyframe starts from the previous shot's trimmed
   // last frame (made once per job, reused by the retries)
   let lastFrameMemo: Promise<LastFrame | undefined> | undefined;
@@ -117,7 +121,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const images = lastFrame ? [lastFrame.png, ...own] : own;
     // a failed location image still gives its description (text only, no "Image N" line)
     const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
-    return buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(lastFrame ? { lastFrame: true } : {}) });
+    return buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(lastFrame ? { lastFrame: true } : {}) });
   };
 
   /** submit (with the exact request stored) -> poll -> download. */
@@ -125,7 +129,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const referenceAssetKeys = [...assetKeys, ...uploadedParents];
     const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
     const lf = lastFrameMemo ? await lastFrameMemo : undefined;
-    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...adapter.describeRequest?.(input), ...extra };
+    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...adapter.describeRequest?.(input), ...extra };
     // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
     // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log
     const spec = (input.params as { spec?: ResolvedSpec } | undefined)?.spec;
@@ -135,10 +139,26 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     }
     await prisma.job.update({ where: { id: job.id }, data: { request } });
     if (await cancelled()) throw new PermanentError(CANCELLED_BY_USER); // never submit (and pay for) a cancelled job
-    const { providerJobId: id } = await adapter.submit(input);
+    // Part 3 morph bridge: first-last-frame from the previous shot's last frame to the next shot's keyframe
+    const { providerJobId: id } = bridge ? await submitBridge(input) : await adapter.submit(input);
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });
     log.info({ providerJobId: id, adapter: adapter.id }, "submitted to provider");
     return fetchFinished(id);
+  };
+  const bridge = job.node.type === "shot_video" ? (job.node.params as { bridge?: { from: string; to: string } }).bridge : undefined;
+  const submitBridge = async (input: Awaited<ReturnType<typeof buildInput>>) => {
+    if (!adapter.submitFirstLastFrame) throw new PermanentError(`morph bridge ${bridge!.from} -> ${bridge!.to}: ${adapter.id} has no first-last-frame (the edit cuts hard instead)`);
+    const fromVideo = allParents.find((p) => p.type === "shot_video" && p.outputKey);
+    const toKeyframe = allParents.find((p) => p.type === "shot_keyframe" && p.outputKey);
+    if (!fromVideo || !toKeyframe) throw new PermanentError(`morph bridge ${bridge!.from} -> ${bridge!.to}: needs the previous shot's video and the next shot's keyframe`);
+    const first = await clipFrameAt(await deps.storage.get(fromVideo.outputKey!), "last");
+    const last = await deps.storage.get(toKeyframe.outputKey!);
+    try {
+      return await adapter.submitFirstLastFrame({ ...input, first, last });
+    } catch (err) {
+      if (err instanceof NotDeployedError) throw new PermanentError(err.message); // never retried: nothing to pay for
+      throw err;
+    }
   };
   // every attempt's provider cost (retries and rejected candidates are paid too), by provider job id
   const attemptCost = new Map<string, number>();
@@ -160,7 +180,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const plate = job.node.type === "location_ref";
     await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${plate ? "Place image" : "Reference"} check: ${tries[tries.length - 1]?.problems[0] ?? ""}. Trying a third time.` });
     const third = await generate(await retryInput(plate ? 0 : (tries[tries.length - 1]?.planned ?? 0), 2), { gateRetry: true, ...(plate ? { plateTry: PLATE_TRIES } : { refTry: gateTries(job.node.type) }) });
-    const gate = await gateKeyframe(deps, { node: job.node, parents, image: third.bytes, projectId: job.projectId });
+    const gate = await gateKeyframe(deps, { node: job.node, parents, image: third.bytes, projectId: job.projectId, attempt: tries.length + 1 });
     tries.push(gate);
     if (gate.ok || whenAllTriesFail(job.node.type) === "fail") return { out: third, gate };
     const all = [...cands.slice(0, PLATE_TRIES - 1), third];
@@ -176,7 +196,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const gazeLastTry = async (picked: { out: Generated; gate: Gate }, tries: Gate[]): Promise<{ out: Generated; gate: Gate }> => {
     lastGazeFail = true;
     const third = await generate(await retryInput(picked.gate.planned, 2), { gateRetry: true, gazeTry: 3 });
-    const gate = await gateKeyframe(deps, { node: job.node, parents, image: third.bytes, projectId: job.projectId });
+    const gate = await gateKeyframe(deps, { node: job.node, parents, image: third.bytes, projectId: job.projectId, attempt: tries.length + 1 });
     tries.push(gate);
     return gate.ok || (!gate.hard && !gazeFailed(gate)) ? { out: third, gate: { ...gate, ok: true } } : picked;
   };
@@ -194,7 +214,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const place = job.node.type === "location_ref" ? ` An empty place with nobody in it. One single coherent place and one terrain throughout, exactly as described: ${String((job.node.params as { description?: string }).description ?? "")}.` : "";
     // a reference: one whole subject with its natural anatomy (an animal in side profile)
     const sheet = job.node.type === "character_sheet" ? referenceRetryLine(job.node.params as { kind?: string }) : "";
-    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place}${sheet}${gaze} A real photograph taken with a camera, one single image, not several views.` };
+    // Part 2: a keyframe planned small says the size in numbers on its retry
+    const small = job.node.type === "shot_keyframe" && (job.node.params as { spec?: ResolvedSpec }).spec?.subjectMaxPct ? " The subject is small in the frame: at most one fifth of the frame's height, the place filling the rest." : "";
+    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place}${sheet}${gaze}${small} A real photograph taken with a camera, one single image, not several views.` };
   };
   /** best-of-2, pairwise (ViMax): neither passed, but neither is a hard fail -> the judge picks the closer one (amber). */
   const pickOfTwo = async (first: Generated, second: Generated, tries: Gate[]): Promise<{ out: Generated; gate: Gate }> => {
@@ -287,7 +309,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     for (const c of state.candidates) if (c.costUsd != null) attemptCost.set(c.id, c.costUsd);
     const cands: Generated[] = await Promise.all(state.candidates.map(async (c) => ({ id: c.id, status: { state: "succeeded" as const, outputUrl: c.outputUrl, ...(c.costUsd == null ? {} : { costUsd: c.costUsd }) }, bytes: await deps.storage.get(c.key) })));
     if (state.round === 1) {
-      const gate = await gateKeyframe(deps, { node: job.node, parents, image: cands[0]!.bytes, projectId: job.projectId });
+      const gate = await gateKeyframe(deps, { node: job.node, parents, image: cands[0]!.bytes, projectId: job.projectId, attempt: 1 });
       if (!gate.ok) {
         log.warn({ problems: gate.problems, verdict: gate.verdict }, `${what} rejected, regenerating in the retry batch`);
         const next: BatchState = { ...state, round: 2, phase: "gen", gates: [gate] };
@@ -300,7 +322,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       await saveGates([gate]);
       out = cands[0]!;
     } else {
-      const tries = [...state.gates, await gateKeyframe(deps, { node: job.node, parents, image: cands[1]!.bytes, projectId: job.projectId })];
+      const tries = [...state.gates, await gateKeyframe(deps, { node: job.node, parents, image: cands[1]!.bytes, projectId: job.projectId, attempt: state.gates.length + 1 })];
       let picked = await pickOfTwo(cands[0]!, cands[1]!, tries);
       if (thirdTry(job.node.type, picked.gate.ok)) picked = await refLastTry(cands, tries);
       else if (job.node.type === "shot_keyframe" && gazeFailed(picked.gate)) picked = await gazeLastTry(picked, tries);
@@ -316,7 +338,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // planned people (no copies of one person) and not red. Fails -> regenerate once with another
   // seed; fails again -> this shot stops here (its video job fails: never sent to Kaggle).
   if (gated) {
-    let gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId });
+    let gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId, attempt: 1 });
     const tries = [gate];
     if (!gate.ok) {
       log.warn({ problems: gate.problems, verdict: gate.verdict }, `${what} rejected, regenerating once`);
@@ -324,7 +346,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       const first = out;
       lastGazeFail = gazeFailed(gate);
       out = await generate(await retryInput(gate.planned), { gateRetry: true });
-      tries.push(await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId }));
+      tries.push(await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId, attempt: 2 }));
       const second = out;
       ({ out, gate } = await pickOfTwo(first, out, tries));
       if (thirdTry(job.node.type, gate.ok)) ({ out, gate } = await refLastTry([first, second], tries));

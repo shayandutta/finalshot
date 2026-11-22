@@ -6,7 +6,7 @@ import { agentPlanPrompt, SHOTLIST_PROMPT_VERSION, SHOTLIST_SYSTEM } from "./sho
 
 describe("planner prompt v14: PHASE 4 continuity rules", () => {
   it("is versioned and states the continuity fields and rules", () => {
-    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v20");
+    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v21");
     expect(SHOTLIST_SYSTEM).toMatch(/three-quarter view or profile/);
     // v15 (Desert Sunset items 5-6): pair lock + no human-animal touching, general wording (no case animals)
     expect(SHOTLIST_SYSTEM).toMatch(/"carries"/);

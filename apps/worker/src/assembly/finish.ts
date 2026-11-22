@@ -67,10 +67,11 @@ export function filmSegments(clips: { duration: number; fps: number; frames?: nu
 export function edlSegments(edl: Edl, fpsByShot: Map<string, number>): FilmSegment[] | null {
   const out: FilmSegment[] = [];
   for (const e of edl.entries) {
-    const fps = fpsByShot.get(e.shotId);
+    // Part 2: the end card is made at the film's 24 fps (nothing to interpolate)
+    const fps = e.kind === "end_card" ? FILM.fps : fpsByShot.get(e.shotId);
     if (!fps) return null;
-    const sec = e.outSec - e.inSec;
-    out.push({ frames: Math.max(1, Math.round(sec * FILM.fps)), srcFps: fps, srcFrames: Math.max(1, Math.round(sec * fps)) });
+    const sec = e.outSec - e.inSec; // source seconds; a speed change shows them for sec / speed
+    out.push({ frames: Math.max(1, Math.round((sec / (e.speed ?? 1)) * FILM.fps)), srcFps: fps, srcFrames: Math.max(1, Math.round(sec * fps)) });
   }
   return out;
 }

@@ -4,11 +4,11 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
-import { formatEdl, type Edl } from "./edl";
+import { formatEdl, type Edl, type EdlOptions } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { clipTiming, edlSegments, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv, rawFilmKey } from "./finish";
@@ -29,14 +29,17 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   const log = deps.logger.child({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId });
 
   const filmParams = job.node.params as { shotOrder?: string[]; onlyOrdered?: boolean; finish?: boolean; editorPass?: boolean };
-  const shots = (await prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } }))
-    .map((e) => e.from)
+  const inputsAll = (await prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } })).map((e) => e.from);
+  // Part 3 morph bridges are optional inputs: a failed one (Wan FLF NOT deployed) never blocks the film, the edit cuts hard
+  const { bridges: bridgeNodes, shots: shotInputs } = splitBridges(inputsAll);
+  const bridgesPending = bridgeNodes.filter((b) => IN_FLIGHT.has(b.status));
+  const shots = shotInputs
     // Re-render final: only the approved shots (listed in shotOrder) make the film
     .filter((s) => !filmParams.onlyOrdered || (filmParams.shotOrder ?? []).includes(s.id))
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   if (shots.length === 0) throw new PermanentError("the final film has no shot videos connected");
 
-  const pending = shots.filter((s) => s.status !== "succeeded");
+  const pending = [...shots.filter((s) => s.status !== "succeeded"), ...bridgesPending];
   if (pending.length > 0) {
     const blocked = pending.find((s) => !IN_FLIGHT.has(s.status));
     if (blocked) throw new PermanentError(`shot video ${blocked.id} is ${blocked.status}; generate it first`);
@@ -64,9 +67,11 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   // editor pass (docs/EDITOR_PASS.md): off by default (EDITOR_PASS=1 or params.editorPass); off -> the plain stitch
   let edit: { film: Buffer; edl: Edl } | { skipped: string } | null = null;
   if (editorPassEnabled(process.env, filmParams.editorPass)) {
-    const shotsIn = await editShots(deps, job.projectId, ordered, clips, probes.map((p) => p.audio));
-    // the A7 finisher grades with the same v2 LUT: grade once only
-    edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn, { size, grade: !finishOn }).catch((err: Error) => ({ skipped: `editor pass failed: ${err.message.slice(0, 300)}` }));
+    const made = await Promise.all(bridgeNodes.filter((b) => b.status === "succeeded" && b.outputKey).map(async (b) => ({ from: (b.params as { bridge: { from: string } }).bridge.from, clip: await deps.storage.get(b.outputKey!) })));
+    const shotsIn = withBridges(await editShots(deps, job.projectId, ordered, clips, probes.map((p) => p.audio)), made);
+    // the A7 finisher grades with the same v2 LUT: grade once only. Part 2: the plan's cold open and end card
+    edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn.shots, { size, grade: !finishOn, structure: shotsIn.structure }).catch((err: Error) => ({ skipped: `editor pass failed: ${err.message.slice(0, 300)}` }));
+    if ("cardTextSkipped" in edit && edit.cardTextSkipped) log.warn({ reason: edit.cardTextSkipped }, "end card without its line");
     if ("skipped" in edit) log.warn({ reason: edit.skipped }, "editor pass skipped; plain stitch");
     else log.info({ edl: formatEdl(edit.edl) }, "film cut from the EDL");
   }
@@ -133,10 +138,10 @@ export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }
  * whether time passes before it (plan field, step 4: read if present) and whether the clip check flagged
  * drift. Any shot without a keyframe -> { skipped } and the plain stitch.
  */
-async function editShots(deps: Deps, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<EditShot[] | { skipped: string }> {
+export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<{ shots: EditShot[]; structure: Pick<EdlOptions, "coldOpen" | "endCard"> } | { skipped: string }> {
   const { prisma, storage } = deps;
   const session = await prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean }[] } | null;
+  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
   const out: EditShot[] = [];
   for (const [i, v] of ordered.entries()) {
     const kf = (await prisma.edge.findFirst({ where: { toNodeId: v.id, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
@@ -151,6 +156,8 @@ async function editShots(deps: Deps, projectId: string, ordered: { id: string; p
       payoff: beat ? beat.kind === "payoff" || beat.importance === 3 : false,
       timePasses: shot?.timePasses === true,
       continues: shot?.continues === true, // the shot before it is cut on action (§2)
+      // Part 2 rhythm + Part 3 transitions, from the plan's spec
+      ...editFields(shot?.spec),
       clip: clips[i]!,
       keyframe: await storage.get(kf.outputKey),
       clipFlaggedDrift: typeof last === "number" && last < LAST_FRAME_DRIFT,
@@ -159,7 +166,27 @@ async function editShots(deps: Deps, projectId: string, ordered: { id: string; p
   }
   // one hero only: the first payoff shot (else buildEdl takes the last shot)
   const hero = out.findIndex((s) => s.payoff);
-  return out.map((s, i) => ({ ...s, payoff: i === hero }));
+  return { shots: out.map((s, i) => ({ ...s, payoff: i === hero })), structure: structureOf(plan, out.map((s) => s.id)) };
+}
+
+/** Part 2 / Part 3: what the editor takes from a shot's spec (rhythm, speed, silence, transition). Pure. */
+export function editFields(spec: ShotSpecInput | undefined): Pick<EditShot, "cutSec" | "speed" | "silence" | "transitionOut" | "wipe"> {
+  if (!spec) return {};
+  return {
+    ...(spec.cutSec !== undefined ? { cutSec: spec.cutSec } : {}),
+    ...(spec.speed !== undefined && spec.speed !== 1 ? { speed: spec.speed } : {}),
+    ...(spec.silence ? { silence: true } : {}),
+    ...(spec.transitionOut && spec.transitionOut !== "cut" ? { transitionOut: spec.transitionOut } : {}),
+    ...(spec.wipe ? { wipe: spec.wipe } : {}),
+  };
+}
+
+/** Part 2: the plan's cold open (only a shot that is in the film, never shot 1) and end card. Pure. */
+export function structureOf(plan: Pick<ShotList, "coldOpen" | "endCard"> | null | undefined, ids: string[]): Pick<EdlOptions, "coldOpen" | "endCard"> {
+  return {
+    ...(plan?.coldOpen && ids.indexOf(plan.coldOpen.shotId) > 0 ? { coldOpen: { shotId: plan.coldOpen.shotId } } : {}),
+    ...(plan?.endCard ? { endCard: { ...(plan.endCard.text ? { text: plan.endCard.text } : {}) } } : {}),
+  };
 }
 
 /**
@@ -179,4 +206,16 @@ async function cutCheck(deps: Pick<Deps, "prisma" | "llm">, projectId: string, f
   const plan = ((session?.plan ?? null) as { shots?: CutPlanShot[] } | null)?.shots ?? [];
   const project = await deps.prisma.project.findUnique({ where: { id: projectId }, select: { judgeModel: true } });
   return checkFilmCuts(deps.llm, { film, edl: cut.edl, plan, cutFrom: cut.cutFrom, projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}) });
+}
+
+/** Part 3: the film's inputs split into shot videos and morph bridge clips (params.bridge). Pure. */
+export function splitBridges<N extends { params: unknown }>(inputs: N[]): { shots: N[]; bridges: N[] } {
+  const isBridge = (n: N) => !!(n.params as { bridge?: unknown } | null)?.bridge;
+  return { shots: inputs.filter((n) => !isBridge(n)), bridges: inputs.filter(isBridge) };
+}
+
+/** Part 3: each made bridge goes after the shot it starts from (by plan id). Pure. */
+export function withBridges<T extends { shots: EditShot[] } | { skipped: string }>(edit: T, bridges: { from: string; clip: Buffer }[]): T {
+  if ("skipped" in edit || !bridges.length) return edit;
+  return { ...edit, shots: edit.shots.map((s) => { const b = bridges.find((x) => x.from === s.id); return b ? { ...s, bridgeAfter: b.clip } : s; }) };
 }

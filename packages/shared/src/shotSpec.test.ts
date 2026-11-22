@@ -68,8 +68,10 @@ describe("compiled prompts: Lantern s1", () => {
   const video = compileVideoPrompt(spec);
   it("the keyframe prompt: images, composition from the fields, the script verbatim, wardrobe lock, place, light, lens", () => {
     expect(kf).toMatch(/^Candid 35mm film photograph\. Image 1 is a face reference/);
-    expect(kf).toContain("Composition: a wide shot, eye level, the camera at eye height; The Woman in the centre of the frame, seen from behind, facing away from the camera; plenty of open space above");
-    expect(kf).toContain(`The script for this shot, word for word: ${l.shots[0]!.scriptText!.replace(/[.\s]+$/, "")}`);
+    expect(kf).toContain("Composition: a wide shot, eye level, the camera at eye height; The Woman in the centre of the frame, seen from behind, facing away from the camera, small in the frame: at most one fifth of the frame's height, with the place filling most of the picture; plenty of open space above");
+    // Part 2 item 4: the keyframe gets the script up to the change; the change ("raises the lantern") is video only
+    expect(kf).toContain(`The opening moment of the script for this shot, word for word: ${l.shots[0]!.scriptText!.replace(/ She slowly raises the lantern above her head\.$/, "").replace(/[.\s]+$/, "")}`);
+    expect(kf).not.toContain("raises the lantern above her head");
     expect(kf).toContain("Wardrobe, exactly the same in every shot: long deep-red wool hooded cloak that reaches the ground, hood down; simple dark leather boots");
     expect(kf).toContain("Light, the same in every shot of this scene: Blue dusk, the sky deep blue");
     expect(kf).toContain("35mm lens");

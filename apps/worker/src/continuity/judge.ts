@@ -34,14 +34,18 @@ export interface JudgeInput {
   creatures?: string[]; // v16: people/animals planned once each: heads, bodies and legs counted
   backdrop?: boolean; // v16: reference sheets: plain background, nothing else in the frame
   clip?: ClipPlan & { fractions?: number[] }; // the frames come from ONE video clip: bodies checked over time (clipCheck)
+  subjectScale?: boolean; // v18: the subject is planned small: measure its height (% of the frame)
+  startState?: string; // v18: the first instant the keyframe must show (before the change)
+  equipment?: boolean; // v18: no production equipment in frame (hard)
 }
 
 /**
  * v16 repair rule: a judge that was asked to count animals or bodies must answer them (a missing count would
  * pass the gate silently). Pure.
  */
-export function missingCounts(input: Pick<JudgeInput, "animalsPlanned" | "creatures">, reply: Pick<ContinuityReply, "animals" | "creatures">): string[] {
+export function missingCounts(input: Pick<JudgeInput, "animalsPlanned" | "creatures" | "subjectScale">, reply: Pick<ContinuityReply, "animals" | "creatures" | "subjectHeightPct">): string[] {
   const out: string[] = [];
+  if (input.subjectScale && reply.subjectHeightPct === undefined) out.push(`"subjectHeightPct" is missing: the main subject's height as a % of the frame's height`);
   if (input.animalsPlanned !== undefined && reply.animals === undefined) out.push(`"animals" is missing: count every animal in the shot frame`);
   const want = input.creatures?.length ?? 0;
   if (want > 0 && (reply.creatures?.length ?? 0) < want) out.push(`"creatures" needs ${want} ${want === 1 ? "entry" : "entries"}, one per item in BODIES TO COUNT`);
@@ -86,6 +90,9 @@ function judgeParts(input: JudgeInput) {
     animalsPlanned: input.animalsPlanned,
     creatures: input.creatures,
     backdrop: input.backdrop,
+    subjectScale: input.subjectScale,
+    startState: input.startState,
+    equipment: input.equipment,
   };
   return { images, prompt };
 }

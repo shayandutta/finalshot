@@ -13,7 +13,7 @@ import type { ScriptScene } from "@frameloop/shared";
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v20"; // v20 (Part 1): the chosen <CONCEPT> block (Idea mode: constraints; Script mode: an optional layer that never changes the script); v19 (Part B): Shot Spec v2 ("spec" per shot: size, third, facing, headroom, camera height, lens, move preset, time, action end, eye line, mood, negatives; composition varies across consecutive shots; one screen direction per place; optional anchors, per-place lightChange, the calm-wide style); v18 (Part C): Script mode parses, never rewrites (a "scene" number per shot, one shot per scene + one per scripted cut, the script's places/order/views/sizes kept, up to 8 locations); v17: one location per place, every shot with people has its location; v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v21"; // v21 = Part 1 + Parts 2+3 merged. Parts 2+3: rhythm (cutSec acceleration down to 0.5 s flash bursts, speed ramps, a silence beat), the same framing = a motif with a varied layout (horizon, third, leading lines), "small" (<= 20% of the frame height), firstFrame = the START state only, hero props keep colour + count, interiors dressed (setDressing), the hero close-up 85 mm, transitionOut (match cut / push-through / whip pan / object wipe / morph), user-edited fields kept; v19 (Part B): Shot Spec v2 ("spec" per shot: size, third, facing, headroom, camera height, lens, move preset, time, action end, eye line, mood, negatives; composition varies across consecutive shots; one screen direction per place; optional anchors, per-place lightChange, the calm-wide style); v18 (Part C): Script mode parses, never rewrites (a "scene" number per shot, one shot per scene + one per scripted cut, the script's places/order/views/sizes kept, up to 8 locations); v17: one location per place, every shot with people has its location; v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds | Part 1: the chosen <CONCEPT> block (Idea mode: constraints; Script mode: an optional layer that never changes the script); v19 (Part B): Shot Spec v2 ("spec" per shot: size, third, facing, headroom, camera height, lens, move preset, time, action end, eye line, mood, negatives; composition varies across consecutive shots; one screen direction per place; optional anchors, per-place lightChange, the calm-wide style); v18 (Part C): Script mode parses, never rewrites (a "scene" number per shot, one shot per scene + one per scripted cut, the script's places/order/views/sizes kept, up to 8 locations); v17: one location per place, every shot with people has its location; v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -178,11 +178,43 @@ Rules:
   things that recur across the film.
 - A location may have "lightChange": how its natural light moves across its shots ("the dusk deepens toward
   night"), only when the user's text says the light moves; otherwise leave it out (the light stays the same).
+- Rhythm (optional, only where the film's beat calls for it): "spec.cutSec" is the on-screen length when it is shorter
+  than the clip, in half seconds (0.5 to 5). Acceleration = cutSec ramping down over consecutive shots (3, 2, 1, 0.5,
+  0.5); a 0.5 s flash burst is cut from a longer clip. "spec.speed" changes the speed in the edit (0.5 = slow motion,
+  2 = fast). "spec.silence": true for a silence beat (the sound drops out under this shot). Leave them out otherwise.
+- The same framing twice is a MOTIF, never a copied layout: when a later shot in another place repeats a shot's size,
+  third and facing, vary the layout with "spec.horizon" (low / middle / high), another third, or "spec.leadingLines"
+  (what leads the eye to the subject: "the wet tram rails", "a row of street lamps").
+- "spec.small": true when the subject is small in the frame (at most one fifth of the frame's height): extreme wides,
+  calm-wide wides, and wherever the text says small or tiny in the frame.
+- The firstFrame is the START of the action only: an object that changes in the shot (an umbrella that opens, a
+  candle that is lit, a glass that is filled) is in its starting state there (closed, unlit, empty); the change goes in
+  "action" and the end state in "actionEnd".
+- Hero props keep their colour and their count: name the colour in the subject's description ("a red umbrella") and
+  write that same colour every time; one of each, never a second copy. Never put film equipment in the frame (no
+  tripod, light stand, softbox, boom microphone or camera rig).
+- Interiors are dressed and lived-in: "spec.setDressing" names the practical lights that are switched on (a table
+  lamp glowing, a pendant light), the furniture and a few small props, unless the text asks for an empty or derelict room.
+- The film's ONE emotional close-up (the hero shot) is shot like a portrait: "lensMm": 85, a shallow depth of field,
+  the light coming from a real source in the scene (a window, a lamp, the low sun).
+- "spec.transitionOut" (optional; default a plain cut) says how a shot hands over to the next one:
+  "match_cut": this shot's end pose or shape is the next shot's start pose or shape in a different world: write the
+  next shot's firstFrame copying this shot's actionEnd pose/shape exactly (same position in the frame, same outline);
+  "push_through": this shot ends with the camera pushing into an object ("move": "push_in", actionEnd = the object
+  filling the frame) and the next shot starts emerging from the same kind of object (its firstFrame starts on it);
+  "whip_pan": a fast pan with motion blur out of this shot into the next (done in the edit);
+  "object_wipe": a page, curtain or shape sweeps across the frame into the next shot (done in the edit; "spec.wipe":
+  page, curtain or shape); "morph": a generated 1-2 s bridge from this shot's last frame to the next shot's first.
+  Use at most a few per film, where the story joins two worlds; most cuts stay plain.
+- Structure options, only when the user's text asks for them: "coldOpen": {"shotId": "<a later shot>"} = a 0.5 s
+  flash of that later shot before shot 1; "endCard": {"text": "<one short line>"} = a closing card with that line and
+  the logo after the last shot. Otherwise leave them out.
+- A shot whose spec lists "userFields" was edited by the user: keep those fields exactly as they are.
 - In a <USER_SCRIPT>, every size, view, framing and place the script states wins over these fields: set them to match.
 - Reply with JSON only, matching the schema. No markdown, no commentary.`;
 
 /** Planner style "calm wide" (supervisor, 2026-11-22). */
-export const CALM_WIDE = "Calm wide: fewer, longer shots (3 to 6 seconds each). Almost every shot is wide or extreme_wide, the camera locked off (\"move\": \"static\", at most a slow push_in or pull_out), the subject small in the frame with the place around them. Exactly ONE close-up in the whole film: the emotional hero shot, at the key moment.";
+export const CALM_WIDE = "Calm wide: fewer, longer shots (holds of 4 to 5 seconds; about 6 or 7 shots per 30 seconds). Almost every shot is wide or extreme_wide, the camera locked off (\"move\": \"static\", at most a slow push_in or pull_out), the subject small in the frame with the place around them. Exactly ONE close-up in the whole film: the emotional hero shot, at the key moment.";
 
 export function shotlistPrompt(script: string): string {
   return `Break this script into a shot list.\n\nScript:\n<<<\n${script}\n>>>`;

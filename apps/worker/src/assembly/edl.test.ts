@@ -58,16 +58,16 @@ describe("editor pass: shot lengths (§2-§3)", () => {
     expect(L.filmSec).toBe(13);
     expect(L.shortSec).toBe(0);
   });
-  it("a 5 s planned build shot is cut to 4 s and the shortfall goes to the payoff (up to its clip)", () => {
+  it("a 5 s planned build shot keeps at least 4.5 s (Part 2 pacing floor: planned - 0.5 s); the payoff takes the rest", () => {
     const L = shotLengths([{ id: "a", plannedSec: 5, clipSec: 5.0625 }, { id: "b", plannedSec: 3, clipSec: 5.0625, payoff: true }]);
-    expect(L.frames).toEqual([96, 96]); // payoff 3 + 1 s shortfall = 4 s
+    expect(L.frames).toEqual([108, 84]); // 4.5 s (floor) + payoff 3 + 0.5 s shortfall = 3.5 s
     expect(Math.abs(L.filmSec - L.plannedSec)).toBeLessThanOrEqual(0.5);
   });
   it("reports the shortfall when the clips cannot reach the plan (3 Wan clips for 15 s)", () => {
     const L = shotLengths([5, 5, 5].map((p, i) => ({ id: `s${i}`, plannedSec: p, clipSec: 5.0625 })));
     expect(L.heroIndex).toBe(2); // no payoff marked: the last shot
-    expect(L.filmSec).toBe(13);
-    expect(L.shortSec).toBe(2);
+    expect(L.filmSec).toBe(14); // 4.5 + 4.5 (pacing floor) + 5 (the payoff's whole clip)
+    expect(L.shortSec).toBe(1);
   });
   it("a dissolve overlaps 0.5 s; the payoff takes it back so the total stays on the plan", () => {
     const L = shotLengths([{ id: "a", plannedSec: 3, clipSec: 5.0625 }, { id: "b", plannedSec: 4, clipSec: 5.0625, timePasses: true, payoff: true }]);
@@ -161,7 +161,10 @@ describe("editor pass: cut on action (§2, PHASE 4), synthetic motion", () => {
   it("plainShotSec matches shotLengths for non-hero shots", () => {
     expect(plainShotSec(4, 81 / 16)).toBe(4);
     expect(plainShotSec(3, 81 / 16)).toBe(3);
-    expect(plainShotSec(5, 81 / 16)).toBe(4); // capped at MAX_SHOT_SEC (handles)
-    expect(plainShotSec(4, 3.5)).toBe(2.5); // clip minus the handle
+    expect(plainShotSec(5, 81 / 16)).toBe(4.5); // Part 2 pacing floor: never below planned - 0.5 s (the handle shrinks)
+    expect(plainShotSec(4, 3.5)).toBe(3.5); // a short clip: the whole clip (planned - 0.5 s)
+    expect(plainShotSec(5, 4.25)).toBe(4.5); // shorter still: its last frame held for 0.25 s (<= 0.5 s)
+    expect(plainShotSec(5, 81 / 16, { cutSec: 0.5 })).toBe(0.5); // a flash burst is cut exactly
+    expect(plainShotSec(4, 81 / 16, { speed: 0.5 })).toBe(4); // half speed: the clip lasts 10 s on screen
   });
 });

@@ -36,6 +36,25 @@ export interface ProviderAdapter {
   getStatus(providerJobId: string): Promise<ProviderStatus>;
   /** "Cancel film" (Part D): stop a submitted job at the provider. true = the provider confirmed it; never throws. */
   cancel?(providerJobId: string): Promise<boolean>;
+  /**
+   * Part 3 morph: a 1-2 s bridge clip from `first` (shot A's last frame) to `last` (shot B's first frame). Only video
+   * adapters with first-last-frame support implement it (Wan FLF: stub, NOT deployed; Veo FLF: Part 6).
+   */
+  submitFirstLastFrame?(input: FirstLastFrameInput): Promise<{ providerJobId: string }>;
+}
+
+/** Part 3 morph bridge request: the two frames to join (GenInput.refImages is unused). */
+export interface FirstLastFrameInput extends GenInput {
+  first: Buffer; // the frame the bridge starts on (A's last frame as cut)
+  last: Buffer; // the frame it ends on (B's first frame: its keyframe)
+}
+
+/** A provider feature that exists in code but is not deployed (no paid call is ever made for it). */
+export class NotDeployedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotDeployedError";
+  }
 }
 
 /** Worth retrying: timeouts, 5xx, network blips. */

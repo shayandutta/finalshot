@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v17"; // v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v18"; // v18 (Part 2): subjectHeightPct (small in the frame <= 20%), startState (the keyframe shows the action's START), hero objects' colour, production equipment in frame (hard), interiors dressed (an empty/derelict room fails placeTruth unless planned); v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -26,7 +26,13 @@ standing side by side, as on a character sheet). The references never count.
 OBJECTS. When HERO OBJECTS TO COUNT are listed, the shot plans exactly ONE of each. Give one entry per item:
 {"item": "<its name only>", "count": N, "reason": "..."}, N = how many separate copies of that object the shot
 frame shows. Count every copy, even one cut by the frame edge or half hidden (two identical objects side by side = 2;
-one whole object and a second copy cut by the frame edge = 2). The references never count.
+one whole object and a second copy cut by the frame edge = 2). The references never count. Add "colour": "yes" when
+the object in the frame has the colour its description names, "no" when it is another colour (a blue umbrella for
+a red one), "n/a" when it is not in the frame or no colour is named.
+
+SUBJECT SIZE. When asked for "subjectHeightPct": how tall the main subject (the planned person, animal or object)
+is in the shot frame, as a whole-number percentage of the frame's height (from the top of the head to the feet, or
+the object's top to its bottom; a figure filling half the frame's height = 50). Measure what you see.
 
 ANIMALS. When COUNT THE ANIMALS is asked, animals = how many animals (any living creature that is not a person:
 mammals, birds, reptiles, fish, insects) the busiest shot frame shows, each separate animal once, including small
@@ -112,6 +118,13 @@ COMPOSITION (only when asked: "composition"): {"subject": "left"|"centre"|"right
   the time of day (night, blue hour, sunrise, day, sunset), where the light comes from, and its colour
   temperature (cool blue, neutral, warm golden). Any of them changing is "no": blue dusk then bright day, a
   pale cool sky then a warm golden sun on the face, a flash where the previous shot had none.
+- startState: does the image show THE START STATE given under THE START STATE (the first instant, BEFORE the action
+  happens)? An object already in its later state (an umbrella already open when the start says closed, a candle
+  already lit when it starts unlit), or the action already done, is "no". Two copies of the object, one in each
+  state, is "no".
+- equipment: is the frame free of FILM PRODUCTION EQUIPMENT? A tripod, light stand, softbox, umbrella reflector,
+  boom microphone, camera rig, slate, cables or crew visible anywhere in the frame is "no" (a prop umbrella the plan
+  names is not equipment).
 - backdrop: is the background PLAIN (an empty studio backdrop, perhaps with a simple floor) with nothing else in
   the frame: no other person, animal, object or scenery? A second subject or a busy scene is "no".
 interior: true if the frames show an indoor space (a room, even with a window to the outside).
@@ -137,7 +150,8 @@ proof that a drawn style is acceptable.
 reason (overall): at most 15 words, the single most important problem, or "consistent" if none.
 Reply with JSON only:
 {"medium": "...", "mediumConsistent": true, "people": 1, "animals": 0 (when COUNT THE ANIMALS is asked), "samePersonRepeated": false, "interior": false,
- "objects": [{"item": "...", "count": 1, "reason": "..."}] (only when HERO OBJECTS TO COUNT are listed),
+ "objects": [{"item": "...", "count": 1, "colour": "yes", "reason": "..."}] (only when HERO OBJECTS TO COUNT are listed),
+ "subjectHeightPct": 15 (only when asked),
  "creatures": [{"item": "...", "count": 1, "heads": 1, "bodies": 1, "legs": 2, "expectedLegs": 2, "whole": true, "reason": "..."}] (only when BODIES TO COUNT are listed),
  "checks": {"photograph": {"answer": "yes", "reason": "..."}, "peopleCount": {...}, "cameraSize": {...},
  "action": {...}, "setting": {...}, "identity": {...}, "outfit": {...}, "anatomy": {...}}, "reason": "..."}`;
@@ -188,6 +202,12 @@ export interface ContinuityPromptInput {
   backdrop?: boolean;
   /** pairs: image numbering starts here (the second shot's images follow the first shot's) */
   startAt?: number;
+  /** v18: the subject is planned small: answer "subjectHeightPct" */
+  subjectScale?: boolean;
+  /** v18: the state at the first instant the keyframe must show (answer "startState") */
+  startState?: string;
+  /** v18: shot keyframes: answer "equipment" (no tripod, light stand, softbox, boom mic, camera rig in frame) */
+  equipment?: boolean;
 }
 
 /** Explains which attached image is which. Images are sent in this exact order. */
@@ -225,6 +245,9 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.animalsPlanned !== undefined ? ["COUNT THE ANIMALS (answer \"animals\"): every animal the shot frame shows, planned or not."] : []),
     ...(input.creatures?.length ? [`BODIES TO COUNT (one of each is planned; answer "creatures"): ${input.creatures.join("; ")}`] : []),
     ...(input.backdrop ? ["A reference photo: answer \"backdrop\" (a plain background, nothing else in the frame)."] : []),
+    ...(input.subjectScale ? ["The subject is planned SMALL in the frame: answer \"subjectHeightPct\"."] : []),
+    ...(input.startState ? [`THE START STATE (answer "startState"): ${input.startState}`] : []),
+    ...(input.equipment ? ["Answer \"equipment\" (no film production equipment in the frame)."] : []),
   ];
   return [`The shot: ${input.action}`, "The film's look: photographic, live action.", ...plan, "", ...lines, "", "Return one verdict for the whole shot."].join("\n");
 }

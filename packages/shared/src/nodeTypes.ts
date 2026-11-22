@@ -51,6 +51,9 @@ export const ParamsSchemas = {
   }),
   shot_video: z.object({
     motionPrompt: z.string().min(1).max(2000),
+    // Part 3 morph: this clip is a generated bridge from shot `from`'s last frame to shot `to`'s first frame (plan ids);
+    // its parents are `from`'s shot_video and `to`'s shot_keyframe. Made only when MORPH_BRIDGES=1 (Wan FLF NOT deployed)
+    bridge: z.object({ from: z.string().min(1).max(40), to: z.string().min(1).max(40) }).optional(),
     durationSec: z.number().int().min(1).max(10),
     motion: z.enum(["live", "ambient"]).optional(), // a plan note only: every shot is a video clip (the still is the GPU fallback)
     cameraMove: z.enum(CAMERA_MOVES).optional(),

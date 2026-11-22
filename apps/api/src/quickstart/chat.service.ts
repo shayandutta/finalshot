@@ -5,7 +5,7 @@ import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
   durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
-  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, type ScriptScene, conceptBrief, type Concept } from "@frameloop/shared";
+  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept } from "@frameloop/shared";
 import { developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
@@ -412,7 +412,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       const filmSec = scriptedSeconds(scenes) ?? s.durationSec;
       const shotRange = scenes.length && !structure ? scriptShotRange(scenes) : structure
         ? (() => { const n = structureShotCount(structure.shots.length, s.durationSec, clipSec ?? 5); return { min: n, max: n }; })()
-        : calmRange(shotCountRange(s.durationSec, clipSec), style);
+        : calmRange(shotCountRange(s.durationSec, clipSec), style, s.durationSec, clipSec);
       const refNotes = references.map((r) => r.role === "location" ? `The user's photo of the PLACE (it becomes the location; set the film in it${r.interior === false ? ", outdoors" : ""}): ${r.description}`
         : r.role === "style" ? `The user's photo for the COLOURS, LIGHT AND MOOD only: ${r.description}`
         : `The user's photo of a ${r.role === "character" ? "PERSON (their look becomes a character's appearance)" : "SUBJECT (an animal or object to appear in the film)"}: ${r.description}`);
@@ -638,12 +638,14 @@ function scriptCheck(scenes: ScriptScene[], list: ShotList, opts: { durations?: 
 function withSpec(list: ShotList, style: "calm_wide" | "default" | undefined, previous: unknown): ShotList {
   const prev = previous as ShotList | undefined;
   const v2 = prev ? prev.specVersion === 2 : true;
-  return { ...list, ...(v2 ? { specVersion: 2 as const } : {}), ...(style && style !== "default" ? { style } : {}) };
+  // the edit lock: a re-plan never changes what the user edited on a card (spec.userFields), it only fills the rest
+  return { ...mergeUserEdits(prev, list), ...(v2 ? { specVersion: 2 as const } : {}), ...(style && style !== "default" ? { style } : {}) };
 }
 
-/** Calm wide: the fewest shots the range allows (fewer, longer shots). */
-function calmRange(r: { min: number; max: number }, style: string | undefined) {
-  return style === "calm_wide" ? { min: r.min, max: r.min } : r;
+/** Calm wide (Part 2): 4-5 s holds, 6-7 shots per 30 s (calmWideShotRange); a script's own range still wins. */
+function calmRange(r: { min: number; max: number }, style: string | undefined, targetSec?: number, clipSec?: number) {
+  if (style !== "calm_wide") return r;
+  return targetSec && clipSec ? calmWideShotRange(targetSec, clipSec) : { min: r.min, max: r.min };
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
