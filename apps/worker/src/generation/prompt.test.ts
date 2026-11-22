@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseScript } from "@frameloop/shared";
 import { buildPrompt } from "./prompt";
 
 /** Camera moves kept 10/10: the user's own camera words reach BOTH prompts, verbatim. */
@@ -77,5 +80,26 @@ describe("animal references (Desert Sunset item 2): a natural pose, one animal s
     expect(sheet({ kind: "person", description: "Mara: a hiker", view: "side" })).toMatch(/in profile, facing left/);
     expect(sheet({ kind: "person", description: "Mara: a hiker", view: "back" })).toMatch(/seen from behind/);
     expect(sheet({ kind: "vehicle", description: "Van: a blue van" })).toMatch(/Photograph of one vehicle, whole and centred/);
+  });
+});
+
+/** Part C (Shayan 2026-11-22): in Script mode the user's own words for each shot reach its keyframe prompt unchanged. */
+describe("Script mode: the Lantern script, word for word in each keyframe prompt", () => {
+  const scenes = parseScript(readFileSync(join(__dirname, "../../../../evals/judge/regressions/lantern/script.txt"), "utf8"));
+  const parts = scenes.flatMap((s) => s.parts.map((p) => p.text)); // 6 shots: 4 wilderness places + 2 at the stone house
+  it("6 scripted shots, each prompt carries its part verbatim (views, sizes, poses, light words)", () => {
+    expect(parts).toHaveLength(6);
+    for (const text of parts) {
+      const p = buildPrompt(kf({ firstFrame: "Wide shot. The old woman in her red cloak.", scriptText: text }), []);
+      expect(p).toContain(text.replace(/[.\s]+$/, ""));
+    }
+    const first = buildPrompt(kf({ firstFrame: "Wide shot, eye level, seen from behind.", scriptText: parts[0] }), []);
+    for (const phrase of ["small in the frame, seen from behind", "slowly raises the lantern above her head", "The sky is a deep blue dusk", "warm flame that casts an orange glow on her cloak"]) expect(first).toContain(phrase);
+    const house = buildPrompt(kf({ firstFrame: "Medium shot, side profile.", scriptText: parts[4] }), []);
+    expect(house).toContain("her face in profile, lit warm by the flame with a small smile");
+    expect(house).toMatch(/The script for this shot, word for word: .*\. The first instant of it: Medium shot, side profile/);
+  });
+  it("Idea mode (no scriptText) is unchanged", () => {
+    expect(buildPrompt(kf({ firstFrame: "Medium shot. A man reads." }), [])).not.toMatch(/word for word/);
   });
 });

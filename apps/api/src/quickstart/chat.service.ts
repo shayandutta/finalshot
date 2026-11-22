@@ -4,7 +4,8 @@ import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, devel
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
-  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
+  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
+  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, type ScriptScene } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -299,7 +300,12 @@ export class QuickstartChatService implements OnModuleDestroy {
       const refVideo = previous ? undefined : (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.referenceVideo;
       const video = refVideo ? await step("video", async () => { const v = await this.waitForAnalysis(refVideo.assetId); return { value: v, note: `${refVideo.role}: ${v.shots.length} shots in ${Math.round(v.durationSec)} s` }; }) : null;
       const structure = refVideo?.role === "structure" && video ? video : null;
-      const shotRange = structure
+      // Part C: Script mode PARSES the user's script (code, not an LLM): its scenes, places, order, durations and
+      // own words are kept; the shot count is the script's (one per scene + one per cut it writes), never filler
+      const inputKind = (messages.find((m) => m.role === "user") as { inputKind?: string } | undefined)?.inputKind === "script" ? "script" : "idea";
+      const scenes: ScriptScene[] = inputKind === "script" && !previous ? parseScript(text) : [];
+      const filmSec = scriptedSeconds(scenes) ?? s.durationSec;
+      const shotRange = scenes.length && !structure ? scriptShotRange(scenes) : structure
         ? (() => { const n = structureShotCount(structure.shots.length, s.durationSec, clipSec ?? 5); return { min: n, max: n }; })()
         : shotCountRange(s.durationSec, clipSec);
       const refNotes = references.map((r) => r.role === "location" ? `The user's photo of the PLACE (it becomes the location; set the film in it${r.interior === false ? ", outdoors" : ""}): ${r.description}`
@@ -307,9 +313,12 @@ export class QuickstartChatService implements OnModuleDestroy {
         : `The user's photo of a ${r.role === "character" ? "PERSON (their look becomes a character's appearance)" : "SUBJECT (an animal or object to appear in the film)"}: ${r.description}`);
       if (video && refVideo) refNotes.push(referenceVideoBrief(video, refVideo.role));
       // screenwriter stage (ViMax Idea2Video / Script2Video): idea -> story -> script by scenes; a
-      // pasted script skips the story. Follow-ups revise the plan directly.
-      const inputKind = (messages.find((m) => m.role === "user") as { inputKind?: string } | undefined)?.inputKind === "script" ? "script" : "idea";
-      const screen = previous ? null : await step("story", async () => {
+      // pasted script is never rewritten (Part C: the screenwriter folded Lantern's 5 scenes into 1). Follow-ups
+      // revise the plan directly.
+      const screen = previous ? null : scenes.length ? await step("story", async () => ({
+        value: { story: undefined, script: scenes.map((sc) => (sc.heading ? `${sc.heading}. ${sc.text}` : sc.text)) },
+        note: `your script, word for word: ${scenes.length} scene${scenes.length > 1 ? "s" : ""}, ${new Set(scenes.map((sc) => sc.place).filter(Boolean)).size} places`,
+      })) : await step("story", async () => {
         const requirement = screenwriterRequirement({ durationSec: s.durationSec, shots: shotRange });
         // a short idea gets a story first; a pasted script, or an idea that already is a full story
         // (FULL_STORY_WORDS+), goes straight to the script. The A2.5 rules apply to the shot list either way.
@@ -328,10 +337,10 @@ export class QuickstartChatService implements OnModuleDestroy {
           normalize: normalizeShotListJson,
           purpose: "shotlist",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
+          prompt: agentPlanPrompt({ text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
-          check: (l) => { const full = ShotListSchema.parse(l); return [...checkShotList(normalizePlan(full), { story: true, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange), ...planTextChecks(full, text), ...checkContinuity(full), ...checkEyeLines(full, text)]; },
+          check: (l) => { const full = ShotListSchema.parse(l); return [...checkShotList(normalizePlan(full), { story: true, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange), ...planTextChecks(full, text), ...checkContinuity(full), ...checkEyeLines(full, text), ...scriptCheck(scenes, full)]; },
           maxRepairs: 4,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)
@@ -339,13 +348,17 @@ export class QuickstartChatService implements OnModuleDestroy {
         return { value: full, note: `${full.value.characters.length} characters · ${full.value.locations.length} locations · ${full.value.shots.length} shots` };
       });
       // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role
-      let timed = { ...assignDurations(planned, s.durationSec, clipSec), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}) };
+      // Script mode: the script's own words, views, sizes and durations go onto its shots (code, after the repair loop)
+      let timed = { ...applyScript(assignDurations(planned, filmSec, clipSec), scenes), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}) };
       if (video && refVideo) timed = copyReferenceVideo(timed, video, refVideo.role, s.durationSec, clipSec ?? 5);
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
-        const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...planTextChecks(planned, text), ...checkContinuity(planned), ...checkEyeLines(planned, text)];
+        const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...planTextChecks(planned, text), ...checkContinuity(planned), ...checkEyeLines(planned, text), ...scriptCheck(scenes, planned, { durations: true })];
         if (problems.length) throw new Error(problems[0]);
+        // no filler: a script shorter than the length picked keeps its own shots (holds run to the clip length)
+        const total = planned.shots.reduce((t, x) => t + x.durationSec, 0);
+        if (scenes.length && total < s.durationSec) return { value: null, note: `your script fills ${total}s of the ${s.durationSec}s picked: no filler shots added${repairs ? ` · fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : ""}` };
         return { value: null, note: repairs ? `Fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : "schema and references valid" };
       });
       // ViMax per-shot reference selector: which portrait view (front / side / back) of each person and
@@ -494,6 +507,15 @@ function attachReferences(plan: ShotList, refs: { assetId: string; assetKey: str
 function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: number, clipSec?: number, range?: { min: number; max: number }): string[] {
   // a structure reference's shot count (shotRange) wins over the 3-5 s rule, as the prompt says
   return env.LLM_PROVIDER === "fixture" ? [] : checkTargetLength(list, target, clipSec, range);
+}
+
+/**
+ * Part C Script mode fidelity (places, order, scenes, no filler, the script's views/sizes/durations). Replayed
+ * fixtures are fixed plans: only one that numbers its shots by scene is held to the script.
+ */
+function scriptCheck(scenes: ScriptScene[], list: ShotList, opts: { durations?: boolean } = {}): string[] {
+  if (!scenes.length || (env.LLM_PROVIDER === "fixture" && !list.shots.some((x) => x.scene))) return [];
+  return checkScriptFidelity(scenes, list, opts);
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */

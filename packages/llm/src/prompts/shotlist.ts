@@ -1,3 +1,5 @@
+import type { ScriptScene } from "@frameloop/shared";
+
 /**
  * Quickstart prompt (SPEC §6.2). Changing the text? Bump PROMPT_VERSION.
  * The system prompt never changes between calls, so it is cache friendly.
@@ -11,7 +13,7 @@
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v17"; // v17: one location per place, every shot with people has its location; v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v18"; // v18 (Part C): Script mode parses, never rewrites (a "scene" number per shot, one shot per scene + one per scripted cut, the script's places/order/views/sizes kept, up to 8 locations); v17: one location per place, every shot with people has its location; v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -44,7 +46,8 @@ Story first (plan this before any shot):
   medium, then close.
 
 Rules:
-- 0 to 4 characters (people only), 0 to 4 subjects, 1 to 3 locations, 1 to 20 shots.
+- 0 to 4 characters (people only), 0 to 4 subjects, 1 to 3 locations (for a user's own <USER_SCRIPT>: one
+  per place it names, up to 8), 1 to 20 shots.
 - "characters" are people. Animals, products, vehicles and objects that matter (a dog, a perfume
   bottle, a vintage car, a candle) go in "subjects" with a "kind" (animal, product, vehicle, object)
   and a description of exactly how they look. A film may have no people at all: then "characters" is [].
@@ -148,6 +151,12 @@ Rules:
 - "realPeople": if the idea names or clearly points to a real, identifiable person (a celebrity,
   politician, athlete, public figure or any named real individual), list their names here and plan
   the film anyway with a fictional stand-in; otherwise [].
+- A <USER_SCRIPT> is the user's own film: parse it, never rewrite it. Every shot gets "scene": the number of the
+  script scene it films. Shots follow the scenes in order, every scene gets its shot, and a scene gets more than
+  one shot only where the script itself marks a new moment ("Suddenly, ..."), never a filler shot. Each scene's
+  place is its own location (a scene back in the same place shares it). Keep the script's own words in the
+  firstFrame and action, and its views and sizes ("seen from behind" = "facing": "away", "seen from the side" or
+  "in profile" = "side", "small in the frame" = "wide", "medium" = "medium").
 - Reply with JSON only, matching the schema. No markdown, no commentary.`;
 
 export function shotlistPrompt(script: string): string {
@@ -155,7 +164,7 @@ export function shotlistPrompt(script: string): string {
 }
 
 /** Quickstart chat: plan (or re-plan) with the user's settings, reference notes and the previous plan. */
-export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string }): string {
+export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string; scriptScenes?: ScriptScene[] }): string {
   const count = input.shots ? (input.shots.min === input.shots.max ? `exactly ${input.shots.min}` : `${input.shots.min} to ${input.shots.max}`) : "1 to 20";
   // tagged blocks keep the user's instructions apart from the idea (ViMax <USER_REQUIREMENT> style)
   const parts = [
@@ -166,6 +175,10 @@ export function agentPlanPrompt(input: { text: string; durationSec: number; aspe
   ];
   if (input.previousPlan) {
     parts.push("", "Current plan (JSON):", JSON.stringify(input.previousPlan), "", `Revise the plan according to this instruction, keeping everything else the same: ${input.text}`, "Keep every character's appearance exactly as it is unless the instruction explicitly changes their look; if a character has no appearance yet, add one.", "Keep the id of every shot, character and location that still exists, even if its order changes; give anything new a new id that was never used before. Never reuse an id for something different.");
+  } else if (input.scriptScenes?.length) {
+    // Part C: the user's own script, parsed by code; the planner maps shots onto it and rewrites nothing
+    parts.push("", "This is the user's own script, already split into scenes. Parse it into a shot list; never rewrite, merge, reorder or add to it. Put every explicit instruction it contains in \"locks\", in the user's own words.",
+      "<USER_SCRIPT>", ...input.scriptScenes.map((sc) => `Scene ${sc.index}${sc.heading ? ` (${sc.heading})` : ""}${sc.place ? `, place: ${sc.place}` : ""}${sc.durationSec ? `, ${sc.durationSec} s` : ""}, ${sc.parts.length === 1 ? "1 shot" : `1 to ${sc.parts.length} shots (one per moment: ${sc.parts.map((p) => `"${p.text.slice(0, 40)}..."`).join(" / ")})`}:\n${sc.text}`), "</USER_SCRIPT>");
   } else {
     parts.push("", "Break this idea into a shot list. Put every explicit instruction it contains in \"locks\", in the user's own words.", "", "<IDEA>", input.text, "</IDEA>");
     // screenwriter stage (ViMax): the story's script by scenes; shots follow it, locks still come from <IDEA>

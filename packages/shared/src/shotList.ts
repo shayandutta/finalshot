@@ -134,6 +134,10 @@ export const ShotSchema = z.object({
   continues: z.boolean().optional(),
   timePasses: z.boolean().optional(),
   direction: z.enum(SCREEN_DIRECTIONS).nullable().optional(),
+  // Part C Script mode: the 1-based number of the user's script scene this shot films (set by the planner)
+  scene: z.number().int().min(1).max(20).optional(), // MAX_SHOTS
+  // the user's own words for this shot, verbatim from their script (set by code from parseScript, never by the LLM)
+  scriptText: z.string().max(2000).optional(),
 });
 
 /** Screenwriter stage (ViMax port): the story an idea becomes, then the script by scenes. */
@@ -162,6 +166,9 @@ export function checkScript(scenes: string[], durationSec: number): string[] {
   return scenes.length > max ? [`write at most ${max} scenes for this ${durationSec}s film (got ${scenes.length})`] : [];
 }
 
+/** Most locations a plan may have: one per scripted place (Script mode); Idea mode keeps to 3 by its prompt. */
+export const MAX_LOCATIONS = 8;
+
 export const ShotListSchema = z.object({
   title: z.string().min(1).max(200),
   logline: z.string().max(500).optional(), // one or two sentences for the plan card
@@ -169,7 +176,8 @@ export const ShotListSchema = z.object({
   realPeople: z.array(z.string().min(1).max(80)).max(10).default([]),
   characters: z.array(Character).max(4).default([]), // people only; [] for films without people
   subjects: z.array(Subject).max(4).default([]),
-  locations: z.array(Location).min(1).max(3),
+  // Idea mode plans 1 to 3; Script mode one per place the user's script names (Part C: Lantern has 5)
+  locations: z.array(Location).min(1).max(MAX_LOCATIONS),
   locks: z.array(LockSchema).max(12).default([]), // R1: the user's explicit instructions, verbatim
   beats: z.array(BeatSchema).max(5).default([]), // A2.5: planned first; every shot maps to one
   // the screenwriter stage's output (set by code, never by the shot-list LLM): shown on the plan card + ledger
@@ -764,6 +772,7 @@ const PLACE_GROUPS: [string, RegExp][] = ([
   ["bridge", /\bbridge\b/], ["cave", /\bcaves?\b/], ["valley", /\b(valley|canyon|gorge)\b/], ["glacier", /\b(glacier|ice field|tundra)\b/],
   ["harbour", /\b(harbou?r|pier|dock|port)\b/], ["station", /\b(station|platform)\b/], ["temple", /\b(temple|church|shrine|castle)\b/],
 ] as [string, RegExp][]).map(([n, r]) => [n, new RegExp(r.source, "i")]);
+export const placeKinds = (text: string): string[] => placesIn(text);
 const placesIn = (text: string) => PLACE_GROUPS.filter(([, r]) => r.test(text)).map(([n]) => n);
 const SEVERAL = /\b(transition\w*|then|followed by|gives? way to|leading (in)?to|later|and finally)\b/i;
 /** The setting clause of a first frame: what comes after "stands at / in / on / before / outside / near ..." */

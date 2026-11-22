@@ -104,6 +104,8 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       }
       if (params.styleAssetKey) images.push(`Image ${n++} sets the colour grade, light and mood to match`);
       const frame = String(params.firstFrame ?? `${camera.replace("_", " ")} shot. ${String(params.action ?? "")}`);
+      // Part C Script mode: the user's script for this shot, word for word, before the planner's first frame
+      const scripted = params.scriptText ? [`The script for this shot, word for word: ${String(params.scriptText).replace(/[.\s]+$/, "")}`, `The first instant of it: ${frame.replace(/[.\s]+$/, "")}`] : [frame];
       const others = Array.isArray(params.others) ? (params.others as string[]) : [];
       // the appearance lock of everyone shown, every time (identity drift until the A5 identity pack)
       const looks = Array.isArray(params.appearances) ? (params.appearances as string[]).filter((a) => !others.includes(a)) : [];
@@ -122,7 +124,7 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
         ? [`Earlier in this scene: ${ctx.priorState.replace(/\.+$/, "")}. Every object keeps the state it has by now: anything eaten, bitten, torn, opened, poured or moved stays that way`] : [];
       return realisticPrompt({
         // the user's own camera words, verbatim: the keyframe is the first instant of that move (Wan gets them too)
-        subject: [...images, ...earlier, ...(params.framingText ? [`Framing: ${String(params.framingText)}`] : []), ...(params.cameraMoveText ? [`Camera: ${String(params.cameraMoveText)}, at its first instant`] : []), frame,
+        subject: [...images, ...earlier, ...(params.framingText ? [`Framing: ${String(params.framingText)}`] : []), ...(params.cameraMoveText ? [`Camera: ${String(params.cameraMoveText)}, at its first instant`] : []), ...scripted,
           ...(params.emotion ? [`Expression: ${String(params.emotion)}, clearly visible on the face`] : []), ...gaze,
           ...looks.map((a) => `The person: ${a}`), ...others.map((o) => `In the frame: ${o}`)].join(". "),
         setting: loc ? `Setting${lp?.interior === false ? ", outdoors in the open air" : ""}: ${desc(loc)}${lp?.crowd ? ". Bystanders in the background" : ""}` : undefined,
