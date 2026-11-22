@@ -7,7 +7,7 @@ import { publish } from "../events";
 import { completeJob, failJob } from "./finalize";
 import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
-import { gateKeyframe, JudgeQuotaError, keyframeGateOn, priorStateFor } from "./keyframeGate";
+import { gateKeyframe, gateRecord, JudgeQuotaError, keyframeGateOn, priorStateFor } from "./keyframeGate";
 import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
 import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
@@ -191,7 +191,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   };
   const saveGates = async (tries: Gate[]) => {
     const request = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as Record<string, unknown>;
-    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, gate: tries.map((t) => ({ ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict })) } } });
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, gate: tries.map(gateRecord) } } }); // item 8: each try says who judged it
   };
 
   let out: Generated;
