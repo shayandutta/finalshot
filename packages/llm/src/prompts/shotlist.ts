@@ -11,7 +11,7 @@
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v14"; // v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v15"; // v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -48,6 +48,12 @@ Rules:
 - "characters" are people. Animals, products, vehicles and objects that matter (a dog, a perfume
   bottle, a vintage car, a candle) go in "subjects" with a "kind" (animal, product, vehicle, object)
   and a description of exactly how they look. A film may have no people at all: then "characters" is [].
+- A person who rides an animal or travels in a vehicle for the film (a rider on a horse) goes in that
+  subject's "carries" (their character ids). Every wide or medium shot that shows one of them shows both, unless
+  the action says they separate ("dismounts"). A close detail of one of them is fine.
+- People and animals do not touch on screen: never a person walking right beside, leading, petting or holding an
+  animal they are not riding (the video model merges bodies that touch). Put the person ON the animal, show the
+  animal alone, or keep a clear gap of several body lengths, and say which in the action.
 - Use the shot count you are given (about one shot per 3 to 5 seconds). Spend extra shots on
   coverage of the key moment (wide, medium, close) and on the action moving on, never on repeats.
 - Give every character and location a short id (like "c1", "l1") and a visual description.

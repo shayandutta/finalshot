@@ -30,7 +30,12 @@ const Character = Entity.extend({ appearance: AppearanceSchema });
  * Something that isn't a person but must look the same wherever it appears: an animal, a product,
  * a vehicle, an object. Films may have no people at all (a perfume bottle, a dog on a beach).
  */
-const Subject = Entity.extend({ kind: z.enum(["animal", "product", "vehicle", "object"]) });
+const Subject = Entity.extend({
+  kind: z.enum(["animal", "product", "vehicle", "object"]),
+  // characters riding / carried by this animal or vehicle for the film (a rider on a camel): a pair lock,
+  // every wide or medium shot that shows one shows both unless the action separates them (they dismount)
+  carries: z.array(z.string()).optional(),
+});
 
 /** A user instruction the film must honour (R1 locks): the user's own words, verbatim. */
 export const LockSchema = z.object({
@@ -601,8 +606,9 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
  * - screen direction: back-to-back shots in one place moving opposite ways (ltr then rtl) cross the line,
  *   unless the later shot's change is the action itself ("action": they turn back).
  */
-export function checkContinuity(list: Pick<ShotList, "shots">): string[] {
+export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects">>): string[] {
   const errors: string[] = [];
+  if (list.characters && list.subjects) errors.push(...checkPairs(list as CastList), ...checkAnimalContact(list as CastList));
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
   const opposite = (a?: ScreenDirection | null, b?: ScreenDirection | null) => (a === "ltr" && b === "rtl") || (a === "rtl" && b === "ltr");
   for (const [i, b] of shots.entries()) {
@@ -655,4 +661,67 @@ export function normalizeShotListJson(json: unknown): unknown {
   const j = json as { shots?: unknown[] };
   if (!Array.isArray(j.shots)) return json;
   return { ...j, shots: j.shots.map((s) => (s && typeof s === "object" ? Object.fromEntries(Object.entries(s as Record<string, unknown>).map(([k, v]) => [k, SYNONYMS[k] ? canon(k, v) : v])) : s)) };
+}
+
+
+type CastList = Pick<ShotList, "shots" | "characters" | "subjects">;
+const CARRY = /\b(carry|carries|carrying|carried|ridden|rides|riding|with (?:its|the|a) rider|mounted)\b/i;
+const SEPARATE = /\b(dismount\w*|climbs? (?:down|off)|gets? (?:down|off)|steps? (?:down|off)|slides? (?:down|off)|jumps? (?:down|off)|lets? go|walks? away from|leaves? the)\b/i;
+
+/**
+ * Pair locks (Desert Sunset 2026-11-22, item 5: a rider on a camel): the subject's `carries`, else read from its
+ * description ("a camel carrying the rider") when it names a character or says "rider" with one character.
+ */
+export function pairsOf(list: Pick<ShotList, "characters" | "subjects">): { subjectId: string; characterId: string }[] {
+  const out: { subjectId: string; characterId: string }[] = [];
+  for (const sub of list.subjects) {
+    if (sub.kind !== "animal" && sub.kind !== "vehicle") continue;
+    if (sub.carries?.length) { for (const c of sub.carries) out.push({ subjectId: sub.id, characterId: c }); continue; }
+    if (!CARRY.test(sub.description)) continue;
+    const named = list.characters.filter((c) => new RegExp(`\\b${c.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(sub.description));
+    const riders = named.length ? named : /\brider\b/i.test(sub.description) && list.characters.length === 1 ? list.characters : [];
+    for (const c of riders) out.push({ subjectId: sub.id, characterId: c.id });
+  }
+  return out;
+}
+
+/** Every wide or medium shot that shows one of a pair shows both, unless its action separates them. */
+export function checkPairs(list: CastList): string[] {
+  const errors: string[] = [];
+  const name = (id: string) => list.characters.find((c) => c.id === id)?.name ?? list.subjects.find((x) => x.id === id)?.name ?? id;
+  for (const { subjectId, characterId } of pairsOf(list)) {
+    for (const shot of list.shots) {
+      if (shot.camera === "close" || SEPARATE.test(shot.action)) continue; // a detail shot may frame one of them
+      const hasSub = shot.subjectIds.includes(subjectId), hasChar = shot.characterIds.includes(characterId);
+      if (hasSub === hasChar) continue;
+      const [shown, missing] = hasSub ? [subjectId, characterId] : [characterId, subjectId];
+      errors.push(`shot ${shot.id} shows ${name(shown)} (${shown}) without ${name(missing)} (${missing}), but ${name(characterId)} rides ${name(subjectId)} in this film: add ${missing} to the shot, or say in its action that they separate (dismounts)`);
+    }
+  }
+  return errors;
+}
+
+const CONTACT = /\b(beside|alongside|next to|side by side|leads?|leading|walks? with|pets?|petting|strok\w*|touch\w*|hugs?|hugging|holds? (?:the|its) (?:reins|rope|lead|halter)|feeds?|feeding|pats?|patting|hand on)\b/i;
+
+/**
+ * Item 6 (Desert Sunset s7/s8: Wan merged a man walking beside a camel into one body): a person in close
+ * contact with an animal they are not riding is a repair. Riding, the animal alone or a clear gap are fine.
+ */
+export function checkAnimalContact(list: CastList): string[] {
+  const pairs = pairsOf(list);
+  const errors: string[] = [];
+  for (const shot of list.shots) {
+    if (!shot.characterIds.length || !CONTACT.test(shot.action)) continue;
+    for (const aid of shot.subjectIds) {
+      const animal = list.subjects.find((x) => x.id === aid && x.kind === "animal");
+      if (!animal) continue;
+      // a rider on this animal is not "in contact" unless the action separates them (then they stand beside it)
+      const separated = SEPARATE.test(shot.action);
+      const walkers = shot.characterIds.filter((c) => separated || !pairs.some((p) => p.subjectId === aid && p.characterId === c));
+      if (!walkers.length) continue;
+      const who = walkers.map((c) => list.characters.find((x) => x.id === c)?.name ?? c).join(", ");
+      errors.push(`shot ${shot.id} has ${who} in close contact with ${animal.name} ("${CONTACT.exec(shot.action)![0]}"): the video model merges bodies that touch. Put the person on the animal, the animal alone, or a clear gap of several body lengths, and say which in the action`);
+    }
+  }
+  return errors;
 }
