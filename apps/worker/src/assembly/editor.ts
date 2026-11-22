@@ -140,7 +140,7 @@ export async function editFilm(shots: EditShot[], opts: { size?: { width: number
   const measures = await Promise.all(shots.map((s) => measureClip(s.clip, s.keyframe, s.clipFlaggedDrift)));
   const grade = opts.grade ?? true, doMatch = opts.match ?? true;
   const edl = buildEdl(
-    shots.map((s, i) => ({ id: s.id, plannedSec: s.plannedSec, payoff: s.payoff, timePasses: s.timePasses, clipSec: measures[i]!.ssim.length / measures[i]!.fps, measure: measures[i]! })),
+    shots.map((s, i) => ({ id: s.id, plannedSec: s.plannedSec, payoff: s.payoff, timePasses: s.timePasses, continues: s.continues, clipSec: measures[i]!.ssim.length / measures[i]!.fps, measure: measures[i]! })),
     { grade: grade ? "a7-v2" : "none", match: doMatch ? MATCH_STRENGTH_MAX : 0 },
   );
   const heroIndex = edl.entries.findIndex((e) => e.shotId === edl.look.heroShotId);

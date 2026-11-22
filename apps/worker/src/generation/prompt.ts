@@ -1,8 +1,14 @@
 import type { GenInput } from "@frameloop/providers";
 import { asksForCameraLook, motionPrompt, realisticPrompt, type Camera, type NodeType } from "@frameloop/shared";
 
-/** Graph-derived context for a keyframe (never params: params are hashed). */
-export type PromptContext = { priorState?: string };
+/**
+ * Graph-derived context for a keyframe (never params: params are hashed). lastFrame: the first input image is
+ * the previous shot's trimmed last frame (PHASE 4, CONTINUITY_LAST_FRAME=1; generation/lastFrame.ts).
+ */
+export type PromptContext = { priorState?: string; lastFrame?: boolean };
+
+/** The prompt line for the previous shot's last frame (ViMax "Image N" addressing, as the other reference lines). */
+export const lastFrameLine = (n: number) => `Image ${n} is the last frame of the previous shot: continue from this exact moment, same place, same light, same person`;
 
 interface NodeLike {
   type: string;
@@ -70,6 +76,8 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       const camera = String(params.camera ?? "medium") as Camera;
       const images: string[] = [];
       let n = 1;
+      // the previous shot's last frame goes first, so an adapter's reference cap (4) never drops it
+      if (ctx.lastFrame) images.push(lastFrameLine(n++));
       for (const x of parents.filter((q) => q.type === "character_sheet")) {
         const kind = String(p(x).kind ?? "person");
         const view = String(p(x).view ?? "front");

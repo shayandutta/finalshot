@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestWindow, buildEdl, cutFrameIndices, driftFrames, entryFrames, formatEdl, frameMotion, MOTION_BAND, scoreWindow, shotLengths, SSIM_FLOOR, type ClipMeasure } from "./edl";
+import { bestWindow, buildEdl, cutFrameIndices, cutOnAction, lastSourceFrame, plainShotSec, shotWindow, driftFrames, entryFrames, formatEdl, frameMotion, MOTION_BAND, scoreWindow, shotLengths, SSIM_FLOOR, type ClipMeasure } from "./edl";
 
 /** A Wan-like clip measure: 81 frames at 16 fps, SSIM falling linearly from `s0` to `s1`, motion `m` per step. */
 const clip = (o: { s0?: number; s1?: number; m?: number | ((i: number) => number); n?: number; fps?: number } = {}): ClipMeasure => {
@@ -113,5 +113,55 @@ describe("editor pass: the EDL", () => {
     expect(t).toHaveLength(4);
     expect(t[0]).toMatch(/^1\. s1 {2}in 0\.000 s {2}out 4\.000 s {2}\(4\.000 s\) {2}fade_in 0\.50 s {2}\| window/);
     expect(t[3]).toMatch(/fade out 0\.80 s · hero s3 · grade a7-v2 · grain 0/);
+  });
+});
+
+describe("editor pass: cut on action (§2, PHASE 4), synthetic motion", () => {
+  // 81 frames at 16 fps, SSIM flat 0.9, motion 1 % per step with a peak of 4 % into frame `peak`
+  const peaked = (peak: number, o: { s1?: number } = {}) => clip({ s0: 0.9, s1: o.s1 ?? 0.9, m: (i) => (i === peak ? 4 : 1) });
+  it("ends the window on the motion peak near the tail, keeping its length", () => {
+    const m = peaked(69); // the step into frame 69: a window ending at frame 70 (exclusive)
+    const w = bestWindow(m, 4);
+    expect([w.start, w.start + w.frames]).toEqual([0, 64]); // default: the clip's first 4 s
+    expect(cutOnAction(m, w)).toEqual({ start: 6, end: 70, peak: 4 });
+    const s = shotWindow(m, 4, { cutOnAction: true });
+    expect([s.inSec, s.outSec]).toEqual([0.375, 4.375]);
+    expect(s.reason).toMatch(/cut on action at 4\.38 s \(motion peak 4\.00% at frame 69; default end 4\.00 s\)$/);
+    expect(lastSourceFrame(s.outSec, 16)).toBe(69); // the frame a continuing keyframe starts from
+    expect(shotWindow(m, 4)).toMatchObject({ inSec: 0, outSec: 4 }); // off: unchanged
+  });
+  it("looks only within one handle of the default end; flat motion keeps the default end", () => {
+    expect(cutOnAction(peaked(20), bestWindow(peaked(20), 4))).toEqual({ start: 0, end: 64, peak: 1 }); // peak too early: outside the handle
+    expect(cutOnAction(clip({ s0: 0.9, s1: 0.9 }), { start: 0, frames: 64 })!.end).toBe(64);
+  });
+  it("never picks a window that breaks the rules (SSIM floor), and says so when none passes", () => {
+    // SSIM falls below the floor from about frame 66 on: the peak at 69 is out of reach
+    const m = peaked(69, { s1: 0.1 });
+    const c = cutOnAction(m, bestWindow(m, 3));
+    expect(c!.end).toBeLessThanOrEqual(66);
+    const none = clip({ s0: 0.2, s1: 0.2 });
+    expect(cutOnAction(none, { start: 0, frames: 64 })).toBeNull();
+    expect(shotWindow(none, 4, { cutOnAction: true }).reason).toMatch(/cut on action: no window near the tail passes, kept the default end$/);
+  });
+  it("buildEdl cuts shot N on action only when shot N+1 continues it, and logs the reason", () => {
+    const shots = [
+      { id: "s1", plannedSec: 4, clipSec: 81 / 16, measure: peaked(69) },
+      { id: "s2", plannedSec: 4, clipSec: 81 / 16, measure: clip(), continues: true },
+      { id: "s3", plannedSec: 5, clipSec: 81 / 16, measure: clip(), payoff: true },
+    ];
+    const edl = buildEdl(shots);
+    expect([edl.entries[0]!.inSec, edl.entries[0]!.outSec]).toEqual([0.375, 4.375]);
+    expect(edl.entries[0]!.reason).toMatch(/cut on action at 4\.38 s/);
+    expect(edl.entries[1]!.reason).not.toMatch(/cut on action/);
+    expect(edl.entries[1]!.cutIn).toBe("hard");
+    const plain = buildEdl(shots.map((s) => ({ ...s, continues: false })));
+    expect([plain.entries[0]!.inSec, plain.entries[0]!.outSec]).toEqual([0, 4]);
+    expect(edl.filmSec).toBe(plain.filmSec); // same lengths: only the window moved
+  });
+  it("plainShotSec matches shotLengths for non-hero shots", () => {
+    expect(plainShotSec(4, 81 / 16)).toBe(4);
+    expect(plainShotSec(3, 81 / 16)).toBe(3);
+    expect(plainShotSec(5, 81 / 16)).toBe(4); // capped at MAX_SHOT_SEC (handles)
+    expect(plainShotSec(4, 3.5)).toBe(2.5); // clip minus the handle
   });
 });
