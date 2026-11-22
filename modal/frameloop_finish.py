@@ -24,7 +24,10 @@ from pathlib import Path
 
 import modal
 
-app = modal.App("frameloop-finish")
+from guard import GuardStop, Metered, Watchdog, _meter, container_spend, count_running, gpu_kwargs
+
+APP_NAME = "frameloop-finish"
+app = modal.App(APP_NAME)
 weights = modal.Volume.from_name("frameloop-finish-weights", create_if_missing=True)
 
 # modal.com/pricing, checked 2026-11-21
@@ -53,6 +56,7 @@ image = (
     # Practical-RIFE code (MIT): the release zip's IFNet imports model.warplayer from the repo
     .run_commands(f"git clone https://github.com/hzwer/Practical-RIFE /opt/rife && cd /opt/rife && git checkout {RIFE_REPO_COMMIT}")
     .add_local_file(Path(__file__).parent / "finish_core.py", "/root/finish_core.py")
+    .add_local_python_source("guard")  # the budget guard (modal/guard.py), in every container
 )
 
 
@@ -134,11 +138,31 @@ def _ffmpeg_resize(frames, cw: int, ch: int, tw: int, th: int, unsharp: float = 
     return torch.from_numpy(np.frombuffer(out, dtype=np.uint8).reshape(n, th, tw, 3).copy()).permute(0, 3, 1, 2)
 
 
-@app.cls(image=image, gpu="L4", volumes={"/weights": weights}, timeout=FINISH_TIMEOUT, scaledown_window=SCALEDOWN,
-         cpu=GPU_CPU, memory=GPU_MEM_GIB * 1024, max_containers=1)
-class Finisher:
+@app.cls(image=image, volumes={"/weights": weights}, cpu=GPU_CPU, memory=GPU_MEM_GIB * 1024,
+         **gpu_kwargs(gpu="L4", timeout=FINISH_TIMEOUT, test=False, max_containers=1, scaledown=SCALEDOWN, startup_timeout=300))
+class Finisher(Metered):
+    """On the budget guard (modal/guard.py, CLAUDE.md): metered from container start, retries=0, startup and
+    execution timeouts, 2 failed starts disable it. selftest=True: a separate pool whose load always fails,
+    metered under its own name, so the guard self-test never disables the real app."""
+
+    usd_per_sec = FINISH_USD_PER_SEC
+    selftest: bool = modal.parameter(default=False)
+
+    @property
+    def app_name(self):  # noqa: D401
+        return f"{APP_NAME}-selftest" if self.selftest else APP_NAME
+
     @modal.enter()
     def load(self):
+        self.guarded_load(self._load)
+
+    @modal.exit()
+    def stop(self):
+        self.mark_stopped()
+
+    def _load(self):
+        if self.selftest:
+            raise ImportError("guard self-test: forced load failure")
         import sys
 
         import torch
@@ -171,6 +195,7 @@ class Finisher:
         luma unsharp). grain: fine luma grain strength (0 = off). upscale=False keeps the film's own size."""
         import torch
 
+        self.ready()  # refuses at once when the load failed or the app is disabled
         fc, t = self.fc, {}
         t0 = time.time()
         with tempfile.TemporaryDirectory() as d:
@@ -350,6 +375,13 @@ def api():
         call = Finisher().finish.spawn(job.video_b64, job.segments, job.short_edge, job.fps, upscale=job.upscale,
                                        upscaler=job.upscaler, denoise=job.denoise, grain=job.grain, unsharp=job.unsharp)
         return {"call_id": call.object_id, "submitted_at": time.time()}
+
+    @web.get("/usage")
+    def usage(since: float = 0.0):
+        """Budget guard: worst-case $ of this app's containers started since `since` (unix s), from container
+        start (meter + heartbeats), so callers can stop on real GPU time."""
+        total, rows = container_spend([APP_NAME], since=since)
+        return {"usd": round(total, 4), "containers": len(rows), "running": count_running(rows)}
 
     @web.get("/result/{call_id}")
     def result(call_id: str):
@@ -696,3 +728,49 @@ def bench_faces(clip: str = "s2", native: bool = True):
     report["ab_total_usd"] = round(budget.spent, 4)
     json.dump(report, open("out/a7/faces/timings.json", "w"), indent=1)
     print(json.dumps(report, indent=1))
+
+
+@app.local_entrypoint()
+def guard_selftest():
+    """modal run modal/frameloop_finish.py::guard_selftest  (~$0.03: an ephemeral copy of this app, one L4 start)
+    1. a real Finisher start + a 1 s synthetic clip finished: metered from container start, state ready
+    2. the selftest pool (load always fails): calls refused, the caller stops the app after 2 failed calls;
+       the real app's failure counter is untouched
+    Prints GUARD SELF-TEST PASSED / FAILED."""
+    import json as _json
+
+    d = _meter()
+    for k in (f"disabled:{APP_NAME}-selftest", f"fails:{APP_NAME}-selftest"):
+        d.pop(k, None)
+    os.environ.setdefault("MODAL_CLI", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".venv-modal", "bin", "modal"))
+    t0 = time.time()
+    checks = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        clip = os.path.join(tmp, "c.mp4")  # 1 s, 16 fps, 320x180 test pattern, no audio
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=16:duration=1", "-pix_fmt", "yuv420p", clip], check=True)
+        b64 = base64.b64encode(open(clip, "rb").read()).decode()
+    out = Finisher().finish.remote(b64, None, 180, 24, upscale=False)
+    _, rows = container_spend([APP_NAME], since=t0 - 5)
+    checks["real start metered from container start"] = any(r.get("state") in ("ready", "stopped") for r in rows) and bool(out.get("video_b64"))
+    real_fails_before = int(d.get(f"fails:{APP_NAME}", 0))
+    wd = Watchdog([f"{APP_NAME}-selftest"], cap_usd=0.10, prior_usd=0.0, usd_per_sec=FINISH_USD_PER_SEC, scaledown=SCALEDOWN, app_id=app.app_id, on_halt="raise")
+    refused = 0
+    try:
+        for i in range(3):
+            try:
+                wd.call(Finisher(selftest=True).finish.remote, (b64, None, 180, 24), 0.001, f"selftest call {i + 1}")
+            except GuardStop:
+                raise
+            except Exception as e:  # noqa: BLE001
+                refused += "guard self-test: forced load failure" in str(e)
+    except GuardStop:
+        pass
+    checks["failed calls refused with the load error"] = refused >= 1 and wd.failed_calls >= 2
+    checks["caller stopped the app after 2 failed calls"] = bool(wd.halted) and "2 failed calls" in wd.halted
+    checks["real app's failure counter untouched"] = int(d.get(f"fails:{APP_NAME}", 0)) == real_fails_before
+    total, _ = container_spend([APP_NAME, f"{APP_NAME}-selftest"], since=t0 - 5)
+    for k in (f"disabled:{APP_NAME}-selftest", f"fails:{APP_NAME}-selftest"):
+        d.pop(k, None)
+    print(_json.dumps(checks, indent=1))
+    print(f"worst-case cost of this self-test: ${total:.4f}")
+    print("GUARD SELF-TEST PASSED" if all(checks.values()) else "GUARD SELF-TEST FAILED")
