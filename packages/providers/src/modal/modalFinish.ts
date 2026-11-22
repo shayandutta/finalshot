@@ -1,5 +1,6 @@
 import { PermanentError } from "../types";
-import { modalCall, type ModalOptions } from "./modalVideo";
+import type { ModalBreaker } from "./breaker";
+import { breakerFor, modalCall, type ModalOptions } from "./modalVideo";
 
 /** One shot inside the assembled film, in film (24 fps) frames, with the clip's own frame rate. */
 export interface FilmSegment {
@@ -45,8 +46,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class ModalFinishAdapter implements FilmFinisher {
   readonly id = "modal:finish";
 
-  constructor(private readonly opts: Omit<ModalOptions, "model"> & { pollMs?: number; timeoutMs?: number }) {
+  private readonly opts: Omit<ModalOptions, "model"> & { pollMs?: number; timeoutMs?: number; breaker: ModalBreaker };
+
+  constructor(opts: Omit<ModalOptions, "model"> & { pollMs?: number; timeoutMs?: number }) {
     if (!opts.url || !opts.proxyKey || !opts.proxySecret) throw new Error("set MODAL_FINISH_URL, MODAL_PROXY_KEY and MODAL_PROXY_SECRET in .env");
+    this.opts = { ...opts, breaker: breakerFor(opts, "frameloop-finish") };
   }
 
   async finish(film: Buffer, segments: FilmSegment[], options: FinishOptions = {}): Promise<FinishResult> {
@@ -64,6 +68,7 @@ export class ModalFinishAdapter implements FilmFinisher {
     for (;;) {
       const r = await modalCall(this.opts, `/result/${encodeURIComponent(String(call_id))}`);
       if (r.state === "succeeded") {
+        this.opts.breaker.success();
         return {
           bytes: Buffer.from(String(r.video_b64), "base64"),
           seconds: (r.seconds ?? {}) as Record<string, number>,
@@ -73,7 +78,10 @@ export class ModalFinishAdapter implements FilmFinisher {
           usd: Number(r.usd_total ?? 0),
         };
       }
-      if (r.state === "failed") throw new PermanentError(`finish failed: ${String(r.error ?? "unknown")}`);
+      if (r.state === "failed") {
+        await this.opts.breaker.failure(`finish failed: ${String(r.error ?? "unknown")}`);
+        throw new PermanentError(`finish failed: ${String(r.error ?? "unknown")}`);
+      }
       if (Date.now() > deadline) throw new PermanentError("finish timed out");
       await sleep(this.opts.pollMs ?? 5000);
     }

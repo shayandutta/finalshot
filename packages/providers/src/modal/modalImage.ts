@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { ensurePng, shrinkTo512 } from "../cloudflare/images";
 import { createMockJob, mockPath } from "../local/jobStore";
 import { PermanentError, ProviderQuotaError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
-import { modalCall, type ModalOptions } from "./modalVideo";
+import type { ModalBreaker } from "./breaker";
+import { breakerFor, modalCall, type ModalOptions } from "./modalVideo";
 
 export const MODAL_IMAGE_MODEL_ID = "modal:flux2-klein-4b";
 /** An L4 container second: GPU + 24 GiB + 2 cores (modal.com/pricing, 2026-11-21). */
@@ -22,8 +23,11 @@ export class ModalImageAdapter implements ProviderAdapter {
   readonly id = MODAL_IMAGE_MODEL_ID;
   readonly capabilities = { kind: "image" as const, imageRefs: 4, pollMs: [1500, 2000, 3000] };
 
-  constructor(private readonly opts: Omit<ModalOptions, "model">) {
+  private readonly opts: Omit<ModalOptions, "model"> & { breaker: ModalBreaker };
+
+  constructor(opts: Omit<ModalOptions, "model">) {
     if (!opts.url || !opts.proxyKey || !opts.proxySecret) throw new Error("set MODAL_VIDEO_URL, MODAL_PROXY_KEY and MODAL_PROXY_SECRET in .env");
+    this.opts = { ...opts, breaker: breakerFor(opts, "frameloop-video") }; // shared with the video adapters (same app)
   }
 
   estimateCost(): number {
@@ -51,9 +55,14 @@ export class ModalImageAdapter implements ProviderAdapter {
     if (r.state === "failed") {
       const error = String(r.error ?? "Modal job failed");
       if (/insufficient|credit|billing|spend limit/i.test(error)) throw new ProviderQuotaError(`Modal credit used up: ${error}`);
+      await this.opts.breaker.failure(error);
       return { state: "failed", error };
     }
-    if (!r.image_b64) throw new PermanentError("Modal returned no image");
+    if (!r.image_b64) {
+      await this.opts.breaker.failure("Modal returned no image");
+      throw new PermanentError("Modal returned no image");
+    }
+    this.opts.breaker.success();
     const id = await createMockJob("modal");
     const file = mockPath(`${id}.png`);
     await writeFile(file, await ensurePng(Buffer.from(String(r.image_b64), "base64")));
