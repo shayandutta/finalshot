@@ -38,8 +38,9 @@ export interface FilmProgress {
 
 export interface MovieView {
   progress: FilmProgress;
-  /** the ONE player: the final film node's file, or null while it is being made */
-  player: { nodeId: string; url: string } | null;
+  /** the ONE player: the final film node's file, or null while the first take is being made. During a Remake
+   *  it keeps the previous take (previous: true) under the progress line (Shayan, 2026-11-22). */
+  player: { nodeId: string; url: string; previous?: boolean } | null;
   /** Download serves the final film node's file (the API presigns the same node's outputKey) */
   download: { nodeId: string } | null;
   /** "Shown without finishing: <reason>" when finishing ran and failed */
@@ -88,11 +89,13 @@ export function movieView(nodes: FilmViewNode[], opts: { finish?: FilmFinish | n
   const progress = filmProgress(nodes, opts.filmMessage);
   const film = nodes.find((n) => n.type === "final_film");
   const ready = progress.done && !!film?.outputUrl;
+  // a Remake in flight: the previous take stays on the player (and Download serves that same file)
+  const previous = !ready && !progress.stopped && !!film?.outputUrl;
   const failedFinish = opts.finish && !opts.finish.applied;
   return {
     progress,
-    player: ready ? { nodeId: film!.id, url: film!.outputUrl! } : null,
-    download: ready ? { nodeId: film!.id } : null,
+    player: ready ? { nodeId: film!.id, url: film!.outputUrl! } : previous ? { nodeId: film!.id, url: film!.outputUrl!, previous: true } : null,
+    download: ready || previous ? { nodeId: film!.id } : null,
     note: ready && failedFinish ? `Shown without finishing: ${opts.finish!.reason ?? "unknown reason"}` : null,
     howItWasMade: {
       keyframes: nodes.filter((n) => n.type === "shot_keyframe" && n.outputUrl),

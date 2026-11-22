@@ -51,17 +51,23 @@ describe("movie view (PHASE 2a): the page shows the film, not clips", () => {
   });
 
   it("while the film is made: no player, no download, no clip in the main view", () => {
-    const nodes = project({ videos: ["succeeded", "running", "queued"], film: "queued" });
+    const nodes = project({ videos: ["succeeded", "running", "queued"], film: "queued", filmUrl: null });
     const v = movieView(nodes);
     expect(v.player).toBeNull();
     expect(v.download).toBeNull();
     expect(v.progress.label).toBe("Shots 1/3");
   });
 
-  it("a Remake in flight keeps the old film file off the player until the new take lands", () => {
+  it("a Remake in flight keeps the previous take on the player, with the progress line above it (Shayan, 2026-11-22)", () => {
     const v = movieView(project({ videos: ["queued", "queued", "queued"], film: "queued" }));
-    expect(v.player).toBeNull();
+    expect(v.player).toMatchObject({ previous: true });
+    expect(v.download?.nodeId).toBe(v.player?.nodeId); // Download = the file the player shows
     expect(v.progress.label).toBe("Shots 0/3");
+  });
+  it("the very first take: no player until the film lands", () => {
+    const v = movieView(project({ videos: ["queued", "queued", "queued"], film: "queued", filmUrl: null }));
+    expect(v.player).toBeNull();
+    expect(v.download).toBeNull();
   });
 });
 

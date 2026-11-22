@@ -78,6 +78,10 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
       <div className="px-4 pb-4 pt-4">
         {/* the film itself, or a placeholder of exactly its size with the one progress line while it is made */}
         <div className={`mx-auto max-w-full ${playerWidth}`}>
+          {/* a Remake in flight: the progress line sits above the previous take */}
+          {view.player?.previous && (
+            <div className="mb-2 flex justify-center"><ProgressSteps index={stage.index} label={`New take: ${stage.label}`} stopped={stage.stopped} /></div>
+          )}
           {view.player ? (
             <video key={view.player.nodeId} src={view.player.url} controls playsInline preload="metadata" data-testid="film-player"
               onLoadedMetadata={(e) => setDuration(Math.round(e.currentTarget.duration))}
@@ -116,7 +120,7 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
           <div className="flex items-center justify-between gap-3">
             <div className="flex gap-2">
               {FLAGS.canvas && <Link href={`/projects/${projectId}`} className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[#2A2A2A] px-3 text-[13px] hover:bg-[#161616]"><Workflow size={14} aria-hidden /> Edit in Canvas</Link>}
-              {view.player && (
+              {view.player && !view.player.previous && (
                 <button onClick={() => void remake()} disabled={remaking} title="New video takes from the same plan and images"
                   className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[#2A2A2A] px-3 text-[13px] hover:bg-[#161616] disabled:opacity-50"><RotateCcw size={14} aria-hidden /> Remake</button>
               )}
