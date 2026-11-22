@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v12"; // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v13"; // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -57,6 +57,9 @@ Only when the plan below asks for them (otherwise leave them out):
   GROUND IN THE FOREGROUND? Look at the ground nearest the camera: a road, a car park, a lookout platform,
   a flat paved or gravel area, or any ground other than the described terrain is "no" (Ridge at Dawn: a
   rocky ridge behind a flat paved foreground is "no"). A second place or another setting is "no".
+- lens: does a close or medium shot of a person look shot on a NATURAL portrait lens (50-85 mm, from a
+  normal distance)? A face that looks stretched or bulging (big nose and forehead, small ears, a
+  fisheye curve), a camera inches from the face, or a close face seen from far below is "no".
 - sameLight: is it the SAME LIGHT as the PREVIOUS SHOT image (same time of day, same light direction and
   colour; no flash where the previous shot had none, no sunrise where it was still before dawn)?
 interior: true if the frames show an indoor space (a room, even with a window to the outside).
@@ -107,6 +110,8 @@ export interface ContinuityPromptInput {
   surface?: string;
   /** location plates: the setting, as one coherent place and terrain (answer "onePlace") */
   place?: string;
+  /** close/medium shots of people: ask "lens" (wide-angle distortion / low-angle close face) */
+  lens?: boolean;
   /** the planned gaze ("nobody looks into the camera" / "looks into the camera") */
   gaze?: string;
   /** what earlier shots at this place left behind (props keep that state) */
@@ -138,6 +143,7 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.emotion ? [`PLANNED EMOTION (answer "emotion"): ${input.emotion}`] : []),
     ...(input.surface ? [`PLACE AND SURFACE (answer "surface"): ${input.surface}`] : []),
     ...(input.place ? [`THE SETTING, ONE PLACE AND ONE TERRAIN (answer "onePlace"): ${input.place}`] : []),
+    ...(input.lens ? ["A close or medium shot of a person: answer \"lens\" (natural portrait lens, no wide-angle distortion)."] : []),
     ...(input.gaze ? [`PLANNED GAZE (answer "gaze"): ${input.gaze}`] : []),
     ...(input.priorState ? [`EARLIER IN THIS SCENE (answer "props": objects keep this state): ${input.priorState}`] : []),
     ...(input.previousShot ? ["Answer \"framing\", \"samePerson\" and \"sameLight\" against the PREVIOUS SHOT image."] : []),

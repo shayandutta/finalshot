@@ -75,6 +75,8 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       ...(previous ? { previousShot: previous } : {}),
       ...(params.emotion ? { emotion: params.emotion } : {}),
       ...(crowd ? { crowd: true } : {}),
+      // close/medium shots of people: no wide-angle distortion or low-angle close face (Ridge at Dawn s3)
+      ...((params.people ?? characters.length) > 0 && ["close", "medium", "over_shoulder"].includes(String((args.node.params as { camera?: string }).camera)) ? { lens: true } : {}),
       // A3 notes: nobody looks into the camera unless the shot asks; props keep their state
       ...((params.people ?? characters.length) > 0 ? { gaze: asksForCameraLook(planText) ? "the shot asks for a look into the camera" : "nobody looks into the camera" } : {}),
       ...(priorState ? { priorState } : {}),
@@ -217,7 +219,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } = v;
-  const soft = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace) doesn't match the plan|^accessory missing/.test(p);
+  const soft = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens) doesn't match the plan|^accessory missing/.test(p);
   return { ok: problems.length === 0, problems, hard: problems.some((p) => !soft(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } };
 }
 

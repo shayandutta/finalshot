@@ -60,3 +60,12 @@ describe("editor pass: the cut prompt (§8)", () => {
     for (const k of ["person", "place", "light", "direction"]) expect(CUT_SYSTEM).toContain(`- ${k}:`);
   });
 });
+
+describe("judge v13: lens (wide-angle distortion / low-angle close face)", () => {
+  it("asks it only when told the shot is a close/medium of a person", async () => {
+    const { CONTINUITY_SYSTEM, continuityPrompt } = await import("./continuity");
+    expect(CONTINUITY_SYSTEM).toMatch(/lens: does a close or medium shot of a person look shot on a NATURAL portrait lens/);
+    expect(continuityPrompt({ action: "a", characters: [], frames: 1, lens: true } as never)).toMatch(/answer "lens"/);
+    expect(continuityPrompt({ action: "a", characters: [], frames: 1 } as never)).not.toMatch(/answer "lens"/);
+  });
+});
