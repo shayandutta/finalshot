@@ -384,7 +384,10 @@ export class QuickstartChatService implements OnModuleDestroy {
           prompt: agentPlanPrompt({ ...(style ? { style } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
-          check: (l) => { const full = withSpec(ShotListSchema.parse(l), style, previous); return [...checkShotList(normalizePlan(full), { story: true, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange), ...planTextChecks(full, text), ...checkContinuity(full), ...checkEyeLines(full, text), ...scriptCheck(scenes, full)]; },
+          check: (l) => { const full = withSpec(ShotListSchema.parse(l), style, previous); return [...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
+            // Script mode: code copies the script's own words onto each shot (applyScript), so the story checks (beats,
+            // "change") and the copy-the-user's-words checks don't apply; checkScriptFidelity guards the script instead
+            ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...scriptCheck(scenes, full)]; },
           maxRepairs: 4,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)

@@ -257,12 +257,14 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
 export const usesSpec = (list: Pick<ShotList, "specVersion">) => list.specVersion === 2;
 
 /**
- * Composition variety (Part B): no two consecutive shots share size + third + facing (the same picture twice).
+ * Composition variety (Part B): no two consecutive shots in the same place share size + third + facing (the same picture twice).
  */
 export function checkComposition(list: PlanLike): string[] {
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
   const errors: string[] = [];
   for (let i = 1; i < shots.length; i++) {
+    // only within one place: the same framing across a cut to a new place is a deliberate match cut (Shayan 2026-11-23)
+    if (!shots[i]!.locationId || shots[i - 1]!.locationId !== shots[i]!.locationId) continue;
     const a = resolveSpec(list, shots[i - 1]!), b = resolveSpec(list, shots[i]!);
     if (a.size === b.size && a.third === b.third && a.facing === b.facing) {
       errors.push(`shots ${a.shotId} and ${b.shotId} follow each other with the same composition (size ${b.size}, subject in the ${b.third} third, facing ${b.facing}); change ${b.shotId}'s "spec.size", "spec.third" or "spec.facing"`);
