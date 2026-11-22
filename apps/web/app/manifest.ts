@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: "farsight",
     start_url: "/quickstart",
     display: "standalone",
-    background_color: "#0e0b14",
-    theme_color: "#0e0b14",
+    background_color: "#000000",
+    theme_color: "#000000",
     icons: [
       { src: "/icon.png", sizes: "512x512", type: "image/png" },
       { src: "/apple-icon.png", sizes: "180x180", type: "image/png" },

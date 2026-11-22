@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   applicationName: "farsight",
 };
 
-export const viewport: Viewport = { themeColor: "#0e0b14", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#000000", width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
