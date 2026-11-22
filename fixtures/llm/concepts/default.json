@@ -1,0 +1,37 @@
+{
+  "concepts": [
+    {
+      "title": "Every Sweep a Year",
+      "logline": "An apprentice keeper learns that each sweep of the lighthouse beam ages the coast by a year, and must decide whether to light it for one lost boat.",
+      "worldRule": "Each time the beam passes over the land, a year passes there: grass grows, the fence rots, the path moves.",
+      "device": "acceleration",
+      "motif": "a bright line crossing the frame from left to right",
+      "anchorObject": "a brass lamp key on a red cord",
+      "transitionLanguage": "Every cut happens as the beam crosses the frame: the light wipes one year into the next.",
+      "sound": "a low pulse on every sweep that gets faster, then one beat of silence before the last sweep",
+      "payoff": "The weathered stranger who climbs the stairs at the end is the boy from the opening shot, years later, safe because she lit it."
+    },
+    {
+      "title": "The Same Stair",
+      "logline": "A keeper climbs the lighthouse stair to light the lamp, but every landing returns her to the bottom step, a little later in the night.",
+      "worldRule": "The stair is a loop: each landing opens onto the first step again.",
+      "device": "loop",
+      "motif": "a spiral seen from above",
+      "anchorObject": "an oil lantern with a cracked glass",
+      "transitionLanguage": "Cuts are hidden in the lantern's swing: it swings out of frame on a landing and back into frame on the first step.",
+      "sound": "her footsteps as a ticking rhythm that drops out when she stops climbing",
+      "payoff": "She stops climbing and sets the lantern in the window at the bottom; the opening shot's dark window was where the light belonged all along."
+    },
+    {
+      "title": "Small Light, Big Sea",
+      "logline": "A girl's toy lighthouse on a kitchen table and the real lighthouse on the cliff turn out to be the same light.",
+      "worldRule": "Whatever happens to the toy lighthouse happens to the real one.",
+      "device": "scale_shift",
+      "motif": "a circle of light on a dark surface",
+      "anchorObject": "a toy tin lighthouse",
+      "transitionLanguage": "Match cuts from the toy's circle of light on the table to the beam's circle on the sea.",
+      "sound": "the hum of a fridge that becomes the drone of the foghorn",
+      "payoff": "When she switches the toy on, the real beam reaches the boat; the first wide shot of the dark sea was the table all along."
+    }
+  ]
+}

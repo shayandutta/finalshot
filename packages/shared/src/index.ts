@@ -25,3 +25,4 @@ export * from "./filmView";
 export * from "./shotSpec";
 export * from "./compilePrompt";
 export * from "./storyboard";
+export * from "./concept";

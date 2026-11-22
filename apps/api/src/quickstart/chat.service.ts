@@ -5,7 +5,8 @@ import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
   durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
-  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, type ScriptScene } from "@frameloop/shared";
+  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, type ScriptScene, conceptBrief, type Concept } from "@frameloop/shared";
+import { developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -59,7 +60,7 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; planner?: "claude"; style?: "default" | "calm_wide" }) {
+  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; planner?: "claude"; style?: "default" | "calm_wide"; concepts?: boolean }) {
     if (body.planner === "claude" && !this.llm.claude) throw new UnprocessableEntityException("planner \"claude\" needs ANTHROPIC_API_KEY on the server (see the .env line in the report)");
     if (body.referenceVideo) {
       const v = await this.prisma.db.userAsset.findFirst({ where: { id: body.referenceVideo.assetId, userId, kind: "video" } });
@@ -67,7 +68,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" ? { style: "calm_wide" as const } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" ? { style: "calm_wide" as const } : {}), ...(body.concepts ? { concepts: true as const } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -83,8 +84,45 @@ export class QuickstartChatService implements OnModuleDestroy {
     if (s.status === "generating") throw new ConflictException("this film is generating; wait for it to finish");
     const messages = s.messages as unknown as ChatMessage[];
     messages.push({ id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: (body.attachmentIds ?? []).map((id) => ({ id })) });
+    // Part 1: a message while the concepts card is open asks for 3 new concepts, steered by it
+    if (s.status === "concepts") supersedeOffers(messages);
     await this.save(sessionId, { messages, status: "planning" });
     void this.plan(sessionId, body.text, body.attachmentIds ?? []);
+    return this.get(userId, sessionId);
+  }
+
+  /** Part 1 "Use this one": the user's concept; planning (story -> script -> plan) continues with it. */
+  async chooseConcept(userId: string, sessionId: string, pick: { index: number } | { skip: true }) {
+    const s = await this.own(userId, sessionId);
+    if (s.status !== "concepts") throw new ConflictException("there are no concepts to choose from right now");
+    const messages = s.messages as unknown as ChatMessage[];
+    const card = latestOffer(messages);
+    if (!card) throw new ConflictException("there are no concepts to choose from right now");
+    if ("skip" in pick) {
+      card.offer.skipped = true;
+      messages.push({ id: msgId(), role: "user", kind: "text", ts: now(), text: "Plan it without a concept" });
+    } else {
+      const concept = card.offer.concepts[pick.index];
+      if (!concept) throw new UnprocessableEntityException("that concept does not exist");
+      card.offer.chosen = pick.index;
+      messages.push({ id: msgId(), role: "user", kind: "text", ts: now(), text: `Use concept ${pick.index + 1}: "${concept.title}"` });
+    }
+    await this.save(sessionId, { messages, status: "planning" });
+    const first = firstUser(messages);
+    void this.plan(sessionId, first?.text ?? "", first?.attachments?.map((a) => a.id) ?? []);
+    return this.get(userId, sessionId);
+  }
+
+  /** Part 1 "Regenerate": 3 new concepts (different from every set shown before), optionally steered by a note. */
+  async regenerateConcepts(userId: string, sessionId: string, note?: string) {
+    const s = await this.own(userId, sessionId);
+    if (s.status !== "concepts") throw new ConflictException("there are no concepts to regenerate right now");
+    const messages = s.messages as unknown as ChatMessage[];
+    supersedeOffers(messages);
+    if (note?.trim()) messages.push({ id: msgId(), role: "user", kind: "text", ts: now(), text: note.trim() });
+    await this.save(sessionId, { messages, status: "planning" });
+    const first = firstUser(messages);
+    void this.plan(sessionId, note?.trim() || first?.text || "", first?.attachments?.map((a) => a.id) ?? []);
     return this.get(userId, sessionId);
   }
 
@@ -295,11 +333,18 @@ export class QuickstartChatService implements OnModuleDestroy {
     const previous = s.plan ? (s.plan as unknown) : undefined; // may predate locked appearances; the planner adds them
     // steps that won't run are left out (no reference video; a follow-up has no story step)
     const hasVideo = !previous && !!(messages.find((m) => m.role === "user") as ChatMessage | undefined)?.referenceVideo;
-    const steps: StepState[] = AGENT_STEPS.filter((x) => (x.id !== "video" || hasVideo) && (x.id !== "story" || !previous)).map((x) => ({ id: x.id, status: "pending" }));
+    // Part 1 Creative Director: when the session asked for concepts, the first run stops after 3 concepts (the user
+    // picks one); the run after the pick plans with the chosen concept as constraints
+    const first = firstUser(messages);
+    const offerCard = previous ? undefined : latestOffer(messages);
+    const concept: Concept | undefined = offerCard?.offer?.chosen !== undefined ? offerCard.offer.concepts[offerCard.offer.chosen] : undefined;
+    const wantConcepts = !previous && first?.concepts === true && !concept && !offerCard?.offer?.skipped;
+    const steps: StepState[] = AGENT_STEPS.filter((x) => wantConcepts ? x.id === "read" || x.id === "concept"
+      : x.id !== "concept" && (x.id !== "video" || hasVideo) && (x.id !== "story" || !previous)).map((x) => ({ id: x.id, status: "pending" }));
     const card: ChatMessage = { id: msgId(), role: "assistant", kind: "steps", ts: now(), steps };
     messages.push(card);
     await this.save(sessionId, { messages, status: "planning" });
-    if (this.pipeline && !previous) {
+    if (this.pipeline && !previous && !concept) {
       await this.pipeline.startRun(projectId);
       await this.pipeline.record(projectId, "script", "succeeded", `${words(text)} words`);
     }
@@ -327,7 +372,24 @@ export class QuickstartChatService implements OnModuleDestroy {
 
     // the planner for this session: Claude when the first message asked for it (the A/B), else the default
     const plannerLlm = ((messages.find((m) => m.role === "user") as ChatMessage | undefined)?.planner === "claude" && this.llm.claude) || this.llm.client;
+    const conceptMode = first?.inputKind === "script" ? "script" as const : "idea" as const;
     try {
+      if (wantConcepts) {
+        // the idea is always the first message; a later message (Regenerate's note, a follow-up) only steers
+        const idea = first?.text ?? text;
+        await step("read", async () => ({ value: null, note: `${words(idea)} words` }));
+        const durationSec = conceptMode === "script" ? scriptedSeconds(parseScript(idea)) ?? s.durationSec : s.durationSec;
+        const offer = await step("concept", async () => {
+          const o = await developConcepts(plannerLlm, { text: idea, durationSec, mode: conceptMode, avoid: seenLoglines(messages.filter((m) => m.kind === "concepts").map((m) => m.offer)), note: text !== idea ? text : undefined, projectId });
+          const best = o.scores.find((x) => x.index === o.selected);
+          return { value: o, note: `${o.concepts.length} concepts · best: "${o.concepts[o.selected]!.title}"${best ? ` (${best.total}/40)` : " (not scored)"}` };
+        });
+        messages.push({ id: msgId(), role: "assistant", kind: "concepts", ts: now(), text: conceptMode === "script" ? "Three concept layers for your script (your words stay as written). Pick one, regenerate, or skip." : "Three concepts for your film. The judge's pick is marked; use it or another one, or regenerate.", offer });
+        card.summary = `3 concepts · judge's pick: "${offer.concepts[offer.selected]!.title}"`;
+        await this.save(sessionId, { messages, status: "concepts" });
+        await this.emit({ type: "plan.ready", projectId, sessionId });
+        return;
+      }
       await step("read", async () => ({ value: null, note: `${words(text)} words` }));
       const references = await step("understand", async () => {
         const refs = await this.classifyReferences(projectId, attachmentIds, text);
@@ -358,6 +420,8 @@ export class QuickstartChatService implements OnModuleDestroy {
       // screenwriter stage (ViMax Idea2Video / Script2Video): idea -> story -> script by scenes; a
       // pasted script is never rewritten (Part C: the screenwriter folded Lantern's 5 scenes into 1). Follow-ups
       // revise the plan directly.
+      // Part 1: the chosen concept as constraints (Script mode: a layer for the planner only; the script is never rewritten)
+      const brief = concept ? conceptBrief(concept, scenes.length ? "script" : "idea") : undefined;
       const screen = previous ? null : scenes.length ? await step("story", async () => ({
         value: { story: undefined, script: scenes.map((sc) => (sc.heading ? `${sc.heading}. ${sc.text}` : sc.text)) },
         note: `your script, word for word: ${scenes.length} scene${scenes.length > 1 ? "s" : ""}, ${new Set(scenes.map((sc) => sc.place).filter(Boolean)).size} places`,
@@ -366,12 +430,12 @@ export class QuickstartChatService implements OnModuleDestroy {
         // a short idea gets a story first; a pasted script, or an idea that already is a full story
         // (FULL_STORY_WORDS+), goes straight to the script. The A2.5 rules apply to the shot list either way.
         const story = inputKind === "idea" && words(text) < FULL_STORY_WORDS
-          ? (await plannerLlm.structured(StorySchema, { purpose: "story", system: DEVELOP_STORY_SYSTEM, prompt: developStoryPrompt(text, requirement), projectId })).value
+          ? (await plannerLlm.structured(StorySchema, { purpose: "story", system: DEVELOP_STORY_SYSTEM, prompt: developStoryPrompt(text, requirement, brief), projectId })).value
           : undefined;
         const storyText = story ? `${story.title}\n${story.logline}\nSetting: ${story.setting}\nGoal: ${story.goal}\nCharacters: ${story.characters.map((c) => `${c.name} (${c.traits}; wants: ${c.motivation})`).join("; ") || "none"}\n\n${story.narrative}` : text;
         // the scene count scales with the film's length (a 60 s film may need more than 6 scenes)
-        const script = (await plannerLlm.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement), projectId, check: (v) => checkScript(v.scenes, s.durationSec) })).value.scenes;
-        return { value: { story, script }, note: `${story ? `"${story.title}" · ` : inputKind === "idea" ? "full story: no story step · " : ""}${script.length} scene${script.length > 1 ? "s" : ""}` };
+        const script = (await plannerLlm.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement, brief), projectId, check: (v) => checkScript(v.scenes, s.durationSec) })).value.scenes;
+        return { value: { story, script }, note: `${concept ? `concept "${concept.title}" · ` : ""}${story ? `"${story.title}" · ` : inputKind === "idea" ? "full story: no story step · " : ""}${script.length} scene${script.length > 1 ? "s" : ""}` };
       });
       const { value: planned, repairs } = await step("plan", async () => {
         // the planner's own schema: without the fields code fills in (story, script, references), so it is
@@ -381,7 +445,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           purpose: "shotlist",
           planMode: scenes.length ? "script" : "idea",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ ...(style ? { style } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
+          prompt: agentPlanPrompt({ ...(style ? { style } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
           check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return [...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
@@ -396,7 +460,9 @@ export class QuickstartChatService implements OnModuleDestroy {
       });
       // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role
       // Script mode: the script's own words, views, sizes and durations go onto its shots (code, after the repair loop)
-      let timed = { ...applyScript(assignDurations(planned, filmSec, clipSec), scenes), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}) };
+      // the concept stays on the plan (a revision keeps the one it had)
+      const keptConcept = concept ?? (previous as ShotList | undefined)?.concept;
+      let timed = { ...applyScript(assignDurations(planned, filmSec, clipSec), scenes), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}), ...(keptConcept ? { concept: keptConcept } : {}) };
       if (video && refVideo) timed = copyReferenceVideo(timed, video, refVideo.role, s.durationSec, clipSec ?? 5);
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
@@ -581,7 +647,7 @@ function calmRange(r: { min: number; max: number }, style: string | undefined) {
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, references: true, specVersion: true, style: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, references: true, specVersion: true, style: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

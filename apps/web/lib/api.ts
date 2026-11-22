@@ -63,10 +63,13 @@ export const api = {
   usage: () => request<{ providerMode: string; cloudflare: { neuronsToday: number; neuronBudget: number }; kaggle?: { gpuMinutesThisWeek: number; gpuMinutesBudget: number; runInProgress: boolean } }>("GET", "/usage"),
   pipeline: (projectId: string) => request<{ runId: string | null; events: PublicPipelineEvent[]; stats: null | { elapsedSec: number; retries: number; kaggleMinutes: number; cloudflareImages: number; llmCalls: number; stages: Record<string, { first: string; last: string; count: number }> } }>("GET", `/projects/${projectId}/pipeline`),
   useCurrentModels: (projectId: string) => request<{ switched: number; staleNodeIds: string[]; estimatedCredits: number }>("POST", `/projects/${projectId}/use-current-models`),
-  createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice; inputKind?: "idea" | "script"; style?: "default" | "calm_wide"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" } }) => request<Session>("POST", "/quickstart/sessions", b),
+  createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice; inputKind?: "idea" | "script"; style?: "default" | "calm_wide"; concepts?: boolean; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" } }) => request<Session>("POST", "/quickstart/sessions", b),
   session: (id: string) => request<Session>("GET", `/quickstart/sessions/${id}`),
   projectSession: (projectId: string) => request<Session>("GET", `/projects/${projectId}/quickstart/session`),
   sendMessage: (id: string, text: string, attachmentIds: string[]) => request<Session>("POST", `/quickstart/sessions/${id}/messages`, { text, attachmentIds }),
+  // Part 1 Creative Director: "Use this one" / skip, and "Regenerate" on the concepts card
+  chooseConcept: (id: string, pick: { index: number } | { skip: true }) => request<Session>("POST", `/quickstart/sessions/${id}/concept`, pick),
+  regenerateConcepts: (id: string, note?: string) => request<Session>("POST", `/quickstart/sessions/${id}/concepts/regenerate`, note ? { note } : {}),
   editPlan: (id: string, plan: ShotList) => request<Session>("PUT", `/quickstart/sessions/${id}/plan`, { plan }),
   approveSession: (id: string) => request<Session & { jobs: number }>("POST", `/quickstart/sessions/${id}/approve`),
   remake: (id: string) => request<Session & { jobs: number; skipped: number }>("POST", `/quickstart/sessions/${id}/remake`, undefined, idem()),
@@ -96,7 +99,7 @@ export const api = {
   eventsUrl: (projectId: string) => `${API_URL}/projects/${projectId}/events?token=${encodeURIComponent(API_TOKEN)}`,
 };
 
-export interface Session { id: string; projectId: string; status: "planning" | "ready" | "generating" | "done" | "failed"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits; estimate?: PlanEstimate | null; videoModel?: string }
+export interface Session { id: string; projectId: string; status: "planning" | "concepts" | "ready" | "generating" | "done" | "failed"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits; estimate?: PlanEstimate | null; videoModel?: string }
 export interface HeroFilm { title: string; url: string; poster?: string; aspect: string; projectId?: string }
 
 export interface RefVideoAnalysisView {

@@ -168,8 +168,8 @@ export class RoutedTransport implements LlmTransport {
   }
 }
 
-/** The planning steps Claude takes over (story, script, shot list, reference selector). */
-export const CLAUDE_PLANNING_PURPOSES = ["story", "script", "shotlist", "refselect"] as const;
+/** The planning steps (flash first, Claude as the fallback): concepts + their judge (Part 1), story, script, shot list, reference selector. */
+export const CLAUDE_PLANNING_PURPOSES = ["concepts", "concept_judge", "story", "script", "shotlist", "refselect"] as const;
 
 /** Gemini's free tier is out (quota) or overloaded (503): the error a fallback model takes over from. */
 export function isGeminiUnavailable(err: unknown): boolean {

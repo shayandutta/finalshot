@@ -1,7 +1,7 @@
 import { Query, BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put } from "@nestjs/common";
 import { FACE_CHECK_SYSTEM } from "@frameloop/llm";
 import { LlmService } from "../llm/llm.service";
-import { checkUpload, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
+import { checkUpload, ConceptChooseBody, ConceptRegenerateBody, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
 import { z } from "zod";
 import { UserId } from "../common/user-id.decorator";
 import { validate } from "../common/validate";
@@ -30,6 +30,12 @@ export class QuickstartChatController {
   message(@UserId() u: string, @Param("id") id: string, @Body() body: unknown) {
     return this.chat.message(u, id, validate(SessionMessageBody, body));
   }
+
+  // Part 1 Creative Director: "Use this one" (or skip) and "Regenerate" on the concepts card
+  @Post("quickstart/sessions/:id/concept") @HttpCode(200)
+  chooseConcept(@UserId() u: string, @Param("id") id: string, @Body() body: unknown) { return this.chat.chooseConcept(u, id, validate(ConceptChooseBody, body)); }
+  @Post("quickstart/sessions/:id/concepts/regenerate") @HttpCode(200)
+  regenerateConcepts(@UserId() u: string, @Param("id") id: string, @Body() body: unknown) { return this.chat.regenerateConcepts(u, id, validate(ConceptRegenerateBody, body ?? {}).note); }
 
   @Put("quickstart/sessions/:id/plan")
   editPlan(@UserId() u: string, @Param("id") id: string, @Body() body: unknown) {

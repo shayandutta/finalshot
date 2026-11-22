@@ -49,6 +49,12 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
         </div>
       </div>
       <p className="mt-5 text-[15.5px] leading-[1.75] text-bone/85">{paragraph}</p>
+      {plan.concept && (
+        // Part 1: the concept the user picked, held as constraints by the story, script and shots
+        <p className="mt-3 text-[13px] text-smoke" title={`World rule: ${plan.concept.worldRule}\nTransitions: ${plan.concept.transitionLanguage}\nPayoff: ${plan.concept.payoff}`}>
+          Concept: <span className="text-bone/80">{plan.concept.title}</span> · {plan.concept.device.replace(/_/g, " ")} · anchor: {plan.concept.anchorObject}
+        </p>
+      )}
       {(plan.locks?.length ?? 0) > 0 && (
         <div className="mt-4" aria-label="Your instructions">
           <p className="text-[13px] text-smoke">Your instructions, kept word for word</p>
