@@ -105,6 +105,9 @@ describe("eye line in the Wan prompt (Ridge at Dawn s3 grinned into the lens)", 
     expect(eyeLineFor("Close-up, three-quarter, eyes on the sunrise over the range", "She smiles")).toBe("the sunrise over the range");
     expect(eyeLineFor("Medium shot of her climbing", "She climbs up the rock")).toBe("the action in front of them");
     expect(eyeLineFor("Close-up. She looks straight into the camera", "")).toBeUndefined();
+    // Ridge at Dawn s3's real plan text: no "eyes on X", but a horizon and an upward look
+    expect(eyeLineFor("Close-up, eye-level angle. Maya's weathered face fills the center of the frame, looking upward with wide eyes reflecting the natural light of the horizon, a slow smile curving her lips.", "Maya pulls herself over the final ledge, her eyes gazing upward as a slow, exhausted smile curves her lips.")).toBe("the horizon");
+    expect(eyeLineFor("Close-up, she is looking upward, smiling", "She smiles")).toBe("the sky above");
   });
   it("the Wan prompt carries it", () => {
     expect(motionPrompt("She smiles.", "static", undefined, undefined, { eyeLine: "the sunrise over the range" })).toMatch(/Their eyes stay on the sunrise over the range the whole time, never on the camera\./);

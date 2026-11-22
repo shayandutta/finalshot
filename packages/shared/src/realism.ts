@@ -123,5 +123,9 @@ export function eyeLineFor(firstFrame: string, action: string): string | undefin
   const text = `${firstFrame}. ${action}`; // a full stop between them: the target never runs into the action
   if (/\b(looks?|looking|stares?|staring|gazes?|gazing)\s+(straight\s+|directly\s+)?(in)?to\s+(the\s+)?(camera|lens)\b/i.test(text)) return undefined;
   const m = /\b(?:eyes\s+(?:fixed\s+)?on|looking\s+(?:out\s+)?(?:at|toward|towards|over)|gazing\s+(?:out\s+)?(?:at|toward|towards|over)|gaze\s+(?:fixed\s+)?on)\s+([^,.;]{3,80})/i.exec(text);
-  return m ? m[1]!.trim() : "the action in front of them";
+  if (m) return m[1]!.trim();
+  // no explicit target: a horizon the shot mentions, else the direction the eyes go, else the action
+  if (/\bhorizon\b/i.test(text)) return "the horizon";
+  if (/\b(look(?:s|ing)?|gaz(?:es|ing)|eyes)\s+(?:\w+\s+)?(up|upward|upwards|skyward)\b/i.test(text)) return "the sky above";
+  return "the action in front of them";
 }
