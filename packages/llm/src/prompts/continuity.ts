@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v14"; // v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v15"; // v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -25,8 +25,8 @@ standing side by side, as on a character sheet). The references never count.
 
 OBJECTS. When HERO OBJECTS TO COUNT are listed, the shot plans exactly ONE of each. Give one entry per item:
 {"item": "<its name only>", "count": N, "reason": "..."}, N = how many separate copies of that object the shot
-frame shows. Count every copy, even one cut by the frame edge or half hidden (two red doors side by side = 2;
-a door and a second door frame at the edge = 2). The references never count.
+frame shows. Count every copy, even one cut by the frame edge or half hidden (two identical objects side by side = 2;
+one whole object and a second copy cut by the frame edge = 2). The references never count.
 
 Step 2. Answer each check "yes", "no" or "n/a", each with a one-line reason (at most 15 words)
 that names what you see. "no" only when you can point to the problem; when in doubt, "no".
@@ -57,6 +57,13 @@ Only when the plan below asks for them (otherwise leave them out):
   slight or relaxed one, a calm stare into the lens, or a smile at the camera. A face turned towards the
   camera ("front angle", "facing camera") must still look PAST the lens. "yes" only when the eyes clearly
   look off the lens: at the action, the place, the horizon to one side, up, down or at each other.
+  Judge the pupils from the IMAGE, never from the plan or the caption: a face turned to the camera whose
+  pupils sit in the MIDDLE of both eye openings is looking into the lens ("no"), whatever the plan says the
+  person is looking at. Looking at something else needs the pupils off-centre (towards a corner, up or down)
+  or the head turned away. Start the gaze "reason" with where the pupils sit in the eye openings ("pupils
+  centred", "pupils towards the left corners", "pupils up", "eyes closed") and how the face is turned, then answer.
+  Pupils centred in a face that shows both eyes = "no", even when the head is turned slightly: a small head
+  turn does not move the look off the lens; only off-centre pupils or a face in profile do.
 - props: do the objects show the STATE THEY ARE IN BY NOW (eaten food stays eaten, a torn letter stays
   torn, a poured glass stays poured)? An object back in its earlier state is "no".
 - samePerson: is the main person the SAME PERSON as in the PREVIOUS SHOT image (same face shape, age,

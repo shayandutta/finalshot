@@ -73,7 +73,11 @@ describe("judge v13: lens (wide-angle distortion / low-angle close face)", () =>
 describe("judge v14: gaze at the pupils, hero objects counted, ground on wide keyframes, sameLight", () => {
   it("bumps the version (it is part of the cache key)", async () => {
     const { CONTINUITY_PROMPT_VERSION } = await import("./continuity");
-    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v14");
+    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v15");
+    // v15: gaze from the image, not the plan (Red Door sh7: a plan said "embracing the view", the face stared into the lens)
+    expect(CONTINUITY_SYSTEM).toMatch(/from the IMAGE, never from the plan/);
+    // general wording only: no example from a regression case (doors) in the prompt
+    expect(CONTINUITY_SYSTEM).not.toMatch(/\bdoors?\b/i);
   });
   it("gaze: any eye contact with the lens or a smile at the camera is a no; facing the camera is not looking into it", async () => {
     const { CONTINUITY_SYSTEM } = await import("./continuity");
@@ -85,7 +89,7 @@ describe("judge v14: gaze at the pupils, hero objects counted, ground on wide ke
   it("hero objects: listed only when the shot plans some, counted per item", async () => {
     const { CONTINUITY_SYSTEM, continuityPrompt } = await import("./continuity");
     expect(CONTINUITY_SYSTEM).toMatch(/OBJECTS\. When HERO OBJECTS TO COUNT are listed/);
-    expect(CONTINUITY_SYSTEM).toMatch(/two red doors side by side = 2/);
+    expect(CONTINUITY_SYSTEM).toMatch(/two identical objects side by side = 2/);
     const base = { action: "she opens the door", characters: [], frames: 1 };
     expect(continuityPrompt(base)).not.toMatch(/HERO OBJECTS/);
     expect(continuityPrompt({ ...base, objects: ["Red Door: a freestanding crimson door"] })).toContain('HERO OBJECTS TO COUNT (one of each is planned; answer "objects"): Red Door: a freestanding crimson door');
