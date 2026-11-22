@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { BudgetExceededError, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
+import { BudgetExceededError, QuotaExceededError, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
 
 /**
  * Claude for the planning steps (Shayan approved a paid key for Claude only, 2026-11-22).
@@ -139,3 +139,33 @@ export class RoutedTransport implements LlmTransport {
 
 /** The planning steps Claude takes over (story, script, shot list, reference selector). */
 export const CLAUDE_PLANNING_PURPOSES = ["story", "script", "shotlist", "refselect"] as const;
+
+/** Gemini's free tier is out (quota) or overloaded (503): the error a fallback model takes over from. */
+export function isGeminiUnavailable(err: unknown): boolean {
+  const e = err as { name?: string; status?: number; message?: string };
+  // QuotaExceededError covers ModelExhaustedError (the registry says the model is out: zero calls were made)
+  return err instanceof QuotaExceededError || e?.name === "QuotaExceededError" || e?.status === 503 || /RESOURCE_EXHAUSTED|"status"\s*:\s*"UNAVAILABLE"|high demand|overloaded/i.test(String(e?.message ?? ""));
+}
+
+/**
+ * Quota fallback (Shayan, 2026-11-22): try the primary (Gemini) with quickFail; when it is out of quota or
+ * overloaded, the same request goes to the fallback (Claude). The answering model is in the response (and
+ * so in LlmCall.model): which model planned or judged each film stays visible.
+ */
+export class FallbackTransport implements LlmTransport {
+  readonly name: string;
+  fallbacks = 0;
+  constructor(private readonly primary: LlmTransport, private readonly fallback: LlmTransport, private readonly onFallback?: (purpose: string, reason: string) => void) {
+    this.name = `${primary.name}>${fallback.name}`;
+  }
+  async complete(req: LlmRequest): Promise<LlmResponse> {
+    try {
+      return await this.primary.complete({ ...req, quickFail: true });
+    } catch (err) {
+      if (!isGeminiUnavailable(err)) throw err;
+      this.fallbacks++;
+      this.onFallback?.(req.purpose, String((err as Error).message ?? err).slice(0, 200));
+      return this.fallback.complete({ ...req, model: undefined, quickFail: undefined });
+    }
+  }
+}

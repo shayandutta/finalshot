@@ -4,6 +4,7 @@ type GenAIModule = typeof import("@google/genai", { with: { "resolution-mode": "
 let genai: Promise<GenAIModule> | undefined;
 const loadGenAI = () => (genai ??= import("@google/genai"));
 import { QuotaExceededError, type LlmErrorEvent, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
+import { is429Daily, ModelExhaustedError, nextPacificMidnight, type ExhaustionStore } from "./quota";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -24,7 +25,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MAX_WAIT_MS = 60_000;
 
 /** Waits after a 503 / UNAVAILABLE ("model is experiencing high demand") before the next try. */
-export const OVERLOAD_DELAYS_MS = [30_000, 120_000, 300_000];
+export const OVERLOAD_DELAYS_MS = [30_000, 120_000]; // 5xx: at most 2 retries (Shayan, 2026-11-22)
 
 /** Google's own "retry in N s" hint, from the error text (RetryInfo.retryDelay or the message). */
 export function retryDelayMs(message: string): number | undefined {
@@ -46,6 +47,8 @@ export class GeminiTransport implements LlmTransport {
     judgeOnQuota?: "fallback" | "wait";
     judgeFallbackModel?: string;
     now?: () => number; // tests
+    /** shared "model X is out until T" registry (Redis in the apps): never call a model known to be out */
+    store?: ExhaustionStore;
   }) {
     if (!opts.apiKey) throw new Error("GEMINI_API_KEY is not set (or use LLM_PROVIDER=fixture)");
     if (!opts.textModel || !opts.visionModel) {
@@ -53,34 +56,22 @@ export class GeminiTransport implements LlmTransport {
     }
   }
 
-  /** Until when the judge model's daily quota is used up (then we use the fallback, or wait). */
-  private judgeBlockedUntil = 0;
-
   async complete(req: LlmRequest): Promise<LlmResponse> {
-    if (req.model) return this.call(req, req.model); // pinned: no fallback
-    if (req.purpose !== "continuity") return this.call(req, this.opts.textModel);
-    const now = this.opts.now?.() ?? Date.now();
-    const fallback = this.opts.judgeOnQuota !== "wait" && this.opts.judgeFallbackModel && this.opts.judgeFallbackModel !== this.opts.visionModel ? this.opts.judgeFallbackModel : null;
-    // the strong judge is out of quota for today: go straight to the fallback until it resets
-    if (fallback && now < this.judgeBlockedUntil) return this.call(req, fallback);
-    try {
-      return await this.call(req, this.opts.visionModel);
-    } catch (err) {
-      if (!(err instanceof QuotaExceededError)) throw err;
-      // daily limit (Google's hint), or "unknown": try the strong judge again in 30 min
-      this.judgeBlockedUntil = now + (err.retryAfterMs ?? 30 * 60_000);
-      if (!fallback) throw err;
-      this.opts.onError?.({ purpose: req.purpose, model: this.opts.visionModel, attempt: 0, status: 429, message: `judge quota used up until ${new Date(this.judgeBlockedUntil).toISOString()}; judging with ${fallback} (weaker) until then`, final: false });
-      return this.call(req, fallback);
-    }
+    // pinned (golden judges, chain links) or the default text / vision model; switching between models on
+    // quota is the ChainTransport's job (flash -> flash-lite -> Claude), driven by the shared registry
+    return this.call(req, req.model ?? (req.purpose === "continuity" ? this.opts.visionModel : this.opts.textModel));
   }
 
   private async call(req: LlmRequest, model: string): Promise<LlmResponse> {
+    const now = () => this.opts.now?.() ?? Date.now();
+    // zero calls to a model we know is out (daily quota or the 60 s after a repeated per-minute limit)
+    const out = await this.opts.store?.until(model);
+    if (out) throw new ModelExhaustedError(model, out, "marked out in the quota registry");
     const parts = [
       ...(req.images ?? []).map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.data.toString("base64") } })),
       { text: req.prompt },
     ];
-    const maxRetries = this.opts.maxRetries ?? 4;
+    const maxRetries = this.opts.maxRetries ?? 2; // 5xx / network: at most 2 retries
     const wait = this.opts.sleep ?? sleep;
     let generate = this.opts.generateContent;
     if (!generate) {
@@ -119,6 +110,32 @@ export class GeminiTransport implements LlmTransport {
         if (!retryable) { report({}); throw err; }
 
         const asked = retryDelayMs(message);
+        if (quota) {
+          // daily quota: no retry; the model is out until midnight Pacific, the caller moves on at once
+          if (is429Daily(message)) {
+            const until = nextPacificMidnight(now());
+            await this.opts.store?.mark(model, until, "daily quota (429 RESOURCE_EXHAUSTED, per day)");
+            report({});
+            throw new ModelExhaustedError(model, until, "daily quota used up");
+          }
+          // per-minute limit: wait what Google asked (10 s if it didn't say), retry once, then out for 60 s
+          if (attempt === 0) {
+            const delay = asked ?? 10_000;
+            report({ retryInMs: delay, final: false });
+            await wait(delay);
+            continue;
+          }
+          // out for 60 s, or longer when Google asked for longer (never retry before its own retry time)
+          const until = now() + Math.max(60_000, asked ?? 0);
+          await this.opts.store?.mark(model, until, "per-minute rate limit after one retry");
+          report({});
+          throw new ModelExhaustedError(model, until, "per-minute rate limit (quota)");
+        }
+        if (req.quickFail && (quota || status === 503 || /"status"\s*:\s*"UNAVAILABLE"|high demand|overloaded/i.test(message))) {
+          report({}); // a fallback model takes over (Claude): no minutes of backoff
+          if (quota) throw new QuotaExceededError(`Gemini quota (${model}): handing over to the fallback`, asked);
+          throw err;
+        }
         if (quota && asked !== undefined && asked > MAX_WAIT_MS) {
           report({}); // a daily limit: no point waiting here
           throw new QuotaExceededError(`Gemini quota reached (${model}), resumes in ~${Math.ceil(asked / 60_000)} min`, asked);

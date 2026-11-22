@@ -7,6 +7,8 @@ export interface LlmRequest {
   jsonSchema?: unknown; // JSON Schema the reply must follow
   attempt: number; // 0 = first try, 1..2 = repairs
   model?: string; // pin the model (no fallback): golden runs judge with one fixed model
+  /** a fallback transport is waiting: on quota or 503, fail at once instead of backing off for minutes */
+  quickFail?: boolean;
 }
 
 export interface LlmResponse {

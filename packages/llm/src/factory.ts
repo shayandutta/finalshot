@@ -1,6 +1,7 @@
 import { QuotaExceededError } from "./types";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { CLAUDE_PLANNING_PURPOSES, ClaudeTransport, RoutedTransport, type ClaudeSpend } from "./claude";
+import { CLAUDE_PLANNING_PURPOSES, ClaudeTransport, FallbackTransport, RoutedTransport, type ClaudeSpend } from "./claude";
+import { ChainTransport, MemoryExhaustionStore, type ChainLink, type ExhaustionStore } from "./quota";
 import { dirname, join } from "node:path";
 import { FixtureTransport } from "./fixture";
 import { GeminiTransport } from "./gemini";
@@ -17,24 +18,38 @@ export interface LlmConfig {
   /** "claude": story, script, shot list and reference selector go to Claude (ANTHROPIC_API_KEY from the env) */
   LLM_PLANNER?: "gemini" | "claude";
   CLAUDE_PLANNER_MODEL?: string;
-  /** hard cap on all Claude spend in the ledger ($) */
+  /** hard cap on Claude spend per UTC day, from the ledger ($) */
   CLAUDE_MAX_USD?: number;
+  /** the paid last link of the judge chain (Shayan, 2026-11-22: claude-sonnet-5-5, 91.2% agreement) */
+  CLAUDE_JUDGE_MODEL?: string;
+  /** daily cap on Claude JUDGE spend ($), from the ledger (env JUDGE_CLAUDE_DAILY_CAP_USD, default 3) */
+  JUDGE_CLAUDE_DAILY_CAP_USD?: number;
 }
 
 /** Same choice in the API and the worker: Gemini, or saved fixtures (zero calls). */
-export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEvent) => void } = {}): LlmTransport {
+export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEvent) => void; store?: ExhaustionStore } = {}): LlmTransport {
   if (cfg.LLM_PROVIDER === "gemini") {
-    const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError,
-      judgeOnQuota: cfg.JUDGE_ON_QUOTA ?? "fallback", judgeFallbackModel: cfg.GEMINI_JUDGE_FALLBACK_MODEL || cfg.GEMINI_TEXT_MODEL });
-    if (cfg.LLM_PLANNER !== "claude") return gemini;
-    // planning on Claude, judging stays on Gemini; every Claude call is written to the spend ledger
-    const claude = new ClaudeTransport({
-      model: cfg.CLAUDE_PLANNER_MODEL || "claude-sonnet-5-5",
-      onSpend: appendClaudeSpend,
-      capUsd: cfg.CLAUDE_MAX_USD ?? 5,
-      spentUsd: claudeSpentUsd,
-    });
-    return new RoutedTransport(gemini, Object.fromEntries(CLAUDE_PLANNING_PURPOSES.map((p) => [p, claude])));
+    // one shared "model X is out until T" registry (Redis in the apps; memory otherwise)
+    const store = opts.store ?? new MemoryExhaustionStore();
+    const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
+    // Claude needs a key (read by the SDK from the environment, never logged)
+    const hasClaude = !!process.env.ANTHROPIC_API_KEY;
+    const claudeFor = (model: string) => new ClaudeTransport({ model, onSpend: appendClaudeSpend, capUsd: cfg.CLAUDE_MAX_USD ?? 8, spentUsd: () => claudeSpentUsd() });
+    const note = (from: string, to: string | null, why: string) => opts.onError?.({ purpose: "continuity", model: from, attempt: 0, message: `${from} unavailable (${why}); ${to ? `switching to ${to}` : "no model left: waiting for the quota reset"}`, final: false });
+    // judging: flash -> flash-lite -> Claude Sonnet (Claude only when both Gemini models are out; $3/day cap)
+    const lite = cfg.GEMINI_JUDGE_FALLBACK_MODEL || cfg.GEMINI_TEXT_MODEL;
+    const links: ChainLink[] = [{ model: cfg.GEMINI_VISION_MODEL, transport: gemini }];
+    if (cfg.JUDGE_ON_QUOTA !== "wait" && lite !== cfg.GEMINI_VISION_MODEL) links.push({ model: lite, transport: gemini });
+    if (hasClaude) {
+      const cap = cfg.JUDGE_CLAUDE_DAILY_CAP_USD ?? Number(process.env.JUDGE_CLAUDE_DAILY_CAP_USD ?? 3);
+      links.push({ model: cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5", transport: claudeFor(cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5"), capUsd: cap, spentUsd: () => claudeSpentUsd(undefined, undefined, "continuity") });
+    }
+    const judging = new ChainTransport(links, store, { onSwitch: note });
+    // planning: Gemini first (skipped at once when the registry says it is out), Claude after; LLM_PLANNER=claude: Claude only
+    const planNote = (purpose: string, reason: string) => opts.onError?.({ purpose, model: "claude", attempt: 0, message: `Gemini unavailable, planning on Claude: ${reason}`, final: false });
+    const planner = hasClaude ? claudeFor(cfg.CLAUDE_PLANNER_MODEL || "claude-sonnet-5-5") : null;
+    const planning = !planner ? gemini : cfg.LLM_PLANNER === "claude" ? planner : new FallbackTransport(gemini, planner, planNote);
+    return new RoutedTransport(gemini, { continuity: judging, ...Object.fromEntries(CLAUDE_PLANNING_PURPOSES.map((p) => [p, planning])) });
   }
   return new FixtureTransport(findFixtures());
 }
@@ -56,11 +71,12 @@ export function appendClaudeSpend(s: ClaudeSpend, file = ledgerPath()): void {
   }) + "\n");
 }
 
-/** All Claude $ so far, from the ledger (the cap is checked against this before every call). */
-export function claudeSpentUsd(file = ledgerPath()): number {
+/** Today's (UTC) Claude $, from the ledger: the daily cap is checked against this before every call. */
+export function claudeSpentUsd(file = ledgerPath(), day = new Date().toISOString().slice(0, 10), purpose?: string): number {
   if (!existsSync(file)) return 0;
-  return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { app?: string; jobUsd?: number | null })
-    .filter((r) => r.app === "anthropic").reduce((sum, r) => sum + (r.jobUsd ?? 0), 0);
+  return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { app?: string; jobUsd?: number | null; time?: string; item?: string })
+    .filter((r) => r.app === "anthropic" && (!day || r.time?.startsWith(day)) && (!purpose || r.item?.startsWith(`${purpose} `)))
+    .reduce((sum, r) => sum + (r.jobUsd ?? 0), 0);
 }
 
 /** fixtures/llm lives at the repo root; walk up from wherever the process runs. */

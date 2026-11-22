@@ -29,3 +29,12 @@ describe("golden ledger on the Mountain Wanderer fixture", () => {
     expect(ok("aspect.film")).toBe(false);
   });
 });
+
+describe("judge mix in the run report (quota chain)", async () => {
+  const { judgeMix } = await import("./report");
+  it("counts the final verdict model of every gated image, sonnet as its own bucket", () => {
+    const job = (...models: string[]) => ({ request: { gate: models.map((model) => ({ model })) } });
+    const results = [{ run: { jobs: [job("gemini-3.5-flash"), job("gemini-3.5-flash", "gemini-3.5-flash-lite"), job("claude-sonnet-5-5"), job("gemini-3.5-flash"), { request: {} }] } }] as never;
+    expect(judgeMix(results)).toBe("judged: flash 2, flash-lite 1, sonnet 1");
+  });
+});

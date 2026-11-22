@@ -76,7 +76,23 @@ table{border-collapse:collapse;margin:8px 0}td{border-bottom:1px solid #222;padd
 img{display:block;max-width:100%;margin:6px 0;border-radius:6px}th{text-align:left;padding:3px 8px;color:#aaa}
 .sb{display:flex;flex-wrap:wrap;gap:10px}.sb figure{margin:0;flex:0 0 260px;break-inside:avoid}.sb img{width:260px;height:auto}.sb figcaption{font-size:12px;color:#bbb}.miss{width:260px;height:146px;background:#222;display:grid;place-items:center;color:#f66}video{max-height:420px;border-radius:8px}.d{color:#fc6}a{color:#9cf}</style>
 <h1>${esc(title)}</h1>
+<p>${esc(judgeMix(results))}</p>
 <table><tr><th>Idea</th><th>Shot checks</th><th>Film checks (A2.5)</th><th>Film problems</th></tr>${results.map((r) => `<tr><td>${esc(r.run.idea.title)}</td><td>${r.metrics.locksPassed}/${r.metrics.locksTotal}</td><td>${r.metrics.filmTotal ? `${r.metrics.filmPassed}/${r.metrics.filmTotal}` : "-"}</td><td>${esc((r.run.filmVerdict?.problems ?? []).join(" · "))}</td></tr>`).join("")}</table>
 ${results.map(card).join("\n")}`;
   await writeFile(join(runDir, "index.html"), html);
+}
+
+/**
+ * Which model judged what (the quota chain: flash -> flash-lite -> Claude Sonnet): the final verdict of every
+ * gated image, e.g. "judged: flash 40, flash-lite 12, sonnet 3". Sonnet verdicts are their own bucket.
+ */
+export function judgeMix(results: IdeaResult[]): string {
+  const count = new Map<string, number>();
+  for (const r of results) for (const j of r.run.jobs) {
+    const gate = (j.request?.gate as { model?: string }[] | undefined) ?? [];
+    const last = gate.at(-1)?.model;
+    if (last) count.set(last, (count.get(last) ?? 0) + 1);
+  }
+  const short = (m: string) => m.replace(/^gemini-[\d.]+-/, "").replace(/^claude-([a-z]+)-.*$/, "$1");
+  return count.size ? `judged: ${[...count].sort((a, b) => b[1] - a[1]).map(([m, n]) => `${short(m)} ${n}`).join(", ")}` : "judged: NOT MEASURED (no gate verdicts)";
 }

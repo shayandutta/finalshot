@@ -32,117 +32,65 @@ function transport(errors: { status: number; message: string }[], maxRetries = 4
 
 const req = (purpose = "continuity") => ({ purpose, system: "s", prompt: "p", attempt: 0 });
 
-describe("GeminiTransport: 429 / quota handling", () => {
+const daily = { status: 429, message: '{"error":{"code":429,"message":"You exceeded your current quota. Quota exceeded for metric: generate_content_free_tier_requests, limit: 20, model: gemini-3.5-flash. quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier. Please retry in 37s.","status":"RESOURCE_EXHAUSTED"}}' };
+const perMinute = (s: number) => ({ status: 429, message: `{"error":{"code":429,"message":"Quota exceeded. quotaId: GenerateRequestsPerMinutePerProjectPerModel-FreeTier. Please retry in ${s}s.","status":"RESOURCE_EXHAUSTED","details":[{"retryDelay":"${s}s"}]}}` });
+
+describe("GeminiTransport: the two kinds of 429 (2026-11-22)", () => {
   it("reads Google's retry hint", () => {
     expect(retryDelayMs(rateLimited(37).message)).toBe(37_000);
     expect(retryDelayMs("Please retry in 2.5s.")).toBe(2_500);
     expect(retryDelayMs("bad request")).toBeUndefined();
   });
 
-  it("a 429 waits exactly the retry-after Google asked for, logs each failure, then succeeds", async () => {
-    const { t, slept, events } = transport([rateLimited(2), rateLimited(3)]);
-    const res = await t.complete(req());
-    expect(res.text).toBe('{"ok":true}');
-    expect(slept).toEqual([2_000, 3_000]);
-    expect(events.map((e) => [e.status, e.retryInMs, e.final])).toEqual([[429, 2_000, false], [429, 3_000, false]]);
-    expect(events[0]!.message).toContain("RESOURCE_EXHAUSTED"); // the full provider text is logged
-  });
-
-  it("a daily limit (wait > 60s) is not waited out: QuotaExceededError with retryAfterMs, logged as final", async () => {
-    const { t, slept, events } = transport([rateLimited(3600)]);
+  it("a DAILY 429: exactly one call, no retry, the model is marked out until midnight Pacific", async () => {
+    const { MemoryExhaustionStore, ModelExhaustedError, nextPacificMidnight } = await import("./quota");
+    const store = new MemoryExhaustionStore();
+    const f = fake([daily]);
+    const t = new GeminiTransport({ apiKey: "AIza-secret-key", textModel: "lite", visionModel: "flash", generateContent: f.generateContent, sleep: async () => undefined, store });
     const err = await t.complete(req()).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(QuotaExceededError);
-    expect((err as QuotaExceededError).retryAfterMs).toBe(3_600_000);
-    expect(slept).toEqual([]);
-    expect(events).toHaveLength(1);
-    expect(events[0]!.final).toBe(true);
+    expect(err).toBeInstanceOf(ModelExhaustedError);
+    expect(f.calls).toHaveLength(1);
+    expect(Math.abs((await store.until("flash"))! - nextPacificMidnight())).toBeLessThan(5_000);
+    // and the next call never reaches Google
+    await t.complete(req()).catch(() => undefined);
+    expect(f.calls).toHaveLength(1);
   });
 
-  it("429s without a hint back off exponentially, then give up with QuotaExceededError", async () => {
-    const { t, slept, events } = transport([{ status: 429, message: "Too Many Requests" }, { status: 429, message: "Too Many Requests" }, { status: 429, message: "Too Many Requests" }], 2);
-    await expect(t.complete(req())).rejects.toBeInstanceOf(QuotaExceededError);
-    expect(slept).toHaveLength(2);
-    expect(slept[1]!).toBeGreaterThan(slept[0]! * 0.9); // 1-2s, then 2-4s
-    expect(events.at(-1)!.final).toBe(true);
+  it("a PER-MINUTE 429: waits the retryDelay, retries once, then marks the model out for 60 s", async () => {
+    const { MemoryExhaustionStore } = await import("./quota");
+    const ok = transport([perMinute(7)]);
+    expect((await ok.t.complete(req())).text).toBe('{"ok":true}');
+    expect(ok.slept).toEqual([7_000]);
+    const store = new MemoryExhaustionStore();
+    const f = fake([perMinute(7), perMinute(7), perMinute(7)]);
+    const slept: number[] = [];
+    const t = new GeminiTransport({ apiKey: "k", textModel: "lite", visionModel: "flash", generateContent: f.generateContent, sleep: async (ms) => void slept.push(ms), store });
+    await expect(t.complete(req())).rejects.toThrow(/per-minute/);
+    expect(f.calls).toHaveLength(2); // one retry, then a switch
+    const until = (await store.until("flash"))!;
+    expect(until - Date.now()).toBeGreaterThan(50_000);
+    expect(until - Date.now()).toBeLessThanOrEqual(60_000);
   });
 
-  it("a network failure (fetch failed, no status) is retried, 3 tries in all, then passed through", async () => {
-    const net = { status: 0, message: "fetch failed" };
-    const ok = transport([net, net]);
-    await expect(ok.t.complete(req())).resolves.toMatchObject({ text: '{"ok":true}' });
-    expect(ok.slept).toHaveLength(2);
-    const down = transport([net, net, net, net]);
-    await expect(down.t.complete(req())).rejects.toThrow("fetch failed");
-    expect(down.calls).toHaveLength(3);
-  });
-
-  it("other errors are logged once and passed through, with the API key redacted", async () => {
-    const { t, events } = transport([{ status: 400, message: "API key AIza-secret-key not valid" }]);
-    await expect(t.complete(req())).rejects.toThrow();
-    expect(events).toHaveLength(1);
-    expect(events[0]!.message).toBe("API key *** not valid");
-  });
-
-  it("the judge uses the vision model; the planner keeps the text model", async () => {
-    const a = transport([]);
-    await a.t.complete(req("continuity"));
-    await a.t.complete({ ...req("shotlist"), images: [{ mimeType: "image/png", data: Buffer.from("x") }] });
-    expect(a.calls.map((c) => c.model)).toEqual(["flash", "lite"]);
+  it("a 429 without a hint waits 10 s before its one retry; the key never appears in errors", async () => {
+    const { t, slept, events } = transport([{ status: 429, message: "RESOURCE_EXHAUSTED AIza-secret-key" }]);
+    expect((await t.complete(req())).text).toBe('{"ok":true}');
+    expect(slept).toEqual([10_000]);
+    expect(JSON.stringify(events)).not.toContain("AIza-secret-key");
   });
 });
 
-describe("GeminiTransport: judge quota fallback", () => {
-  const daily = rateLimited(3600); // Google: retry in an hour = the daily quota is gone
-  function judge(mode: "fallback" | "wait") {
-    const calls: string[] = [];
-    let clock = 1_000_000;
-    let flashLeft = 1; // flash answers once, then is out of quota
-    const t = new GeminiTransport({
-      apiKey: "k", textModel: "lite", visionModel: "flash", judgeOnQuota: mode, judgeFallbackModel: "lite",
-      now: () => clock, sleep: async () => undefined,
-      generateContent: async (args) => {
-        const model = (args as { model: string }).model;
-        calls.push(model);
-        if (model === "flash" && flashLeft-- <= 0) throw Object.assign(new Error(daily.message), { status: 429 });
-        return { text: "{}", usageMetadata: {} };
-      },
-    });
-    return { t, calls, tick: (ms: number) => (clock += ms), refill: () => (flashLeft = 99) };
-  }
-
-  it("falls back to flash-lite on the judge's daily quota, stays there until the reset, then goes back to flash", async () => {
-    const j = judge("fallback");
-    expect((await j.t.complete(req())).model).toBe("flash");
-    expect((await j.t.complete(req())).model).toBe("lite"); // flash said "daily quota": this verdict comes from lite
-    expect((await j.t.complete(req())).model).toBe("lite"); // no wasted flash call while it is blocked
-    expect(j.calls).toEqual(["flash", "flash", "lite", "lite"]);
-    j.tick(3_600_000 + 1); j.refill(); // quota reset
-    expect((await j.t.complete(req())).model).toBe("flash");
-  });
-
-  it("'wait' mode never falls back: the quota error goes to the caller (the shot waits)", async () => {
-    const j = judge("wait");
-    await j.t.complete(req());
-    await expect(j.t.complete(req())).rejects.toBeInstanceOf(QuotaExceededError);
-    expect(j.calls).toEqual(["flash", "flash"]);
-  });
-
-  it("the planner never uses the judge model or its fallback logic", async () => {
-    const j = judge("fallback");
-    expect((await j.t.complete(req("shotlist"))).model).toBe("lite");
-    expect(j.calls).toEqual(["lite"]);
-  });
-});
-
-describe("GeminiTransport: 503 high demand", () => {
-  const busy = { status: 503, message: '{"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}' };
-  it("waits 30 s, 2 min, 5 min before giving up", async () => {
-    const ok = transport([busy, busy]);
-    expect((await ok.t.complete(req("shotlist"))).text).toBe('{"ok":true}');
-    expect(ok.slept).toEqual([30_000, 120_000]);
-    const fail = transport([busy, busy, busy, busy, busy]);
+describe("GeminiTransport: 5xx / overloaded: at most 2 retries", () => {
+  const busy = { status: 503, message: '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}' };
+  it("waits 30 s, then 2 min, then gives up (3 calls)", async () => {
+    const fail = transport([busy, busy, busy, busy]);
     await expect(fail.t.complete(req("shotlist"))).rejects.toThrow(/high demand/);
-    expect(fail.slept).toEqual([30_000, 120_000, 300_000]);
-    expect(fail.calls).toHaveLength(4);
+    expect(fail.slept).toEqual([30_000, 120_000]);
+    expect(fail.calls).toHaveLength(3);
+  });
+  it("quickFail (a fallback is waiting): no waiting at all", async () => {
+    const fail = transport([busy]);
+    await expect(fail.t.complete({ ...req("shotlist"), quickFail: true })).rejects.toThrow(/high demand/);
+    expect(fail.slept).toEqual([]);
   });
 });

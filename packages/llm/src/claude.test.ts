@@ -89,3 +89,28 @@ describe("Claude planner transport", () => {
     expect(JSON.stringify(line)).not.toMatch(/sk-ant|api[_-]?key/i);
   });
 });
+
+describe("quota fallback: Gemini first, Claude when Gemini is out of quota or overloaded", async () => {
+  const { FallbackTransport, isGeminiUnavailable } = await import("./claude");
+  const { QuotaExceededError } = await import("./types");
+  const reply = (model: string) => ({ text: "{}", inputTokens: 0, outputTokens: 0, model });
+  it("a quota or 503 error goes to the fallback; the primary is asked with quickFail; the answering model is reported", async () => {
+    const seen: unknown[] = [];
+    for (const err of [new QuotaExceededError("Gemini quota"), Object.assign(new Error('{"error":{"code":503,"status":"UNAVAILABLE"}}'), { status: 503 })]) {
+      const notes: string[] = [];
+      const t = new FallbackTransport(
+        { name: "gemini", complete: async (r) => { seen.push(r.quickFail); throw err; } },
+        { name: "claude", complete: async (r) => reply(`claude for ${r.purpose}`) },
+        (purpose) => notes.push(purpose),
+      );
+      expect((await t.complete(req)).model).toBe("claude for shotlist");
+      expect(notes).toEqual(["shotlist"]);
+    }
+    expect(seen).toEqual([true, true]);
+  });
+  it("any other error is thrown, never hidden by the fallback", async () => {
+    const t = new FallbackTransport({ name: "gemini", complete: async () => { throw new Error("400 bad request"); } }, { name: "claude", complete: async () => reply("claude") });
+    await expect(t.complete(req)).rejects.toThrow(/400/);
+    expect(isGeminiUnavailable(new Error("400 bad request"))).toBe(false);
+  });
+});

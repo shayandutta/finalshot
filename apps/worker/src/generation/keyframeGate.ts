@@ -7,6 +7,18 @@ import { judgeShotPaired as judgeShot } from "../continuity/judge";
 import { dominantHueShare } from "../media/hue";
 import { compositionSimilarity, DUPLICATE_COMPOSITION } from "../media/frames";
 
+/**
+ * Every judge model is out (flash, flash-lite, then the Claude judge's daily cap): the job PAUSES with
+ * "waiting for judge quota" until the earliest reset. Never a failure, never a frame passed unjudged, and
+ * never a provider fallback (it is the judge that is out, not the image model).
+ */
+export class JudgeQuotaError extends ProviderQuotaError {
+  constructor(message: string, readonly retryAfterMs?: number) {
+    super(message);
+    this.name = "JudgeQuotaError";
+  }
+}
+
 export interface GateResult {
   ok: boolean;
   problems: string[];
@@ -70,7 +82,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       projectId: args.projectId,
     });
   } catch (err) {
-    if (err instanceof QuotaExceededError) throw new ProviderQuotaError(`keyframe check waiting for the judge's quota: ${err.message}`);
+    if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`keyframe check waiting for judge quota: ${err.message}`, err.retryAfterMs);
     throw err;
   }
   // planned people: every person in the shot (recurring ones have a reference, one-shot ones only text)
@@ -184,7 +196,7 @@ async function gateReference(deps: Deps, args: { node: Node; image: Buffer; proj
       projectId: args.projectId,
     });
   } catch (err) {
-    if (err instanceof QuotaExceededError) throw new ProviderQuotaError(`reference check waiting for the judge's quota: ${err.message}`);
+    if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`reference check waiting for judge quota: ${err.message}`, err.retryAfterMs);
     throw err;
   }
   // identity/outfit scores mean nothing without references: only medium + people count

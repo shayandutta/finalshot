@@ -1,5 +1,6 @@
 import { HttpException, HttpStatus, Injectable, UnprocessableEntityException } from "@nestjs/common";
-import { BudgetExceededError, budgetHooks, prismaCallStore, createTransport, LlmClient, LlmOutputError, QuotaExceededError, type LlmErrorEvent } from "@frameloop/llm";
+import { BudgetExceededError, budgetHooks, prismaCallStore, createTransport, LlmClient, LlmOutputError, QuotaExceededError, RedisExhaustionStore, type LlmErrorEvent } from "@frameloop/llm";
+import { Redis } from "ioredis";
 import { env } from "../env";
 import { logger } from "../logger";
 import { PrismaService } from "../prisma.service";
@@ -23,10 +24,12 @@ export class LlmService {
     );
     // every failed call, retries included, with the provider's full error text (key redacted)
     const onError = (e: LlmErrorEvent) => (e.final ? logger.error(e, "llm call failed") : logger.warn(e, "llm call failed, retrying"));
-    this.client = new LlmClient(createTransport(env, { onError }), hooks);
+    // the shared "model X is out until T" registry: the same Redis keys the worker uses
+    const store = new RedisExhaustionStore(new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2, lazyConnect: false }));
+    this.client = new LlmClient(createTransport(env, { onError, store }), hooks);
     // the key is read by the Anthropic SDK from the environment; it is never logged
     this.claude = env.LLM_PROVIDER === "gemini" && process.env.ANTHROPIC_API_KEY
-      ? new LlmClient(createTransport({ ...env, LLM_PLANNER: "claude", CLAUDE_PLANNER_MODEL: process.env.CLAUDE_PLANNER_MODEL, CLAUDE_MAX_USD: Number(process.env.CLAUDE_MAX_USD ?? 5) }, { onError }), hooks)
+      ? new LlmClient(createTransport({ ...env, LLM_PLANNER: "claude", CLAUDE_PLANNER_MODEL: process.env.CLAUDE_PLANNER_MODEL, CLAUDE_MAX_USD: Number(process.env.CLAUDE_MAX_USD ?? 8) }, { onError, store }), hooks)
       : null;
   }
 }

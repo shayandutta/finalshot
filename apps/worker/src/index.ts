@@ -50,7 +50,7 @@ async function main() {
         openai: { apiKey: env.OPENAI_API_KEY, model: env.OPENAI_IMAGE_MODEL, quality: env.OPENAI_IMAGE_QUALITY },
       },
     }),
-    llm: createWorkerLlm(prisma, env, logger),
+    llm: createWorkerLlm(prisma, env, logger, redis), // the shared quota registry lives in Redis
     logger,
     transfer, // R2 for Kaggle (early start + clip-by-clip) and Cloudflare LTX image links
   };

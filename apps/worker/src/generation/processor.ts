@@ -7,7 +7,7 @@ import { publish } from "../events";
 import { completeJob, failJob } from "./finalize";
 import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
-import { gateKeyframe, keyframeGateOn, priorStateFor } from "./keyframeGate";
+import { gateKeyframe, JudgeQuotaError, keyframeGateOn, priorStateFor } from "./keyframeGate";
 import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
 import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
@@ -297,6 +297,11 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
   } catch (err) {
     if (err instanceof DelayedError) throw err;
     const message = (err as Error).message;
+    // the judge is out of quota (not the image/video model): pause until the earliest reset, no provider switch
+    if (err instanceof JudgeQuotaError) {
+      await waitForQuota(deps, bull, message, token, err.retryAfterMs ? new Date(Date.now() + err.retryAfterMs) : undefined);
+      throw new DelayedError();
+    }
     if (err instanceof ProviderQuotaError) {
       // Modal credit used up: the shot moves to the free Kaggle tier instead of waiting for next month
       if (await fallBackToKaggle(deps, bull.data.jobId, message)) return;
@@ -323,10 +328,10 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
  * Job + node -> waiting_quota, tell the UI, try again after the next UTC reset.
  * The credit hold stays until the job really finishes.
  */
-async function waitForQuota(deps: Deps, bull: BullJob<{ jobId: string }>, message: string, token?: string): Promise<void> {
+async function waitForQuota(deps: Deps, bull: BullJob<{ jobId: string }>, message: string, token?: string, at?: Date): Promise<void> {
   const job = await deps.prisma.job.update({ where: { id: bull.data.jobId }, data: { status: "waiting_quota", error: message } });
   await deps.prisma.node.update({ where: { id: job.nodeId }, data: { status: "waiting_quota" } });
-  const resumeAt = nextUtcReset();
+  const resumeAt = at ?? nextUtcReset();
   deps.logger.warn({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId, resumeAt }, "quota reached, job waiting");
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "waiting_quota", message: `${message} · resumes ${resumeAt.toISOString().slice(0, 16).replace("T", " ")} UTC` });
   await bull.moveToDelayed(resumeAt.getTime(), token);
