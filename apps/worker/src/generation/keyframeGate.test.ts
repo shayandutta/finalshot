@@ -42,7 +42,7 @@ async function shot(action: string) {
   };
   const char = await ready("character_sheet", "The Man: grey jacket");
   const loc = await ready("location_ref", "a green field");
-  const kf = await prisma.node.create({ data: { projectId: p.id, type: "shot_keyframe", params: { action, camera: "wide" }, provider: "mock", modelId: "mock:image", seed: 5, status: "queued" } });
+  const kf = await prisma.node.create({ data: { projectId: p.id, type: "shot_keyframe", params: { action, camera: "wide" }, provider: "mock", modelId: "mock:image", seed: 5, status: "queued", approved: true } }); // Part D: the storyboard approved it
   const vid = await prisma.node.create({ data: { projectId: p.id, type: "shot_video", params: { motionPrompt: "he looks up", durationSec: 3 }, provider: "mock", modelId: "mock:video", seed: 6, status: "queued" } });
   await prisma.edge.createMany({ data: [
     { projectId: p.id, fromNodeId: char.id, toNodeId: kf.id }, { projectId: p.id, fromNodeId: loc.id, toNodeId: kf.id }, { projectId: p.id, fromNodeId: kf.id, toNodeId: vid.id },

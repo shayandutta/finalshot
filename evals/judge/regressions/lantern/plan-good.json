@@ -1,0 +1,277 @@
+{
+ "_fixture": "hand-corrected from plan.json (Part C tests): 5 locations, one per scripted place, 6 shots with scene numbers; NOT a planner reply",
+ "beats": [
+  {
+   "id": "b1",
+   "kind": "hook",
+   "text": "An old woman stands on a vast salt flat at blue dusk, raising a warm brass lantern.",
+   "importance": 2
+  },
+  {
+   "id": "b2",
+   "kind": "build",
+   "text": "She travels through snowy mountains, sea cliffs, and misty forests, holding the lantern high.",
+   "importance": 3
+  },
+  {
+   "id": "b3",
+   "kind": "turn",
+   "text": "She lowers the lantern outside a stone house, smiling as she looks to the right.",
+   "importance": 2
+  },
+  {
+   "id": "b4",
+   "kind": "payoff",
+   "text": "A window on the stone house exterior lights up warm in response to her lantern.",
+   "importance": 1
+  }
+ ],
+ "locks": [
+  {
+   "kind": "setting",
+   "text": "blue dusk"
+  },
+  {
+   "kind": "wardrobe",
+   "text": "long deep-red wool hooded cloak"
+  },
+  {
+   "kind": "framing",
+   "text": "wide"
+  },
+  {
+   "kind": "emotion",
+   "text": "a small smile"
+  }
+ ],
+ "shots": [
+  {
+   "id": "sh1",
+   "angle": "eye_level",
+   "order": 1,
+   "action": "On a vast white salt flat at blue dusk, seen from behind and small in the frame, she slowly raises the glowing brass lantern above her head.",
+   "beatId": "b1",
+   "camera": "wide",
+   "change": {
+    "kind": "action",
+    "text": "She raises the lantern higher into the air."
+   },
+   "facing": "away",
+   "motion": "live",
+   "weight": 2,
+   "endState": "She stands with the lantern raised high over her head.",
+   "cameraMove": "static",
+   "firstFrame": "Wide shot, eye level, seen from behind. The old woman in her red cloak stands small in the frame in the center of a vast salt flat, holding an old brass lantern.",
+   "locationId": "l1",
+   "subjectIds": [
+    "s1"
+   ],
+   "durationSec": 4,
+   "framingText": "wide",
+   "characterIds": [
+    "c1"
+   ],
+   "scene": 1
+  },
+  {
+   "id": "sh2",
+   "angle": "low",
+   "order": 2,
+   "action": "At the edge of a snowy mountain pass at blue dusk, seen from the side, she holds the glowing lantern high as snow falls softly.",
+   "beatId": "b2",
+   "camera": "medium",
+   "change": {
+    "kind": "action",
+    "text": "Snow falls softly around her as she holds her pose."
+   },
+   "facing": "side",
+   "motion": "live",
+   "weight": 2,
+   "endState": "She holds the lantern steady against the falling snow.",
+   "cameraMove": "static",
+   "firstFrame": "Medium shot, low angle, side profile. The old woman stands at the edge of a snowy mountain pass, soft snow falling, holding the lantern raised.",
+   "locationId": "l2",
+   "subjectIds": [
+    "s1"
+   ],
+   "durationSec": 4,
+   "characterIds": [
+    "c1"
+   ],
+   "scene": 2
+  },
+  {
+   "id": "sh3",
+   "angle": "eye_level",
+   "order": 3,
+   "action": "On a sea cliff at blue dusk, seen from behind, she holds the lantern toward the dark sea while the wind moves her red cloak.",
+   "beatId": "b2",
+   "camera": "medium",
+   "change": {
+    "kind": "action",
+    "text": "Her deep-red cloak flutters strongly in the sea wind."
+   },
+   "facing": "away",
+   "motion": "live",
+   "weight": 2,
+   "endState": "She holds the lantern toward the sea with her cloak billowing.",
+   "cameraMove": "static",
+   "firstFrame": "Medium shot, eye level, seen from behind. The old woman stands at the edge of a high sea cliff, her cloak fluttering in the wind, holding the lantern up toward the dark sea.",
+   "locationId": "l3",
+   "subjectIds": [
+    "s1"
+   ],
+   "durationSec": 4,
+   "characterIds": [
+    "c1"
+   ],
+   "scene": 3
+  },
+  {
+   "id": "sh4",
+   "angle": "eye_level",
+   "order": 4,
+   "action": "In a misty pine forest at blue dusk, seen from the side, she stands still as the lantern glow lights the fog around her.",
+   "beatId": "b2",
+   "camera": "wide",
+   "change": {
+    "kind": "action",
+    "text": "Fog drifts past the warm glow of the lantern."
+   },
+   "facing": "side",
+   "motion": "live",
+   "weight": 2,
+   "endState": "She stands still amidst the thick mist and trees.",
+   "cameraMove": "static",
+   "firstFrame": "Close shot, eye level, side profile. The old woman stands motionless in a misty pine forest, the warm lantern glow cutting through heavy fog surrounding her feet.",
+   "locationId": "l4",
+   "subjectIds": [
+    "s1"
+   ],
+   "durationSec": 4,
+   "characterIds": [
+    "c1"
+   ],
+   "scene": 4
+  },
+  {
+   "id": "sh5",
+   "angle": "eye_level",
+   "order": 5,
+   "action": "In front of a small stone house at blue dusk, she lowers the lantern and turns her head to the right in profile, a small smile, face lit by the flame.",
+   "beatId": "b3",
+   "camera": "medium",
+   "change": {
+    "kind": "emotion",
+    "text": "She smiles as she turns her head."
+   },
+   "facing": "side",
+   "motion": "live",
+   "weight": 2,
+   "emotion": "a small smile",
+   "endState": "She looks toward the right holding the lowered lantern.",
+   "cameraMove": "static",
+   "firstFrame": "Medium shot, eye level, side profile. The old woman stands before a small stone house, lowering the lantern, her face in profile with a small smile.",
+   "locationId": "l5",
+   "subjectIds": [
+    "s1"
+   ],
+   "durationSec": 4,
+   "characterIds": [
+    "c1"
+   ],
+   "scene": 5
+  },
+  {
+   "id": "sh7",
+   "angle": "eye_level",
+   "order": 6,
+   "action": "A warm light turns on inside the stone house window at blue dusk, glowing onto the stone wall.",
+   "beatId": "b4",
+   "camera": "wide",
+   "change": {
+    "kind": "emotion",
+    "text": "The house responds with its own warm light."
+   },
+   "facing": "side",
+   "motion": "live",
+   "weight": 2,
+   "endState": "The window remains lit warmly as she holds her position.",
+   "cameraMove": "static",
+   "firstFrame": "Medium shot, eye level, side profile. The old woman stands small before the stone house exterior wall, holding her lantern near the rustic stone window frame.",
+   "locationId": "l5",
+   "subjectIds": [
+    "s1"
+   ],
+   "durationSec": 3,
+   "characterIds": [
+    "c1"
+   ],
+   "scene": 5
+  }
+ ],
+ "title": "The Lantern Journey",
+ "logline": "An old woman carrying a warm brass lantern journeys through vast and silent landscapes at blue dusk until she reaches a welcoming light.",
+ "subjects": [
+  {
+   "id": "s1",
+   "kind": "object",
+   "name": "Brass Lantern",
+   "description": "An old brass lantern with a warm glowing orange flame."
+  }
+ ],
+ "locations": [
+  {
+   "id": "l1",
+   "name": "Salt Flat",
+   "light": "Blue dusk, the sky deep blue, the only warm light is her lantern glowing orange on her face and cloak.",
+   "interior": false,
+   "description": "A vast white salt flat stretching flat to the horizon, cracked salt crust underfoot."
+  },
+  {
+   "id": "l2",
+   "name": "Snowy Mountain Pass",
+   "light": "Blue dusk, the sky deep blue, the only warm light is her lantern glowing orange on her face and cloak.",
+   "interior": false,
+   "description": "The edge of a snowy mountain pass, deep snow underfoot, dark peaks behind."
+  },
+  {
+   "id": "l3",
+   "name": "Sea Cliff",
+   "light": "Blue dusk, the sky deep blue, the only warm light is her lantern glowing orange on her face and cloak.",
+   "interior": false,
+   "description": "The grassy edge of a high sea cliff, waves crashing on rocks far below."
+  },
+  {
+   "id": "l4",
+   "name": "Pine Forest",
+   "light": "Blue dusk, the sky deep blue, the only warm light is her lantern glowing orange on her face and cloak.",
+   "interior": false,
+   "description": "A misty pine forest, tall straight trunks, heavy fog over the needle-covered ground."
+  },
+  {
+   "id": "l5",
+   "name": "Stone House",
+   "light": "Blue dusk, the sky deep blue, the only warm light is her lantern glowing orange on her face and cloak.",
+   "interior": false,
+   "description": "A small rustic stone house with one window, rough open ground in front of it."
+  }
+ ],
+ "characters": [
+  {
+   "id": "c1",
+   "name": "The Woman",
+   "appearance": {
+    "face": "elderly lined face with a small smile",
+    "hair": "long grey braid",
+    "build": "slender old build",
+    "outfit": "long deep-red wool hooded cloak that reaches the ground, hood down",
+    "footwear": "simple dark leather boots",
+    "accessories": []
+   },
+   "description": "An old woman with a long grey braid, wearing a long deep-red wool hooded cloak."
+  }
+ ],
+ "realPeople": [],
+ "references": []
+}

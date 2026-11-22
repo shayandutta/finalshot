@@ -1,0 +1,110 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { applyScript, checkScriptFidelity, parseScript, scriptedSeconds, scriptShotRange, scriptedView } from "./scriptMode";
+import { checkContinuity, ShotListSchema, type ShotList } from "./shotList";
+
+// Lantern (Shayan's own script, 2026-11-22): evals/judge/regressions/lantern/script.txt is plan.json's "script",
+// the text he wrote. plan.json is the BAD plan (4 places merged into l1, a filler shot); plan-good.json is
+// hand-corrected from it (not a planner reply).
+const dir = join(__dirname, "../../../evals/judge/regressions/lantern");
+const script = readFileSync(join(dir, "script.txt"), "utf8");
+const bad = ShotListSchema.parse(JSON.parse(readFileSync(join(dir, "plan.json"), "utf8")));
+const good = ShotListSchema.parse(JSON.parse(readFileSync(join(dir, "plan-good.json"), "utf8")));
+const scenes = parseScript(script);
+
+describe("parseScript (Lantern)", () => {
+  it("reads 5 scenes in order: 4 wilderness places + the stone house, no durations", () => {
+    expect(scenes.map((s) => s.place)).toEqual(["salt flat", "snowy mountain pass", "sea cliff", "pine forest", "stone house"]);
+    expect(scenes.every((s) => s.time === "blue dusk")).toBe(true);
+    expect(scenes.some((s) => s.durationSec)).toBe(false);
+  });
+  it("allows exactly 5-6 shots: one per scene, the stone house a second one at its own 'Suddenly'", () => {
+    expect(scenes.map((s) => s.parts.length)).toEqual([1, 1, 1, 1, 2]);
+    expect(scriptShotRange(scenes)).toEqual({ min: 5, max: 6 });
+    expect(scenes[4]!.parts[1]!.text.startsWith("Suddenly, a warm light turns on inside the house window")).toBe(true);
+  });
+  it("keeps each scene's text verbatim (parts join back to the scene)", () => {
+    for (const sc of scenes) expect(script).toContain(sc.text);
+    expect(scenes[0]!.text).toContain("She is small in the frame, seen from behind, holding an old brass lantern");
+    expect(scenes[4]!.parts.map((p) => p.text).join(" ")).toBe(scenes[4]!.text);
+  });
+  it("reads the views and sizes Shayan chose", () => {
+    expect(scenes.map((s) => s.parts[0]!.facing)).toEqual(["away", "side", "away", "side", "side"]);
+    expect(scenes[0]!.parts[0]!.camera).toBe("wide"); // small in the frame
+    expect(scenes[4]!.parts[0]!.camera).toBe("medium"); // "Seen from a medium side view"
+    expect(scenes[4]!.parts[1]!.camera).toBe("wide"); // "small in the frame as the dusk deepens"
+  });
+});
+
+describe("checkScriptFidelity", () => {
+  it("the bad Lantern plan fails: no scene numbers", () => {
+    expect(checkScriptFidelity(scenes, bad)[0]).toMatch(/has no "scene"/);
+  });
+  it("the bad Lantern plan with its scenes filled in: merged places, the filler shot and the missing location all fail", () => {
+    const scene: Record<string, number> = { sh1: 1, sh2: 2, sh3: 3, sh4: 4, sh5: 5, sh7: 5, sh8: 5 };
+    const errors = checkScriptFidelity(scenes, { ...bad, shots: bad.shots.map((s) => ({ ...s, scene: scene[s.id] })) });
+    expect(errors.some((e) => /location l1 is used for both "salt flat" and "snowy mountain pass"/.test(e))).toBe(true);
+    expect(errors.some((e) => /scene 5 .* has 3 shots .* never a filler shot/.test(e))).toBe(true);
+    expect(errors.some((e) => /shot sh5 .* has no location/.test(e))).toBe(true);
+    expect(errors.some((e) => /shot sh7 .* location l1 "Wilderness Landscapes" is not stone house/.test(e))).toBe(true);
+  });
+  it("the corrected Lantern plan passes: 6 shots, 5 places, 5 locations (and Part A's place checks agree)", () => {
+    expect(checkScriptFidelity(scenes, good)).toEqual([]);
+    expect(checkContinuity(good)).toEqual([]);
+    expect(good.shots).toHaveLength(6);
+    expect(new Set(good.shots.map((s) => s.locationId)).size).toBe(5);
+  });
+  it("a reordered, dropped or unscripted shot fails", () => {
+    const swap = good.shots.map((s) => (s.id === "sh2" ? { ...s, order: 3 } : s.id === "sh3" ? { ...s, order: 2 } : s));
+    expect(checkScriptFidelity(scenes, { ...good, shots: swap }).join(" ")).toMatch(/keep the script's order/);
+    const dropped = good.shots.filter((s) => s.id !== "sh4").map((s, i) => ({ ...s, order: i + 1 }));
+    expect(checkScriptFidelity(scenes, { ...good, shots: dropped }).join(" ")).toMatch(/scene 4 .* has no shot/);
+    const extra = [...good.shots, { ...good.shots[0]!, id: "sh9", order: 7, scene: 6 }];
+    expect(checkScriptFidelity(scenes, { ...good, shots: extra }).join(" ")).toMatch(/scenes 1 to 5/);
+  });
+  it("a view or size that contradicts the script fails ('from behind' shot facing the camera, 'medium' shot planned wide)", () => {
+    const shots = good.shots.map((s) => (s.id === "sh1" ? { ...s, facing: "camera" as const } : s.id === "sh5" ? { ...s, camera: "wide" as const } : s));
+    const errors = checkScriptFidelity(scenes, { ...good, shots }).join("\n");
+    expect(errors).toMatch(/shot sh1: the script says ".*seen from behind.*" so "facing" is "away" \(got "camera"\)/);
+    expect(errors).toMatch(/shot sh5: the script's shot size is medium so "camera" is "medium" \(got "wide"\)/);
+  });
+});
+
+describe("applyScript", () => {
+  it("every Lantern shot carries its scene's own words verbatim and the script's views/sizes", () => {
+    const drifted = good.shots.map((s) => (s.id === "sh1" ? { ...s, facing: "camera" as const, camera: "close" as const } : s));
+    const out = applyScript({ ...good, shots: drifted }, scenes);
+    const by = new Map(out.shots.map((s) => [s.id, s]));
+    expect(by.get("sh1")).toMatchObject({ facing: "away", camera: "wide", scriptText: scenes[0]!.text });
+    for (const [id, i] of [["sh2", 1], ["sh3", 2], ["sh4", 3]] as const) expect(by.get(id)!.scriptText).toBe(scenes[i]!.text);
+    expect(by.get("sh5")!.scriptText).toBe(scenes[4]!.parts[0]!.text);
+    expect(by.get("sh5")!.scriptText).toContain("her face in profile, lit warm by the flame with a small smile");
+    expect(by.get("sh7")!.scriptText).toBe(scenes[4]!.parts[1]!.text);
+    expect(checkScriptFidelity(scenes, out)).toEqual([]);
+  });
+  it("a stone house filmed in one shot gets the whole scene text", () => {
+    const one = good.shots.filter((s) => s.id !== "sh7");
+    expect(applyScript({ ...good, shots: one }, scenes).shots.find((s) => s.id === "sh5")!.scriptText).toBe(scenes[4]!.text);
+  });
+});
+
+describe("scripted durations and other formats", () => {
+  const timed = "Scene 1: (4s) A man waits at a bus stop, seen from the side.\n\nScene 2: (6s) Close-up: the bus arrives.\n";
+  it("Scene labels and (Ns) durations: kept exactly, split over a scene's shots", () => {
+    const sc = parseScript(timed);
+    expect(sc.map((s) => s.durationSec)).toEqual([4, 6]);
+    expect(scriptedSeconds(sc)).toBe(10);
+    expect(sc[1]!.parts[0]!.camera).toBe("close");
+    const list = { shots: [
+      { id: "a", order: 1, scene: 1, durationSec: 5 }, { id: "b", order: 2, scene: 2, durationSec: 5 },
+    ] } as unknown as Pick<ShotList, "shots">;
+    expect(applyScript(list, sc).shots.map((s) => s.durationSec)).toEqual([4, 6]);
+  });
+  it("plain paragraphs are scenes too; words like 'a wide river' or 'medium-sized' set no size", () => {
+    const sc = parseScript("A girl walks along a wide river.\n\nShe finds a medium-sized stone and throws it.");
+    expect(sc).toHaveLength(2);
+    expect(sc.every((s) => !s.parts[0]!.camera)).toBe(true);
+    expect(scriptedView("Wide shot, low angle, back to camera")).toEqual({ facing: "away", camera: "wide", angle: "low" });
+  });
+});

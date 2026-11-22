@@ -1,4 +1,4 @@
-import { checkRequiredInputs, type NodeType } from "@frameloop/shared";
+import { checkRequiredInputs, keyframeGateReason, type NodeType } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 
 export const IN_FLIGHT = ["queued", "running", "waiting_quota"] as const;
@@ -28,6 +28,9 @@ export function planNode(args: {
 
   const missing = checkRequiredInputs(node.type as NodeType, parents.map((p) => p.type as NodeType));
   if (missing) return { kind: "blocked", reason: missing };
+  // Part D storyboard gate: a shot video is only ever queued once its keyframe is approved
+  const gate = keyframeGateReason(node.type, parents);
+  if (gate) return { kind: "blocked", reason: gate };
 
   const notReady = parents.find((p) => p.status !== "succeeded" && !inFlight(p.status) && !args.parentsWillBeDone?.has(p.id));
   if (notReady) return { kind: "blocked", reason: `generate its ${notReady.type} input first (it is ${notReady.status})` };

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
 import { verbInText } from "./words";
 import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
+import { AnchorSchema, checkCalmWide, checkComposition, checkScreenFacing, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
 const Entity = z.object({
@@ -56,6 +57,9 @@ const Location = Entity.extend({
   crowd: z.boolean().optional(),
   // 180° rule: the line between the people here and the side the camera stays on
   lineOfAction: z.string().max(300).optional(),
+  // Part B, per-place natural light (off unless set): how the light moves across this place's shots ("the dusk
+  // deepens toward night"); compiled into every shot here after the first
+  lightChange: z.string().max(200).optional(),
 });
 
 /** A2.5 story: hook -> build -> turn -> payoff. Shots map to beats; importance sets shot lengths (in code). */
@@ -134,6 +138,12 @@ export const ShotSchema = z.object({
   continues: z.boolean().optional(),
   timePasses: z.boolean().optional(),
   direction: z.enum(SCREEN_DIRECTIONS).nullable().optional(),
+  // Part C Script mode: the 1-based number of the user's script scene this shot films (set by the planner)
+  scene: z.number().int().min(1).max(20).optional(), // MAX_SHOTS
+  // the user's own words for this shot, verbatim from their script (set by code from parseScript, never by the LLM)
+  scriptText: z.string().max(2000).optional(),
+  // Part B Shot Spec v2: explicit, typed fields the prompts are compiled from (all optional: resolveSpec fills the rest)
+  spec: ShotSpecSchema.optional(),
 });
 
 /** Screenwriter stage (ViMax port): the story an idea becomes, then the script by scenes. */
@@ -162,6 +172,9 @@ export function checkScript(scenes: string[], durationSec: number): string[] {
   return scenes.length > max ? [`write at most ${max} scenes for this ${durationSec}s film (got ${scenes.length})`] : [];
 }
 
+/** Most locations a plan may have: one per scripted place (Script mode); Idea mode keeps to 3 by its prompt. */
+export const MAX_LOCATIONS = 8;
+
 export const ShotListSchema = z.object({
   title: z.string().min(1).max(200),
   logline: z.string().max(500).optional(), // one or two sentences for the plan card
@@ -169,7 +182,8 @@ export const ShotListSchema = z.object({
   realPeople: z.array(z.string().min(1).max(80)).max(10).default([]),
   characters: z.array(Character).max(4).default([]), // people only; [] for films without people
   subjects: z.array(Subject).max(4).default([]),
-  locations: z.array(Location).min(1).max(3),
+  // Idea mode plans 1 to 3; Script mode one per place the user's script names (Part C: Lantern has 5)
+  locations: z.array(Location).min(1).max(MAX_LOCATIONS),
   locks: z.array(LockSchema).max(12).default([]), // R1: the user's explicit instructions, verbatim
   beats: z.array(BeatSchema).max(5).default([]), // A2.5: planned first; every shot maps to one
   // the screenwriter stage's output (set by code, never by the shot-list LLM): shown on the plan card + ledger
@@ -182,6 +196,13 @@ export const ShotListSchema = z.object({
     people: z.number().int().min(0).max(20).optional(), // people already in the photo
   })).max(4).default([]),
   shots: z.array(ShotSchema).min(1).max(20), // MAX_SHOTS
+  // Part B: 2 = this plan's prompts are compiled from shot specs (set by code; older plans keep their prompts)
+  specVersion: z.literal(2).optional(),
+  // Part B: the planner style the user picked (set by code); "calm_wide" = fewer, longer, mostly wide locked-off
+  // shots with the subject small and exactly one close-up
+  style: z.enum(PLAN_STYLES).optional(),
+  // Part B: 1-2 continuity anchors (a character's wardrobe, a key object), compiled into every prompt they apply to
+  anchors: z.array(AnchorSchema).max(2).optional(),
 });
 
 export type ShotList = z.infer<typeof ShotListSchema>;
@@ -604,11 +625,15 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
  * PHASE 4 continuity checks (docs/EDITOR_PASS.md §6), in the planner's repair loop:
  * - continues: true needs a shot right before it in the same place (it picks up that shot's moment), and
  *   never goes with timePasses (a continuous cut is not a time jump);
+ * - composition (Part B): no two consecutive shots with the same size + third + facing; one facing (screen-left or
+ *   screen-right) per place; the calm-wide style's rules when it was picked;
  * - screen direction: back-to-back shots in one place moving opposite ways (ltr then rtl) cross the line,
  *   unless the later shot's change is the action itself ("action": they turn back).
  */
-export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations">>): string[] {
+export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style">>): string[] {
   const errors: string[] = [];
+  // Part B: composition varies across consecutive shots, one screen direction per place, the calm-wide style's rules
+  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...checkCalmWide(list));
   if (list.locations) errors.push(...checkPlaceFit(list as Pick<ShotList, "shots" | "locations">));
   if (list.characters && list.subjects) errors.push(...checkPairs(list as CastList), ...checkAnimalContact(list as CastList));
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
@@ -764,6 +789,7 @@ const PLACE_GROUPS: [string, RegExp][] = ([
   ["bridge", /\bbridge\b/], ["cave", /\bcaves?\b/], ["valley", /\b(valley|canyon|gorge)\b/], ["glacier", /\b(glacier|ice field|tundra)\b/],
   ["harbour", /\b(harbou?r|pier|dock|port)\b/], ["station", /\b(station|platform)\b/], ["temple", /\b(temple|church|shrine|castle)\b/],
 ] as [string, RegExp][]).map(([n, r]) => [n, new RegExp(r.source, "i")]);
+export const placeKinds = (text: string): string[] => placesIn(text);
 const placesIn = (text: string) => PLACE_GROUPS.filter(([, r]) => r.test(text)).map(([n]) => n);
 const SEVERAL = /\b(transition\w*|then|followed by|gives? way to|leading (in)?to|later|and finally)\b/i;
 /** The setting clause of a first frame: what comes after "stands at / in / on / before / outside / near ..." */

@@ -1,4 +1,5 @@
 import { PermanentError, ProviderStatusSchema, TransientError, type ProviderAdapter, type ProviderStatus } from "@frameloop/providers";
+import { CANCELLED_BY_USER } from "@frameloop/shared";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -31,10 +32,15 @@ function sleepOrWake(id: string, ms: number): Promise<void> {
  * Poll until the provider says succeeded/failed. Gives up after maxMs (default 10 min, SPEC §5.7).
  * Adapters may set their own schedule (fal: 5s -> 10s -> 15s cap); otherwise exponential backoff with jitter.
  */
-export async function pollUntilDone(adapter: ProviderAdapter, providerJobId: string, maxMs = 10 * 60_000): Promise<ProviderStatus> {
+export async function pollUntilDone(adapter: ProviderAdapter, providerJobId: string, maxMs = 10 * 60_000, opts: { cancelled?: () => Promise<boolean> } = {}): Promise<ProviderStatus> {
   const start = Date.now();
   const schedule = adapter.capabilities.pollMs;
   for (let attempt = 0; ; attempt++) {
+    // "Cancel film": stop the provider job (Modal FunctionCall.cancel) and this poll
+    if (opts.cancelled && (await opts.cancelled().catch(() => false))) {
+      await adapter.cancel?.(providerJobId).catch(() => false);
+      throw new PermanentError(CANCELLED_BY_USER);
+    }
     const status = ProviderStatusSchema.parse(await adapter.getStatus(providerJobId));
     if (status.state === "succeeded" || status.state === "failed") return status;
     if (Date.now() - start > maxMs) throw new TransientError(`provider job ${providerJobId} still ${status.state} after ${maxMs / 60_000} min`);

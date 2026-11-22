@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TransientError } from "../types";
-import { modalCall } from "./modalVideo";
+import { modalCall, modalCancel } from "./modalVideo";
 
 const netErr = (code?: string) => Object.assign(new TypeError("fetch failed"), code ? { cause: { code } } : {});
 const ok = () => new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -58,5 +58,21 @@ describe("network down (Shayan 2026-11-22: pause and resume, don't fail)", async
     expect(networkPause(undefined, 1000)).toEqual({ delayMs: 60_000, pausedSince: 1000 });
     expect(networkPause(1000, 1000 + NETWORK_PAUSE_MAX_MS - 1)?.pausedSince).toBe(1000);
     expect(networkPause(1000, 1000 + NETWORK_PAUSE_MAX_MS)).toBeNull();
+  });
+});
+
+describe("modalCancel (Cancel film)", () => {
+  it("true when the app confirms; one POST to /cancel/<id>", async () => {
+    const seen: string[] = [];
+    const fn = (async (url: string, init: RequestInit) => { seen.push(`${init.method} ${url}`); return new Response(JSON.stringify({ cancelled: true }), { status: 200 }); }) as unknown as typeof fetch;
+    await expect(modalCancel({ ...base, fetchFn: fn }, "fc-1")).resolves.toBe(true);
+    expect(seen).toEqual(["POST https://example.invalid/cancel/fc-1"]);
+  });
+  it("an app without the endpoint (404) or a network error -> false, never throws, no retry", async () => {
+    const f404 = fetchSeq(new Response("not found", { status: 404 }));
+    await expect(modalCancel({ ...base, fetchFn: f404.fn }, "fc-1")).resolves.toBe(false);
+    const fNet = fetchSeq(netErr("ECONNRESET"), ok());
+    await expect(modalCancel({ ...base, fetchFn: fNet.fn }, "fc-1")).resolves.toBe(false);
+    expect(fNet.calls()).toBe(1);
   });
 });

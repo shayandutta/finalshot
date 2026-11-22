@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { SHOTLIST_PROMPT_VERSION, SHOTLIST_SYSTEM } from "./shotlist";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseScript } from "@frameloop/shared";
+import { agentPlanPrompt, SHOTLIST_PROMPT_VERSION, SHOTLIST_SYSTEM } from "./shotlist";
 
 describe("planner prompt v14: PHASE 4 continuity rules", () => {
   it("is versioned and states the continuity fields and rules", () => {
-    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v17");
+    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v19");
     expect(SHOTLIST_SYSTEM).toMatch(/three-quarter view or profile/);
     // v15 (Desert Sunset items 5-6): pair lock + no human-animal touching, general wording (no case animals)
     expect(SHOTLIST_SYSTEM).toMatch(/"carries"/);
@@ -15,5 +18,34 @@ describe("planner prompt v14: PHASE 4 continuity rules", () => {
     expect(SHOTLIST_SYSTEM).toMatch(/"timePasses": true when time passes before this shot/);
     expect(SHOTLIST_SYSTEM).toMatch(/"direction": the screen direction of the main movement: "ltr"/);
     expect(SHOTLIST_SYSTEM).toMatch(/screen direction is kept across every cut/);
+  });
+});
+
+describe("planner prompt v18: Script mode parses, never rewrites (Part C)", () => {
+  const script = readFileSync(join(__dirname, "../../../../evals/judge/regressions/lantern/script.txt"), "utf8");
+  it("the Lantern script reaches the planner as its 5 scenes, verbatim, with each scene's shot allowance", () => {
+    const scenes = parseScript(script);
+    const p = agentPlanPrompt({ text: script, durationSec: 20, aspect: "16:9", references: [], clipSec: 5, shots: { min: 5, max: 6 }, scriptScenes: scenes });
+    expect(p).toMatch(/<USER_SCRIPT>/);
+    expect(p).not.toMatch(/<IDEA>|screenwriter/);
+    for (const sc of scenes) expect(p).toContain(sc.text);
+    expect(p).toMatch(/Scene 5 \(EXT\. STONE HOUSE - BLUE DUSK\), place: stone house, 1 to 2 shots/);
+    expect(p).toMatch(/Scene 1 \(EXT\. SALT FLAT - BLUE DUSK\), place: salt flat, 1 shot:/);
+    expect(SHOTLIST_SYSTEM).toMatch(/parse it, never rewrite it/);
+    expect(SHOTLIST_SYSTEM).toMatch(/"seen from behind" = "facing": "away"/);
+  });
+});
+
+describe("planner prompt v19 (Part B): Shot Spec v2", () => {
+  it("asks for the spec fields, composition variety and one screen direction per place; the script still wins", () => {
+    for (const f of ['"size"', '"third"', '"facing"', '"headroom"', '"cameraHeight"', '"lensMm"', '"move"', '"actionEnd"', '"eyeLine"', '"mood"', '"negatives"', '"anchors"', '"lightChange"']) expect(SHOTLIST_SYSTEM).toContain(f);
+    expect(SHOTLIST_SYSTEM).toMatch(/never share the same size \+ third \+ facing/);
+    expect(SHOTLIST_SYSTEM).toMatch(/Screen direction is kept within a place/);
+    expect(SHOTLIST_SYSTEM).toMatch(/In a <USER_SCRIPT>, every size, view, framing and place the script states wins/);
+  });
+  it("the calm-wide style block only when picked", () => {
+    const base = { text: "an old woman with a lantern", durationSec: 20, aspect: "16:9", references: [] };
+    expect(agentPlanPrompt({ ...base, style: "calm_wide" })).toMatch(/<STYLE>\nCalm wide: .*Exactly ONE close-up/);
+    expect(agentPlanPrompt(base)).not.toMatch(/<STYLE>/);
   });
 });

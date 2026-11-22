@@ -1,6 +1,6 @@
 import { KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { probeVideo } from "../media/frames";
-import { clipRetakeOn, imageSizeFor, videoSizeFor } from "@frameloop/shared";
+import { CANCELLED_BY_USER, clipRetakeOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
 import { retakeOnce } from "../continuity/retake";
 import { DelayedError, type Job as BullJob } from "bullmq";
@@ -54,6 +54,10 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     throw new DelayedError(); // tells BullMQ "moved to delayed", not a failure
   }
 
+  // Part D storyboard gate (the API never queues this; a job from before the gate is refused here too)
+  const gate = keyframeGateReason(job.node.type, allParents);
+  if (gate) throw new StoryboardGateError(gate);
+
   // the user's own photo as the location plate (role "location"): copied as it is, $0, no judge
   if (job.node.modelId === "upload:reference") {
     const key = String((job.node.params as { assetKey?: string }).assetKey ?? "");
@@ -70,9 +74,12 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "queued", message: "waiting for the next Kaggle run" });
     return;
   }
-  await prisma.job.update({ where: { id: job.id }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
+  // only an open job starts: "Cancel film" may have closed it since it was read above
+  const started = await prisma.job.updateMany({ where: { id: job.id, status: { in: ["queued", "running", "waiting_quota"] } }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
+  if (started.count === 0) return;
   await prisma.node.update({ where: { id: job.nodeId }, data: { status: "running" } });
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0 });
+  const cancelled = () => isCancelled(deps, job.id);
 
   // reference images: character references first, then location, then keyframe (adapters may cap the count)
   const rank = { character_sheet: 0, location_ref: 1, shot_keyframe: 2 } as Record<string, number>;
@@ -119,7 +126,15 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
     const lf = lastFrameMemo ? await lastFrameMemo : undefined;
     const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...adapter.describeRequest?.(input), ...extra };
+    // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
+    // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log
+    const spec = (input.params as { spec?: ResolvedSpec } | undefined)?.spec;
+    if (spec) {
+      Object.assign(request, { compiled: { from: "shot-spec-v2", shotId: spec.shotId, negative: compileNegative(spec), sources: spec.sources } });
+      log.info({ shotId: spec.shotId, nodeType: job.node.type, prompt: input.prompt, negative: compileNegative(spec) }, "compiled prompt (shot spec v2)");
+    }
     await prisma.job.update({ where: { id: job.id }, data: { request } });
+    if (await cancelled()) throw new PermanentError(CANCELLED_BY_USER); // never submit (and pay for) a cancelled job
     const { providerJobId: id } = await adapter.submit(input);
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });
     log.info({ providerJobId: id, adapter: adapter.id }, "submitted to provider");
@@ -128,7 +143,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // every attempt's provider cost (retries and rejected candidates are paid too), by provider job id
   const attemptCost = new Map<string, number>();
   const fetchFinished = async (id: string) => {
-    const status = await pollUntilDone(adapter, id);
+    const status = await pollUntilDone(adapter, id, undefined, { cancelled });
     if (status.costUsd != null) attemptCost.set(id, status.costUsd);
     if (status.state === "failed") throw new PermanentError(status.error ?? "provider reported failure");
     if (!status.outputUrl) throw new PermanentError("provider succeeded without an output URL");
@@ -356,6 +371,8 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
     await processGeneration(deps, bull, token);
   } catch (err) {
     if (err instanceof DelayedError) throw err;
+    // "Cancel film" already closed the job: no retry, no fallback (a living still), no quota wait
+    if (await isCancelled(deps, bull.data.jobId).catch(() => false)) return;
     const message = (err as Error).message;
     // the judge is out of quota (not the image/video model): pause until the earliest reset, no provider switch
     if (err instanceof JudgeQuotaError) {
@@ -376,7 +393,7 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
       // a video clip the GPU could not make becomes a living still of its keyframe (never a missing shot).
       // Only when the provider reported the job FAILED: a network outage on our side is not a GPU failure
       // (Ridge at Dawn 2026-11-22: s3 fell back during Shayan's internet drop)
-      if (err instanceof PermanentError && (await fallBackToStill(deps, bull, message, token))) throw new DelayedError();
+      if (err instanceof PermanentError && !(err instanceof StoryboardGateError) && (await fallBackToStill(deps, bull, message, token))) throw new DelayedError();
       await failJob(deps, bull.data.jobId, message);
       return;
     }
@@ -489,4 +506,13 @@ async function cropFace(png: Buffer): Promise<Buffer> {
     const p = execFile("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vf", FACE_CROP, "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"], { encoding: "buffer", maxBuffer: 64 << 20 }, (err, stdout) => resolve(err ? png : (stdout as Buffer)));
     p.stdin?.end(png);
   });
+}
+
+/** A shot video whose keyframe is not approved: failed as it is (never a living-still fallback). */
+export class StoryboardGateError extends PermanentError {}
+
+/** The job was closed by "Cancel film" (or anything else) while the worker held it. */
+export async function isCancelled(deps: Pick<Deps, "prisma">, jobId: string): Promise<boolean> {
+  const row = await deps.prisma.job.findUnique({ where: { id: jobId }, select: { status: true, error: true } });
+  return !row || (row.status === "failed" && row.error === CANCELLED_BY_USER);
 }

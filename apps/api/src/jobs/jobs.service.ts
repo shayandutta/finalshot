@@ -1,7 +1,10 @@
-import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
-import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, type Node } from "@frameloop/db";
+import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
+import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, releaseCredits, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
-import { estimateCredits, imageSizeFor, parentsOf, QUEUES, round4, videoSizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
+import { CANCELLED_BY_USER, canApproveKeyframe, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, parentsOf, QUEUES, round4, videoSizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
+import { Queue } from "bullmq";
+import { Redis } from "ioredis";
+import { randomInt } from "node:crypto";
 import { assertBudget, spendSoFar } from "./budget";
 import { shotApprovals } from "./approval";
 import { recomputeStatuses } from "../graph/stale";
@@ -20,12 +23,26 @@ const ACTIVE = { in: [...IN_FLIGHT] };
  * The worker's outbox relay picks the outbox row up and enqueues it.
  */
 @Injectable()
-export class JobsService {
+export class JobsService implements OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     private readonly registry: ProviderRegistry,
     @Optional() private readonly pipeline?: PipelineService, // records pipeline runs (Milestone 15)
   ) {}
+
+  /** BullMQ queues, opened only when "Cancel film" needs them (tests never touch Redis). */
+  private queues?: { redis: Redis; byName: Map<string, Queue> };
+  private queue(name: string): Queue {
+    this.queues ??= { redis: new Redis(env.REDIS_URL, { maxRetriesPerRequest: null }), byName: new Map() };
+    let q = this.queues.byName.get(name);
+    if (!q) { q = new Queue(name, { connection: this.queues.redis }); this.queues.byName.set(name, q); }
+    return q;
+  }
+  async onModuleDestroy() {
+    if (!this.queues) return;
+    for (const q of this.queues.byName.values()) await q.close().catch(() => undefined);
+    this.queues.redis.disconnect();
+  }
 
   /** POST /nodes/:id/generate. Same Idempotency-Key -> same job, never a second one. */
   async generateNode(userId: string, nodeId: string, key: string) {
@@ -199,10 +216,109 @@ export class JobsService {
   async setApproval(userId: string, nodeId: string, approved: boolean | null) {
     const node = await this.prisma.db.node.findFirst({ where: { id: nodeId, project: { userId } } });
     if (!node) throw new NotFoundException(`node ${nodeId} not found`);
-    if (node.type !== "shot_video") throw new UnprocessableEntityException("only shot videos can be approved");
+    // Part D storyboard: a keyframe's yes is what lets its shot be animated
+    if (node.type === "shot_keyframe") {
+      if (approved === true && !canApproveKeyframe(node)) throw new UnprocessableEntityException("this keyframe has no current image to approve; redo it first");
+      const updated = await this.prisma.db.node.update({ where: { id: nodeId }, data: { approved } });
+      return { nodeId, approved: updated.approved, effective: keyframeApproved(updated) };
+    }
+    if (node.type !== "shot_video") throw new UnprocessableEntityException("only shot keyframes and shot videos can be approved");
     const updated = await this.prisma.db.node.update({ where: { id: nodeId }, data: { approved } });
     const state = (await shotApprovals(this.prisma.db, node.projectId)).get(nodeId)!;
     return { nodeId, approved: updated.approved, effective: state.approved };
+  }
+
+  /**
+   * POST /nodes/:id/redo (Part D storyboard): a new take of ONE keyframe (new seed, approval cleared), after any
+   * field edits the user saved. Its references that are not made yet (an added location's plate) are made first.
+   * Nothing else is regenerated; its video waits for the new image's approval.
+   */
+  async redoKeyframe(userId: string, nodeId: string, key: string) {
+    const node = await this.prisma.db.node.findFirst({ where: { id: nodeId, project: { userId } } });
+    if (!node) throw new NotFoundException(`node ${nodeId} not found`);
+    if (node.type !== "shot_keyframe") throw new UnprocessableEntityException("only shot keyframes can be redone here");
+    await this.pipeline?.ensureRun(node.projectId);
+    return withIdempotency(() =>
+      this.prisma.db.$transaction(async (tx) => {
+        await lockProject(tx, node.projectId);
+        const replay = await tx.job.findMany({ where: { idempotencyKey: { startsWith: `${key}:` } } });
+        if (replay.length > 0) return { jobIds: replay.map((j) => j.id), skipped: [], estimatedCredits: sum(replay) };
+        if (await tx.job.findFirst({ where: { nodeId, kind: "generation", status: ACTIVE } })) throw new ConflictException("this keyframe is still being made");
+        await tx.node.update({ where: { id: nodeId }, data: { seed: randomInt(1, 2_147_483_647), approved: null } });
+        await recomputeStatuses(tx, node.projectId);
+        const refs = new Set((await tx.edge.findMany({ where: { toNodeId: nodeId, from: { type: { in: ["character_sheet", "location_ref"] } } } })).map((e) => e.fromNodeId));
+        return this.createJobsIn(tx, userId, node.projectId, key, (n) => n.id === nodeId || (refs.has(n.id) && ["idle", "stale", "failed"].includes(n.status)));
+      }),
+    );
+  }
+
+  /**
+   * POST /projects/:id/animate: "Animate approved shots", the ONLY path to video. Queues the video of every shot
+   * whose keyframe is approved (current image), and the film once every shot in it is approved. With the
+   * last-frame continuity option, a keyframe drawn from an animated shot's last frame is made too (it then waits
+   * for its own approval).
+   */
+  async animateApproved(userId: string, projectId: string, key: string) {
+    const project = await this.prisma.db.project.findFirst({ where: { id: projectId, userId } });
+    if (!project) throw new NotFoundException("project not found");
+    await this.pipeline?.ensureRun(projectId);
+    return withIdempotency(() =>
+      this.prisma.db.$transaction(async (tx) => {
+        await lockProject(tx, projectId);
+        const replay = await tx.job.findMany({ where: { idempotencyKey: { startsWith: `${key}:` } } });
+        if (replay.length > 0) return { jobIds: replay.map((j) => j.id), skipped: [], estimatedCredits: sum(replay), animated: 0, filmQueued: false, waitingForApproval: 0 };
+        const [nodes, edges] = await Promise.all([tx.node.findMany({ where: { projectId } }), tx.edge.findMany({ where: { projectId } })]);
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const parents = (id: string) => edges.filter((e) => e.toNodeId === id).map((e) => byId.get(e.fromNodeId)!);
+        const videos = nodes.filter((n) => n.type === "shot_video");
+        const ready = videos.filter((v) => { const k = parents(v.id).filter((p) => p.type === "shot_keyframe"); return k.length > 0 && k.every(keyframeApproved); });
+        if (ready.length === 0) throw new UnprocessableEntityException("approve at least one keyframe first");
+        const readyIds = new Set(ready.map((v) => v.id));
+        const film = nodes.find((n) => n.type === "final_film");
+        const filmShots = film ? parents(film.id).filter((p) => p.type === "shot_video") : [];
+        const filmQueued = !!film && filmShots.length > 0 && filmShots.every((v) => readyIds.has(v.id));
+        const nextKeyframes = new Set(nodes.filter((n) => n.type === "shot_keyframe" && ["idle", "stale", "failed"].includes(n.status) && parents(n.id).some((p) => readyIds.has(p.id))).map((n) => n.id));
+        const result = await this.createJobsIn(tx, userId, projectId, key, (n) => readyIds.has(n.id) || nextKeyframes.has(n.id) || (filmQueued && n.id === film!.id)); // current outputs are reused (planNode)
+        return { ...result, animated: ready.length, filmQueued, waitingForApproval: videos.length - ready.length };
+      }),
+    );
+  }
+
+  /**
+   * POST /projects/:id/cancel: "Cancel film". Every queued/running job of the project -> failed "cancelled by user"
+   * (credits released, nodes failed), not-yet-relayed outbox rows dropped, the BullMQ jobs removed, and submitted
+   * Modal calls cancelled (FunctionCall ids are stored as providerJobId). A job the worker is in the middle of
+   * stops at its next check (before submit, at each poll) and never overwrites the cancel.
+   */
+  async cancelProject(userId: string, projectId: string) {
+    const project = await this.prisma.db.project.findFirst({ where: { id: projectId, userId } });
+    if (!project) throw new NotFoundException("project not found");
+    const jobs = await this.prisma.db.$transaction(async (tx) => {
+      await lockProject(tx, projectId);
+      const active = await tx.job.findMany({ where: { projectId, status: ACTIVE }, include: { node: { select: { modelId: true } } } });
+      if (active.length === 0) return [];
+      for (const j of active) await releaseCredits(tx, { jobId: j.id });
+      const ids = active.map((j) => j.id);
+      // a call already on the GPU was paid for: keep its estimate as its cost; one never submitted cost nothing
+      await tx.job.updateMany({ where: { id: { in: ids }, providerJobId: null }, data: { status: "failed", finishedAt: new Date(), error: CANCELLED_BY_USER, costUsd: 0 } });
+      await tx.job.updateMany({ where: { id: { in: ids }, status: ACTIVE }, data: { status: "failed", finishedAt: new Date(), error: CANCELLED_BY_USER } });
+      for (const j of active.filter((x) => x.providerJobId)) await tx.job.update({ where: { id: j.id }, data: { costUsd: j.estimateUsd } });
+      await tx.outbox.deleteMany({ where: { jobId: { in: ids }, status: "pending" } });
+      await tx.node.updateMany({ where: { projectId, status: ACTIVE }, data: { status: "failed" } });
+      return active;
+    });
+    let removed = 0, providerCancelled = 0;
+    const providerNotCancelled: string[] = [];
+    for (const j of jobs) {
+      const name = j.kind === "assembly" ? QUEUES.assembly : j.kind === "continuity" ? QUEUES.continuity : QUEUES.generation;
+      try { removed += await this.queue(name).remove(j.id); } catch { /* active (locked) in a worker: it sees the cancel itself */ }
+      if (!j.providerJobId || !this.registry.has(j.node.modelId)) continue;
+      const adapter = this.registry.get(j.node.modelId);
+      if (!adapter.cancel) continue;
+      if (await adapter.cancel(j.providerJobId).catch(() => false)) providerCancelled++;
+      else providerNotCancelled.push(j.id);
+    }
+    return { cancelled: jobs.length, removedFromQueue: removed, providerCancelled, providerNotCancelled };
   }
 
   /** GET /projects/:id/cost-preview: the estimated $ shown on each button. */
@@ -237,6 +353,12 @@ export class JobsService {
    * A final film is an ffmpeg assembly job (no provider), on its own queue.
    */
   private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string) {
+    if (node.type === "shot_video") {
+      // last line of the storyboard gate (planNode checks it first): read the keyframe approvals fresh
+      const into = await tx.edge.findMany({ where: { toNodeId: node.id }, include: { from: true } });
+      const gate = keyframeGateReason(node.type, into.map((e) => e.from));
+      if (gate) throw new UnprocessableEntityException(gate);
+    }
     const assembly = node.type === "final_film";
     const provider = assembly ? "ffmpeg" : node.modelId === UPLOAD_MODEL ? UPLOAD_MODEL : this.registry.get(node.modelId).id;
     const { credits: estimate, usd: estimateUsd } = await this.estimate(tx, node);
@@ -247,7 +369,11 @@ export class JobsService {
     });
     await tx.outbox.create({ data: { jobId: job.id, queue: assembly ? QUEUES.assembly : QUEUES.generation, payload: { jobId: job.id } } });
     await holdCredits(tx, { userId, jobId: job.id, amount: estimate });
-    await tx.node.update({ where: { id: node.id }, data: { status: "queued" } });
+    // a new keyframe image needs a new yes: any keyframe job clears the approval (also in memory, so a video later
+    // in the same batch sees it)
+    const resetApproval = node.type === "shot_keyframe";
+    await tx.node.update({ where: { id: node.id }, data: { status: "queued", ...(resetApproval ? { approved: null } : {}) } });
+    if (resetApproval) node.approved = null;
     return { jobId: job.id, estimate };
   }
 }

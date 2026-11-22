@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ResolvedSpecSchema } from "./shotSpec";
 
 /** The five node types and their params (SPEC §5.1). */
 export const NODE_TYPES = ["character_sheet", "location_ref", "shot_keyframe", "shot_video", "final_film"] as const;
@@ -45,6 +46,8 @@ export const ParamsSchemas = {
     framingText: z.string().max(200).optional(), // the user's own size/lens/speed words, verbatim
     emotion: z.string().max(200).optional(), // the user's own emotion words; the judge checks the face
     cameraMoveText: z.string().max(300).optional(), // the user's camera words, verbatim: the keyframe is the move's first instant
+    scriptText: z.string().max(2000).optional(), // Part C: the user's script for this shot, verbatim
+    spec: ResolvedSpecSchema.optional(), // Part B: the shot's resolved spec; when set, the prompt is compiled from it
   }),
   shot_video: z.object({
     motionPrompt: z.string().min(1).max(2000),
@@ -56,6 +59,7 @@ export const ParamsSchemas = {
     light: z.string().max(300).optional(), // light lock: the scene's light line, word for word as in the keyframe
     camera: z.enum(CAMERAS).optional(), // the shot size, for the lens line
     eyeLine: z.string().max(200).optional(), // where the people look (never the camera), for the Wan prompt
+    spec: ResolvedSpecSchema.optional(), // Part B: the shot's resolved spec; when set, the Wan prompt is compiled from it
   }),
   final_film: z.object({
     // ordered shot_video node ids; empty means "use edge order"

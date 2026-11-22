@@ -25,6 +25,8 @@ const EnvSchema = z.object({
   // judge's daily quota used up: "fallback" = judge with GEMINI_JUDGE_FALLBACK_MODEL (weaker) until reset; "wait" = park the shot (Settings in Q3)
   JUDGE_ON_QUOTA: z.enum(["fallback", "wait"]).default("fallback"),
   GEMINI_JUDGE_FALLBACK_MODEL: z.string().default("gemini-3.5-flash-lite"),
+  // Part E: the planning model (unset = GEMINI_VISION_MODEL, flash); Idea-mode plans never use flash-lite
+  GEMINI_PLANNER_MODEL: z.string().optional(),
   MAX_LLM_SPEND_USD: z.coerce.number().positive().default(2),
   PROVIDER_MODE: z.enum(["mock", "free", "paid"]).default("paid"), // tests force mock
   FAL_KEY: z.string().default(""),

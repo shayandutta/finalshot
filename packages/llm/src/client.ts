@@ -39,6 +39,7 @@ export function requestKey(req: { purpose: string; system: string; prompt: strin
 
 export interface StructuredRequest<T> {
   purpose: string;
+  planMode?: LlmRequest["planMode"];
   system: string;
   prompt: string;
   images?: LlmRequest["images"];
@@ -90,7 +91,7 @@ export class LlmClient {
     let resends = 0;
     for (let attempt = 0; attempt <= max; attempt++) {
       await this.hooks.beforeCall?.({ projectId: req.projectId, purpose: req.purpose });
-      const res = await this.transport.complete({ purpose: req.purpose, system: req.system, prompt, images: req.images, jsonSchema, attempt, ...(req.model ? { model: req.model } : {}) });
+      const res = await this.transport.complete({ purpose: req.purpose, system: req.system, prompt, images: req.images, jsonSchema, attempt, ...(req.model ? { model: req.model } : {}), ...(req.planMode ? { planMode: req.planMode } : {}) });
 
       const result = validate(schema as z.ZodType<z.infer<S>>, res.text, req.check, req.normalize);
       errors = result.errors;

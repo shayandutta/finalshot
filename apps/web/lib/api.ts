@@ -63,13 +63,21 @@ export const api = {
   usage: () => request<{ providerMode: string; cloudflare: { neuronsToday: number; neuronBudget: number }; kaggle?: { gpuMinutesThisWeek: number; gpuMinutesBudget: number; runInProgress: boolean } }>("GET", "/usage"),
   pipeline: (projectId: string) => request<{ runId: string | null; events: PublicPipelineEvent[]; stats: null | { elapsedSec: number; retries: number; kaggleMinutes: number; cloudflareImages: number; llmCalls: number; stages: Record<string, { first: string; last: string; count: number }> } }>("GET", `/projects/${projectId}/pipeline`),
   useCurrentModels: (projectId: string) => request<{ switched: number; staleNodeIds: string[]; estimatedCredits: number }>("POST", `/projects/${projectId}/use-current-models`),
-  createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" } }) => request<Session>("POST", "/quickstart/sessions", b),
+  createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice; inputKind?: "idea" | "script"; style?: "default" | "calm_wide"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" } }) => request<Session>("POST", "/quickstart/sessions", b),
   session: (id: string) => request<Session>("GET", `/quickstart/sessions/${id}`),
   projectSession: (projectId: string) => request<Session>("GET", `/projects/${projectId}/quickstart/session`),
   sendMessage: (id: string, text: string, attachmentIds: string[]) => request<Session>("POST", `/quickstart/sessions/${id}/messages`, { text, attachmentIds }),
   editPlan: (id: string, plan: ShotList) => request<Session>("PUT", `/quickstart/sessions/${id}/plan`, { plan }),
   approveSession: (id: string) => request<Session & { jobs: number }>("POST", `/quickstart/sessions/${id}/approve`),
   remake: (id: string) => request<Session & { jobs: number; skipped: number }>("POST", `/quickstart/sessions/${id}/remake`, undefined, idem()),
+  /** Part D storyboard: approve a keyframe (or a shot video for Re-render final) */
+  setApproval: (nodeId: string, approved: boolean | null) => request<{ nodeId: string; approved: boolean | null; effective: boolean }>("PATCH", `/nodes/${nodeId}/approval`, { approved }),
+  /** a new take of one keyframe only (its approval is cleared) */
+  redoKeyframe: (nodeId: string) => request<{ jobIds: string[]; skipped: { nodeId: string; reason: string }[]; estimatedCredits: number }>("POST", `/nodes/${nodeId}/redo`, undefined, idem()),
+  /** "Animate approved shots": the only path to video */
+  animate: (sessionId: string) => request<Session & { jobs: number; animated: number; filmQueued: boolean }>("POST", `/quickstart/sessions/${sessionId}/animate`, undefined, idem()),
+  /** "Cancel film": stops every queued/running job of the film */
+  cancelFilm: (sessionId: string) => request<Session & { cancelled: number; providerNotCancelled: string[] }>("POST", `/quickstart/sessions/${sessionId}/cancel`),
   filmDownload: (projectId: string) => request<{ url: string; filename: string }>("GET", `/projects/${projectId}/film/download`),
   hero: () => request<HeroFilm[]>("GET", "/quickstart/hero"),
   uploadReference: async (file: File) => {

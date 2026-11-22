@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, ShotListSchema, stableJson, type ShotList } from "@frameloop/shared";
+import { characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -117,10 +117,14 @@ function keyframeParams(shot: ShotList["shots"][number], list: ShotList) {
   const accessories = shown.flatMap((c) => (c.appearance.accessories ?? []).map((a) => `${c.name}: ${a}`));
   return {
     action: shot.action, camera: shot.camera, firstFrame: shot.firstFrame, angle: shot.angle, people: shot.characterIds.length,
+    // Part C Script mode: the user's own words for this shot, verbatim (absent in Idea mode: node hashes unchanged)
+    ...(shot.scriptText ? { scriptText: shot.scriptText } : {}),
     ...(shot.cameraMoveText ? { cameraMoveText: shot.cameraMoveText } : {}), // the user's camera words reach the keyframe too
     ...(shot.framingText ? { framingText: shot.framingText } : {}), ...(shot.emotion ? { emotion: shot.emotion } : {}),
     facing: shot.facing, ...(shown.length ? { appearances: shown.map((c) => characterDescription(c)) } : {}), ...(accessories.length ? { accessories } : {}),
     ...(others.length ? { others } : {}), ...(style ? { styleAssetKey: style.assetKey } : {}),
+    // Part B: a v2 plan's keyframe prompt is compiled from this resolved spec (absent on older plans: hashes unchanged)
+    ...(usesSpec(list) ? { spec: resolveSpec(list, shot) } : {}),
   };
 }
 
@@ -141,6 +145,8 @@ const videoParams = (shot: ShotList["shots"][number], list: ShotList) => ({
   ...(shot.cameraMove && shot.cameraMove !== "static" ? { cameraMove: shot.cameraMove } : {}),
   ...(shot.cameraMoveText ? { cameraMoveText: shot.cameraMoveText } : {}),
   ...(shot.framingText ? { framingText: shot.framingText } : {}),
+  // Part B: a v2 plan's Wan prompt is compiled from this resolved spec
+  ...(usesSpec(list) ? { spec: resolveSpec(list, shot) } : {}),
 });
 /** A place: description + its own light + indoor/outdoor (ROADMAP R2: no fixed lighting phrase). */
 const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
@@ -158,7 +164,7 @@ const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
 async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number], list: ShotList) {
   const next: Record<string, unknown> = { ...(node.params as Record<string, unknown>), motionPrompt: shot.action, durationSec: shot.durationSec };
   if (shot.motion === "ambient") next.motion = "ambient"; else delete next.motion;
-  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera", "eyeLine"] as const) delete next[k];
+  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera", "eyeLine", "spec"] as const) delete next[k];
   Object.assign(next, videoParams(shot, list));
   if (stableJson(next) !== stableJson(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
   const live = defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId);

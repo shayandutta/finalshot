@@ -4,7 +4,8 @@ import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, devel
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
-  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis } from "@frameloop/shared";
+  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
+  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, type ScriptScene } from "@frameloop/shared";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -16,7 +17,7 @@ const ROLLBACK = Symbol("rollback");
 import { Redis } from "ioredis";
 import { z } from "zod";
 import { env } from "../env";
-import { JobsService } from "../jobs/jobs.service";
+import { JobsService, withIdempotency } from "../jobs/jobs.service";
 import { LlmService } from "../llm/llm.service";
 import { PipelineService } from "../pipeline/pipeline.service";
 import { PrismaService } from "../prisma.service";
@@ -58,7 +59,7 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; planner?: "claude" }) {
+  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; planner?: "claude"; style?: "default" | "calm_wide" }) {
     if (body.planner === "claude" && !this.llm.claude) throw new UnprocessableEntityException("planner \"claude\" needs ANTHROPIC_API_KEY on the server (see the .env line in the report)");
     if (body.referenceVideo) {
       const v = await this.prisma.db.userAsset.findFirst({ where: { id: body.referenceVideo.assetId, userId, kind: "video" } });
@@ -66,7 +67,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" ? { style: "calm_wide" as const } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -118,24 +119,64 @@ export class QuickstartChatService implements OnModuleDestroy {
     return this.get(userId, s.id);
   }
 
-  /** Inline shot edits on the plan card: validate, re-estimate, store. */
+  /**
+   * Inline shot edits on the plan card: validate, re-estimate, store. Part D (Director mode): after approval the
+   * storyboard edits the same plan; the graph follows it (unchanged shots keep their hashes and images), changed
+   * keyframes go stale and wait for the user's Redo, and new or changed references (an added location's plate) are
+   * made right away through the usual reference checks. Never a video.
+   */
   async editPlan(userId: string, sessionId: string, plan: unknown) {
     const s = await this.own(userId, sessionId);
-    if (s.status !== "ready") throw new ConflictException("the plan can only be edited before approval");
-    const parsed = ShotListSchema.parse(plan);
-    const problems = checkShotList(parsed);
+    if (s.status === "planning" || s.status === "failed") throw new ConflictException("the plan can only be edited once it is ready");
+    const parsed = ShotListSchema.safeParse(plan);
+    if (!parsed.success) throw new UnprocessableEntityException({ message: parsed.error.issues[0]?.message ?? "invalid plan", errors: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`) });
+    const problems = checkShotList(parsed.data);
     if (problems.length) throw new UnprocessableEntityException({ message: problems[0], errors: problems });
     const messages = s.messages as unknown as ChatMessage[];
     const card = [...messages].reverse().find((m) => m.kind === "plan" && !m.superseded);
-    if (card) { card.plan = parsed; card.estimate = estimatePlanCredits(parsed); }
-    await this.save(sessionId, { messages, plan: parsed });
+    if (card) { card.plan = parsed.data; card.estimate = estimatePlanCredits(parsed.data); }
+    if (s.status !== "ready") {
+      await withIdempotency(() => this.prisma.db.$transaction(async (tx) => {
+        await lockProject(tx, s.projectId);
+        await this.quickstart.syncIn(tx, s.projectId, parsed.data);
+        await recomputeStatuses(tx, s.projectId);
+        await this.jobs.createJobsIn(tx, userId, s.projectId, `edit-${sessionId}-${randomUUID().slice(0, 6)}`, (n) => (n.type === "character_sheet" || n.type === "location_ref") && (n.status === "idle" || n.status === "stale"));
+      }));
+    }
+    await this.save(sessionId, { messages, plan: parsed.data });
     return this.get(userId, sessionId);
   }
 
-  /** Approve: build the graph (same path as the canvas), then generate everything. */
-  /** `only: "images"`: golden --keyframes-only (dev): build the graph, make references + keyframes, no videos. */
-  async approve(userId: string, sessionId: string, only?: "images") {
-    if (only && process.env.NODE_ENV === "production") throw new ConflictException("not available");
+  /** "Animate approved shots" (Part D): the only path to video; see JobsService.animateApproved. */
+  async animate(userId: string, sessionId: string, key: string) {
+    const s = await this.own(userId, sessionId);
+    if (s.status === "planning" || s.status === "ready" || s.status === "failed") throw new ConflictException("approve the plan and its keyframes first");
+    const result = await this.jobs.animateApproved(userId, s.projectId, key);
+    const messages = s.messages as unknown as ChatMessage[];
+    const waiting = result.waitingForApproval ? ` ${result.waitingForApproval} shot(s) wait for your approval; the film is cut once every shot is animated.` : "";
+    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: `Animating ${result.animated} approved shot(s).${waiting}` });
+    if (!messages.some((m) => m.kind === "progress")) messages.push({ id: msgId(), role: "assistant", kind: "progress", ts: now() });
+    await this.save(sessionId, { messages, status: "generating" });
+    return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length, animated: result.animated, filmQueued: result.filmQueued };
+  }
+
+  /** "Cancel film" (Part D): stop everything queued or running for this film. */
+  async cancel(userId: string, sessionId: string) {
+    const s = await this.own(userId, sessionId);
+    const result = await this.jobs.cancelProject(userId, s.projectId);
+    const messages = s.messages as unknown as ChatMessage[];
+    const gpu = result.providerNotCancelled.length ? ` ${result.providerNotCancelled.length} GPU call(s) could not be stopped at the provider; they end at the guard's timeout.` : "";
+    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: result.cancelled ? `Cancelled: ${result.cancelled} job(s) stopped.${gpu}` : "Nothing was running." });
+    await this.save(sessionId, { messages, ...(s.status === "generating" ? { status: "done" } : {}) });
+    return { ...(await this.get(userId, sessionId)), ...result };
+  }
+
+  /**
+   * Approve: build the graph (same path as the canvas), then make the references and keyframes ONLY (Part D: the
+   * keyframe storyboard is approved shot by shot before any video; "Animate approved shots" is the only path to
+   * video). `?only=images` (golden --keyframes-only) is the same now.
+   */
+  async approve(userId: string, sessionId: string, _only?: "images") {
     const s = await this.own(userId, sessionId);
     if (s.status !== "ready" || !s.plan) throw new ConflictException("nothing to approve yet");
     const parsed = ShotListSchema.safeParse(s.plan);
@@ -153,9 +194,9 @@ export class QuickstartChatService implements OnModuleDestroy {
     } else {
       await this.quickstart.approve(userId, s.projectId, plan);
     }
-    const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, only ?? "all");
+    const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, "images");
     const messages = s.messages as unknown as ChatMessage[];
-    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Generating your movie." }, { id: msgId(), role: "assistant", kind: "progress", ts: now() });
+    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Making the storyboard: one keyframe per shot. Approve or redo each one; videos start only when you press Animate." }, { id: msgId(), role: "assistant", kind: "progress", ts: now() });
     await this.save(sessionId, { messages, status: "generating" });
     return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length };
   }
@@ -299,17 +340,28 @@ export class QuickstartChatService implements OnModuleDestroy {
       const refVideo = previous ? undefined : (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.referenceVideo;
       const video = refVideo ? await step("video", async () => { const v = await this.waitForAnalysis(refVideo.assetId); return { value: v, note: `${refVideo.role}: ${v.shots.length} shots in ${Math.round(v.durationSec)} s` }; }) : null;
       const structure = refVideo?.role === "structure" && video ? video : null;
-      const shotRange = structure
+      // Part C: Script mode PARSES the user's script (code, not an LLM): its scenes, places, order, durations and
+      // own words are kept; the shot count is the script's (one per scene + one per cut it writes), never filler
+      const inputKind = (messages.find((m) => m.role === "user") as { inputKind?: string } | undefined)?.inputKind === "script" ? "script" : "idea";
+      // Part B: the planner style (calm wide: the fewest shots the clip length allows, each as long as it can be);
+      // a revision keeps the plan's own style
+      const style = (previous as ShotList | undefined)?.style ?? ((messages.find((m) => m.role === "user") as ChatMessage | undefined)?.style === "calm_wide" ? "calm_wide" as const : undefined);
+      const scenes: ScriptScene[] = inputKind === "script" && !previous ? parseScript(text) : [];
+      const filmSec = scriptedSeconds(scenes) ?? s.durationSec;
+      const shotRange = scenes.length && !structure ? scriptShotRange(scenes) : structure
         ? (() => { const n = structureShotCount(structure.shots.length, s.durationSec, clipSec ?? 5); return { min: n, max: n }; })()
-        : shotCountRange(s.durationSec, clipSec);
+        : calmRange(shotCountRange(s.durationSec, clipSec), style);
       const refNotes = references.map((r) => r.role === "location" ? `The user's photo of the PLACE (it becomes the location; set the film in it${r.interior === false ? ", outdoors" : ""}): ${r.description}`
         : r.role === "style" ? `The user's photo for the COLOURS, LIGHT AND MOOD only: ${r.description}`
         : `The user's photo of a ${r.role === "character" ? "PERSON (their look becomes a character's appearance)" : "SUBJECT (an animal or object to appear in the film)"}: ${r.description}`);
       if (video && refVideo) refNotes.push(referenceVideoBrief(video, refVideo.role));
       // screenwriter stage (ViMax Idea2Video / Script2Video): idea -> story -> script by scenes; a
-      // pasted script skips the story. Follow-ups revise the plan directly.
-      const inputKind = (messages.find((m) => m.role === "user") as { inputKind?: string } | undefined)?.inputKind === "script" ? "script" : "idea";
-      const screen = previous ? null : await step("story", async () => {
+      // pasted script is never rewritten (Part C: the screenwriter folded Lantern's 5 scenes into 1). Follow-ups
+      // revise the plan directly.
+      const screen = previous ? null : scenes.length ? await step("story", async () => ({
+        value: { story: undefined, script: scenes.map((sc) => (sc.heading ? `${sc.heading}. ${sc.text}` : sc.text)) },
+        note: `your script, word for word: ${scenes.length} scene${scenes.length > 1 ? "s" : ""}, ${new Set(scenes.map((sc) => sc.place).filter(Boolean)).size} places`,
+      })) : await step("story", async () => {
         const requirement = screenwriterRequirement({ durationSec: s.durationSec, shots: shotRange });
         // a short idea gets a story first; a pasted script, or an idea that already is a full story
         // (FULL_STORY_WORDS+), goes straight to the script. The A2.5 rules apply to the shot list either way.
@@ -327,25 +379,30 @@ export class QuickstartChatService implements OnModuleDestroy {
         const r = await plannerLlm.structured(ShotListPlannerSchema, {
           normalize: normalizeShotListJson,
           purpose: "shotlist",
+          planMode: scenes.length ? "script" : "idea",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
+          prompt: agentPlanPrompt({ ...(style ? { style } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
-          check: (l) => { const full = ShotListSchema.parse(l); return [...checkShotList(normalizePlan(full), { story: true, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange), ...planTextChecks(full, text), ...checkContinuity(full), ...checkEyeLines(full, text)]; },
+          check: (l) => { const full = withSpec(ShotListSchema.parse(l), style, previous); return [...checkShotList(normalizePlan(full), { story: true, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange), ...planTextChecks(full, text), ...checkContinuity(full), ...checkEyeLines(full, text), ...scriptCheck(scenes, full)]; },
           maxRepairs: 4,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)
-        const full = { ...r, value: normalizePlan(ShotListSchema.parse(r.value)) };
+        const full = { ...r, value: normalizePlan(withSpec(ShotListSchema.parse(r.value), style, previous)) };
         return { value: full, note: `${full.value.characters.length} characters · ${full.value.locations.length} locations · ${full.value.shots.length} shots` };
       });
       // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role
-      let timed = { ...assignDurations(planned, s.durationSec, clipSec), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}) };
+      // Script mode: the script's own words, views, sizes and durations go onto its shots (code, after the repair loop)
+      let timed = { ...applyScript(assignDurations(planned, filmSec, clipSec), scenes), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}) };
       if (video && refVideo) timed = copyReferenceVideo(timed, video, refVideo.role, s.durationSec, clipSec ?? 5);
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
-        const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...planTextChecks(planned, text), ...checkContinuity(planned), ...checkEyeLines(planned, text)];
+        const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...planTextChecks(planned, text), ...checkContinuity(planned), ...checkEyeLines(planned, text), ...scriptCheck(scenes, planned, { durations: true })];
         if (problems.length) throw new Error(problems[0]);
+        // no filler: a script shorter than the length picked keeps its own shots (holds run to the clip length)
+        const total = planned.shots.reduce((t, x) => t + x.durationSec, 0);
+        if (scenes.length && total < s.durationSec) return { value: null, note: `your script fills ${total}s of the ${s.durationSec}s picked: no filler shots added${repairs ? ` · fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : ""}` };
         return { value: null, note: repairs ? `Fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : "schema and references valid" };
       });
       // ViMax per-shot reference selector: which portrait view (front / side / back) of each person and
@@ -358,7 +415,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           ...planned.locations.map((l) => ({ kind: "location" as const, id: l.id, text: `The location image of ${l.name}: ${l.description}` })),
         ];
         if (!people.length) return { value: null, note: "no recurring people: places only" };
-        const picked = await plannerLlm.structured(RefSelectionSchema, { purpose: "refselect", system: REF_SELECT_SYSTEM, prompt: refSelectPrompt({ refs: refs.map((r) => r.text), shots: planned.shots.map((x) => ({ id: x.id, firstFrame: x.firstFrame })) }), projectId }).then((r) => r.value).catch(() => ({ shots: [] }));
+        const picked = await plannerLlm.structured(RefSelectionSchema, { purpose: "refselect", planMode: scenes.length ? "script" : "idea", system: REF_SELECT_SYSTEM, prompt: refSelectPrompt({ refs: refs.map((r) => r.text), shots: planned.shots.map((x) => ({ id: x.id, firstFrame: x.firstFrame })) }), projectId }).then((r) => r.value).catch(() => ({ shots: [] }));
         let chosen = 0;
         for (const shot of planned.shots) {
           const answer = picked.shots.find((x) => x.shotId === shot.id);
@@ -496,8 +553,32 @@ function lengthCheck(list: Parameters<typeof checkTargetLength>[0], target: numb
   return env.LLM_PROVIDER === "fixture" ? [] : checkTargetLength(list, target, clipSec, range);
 }
 
+/**
+ * Part C Script mode fidelity (places, order, scenes, no filler, the script's views/sizes/durations). Replayed
+ * fixtures are fixed plans: only one that numbers its shots by scene is held to the script.
+ */
+function scriptCheck(scenes: ScriptScene[], list: ShotList, opts: { durations?: boolean } = {}): string[] {
+  if (!scenes.length || (env.LLM_PROVIDER === "fixture" && !list.shots.some((x) => x.scene))) return [];
+  return checkScriptFidelity(scenes, list, opts);
+}
+
+/**
+ * Part B: code sets the plan's style and its spec version (2 = prompts compiled from shot specs). A revision of an
+ * older plan stays on the older prompts, so its nodes keep their hashes and nothing regenerates for this alone.
+ */
+function withSpec(list: ShotList, style: "calm_wide" | "default" | undefined, previous: unknown): ShotList {
+  const prev = previous as ShotList | undefined;
+  const v2 = prev ? prev.specVersion === 2 : true;
+  return { ...list, ...(v2 ? { specVersion: 2 as const } : {}), ...(style && style !== "default" ? { style } : {}) };
+}
+
+/** Calm wide: the fewest shots the range allows (fewer, longer shots). */
+function calmRange(r: { min: number; max: number }, style: string | undefined) {
+  return style === "calm_wide" ? { min: r.min, max: r.min } : r;
+}
+
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, references: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, references: true, specVersion: true, style: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

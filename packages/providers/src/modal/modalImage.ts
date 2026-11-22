@@ -3,7 +3,7 @@ import { ensurePng, shrinkTo512 } from "../cloudflare/images";
 import { createMockJob, mockPath } from "../local/jobStore";
 import { PermanentError, ProviderQuotaError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
 import type { ModalBreaker } from "./breaker";
-import { breakerFor, modalCall, type ModalOptions } from "./modalVideo";
+import { breakerFor, modalCall, modalCancel, type ModalOptions } from "./modalVideo";
 
 export const MODAL_IMAGE_MODEL_ID = "modal:flux2-klein-4b";
 /** An L4 container second: GPU + 24 GiB + 2 cores (modal.com/pricing, 2026-11-21). */
@@ -67,5 +67,9 @@ export class ModalImageAdapter implements ProviderAdapter {
     const file = mockPath(`${id}.png`);
     await writeFile(file, await ensurePng(Buffer.from(String(r.image_b64), "base64")));
     return { state: "succeeded", outputUrl: `file://${file}`, costUsd: Number(r.usd_total ?? 0) };
+  }
+
+  cancel(providerJobId: string): Promise<boolean> {
+    return modalCancel(this.opts, providerJobId);
   }
 }

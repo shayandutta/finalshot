@@ -1,11 +1,12 @@
 import { QuotaExceededError } from "./types";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { CLAUDE_PLANNING_PURPOSES, ClaudeTransport, FallbackTransport, RoutedTransport, type ClaudeSpend } from "./claude";
+import { CLAUDE_PLANNING_PURPOSES, ClaudeTransport, FallbackTransport, isGeminiUnavailable, RoutedTransport, type ClaudeSpend } from "./claude";
 import { ChainTransport, MemoryExhaustionStore, type ChainLink, type ExhaustionStore } from "./quota";
 import { dirname, join } from "node:path";
 import { FixtureTransport } from "./fixture";
 import { GeminiTransport, vertexFromEnv } from "./gemini";
-import { BudgetExceededError, type LlmErrorEvent, type LlmTransport } from "./types";
+import { appendVertexSpend, vertexSpentUsd } from "./vertexSpend";
+import { BudgetExceededError, type LlmErrorEvent, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
 import type { LlmCallRecord, LlmHooks } from "./client";
 
 export interface LlmConfig {
@@ -17,6 +18,8 @@ export interface LlmConfig {
   GEMINI_JUDGE_FALLBACK_MODEL?: string;
   /** "claude": story, script, shot list and reference selector go to Claude (ANTHROPIC_API_KEY from the env) */
   LLM_PLANNER?: "gemini" | "claude";
+  /** the Gemini model plans are made on (default GEMINI_VISION_MODEL = flash; never flash-lite for Idea mode) */
+  GEMINI_PLANNER_MODEL?: string;
   CLAUDE_PLANNER_MODEL?: string;
   /** hard cap on Claude spend per UTC day, from the ledger ($) */
   CLAUDE_MAX_USD?: number;
@@ -32,7 +35,9 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     // one shared "model X is out until T" registry (Redis in the apps; memory otherwise)
     const store = opts.store ?? new MemoryExhaustionStore();
     const vertex = vertexFromEnv();
-    const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, ...(vertex ? { vertex } : {}), textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
+    // Vertex is paid: every call in the ledger, VERTEX_MAX_USD (default $30) pauses jobs (Shayan 2026-11-22)
+    const vertexBudget = vertex ? { capUsd: vertexCap(), spentUsd: () => vertexSpentUsd(ledgerPath()), onSpend: (s: Parameters<typeof appendVertexSpend>[1]) => appendVertexSpend(ledgerPath(), s) } : undefined;
+    const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, ...(vertex ? { vertex, vertexBudget } : {}), textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
     // Claude needs a key (read by the SDK from the environment, never logged)
     const hasClaude = !!process.env.ANTHROPIC_API_KEY;
     const claudeFor = (model: string) => new ClaudeTransport({ model, onSpend: appendClaudeSpend, capUsd: claudeCaps(cfg).total, spentUsd: () => claudeSpentUsd(), store,
@@ -50,10 +55,34 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     // planning: Gemini first (skipped at once when the registry says it is out), Claude after; LLM_PLANNER=claude: Claude only
     const planNote = (purpose: string, reason: string) => opts.onError?.({ purpose, model: "claude", attempt: 0, message: `Gemini unavailable, planning on Claude: ${reason}`, final: false });
     const planner = hasClaude ? claudeFor(cfg.CLAUDE_PLANNER_MODEL || "claude-sonnet-5-5") : null;
-    const planning = !planner ? gemini : cfg.LLM_PLANNER === "claude" ? planner : new FallbackTransport(gemini, planner, planNote);
+    // Part E (Shayan 2026-11-22): plans are made on flash; flash-lite only for a Script-mode plan when flash is out
+    // (Script mode parses, it doesn't write); an Idea-mode plan waits (or goes to Claude) instead
+    const gemPlan = new PlanModelTransport(gemini, cfg.GEMINI_PLANNER_MODEL || cfg.GEMINI_VISION_MODEL, cfg.GEMINI_JUDGE_FALLBACK_MODEL || cfg.GEMINI_TEXT_MODEL);
+    const planning = !planner ? gemPlan : cfg.LLM_PLANNER === "claude" ? planner : new FallbackTransport(gemPlan, planner, planNote);
     return new RoutedTransport(gemini, { continuity: judging, ...Object.fromEntries(CLAUDE_PLANNING_PURPOSES.map((p) => [p, planning])) });
   }
   return new FixtureTransport(findFixtures());
+}
+
+/** Plans on the planner model (flash); a Script-mode plan may fall back to lite when flash is out, an Idea-mode plan never. */
+export class PlanModelTransport implements LlmTransport {
+  readonly name = "gemini-plan";
+  constructor(private readonly gemini: LlmTransport, readonly planModel: string, readonly liteModel: string) {}
+  async complete(req: LlmRequest): Promise<LlmResponse> {
+    try {
+      return await this.gemini.complete({ ...req, model: req.model ?? this.planModel });
+    } catch (err) {
+      const out = isGeminiUnavailable(err) && (err as Error)?.name !== "VertexPausedError";
+      if (!out || req.planMode !== "script" || req.model || this.liteModel === this.planModel) throw err;
+      return this.gemini.complete({ ...req, model: this.liteModel });
+    }
+  }
+}
+
+/** Vertex hard cap in $ (env VERTEX_MAX_USD, default 30). */
+export function vertexCap(env: Record<string, string | undefined> = process.env): number {
+  const v = env.VERTEX_MAX_USD;
+  return v === undefined || v === "" || Number.isNaN(Number(v)) ? 30 : Number(v);
 }
 
 /**
