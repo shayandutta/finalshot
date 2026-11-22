@@ -219,7 +219,7 @@ export const MIN_SHOT_SEC = 3;
  * so they are written as instructions it can act on.
  */
 /** durations: false in the planner's repair loop, where lengths are not set yet (code assigns them afterwards). */
-export function checkShotList(list: ShotList, opts: { story?: boolean; durations?: boolean } = {}): string[] {
+export function checkShotList(list: ShotList, opts: { story?: boolean; durations?: boolean; locks?: boolean } = {}): string[] {
   const errors: string[] = [];
   if (opts.story) errors.push(...checkStory(list));
   const charIds = new Set(list.characters.map((c) => c.id));
@@ -247,14 +247,14 @@ export function checkShotList(list: ShotList, opts: { story?: boolean; durations
 
   errors.push(...checkAppearance(list));
 
-  // R1: the user's camera words must reach a shot verbatim
-  for (const lock of list.locks.filter((l) => l.kind === "camera_move")) {
+  // R1: the user's camera words must reach a shot verbatim (Script mode: off; the whole scene text reaches the prompt verbatim)
+  for (const lock of opts.locks === false ? [] : list.locks.filter((l) => l.kind === "camera_move")) {
     if (!list.shots.some((s) => (s.cameraMoveText ?? "").toLowerCase().includes(lock.text.toLowerCase()))) {
       errors.push(`the user asked for the camera move "${lock.text}"; copy those exact words into "cameraMoveText" of the shot(s) it applies to`);
     }
   }
   for (const [kind, field, what] of [["framing", "framingText", "shot size, lens or speed"], ["emotion", "emotion", "emotion"]] as const) {
-    for (const lock of list.locks.filter((l) => l.kind === kind)) {
+    for (const lock of opts.locks === false ? [] : list.locks.filter((l) => l.kind === kind)) {
       if (!list.shots.some((s) => (s[field] ?? "").toLowerCase().includes(lock.text.toLowerCase()))) {
         errors.push(`the user asked for the ${what} "${lock.text}"; copy those exact words into "${field}" of the shot(s) it applies to`);
       }
