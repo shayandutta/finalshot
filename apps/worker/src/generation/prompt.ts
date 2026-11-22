@@ -33,9 +33,18 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       // models copy the layout of reference images, so a 3-view sheet put 3 copies into keyframes.
       const kind = String(params.kind ?? "person");
       const fromPhoto = params.referenceAssetKey ? [`Image 1 is the user's photo: keep this ${kind === "person" ? "person's face, hair, build and clothes" : `${kind}'s exact look, shape and colours`}`] : [];
+      // an animal (Desert Sunset item 2): its natural pose, never the person-style front/side/back set. One
+      // animal, standing, in full side profile, so the whole body, head and every leg read clearly
+      if (kind === "animal") {
+        return realisticPrompt({
+          medium: "Full-body photograph of one animal standing naturally on all its legs, in full side profile, centred",
+          subject: desc(node), setting: "Plain light-grey studio backdrop",
+          extra: [...fromPhoto, "The whole animal is visible from head to tail and down to its feet, seen side-on", "Exactly one animal with one head and one body, shown once, the only thing in the frame"],
+        });
+      }
       if (kind !== "person") {
         return realisticPrompt({
-          medium: kind === "product" ? "Studio product photograph of one object, centred" : `Photograph of one ${kind === "animal" ? "animal" : kind}, whole and centred`,
+          medium: kind === "product" ? "Studio product photograph of one object, centred" : `Photograph of one ${kind}, whole and centred`,
           subject: desc(node), setting: "Plain light-grey studio backdrop",
           extra: [...fromPhoto, `Exactly one ${kind}, shown once, the only thing in the frame`],
         });

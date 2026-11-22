@@ -73,7 +73,7 @@ describe("judge v13: lens (wide-angle distortion / low-angle close face)", () =>
 describe("judge v14: gaze at the pupils, hero objects counted, ground on wide keyframes, sameLight", () => {
   it("bumps the version (it is part of the cache key)", async () => {
     const { CONTINUITY_PROMPT_VERSION } = await import("./continuity");
-    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v15");
+    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v16");
     // v15: gaze from the image, not the plan (Red Door sh7: a plan said "embracing the view", the face stared into the lens)
     expect(CONTINUITY_SYSTEM).toMatch(/from the IMAGE, never from the plan/);
     // general wording only: no example from a regression case (doors) in the prompt
@@ -100,5 +100,47 @@ describe("judge v14: gaze at the pupils, hero objects counted, ground on wide ke
     expect(CONTINUITY_SYSTEM).toMatch(/sameLight: is it the SAME LIGHT as the PREVIOUS SHOT image/);
     expect(CONTINUITY_SYSTEM).toMatch(/colour\s+temperature \(cool blue, neutral, warm golden\)/);
     expect(CONTINUITY_SYSTEM).toMatch(/blue dusk then bright day/);
+  });
+});
+
+describe("judge v16 (Desert Sunset): animals counted, heads/bodies/legs counted, backdrop on references", () => {
+  it("the system prompt counts every animal and each planned body's heads, bodies and legs, with the generic rule", async () => {
+    const { CONTINUITY_SYSTEM, CONTINUITY_PAIR_SYSTEM } = await import("./continuity");
+    expect(CONTINUITY_SYSTEM).toMatch(/ANIMALS\. When COUNT THE ANIMALS is asked/);
+    expect(CONTINUITY_SYSTEM).toMatch(/Look at BOTH ends of the body/);
+    expect(CONTINUITY_SYSTEM).toMatch(/an animal the plan does not mention still counts/);
+    expect(CONTINUITY_SYSTEM).toMatch(/BODIES TO COUNT\. When BODIES TO COUNT are listed/);
+    expect(CONTINUITY_SYSTEM).toMatch(/The general rule for a person or an animal: count its heads, legs and bodies/);
+    expect(CONTINUITY_SYSTEM).toMatch(/a reference image with the same defect does not make it right/);
+    expect(CONTINUITY_SYSTEM).toMatch(/- backdrop: is the background PLAIN/);
+    expect(CONTINUITY_SYSTEM).toMatch(/"creatures": \[\{"item": "\.\.\.", "count": 1, "heads": 1, "bodies": 1, "legs": 2, "expectedLegs": 2, "whole": true/);
+    expect(CONTINUITY_PAIR_SYSTEM).toMatch(/BODIES TO COUNT/);
+  });
+  it("general wording only: no animal, place or costume from a regression case is named in the prompt", async () => {
+    const { CONTINUITY_SYSTEM, CONTINUITY_PAIR_SYSTEM } = await import("./continuity");
+    for (const p of [CONTINUITY_SYSTEM, CONTINUITY_PAIR_SYSTEM]) {
+      expect(p).not.toMatch(/camel|hump|dromedar|horse|dog|cat\b|turban|desert|dune|sand|\bdoors?\b/i);
+    }
+  });
+  it("the keyframe body count sees one image and no plan; it counts heads at both ends, bodies and legs; general wording", async () => {
+    const { COUNT_SYSTEM, COUNT_PROMPT_VERSION, countPrompt } = await import("./continuity");
+    expect(COUNT_PROMPT_VERSION).toBe("count-v1");
+    expect(COUNT_SYSTEM).toMatch(/You get no\s+story and no plan/);
+    expect(COUNT_SYSTEM).toMatch(/The general rule for an animal: count its heads, legs and bodies/);
+    expect(COUNT_SYSTEM).toMatch(/Look at BOTH ends of the body/);
+    expect(COUNT_SYSTEM).toMatch(/"animals": \[\{"kind": "<what animal>", "heads": 1, "bodies": 1, "legs": 4, "expectedLegs": 4, "whole": true/);
+    expect(COUNT_SYSTEM).not.toMatch(/camel|hump|dromedar|horse|dog|cat\b|turban|desert|dune|sand|\bdoors?\b/i);
+    expect(countPrompt()).toBe("Image 1: the photograph. Count the people and every animal, with each animal's heads, bodies and legs.");
+  });
+  it("asks animals, bodies and backdrop only when given", async () => {
+    const { continuityPrompt } = await import("./continuity");
+    const base = { action: "a", characters: [], frames: 1 };
+    const none = continuityPrompt(base);
+    expect(none).not.toMatch(/ANIMALS|BODIES TO COUNT|backdrop/);
+    expect(continuityPrompt({ ...base, animalsPlanned: 0 })).toContain('COUNT THE ANIMALS (answer "animals"): every animal the shot frame shows, planned or not.');
+    // the planned number is never shown: "PLANNED NUMBER OF ANIMALS: 0" anchored the count (an empty plan's animal counted 0)
+    expect(continuityPrompt({ ...base, animalsPlanned: 2 })).not.toMatch(/ANIMALS[^\n]*\b2\b/);
+    expect(continuityPrompt({ ...base, creatures: ["Beast: a grey beast"] })).toContain('BODIES TO COUNT (one of each is planned; answer "creatures"): Beast: a grey beast');
+    expect(continuityPrompt({ ...base, backdrop: true })).toMatch(/answer "backdrop"/);
   });
 });

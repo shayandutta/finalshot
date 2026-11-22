@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { isSoftProblem, keyframeJudgeInput } from "./keyframeGate";
+import { keyframeGateProblems, type ShotVerdict } from "@frameloop/shared";
+import { missingCounts } from "../continuity/judge";
+import { isSoftProblem, keyframeJudgeInput, referenceGateProblems, referenceJudgeInput, withBodyCount } from "./keyframeGate";
 
 /** Pure (no DB, no LLM): what each keyframe's judge call is asked (judge v14, Phase 3 review 2026-11-22). */
 const img = Buffer.from("png");
@@ -43,5 +45,91 @@ describe("keyframeJudgeInput", () => {
     expect(isSoftProblem("2 × Red Door in frame, 1 planned (x)")).toBe(false);
     expect(isSoftProblem("prop missing: Red Door (x)")).toBe(true);
     expect(isSoftProblem("onePlace doesn't match the plan: ice slab")).toBe(true);
+  });
+});
+
+describe("judge v16 (Desert Sunset item 3): keyframes count animals", () => {
+  const beast = { params: { description: "Beast: a grey beast", kind: "animal" }, image: img };
+  it("the animals are counted by a separate call on the keyframe ALONE (no plan, no references) and compared with the plan", () => {
+    const { input, gateOpts, count } = keyframeJudgeInput({ image: img, params: { action: "she rides the beast", camera: "medium", people: 1 }, sheets: [maeve, beast], model: "m", projectId: "p" });
+    // the big judge (it sees the plan) is not asked to count: it counted what the plan said
+    expect(input.creatures).toBeUndefined();
+    expect(input.animalsPlanned).toBeUndefined();
+    expect(input.objects).toBeUndefined();
+    expect(count).toEqual({ image: img, model: "m", projectId: "p" });
+    expect(gateOpts.animals).toEqual({ planned: 1, allowance: 0 });
+    expect(gateOpts.creatureLabel).toBe("animal");
+  });
+  it("the body count makes a two-headed planned animal and an unplanned animal HARD gate problems", () => {
+    const one = { kind: "beast", heads: 1, bodies: 1, legs: 4, expectedLegs: 4, whole: true, reason: "head at the left" };
+    const base: ShotVerdict = { score: "green", sameFace: 10, outfitMatches: true, settingConsistent: true, reason: "ok", medium: "photograph", criteria: { identity: 10, outfit: 10, setting: 10, style: 10, realism: 10, anatomy: 10, artifacts: 10 }, people: 1, samePersonRepeated: false };
+    const rides = keyframeJudgeInput({ image: img, params: { action: "she rides the beast", camera: "medium", people: 1 }, sheets: [maeve, beast] });
+    const twoHeads = withBodyCount(base, { people: 1, animals: [{ ...one, heads: 2, reason: "heads at both ends" }] });
+    const problems = keyframeGateProblems(twoHeads, 1, rides.gateOpts);
+    expect(problems).toEqual(["animal beast anatomy: 2 heads, 1 expected (heads at both ends)"]);
+    expect(problems.every((p) => !isSoftProblem(p))).toBe(true);
+    expect(keyframeGateProblems(withBodyCount(base, { people: 1, animals: [one] }), 1, rides.gateOpts)).toEqual([]);
+    expect(keyframeGateProblems(withBodyCount(base, { people: 1, animals: [] }), 1, rides.gateOpts)).toEqual(["animal missing: 0 in frame, 1 planned"]);
+    const empty = keyframeJudgeInput({ image: img, params: { action: "the sun sets", camera: "wide", people: 0 }, sheets: [], location: field });
+    const animalInEmpty = keyframeGateProblems(withBodyCount({ ...base, people: 0 }, { people: 0, animals: [one] }), 0, empty.gateOpts);
+    expect(animalInEmpty).toEqual(["animal not planned: 1 animal in frame, 0 planned"]);
+    expect(animalInEmpty.every((p) => !isSoftProblem(p))).toBe(true);
+  });
+  it("an empty landscape plans 0 animals (an animal in it is a hard fail); one-shot text subjects widen the allowance", () => {
+    const empty = keyframeJudgeInput({ image: img, params: { action: "the sun sets", camera: "wide", people: 0 }, sheets: [], location: field });
+    expect(empty.gateOpts.animals).toEqual({ planned: 0, allowance: 0 });
+    expect(keyframeJudgeInput({ image: img, params: { action: "a", camera: "wide", people: 0, others: ["a flock overhead"] }, sheets: [] }).gateOpts.animals).toEqual({ planned: 0, allowance: 1 });
+  });
+  it("the repair rule: a judge asked to count must answer the counts", () => {
+    expect(missingCounts({ animalsPlanned: 0 }, {})).toHaveLength(1);
+    expect(missingCounts({ animalsPlanned: 0 }, { animals: 0 })).toEqual([]);
+    expect(missingCounts({ creatures: ["Beast: a grey beast"] }, { creatures: [] })).toHaveLength(1);
+    expect(missingCounts({}, {})).toEqual([]);
+  });
+});
+
+describe("judge v16 (Desert Sunset item 1): references are counted before any keyframe uses them", () => {
+  const two = (over: Partial<ShotVerdict> = {}): ShotVerdict => ({
+    score: "green", sameFace: 10, outfitMatches: true, settingConsistent: true, reason: "ok", medium: "photograph",
+    criteria: { identity: 10, outfit: 10, setting: 10, style: 10, realism: 10, anatomy: 10, artifacts: 10 }, people: 0, samePersonRepeated: false, ...over,
+  });
+  it("an animal reference asks: one animal, standing in side profile, its heads/bodies/legs, no other animal, plain backdrop", () => {
+    const r = referenceJudgeInput({ type: "character_sheet", params: { kind: "animal", description: "Beast: a grey beast" }, image: img });
+    expect(r.reference).toBe("animal");
+    expect(r.planned).toBe(0);
+    expect(r.input.action).toMatch(/one animal alone, standing, its whole body in side profile/);
+    expect(r.input.creatures).toEqual(["Beast: a grey beast"]);
+    expect(r.input.animalsPlanned).toBe(1);
+    expect(r.input.backdrop).toBe(true);
+    expect(r.gateOpts).toEqual({ reference: "animal", animals: { planned: 1 }, creatureLabel: "animal" });
+  });
+  it("a two-headed animal reference FAILS (counts), and so does one whose anatomy is 'no' (that answer was ignored before)", () => {
+    const r = referenceJudgeInput({ type: "character_sheet", params: { kind: "animal", description: "Beast: a grey beast" }, image: img });
+    const heads = two({ animals: 1, creatures: [{ item: "Beast", count: 1, heads: 2, bodies: 1, legs: 4, expectedLegs: 4, whole: true, reason: "two necks, two heads" }] });
+    expect(referenceGateProblems(heads, r)).toEqual(["animal Beast anatomy: 2 heads, 1 expected (two necks, two heads)"]);
+    const anatomy = two({ animals: 1, checks: { anatomy: { answer: "no", reason: "two heads" } } as never });
+    expect(referenceGateProblems(anatomy, r)).toEqual(["anatomy doesn't match the plan: two heads"]);
+    expect(referenceGateProblems(two({ animals: 2 }), r)).toEqual(["animal not planned: 2 animals in frame, 1 planned"]);
+    expect(referenceGateProblems(two({ animals: 1, people: 1 }), r)).toEqual(["1 person in frame, 0 planned"]);
+    expect(referenceGateProblems(two({ animals: 1, creatures: [{ item: "Beast", count: 1, heads: 1, bodies: 1, legs: 4, expectedLegs: 4, whole: true, reason: "ok" }] }), r)).toEqual([]);
+  });
+  it("a person reference counts the person's body and allows no animal; a place plate is unchanged", () => {
+    const p = referenceJudgeInput({ type: "character_sheet", params: { kind: "person", description: "Mara: a hiker" }, image: img });
+    expect(p.reference).toBe("character");
+    expect(p.input.creatures).toEqual(["Mara: a hiker"]);
+    expect(p.input.animalsPlanned).toBe(0);
+    expect(referenceGateProblems(two({ people: 1, animals: 0, creatures: [{ item: "Mara", count: 1, heads: 1, bodies: 1, legs: 2, expectedLegs: 2, whole: true, reason: "ok" }] }), p)).toEqual([]);
+    expect(referenceGateProblems(two({ people: 1, animals: 1 }), p)).toEqual(["animal not planned: 1 animal in frame, 0 planned"]);
+    const plate = referenceJudgeInput({ type: "location_ref", params: { description: "A field" }, image: img });
+    expect(plate.input.animalsPlanned).toBeUndefined();
+    expect(plate.input.creatures).toBeUndefined();
+    expect(plate.input.backdrop).toBeUndefined();
+    expect(plate.gateOpts).toEqual({ reference: "place" });
+  });
+  it("an object reference must show its one object", () => {
+    const o = referenceJudgeInput({ type: "character_sheet", params: { kind: "object", description: "Lamp: a brass lamp" }, image: img });
+    expect(o.input.objects).toEqual(["Lamp: a brass lamp"]);
+    expect(referenceGateProblems(two({ animals: 0, objects: [{ item: "Lamp", count: 2, reason: "two lamps" }] }), o)).toEqual(["2 × Lamp in frame, 1 planned (two lamps)"]);
+    expect(referenceGateProblems(two({ animals: 0, objects: [{ item: "Lamp", count: 0, reason: "none" }] }), o)).toEqual(["object missing: Lamp not in the reference (none)"]);
   });
 });

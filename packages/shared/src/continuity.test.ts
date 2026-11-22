@@ -169,3 +169,65 @@ describe("judge v14: hero objects are counted like people", () => {
     }
   });
 });
+
+describe("judge v16 (Desert Sunset): animals and body counts", () => {
+  // generic names only: no regression-case animal in the unit tests either
+  const body = (over: Partial<{ item: string; count: number; heads: number; bodies: number; legs: number; expectedLegs: number; whole: boolean }> = {}) =>
+    ({ item: "Beast", count: 1, heads: 1, bodies: 1, legs: 4, expectedLegs: 4, whole: true, reason: "1 head, 1 body, 4 legs", ...over });
+  it("a healthy animal passes; two heads, two bodies, an extra leg or a copy is a HARD fail", async () => {
+    const { creatureProblems, keyframeGateProblems } = await import("./continuity");
+    expect(creatureProblems([body()])).toEqual([]);
+    expect(creatureProblems([body({ heads: 2 })])).toEqual(["animal Beast anatomy: 2 heads, 1 expected (1 head, 1 body, 4 legs)"]);
+    expect(creatureProblems([body({ bodies: 2 })])[0]).toMatch(/^animal Beast anatomy: 2 bodies/);
+    expect(creatureProblems([body({ legs: 5 })])[0]).toMatch(/^animal Beast anatomy: 5 legs, 4 expected/);
+    expect(creatureProblems([body({ count: 2 })])[0]).toMatch(/^animal Beast copied: 2 in frame/);
+    expect(creatureProblems([body({ count: 0 })])[0]).toMatch(/^animal Beast missing/);
+    const v = scoreShot(r({ animals: 1, creatures: [body({ heads: 2 })] }));
+    expect(v.score).toBe("red");
+    expect(v.reason).toMatch(/2 heads/);
+    expect(keyframeGateProblems(v, 1, { animals: { planned: 1 } })).toEqual(["animal Beast anatomy: 2 heads, 1 expected (1 head, 1 body, 4 legs)"]);
+  });
+  it("a leg or head out of frame is not a defect (close-up); extra ones always are", async () => {
+    const { creatureProblems } = await import("./continuity");
+    expect(creatureProblems([body({ legs: 2, whole: false })])).toEqual([]);
+    expect(creatureProblems([body({ heads: 0, whole: false })])).toEqual([]);
+    expect(creatureProblems([body({ legs: 3, whole: true })])).toHaveLength(1);
+    expect(creatureProblems([body({ legs: 6, whole: false })])).toHaveLength(1);
+    expect(creatureProblems([body({ heads: 2, whole: false })])).toHaveLength(1);
+    expect(creatureProblems([body({ item: "Mara", legs: 2, expectedLegs: 2, heads: 2 })], "person")[0]).toMatch(/^person Mara anatomy: 2 heads/);
+  });
+  it("an animal the shot does not plan is a HARD fail (an empty landscape with an animal); a crowded place allows them", async () => {
+    const { keyframeGateProblems, unplannedAnimalProblems } = await import("./continuity");
+    expect(unplannedAnimalProblems(1, 0)).toEqual(["animal not planned: 1 animal in frame, 0 planned"]);
+    expect(unplannedAnimalProblems(1, 1)).toEqual([]);
+    expect(unplannedAnimalProblems(2, 1, 1)).toEqual([]); // a one-shot text subject may be an animal
+    expect(unplannedAnimalProblems(undefined, 0)).toEqual([]);
+    const v = scoreShot(r({ people: 0, animals: 1 }));
+    expect(keyframeGateProblems(v, 0, { animals: { planned: 0 } })).toEqual(["animal not planned: 1 animal in frame, 0 planned"]);
+    expect(keyframeGateProblems(v, 0, { animals: { planned: 0 }, crowd: true })).toEqual([]);
+    expect(keyframeGateProblems(v, 0)).toEqual([]); // not asked (older callers)
+  });
+  it("an animal reference is judged on anatomy and backdrop (its anatomy 'no' was ignored before)", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    const no = (reason: string) => ({ answer: "no" as const, reason });
+    const v = scoreShot(r({ people: 0, checks: { ...r().checks, anatomy: no("two heads on one body") } }));
+    expect(keyframeGateProblems({ ...v, score: "green" }, 0, { reference: "animal" })).toEqual(["anatomy doesn't match the plan: two heads on one body"]);
+    const bg = scoreShot(r({ checks: { ...r().checks, backdrop: no("a second person behind her") } }));
+    expect(keyframeGateProblems({ ...bg, score: "green" }, 1, { reference: "character" })).toEqual(["backdrop doesn't match the plan: a second person behind her"]);
+  });
+  it("the keyframe body count (one image, no plan) becomes the verdict's animals; a planned animal not seen is missing", async () => {
+    const { BodyCountReplySchema, bodyCountFields, animalGateProblems } = await import("./continuity");
+    const reply = BodyCountReplySchema.parse({ people: 1, animals: [{ kind: "beast", heads: 2, bodies: 1, legs: 4, expectedLegs: 4, whole: true, reason: "heads at both ends" }] });
+    const fields = bodyCountFields(reply);
+    expect(fields).toEqual({ animals: 1, creatures: [{ item: "beast", count: 1, heads: 2, bodies: 1, legs: 4, expectedLegs: 4, whole: true, reason: "heads at both ends" }] });
+    expect(animalGateProblems(fields, { animals: { planned: 1 } })).toEqual(["animal beast anatomy: 2 heads, 1 expected (heads at both ends)"]);
+    expect(animalGateProblems(bodyCountFields({ people: 0, animals: [] }), { animals: { planned: 1 } })).toEqual(["animal missing: 0 in frame, 1 planned"]);
+    expect(BodyCountReplySchema.safeParse({ people: 0, animals: [] }).success).toBe(true);
+  });
+  it("the reply schema takes animals and creatures (both optional, so older cached replies still parse)", async () => {
+    const { ContinuityReplySchema } = await import("./continuity");
+    expect(ContinuityReplySchema.safeParse(r()).success).toBe(true);
+    expect(ContinuityReplySchema.safeParse(r({ animals: 1, creatures: [body()] })).success).toBe(true);
+    expect(ContinuityReplySchema.safeParse(r({ creatures: [{ ...body(), heads: -1 }] })).success).toBe(false);
+  });
+});

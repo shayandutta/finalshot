@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { CONTINUITY_PAIR_SYSTEM, CONTINUITY_SYSTEM, continuityPairPrompt, continuityPrompt, CUT_SYSTEM, cutPrompt, FILM_SYSTEM, filmPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
-import { checkContinuityReply, ContinuityReplySchema, CutReplySchema, cutVerdict, filmProblems, FilmReplySchema, scoreShot, type CutVerdict, type FilmReply, type ShotVerdict } from "@frameloop/shared";
+import { CONTINUITY_PAIR_SYSTEM, CONTINUITY_SYSTEM, continuityPairPrompt, continuityPrompt, COUNT_SYSTEM, countPrompt, CUT_SYSTEM, cutPrompt, FILM_SYSTEM, filmPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
+import { BodyCountReplySchema, checkContinuityReply, ContinuityReplySchema, CutReplySchema, cutVerdict, filmProblems, FilmReplySchema, scoreShot, type BodyCountReply, type ContinuityReply, type CutVerdict, type FilmReply, type ShotVerdict } from "@frameloop/shared";
 
 export interface JudgeInput {
   /** gaze vote: the Nth independent read (2, 3): one prompt line, so each read has its own cache key */
@@ -27,6 +27,21 @@ export interface JudgeInput {
   priorState?: string; // what earlier shots at this place left behind
   crowd?: boolean; // bystanders belong in the place
   objects?: string[]; // hero objects the shot plans, one of each ("Red Door: ..."): the judge counts them
+  animalsPlanned?: number; // v16: animals the plan has in this frame; the judge counts every animal it sees
+  creatures?: string[]; // v16: people/animals planned once each: heads, bodies and legs counted
+  backdrop?: boolean; // v16: reference sheets: plain background, nothing else in the frame
+}
+
+/**
+ * v16 repair rule: a judge that was asked to count animals or bodies must answer them (a missing count would
+ * pass the gate silently). Pure.
+ */
+export function missingCounts(input: Pick<JudgeInput, "animalsPlanned" | "creatures">, reply: Pick<ContinuityReply, "animals" | "creatures">): string[] {
+  const out: string[] = [];
+  if (input.animalsPlanned !== undefined && reply.animals === undefined) out.push(`"animals" is missing: count every animal in the shot frame`);
+  const want = input.creatures?.length ?? 0;
+  if (want > 0 && (reply.creatures?.length ?? 0) < want) out.push(`"creatures" needs ${want} ${want === 1 ? "entry" : "entries"}, one per item in BODIES TO COUNT`);
+  return out;
 }
 
 /** Frames sampled per shot: start, one third, two thirds, end. */
@@ -61,6 +76,9 @@ function judgeParts(input: JudgeInput) {
     priorState: input.priorState,
     crowd: input.crowd,
     objects: input.objects,
+    animalsPlanned: input.animalsPlanned,
+    creatures: input.creatures,
+    backdrop: input.backdrop,
   };
   return { images, prompt };
 }
@@ -74,7 +92,7 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
     images: images.map((data) => ({ mimeType: "image/png", data })),
     projectId: input.projectId,
     ...(input.model ? { model: input.model } : {}),
-    check: checkContinuityReply,
+    check: (v) => [...checkContinuityReply(v), ...missingCounts(input, v)],
   });
   return { ...scoreShot(value, { photographic: true }), model }; // Q4 adds the look lock; photographic is the default
 }
@@ -105,6 +123,24 @@ export async function withGazeVote(llm: LlmClient, input: JudgeInput, first: Sho
   return { ...first, checks, gazeVote: votes.map((v) => v.answer) } as ShotVerdict;
 }
 
+export interface BodyCountInput { image: Buffer; model?: string; projectId?: string }
+
+/**
+ * Judge v16 body count (Desert Sunset item 3): the keyframe alone, no plan, no references. Every animal seen
+ * with its heads, bodies and legs, and the people. The gate compares it with the plan.
+ */
+export async function countBodies(llm: LlmClient, input: BodyCountInput): Promise<BodyCountReply> {
+  const { value } = await llm.structured(BodyCountReplySchema, {
+    purpose: "continuity",
+    system: COUNT_SYSTEM,
+    prompt: countPrompt(),
+    images: [{ mimeType: "image/png", data: input.image }],
+    projectId: input.projectId,
+    ...(input.model ? { model: input.model } : {}),
+  });
+  return value;
+}
+
 const OVERLOADED = /\b503\b|UNAVAILABLE|high demand|overloaded/i;
 
 /**
@@ -133,7 +169,7 @@ export async function judgeShotPair(llm: LlmClient, a: JudgeInput, b: JudgeInput
     images: [...pa.images, ...pb.images].map((data) => ({ mimeType: "image/png", data })),
     projectId: a.projectId,
     ...(a.model ? { model: a.model } : {}),
-    check: (v) => [...checkContinuityReply(v.a), ...checkContinuityReply(v.b)],
+    check: (v) => [...checkContinuityReply(v.a), ...missingCounts(a, v.a), ...checkContinuityReply(v.b), ...missingCounts(b, v.b)],
   });
   return [{ ...scoreShot(value.a, { photographic: true }), model }, { ...scoreShot(value.b, { photographic: true }), model }];
 }
