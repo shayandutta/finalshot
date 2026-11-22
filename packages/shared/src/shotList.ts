@@ -72,6 +72,19 @@ export function characterDescription(c: { name: string; description: string; app
   return c.appearance ? `${c.name}: ${c.description} ${appearanceText(c.appearance)}` : `${c.name}: ${c.description}`;
 }
 
+/**
+ * PHASE 4 free continuity option (docs/EDITOR_PASS.md §7): a shot with continues: true gets its keyframe
+ * drawn from the previous shot's trimmed last frame. Off by default; CONTINUITY_LAST_FRAME=1 turns it on
+ * (the API adds the graph edge, the worker adds the frame).
+ */
+export function continuityLastFrameOn(env: Record<string, string | undefined>): boolean {
+  return env.CONTINUITY_LAST_FRAME === "1";
+}
+
+/** Screen direction of a shot's main movement: left to right, right to left, toward or away from the camera. */
+export const SCREEN_DIRECTIONS = ["ltr", "rtl", "toward", "away"] as const;
+export type ScreenDirection = (typeof SCREEN_DIRECTIONS)[number];
+
 export const ShotSchema = z.object({
   id: z.string().min(1).max(40),
   order: z.number().int().min(1),
@@ -108,6 +121,13 @@ export const ShotSchema = z.object({
   // live = real action (walking, eating, handing over) -> video model; ambient = mood, establishing,
   // reaction, stillness -> a living still made in seconds for $0 (QUICKSTART_MASTERPLAN §5.5-5.6)
   motion: z.enum(["live", "ambient"]).default("live"),
+  // PHASE 4 continuity (docs/EDITOR_PASS.md §2, §5-§7): plan notes read by code from the session's plan, never
+  // node params (params are hashed). continues = this shot picks up the previous shot's action at the same
+  // moment in the same place (cut on action; its keyframe may be made from that shot's last frame);
+  // timePasses = time passes before this shot (a dissolve); direction = screen direction of the main movement
+  continues: z.boolean().optional(),
+  timePasses: z.boolean().optional(),
+  direction: z.enum(SCREEN_DIRECTIONS).nullable().optional(),
 });
 
 /** Screenwriter stage (ViMax port): the story an idea becomes, then the script by scenes. */
@@ -575,6 +595,29 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
 }
 
 /**
+ * PHASE 4 continuity checks (docs/EDITOR_PASS.md §6), in the planner's repair loop:
+ * - continues: true needs a shot right before it in the same place (it picks up that shot's moment), and
+ *   never goes with timePasses (a continuous cut is not a time jump);
+ * - screen direction: back-to-back shots in one place moving opposite ways (ltr then rtl) cross the line,
+ *   unless the later shot's change is the action itself ("action": they turn back).
+ */
+export function checkContinuity(list: Pick<ShotList, "shots">): string[] {
+  const errors: string[] = [];
+  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  const opposite = (a?: ScreenDirection | null, b?: ScreenDirection | null) => (a === "ltr" && b === "rtl") || (a === "rtl" && b === "ltr");
+  for (const [i, b] of shots.entries()) {
+    const a = shots[i - 1];
+    if (b.continues && !a) errors.push(`shot ${b.id} has "continues": true but is the first shot; nothing comes before it: remove "continues"`);
+    else if (b.continues && a && a.locationId !== b.locationId) errors.push(`shot ${b.id} has "continues": true but shot ${a.id} before it is in another place (${a.locationId ?? "none"} vs ${b.locationId ?? "none"}); a continuing shot picks up the previous shot's moment in the same place: remove "continues" or set the same location`);
+    if (b.continues && b.timePasses) errors.push(`shot ${b.id} has both "continues" and "timePasses"; a shot that picks up the previous moment cannot also jump in time: keep one`);
+    if (a && a.locationId === b.locationId && opposite(a.direction, b.direction) && b.change?.kind !== "action") {
+      errors.push(`shots ${a.id} (${a.direction}) and ${b.id} (${b.direction}) follow each other in the same place moving opposite ways; keep the screen direction across the cut (set ${b.id} "direction" to "${a.direction}"), or make the reversal the action of ${b.id} (change.kind "action": they turn back)`);
+    }
+  }
+  return errors;
+}
+
+/**
  * Planner replies without a schema (or from a different model) use free-form camera words: "eye-level",
  * "close-up", "push in", "three-quarter". Map them to our enums BEFORE validation (gallery-ice-cream-
  * kidnapper-structure failed 4 repairs on "shots.0.angle: Invalid option"). Unknown values are left as they
@@ -595,12 +638,17 @@ const SYNONYMS: Record<string, Record<string, string>> = {
     truck: "truck", trucking: "truck", pedestal: "pedestal", crane: "crane", jib: "crane", orbit: "orbit", arc: "orbit", helical: "helical",
     tracking: "tracking", track: "tracking", tracking_shot: "tracking", follow: "tracking", drone: "drone", aerial: "drone", handheld: "handheld", hand_held: "handheld" },
   motion: { live: "live", ambient: "ambient", still: "ambient" },
+  direction: { ltr: "ltr", left_to_right: "ltr", l_r: "ltr", left_right: "ltr", rightward: "ltr", rtl: "rtl", right_to_left: "rtl", r_l: "rtl", right_left: "rtl", leftward: "rtl",
+    toward: "toward", towards: "toward", toward_camera: "toward", towards_camera: "toward", toward_the_camera: "toward", towards_the_camera: "toward",
+    away: "away", away_from_camera: "away", away_from_the_camera: "away", none: "", static: "", null: "" },
 };
 function canon(field: string, v: unknown): unknown {
   if (typeof v !== "string") return v;
   const table = SYNONYMS[field]!;
   const slug = v.trim().toLowerCase().replace(/['’]/g, "_").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-  return table[slug] ?? table[slug.replace(/_(shot|angle|view|move)$/, "")] ?? v;
+  const hit = table[slug] ?? table[slug.replace(/_(shot|angle|view|move)$/, "")];
+  // "" in a table = no value (a direction of "none" -> null)
+  return hit === "" ? null : (hit ?? v);
 }
 export function normalizeShotListJson(json: unknown): unknown {
   if (!json || typeof json !== "object") return json;

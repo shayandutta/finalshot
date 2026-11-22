@@ -46,7 +46,8 @@ export async function writeBatch(prisma: PrismaClient, jobId: string, batch: Bat
 export async function batchReleased(prisma: PrismaClient, job: { id: string; projectId: string; node: { type: string } }, round: 1 | 2): Promise<boolean> {
   const group: NodeType[] = REFS.includes(job.node.type as NodeType) ? REFS : ["shot_keyframe"];
   const others = await prisma.job.findMany({
-    where: { projectId: job.projectId, id: { not: job.id }, kind: "generation", status: { in: ["queued", "running"] }, node: { type: { in: group }, modelId: MODAL_IMAGE_MODEL_ID } },
+    // a continuing keyframe (PHASE 4) waits for the previous shot's VIDEO: it is not part of this image batch
+    where: { projectId: job.projectId, id: { not: job.id }, kind: "generation", status: { in: ["queued", "running"] }, node: { type: { in: group }, modelId: MODAL_IMAGE_MODEL_ID, inEdges: { none: { from: { type: "shot_video", status: { not: "succeeded" } } } } } },
     select: { request: true },
   });
   return others.every((o) => {

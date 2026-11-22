@@ -11,6 +11,7 @@ import { gateKeyframe, JudgeQuotaError, keyframeGateOn, priorStateFor } from "./
 import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
 import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
+import { previousShotLastFrame, type LastFrame } from "./lastFrame";
 import { projectHashes, transferKeys } from "@frameloop/db";
 import { env } from "../env";
 
@@ -88,24 +89,32 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // clothes; a front/side view only as a face crop; facing away never gets a face
   const viewOf = (p: { params: unknown }) => String((p.params as { view?: string }).view ?? "front");
   const usedRefs = keyframe && kp.facing === "away" ? refNodes.filter((p) => !isPerson(p) || viewOf(p) === "back") : refNodes;
+  // PHASE 4 (CONTINUITY_LAST_FRAME=1): a continuing shot's keyframe starts from the previous shot's trimmed
+  // last frame (made once per job, reused by the retries)
+  let lastFrameMemo: Promise<LastFrame | undefined> | undefined;
+  const lastFrameOf = () => (lastFrameMemo ??= previousShotLastFrame(deps, job.node, allParents));
   const buildInput = async () => {
+    const lastFrame = keyframe ? await lastFrameOf() : undefined;
     const parentImages = await Promise.all(usedRefs.map(async (p) => {
       const img = await deps.storage.get(p.outputKey!);
       return keyframe && isPerson(p) && viewOf(p) !== "back" ? cropFace(img) : img;
     }));
     const extra = await Promise.all(assetKeys.map(async (k) => toPng(await deps.storage.get(k))));
     // order matters: the prompt's "Image N" lines follow it (identity photo first, style photo last)
-    const images = np.referenceAssetKey ? [extra[0]!, ...parentImages, ...extra.slice(1)] : [...parentImages, ...extra];
+    const own = np.referenceAssetKey ? [extra[0]!, ...parentImages, ...extra.slice(1)] : [...parentImages, ...extra];
+    // the previous shot's last frame goes first (Image 1), so an adapter's reference cap never drops it
+    const images = lastFrame ? [lastFrame.png, ...own] : own;
     // a failed location image still gives its description (text only, no "Image N" line)
     const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
-    return buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true }))], images, size, priorState ? { priorState } : {});
+    return buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(lastFrame ? { lastFrame: true } : {}) });
   };
 
   /** submit (with the exact request stored) -> poll -> download. */
   const generate = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {
     const referenceAssetKeys = [...assetKeys, ...uploadedParents];
     const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
-    const request = { ...(kept ? { batch: kept } : {}), modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...adapter.describeRequest?.(input), ...extra };
+    const lf = lastFrameMemo ? await lastFrameMemo : undefined;
+    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), modelId: job.node.modelId, prompt: input.prompt, seed: input.seed, width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...adapter.describeRequest?.(input), ...extra };
     await prisma.job.update({ where: { id: job.id }, data: { request } });
     const { providerJobId: id } = await adapter.submit(input);
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });

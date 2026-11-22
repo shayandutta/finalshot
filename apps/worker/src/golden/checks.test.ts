@@ -44,6 +44,27 @@ describe("golden ledger on the Mountain Wanderer fixture", () => {
   });
 });
 
+describe("golden full-mode ledger: the cut check from the assembly job record (CUT_CHECK=1)", () => {
+  it("reads the final_film job's recorded verdicts (no extra call); the golden judge only when none are recorded", async () => {
+    const run = JSON.parse(await readFile(join(dir, "run.json"), "utf8")) as RunRecord;
+    expect(run.mode).toBe("full");
+    const verdicts = [{ from: "s1", to: "s2", continuous: true, problems: [], reason: "flows" }, { from: "s2", to: "s3", continuous: true, problems: [], reason: "same ridge" }];
+    const filmJob = { ...run.jobs[0]!, type: "final_film", request: { cuts: { verdicts, summary: "cuts continuous: 2/2", cutFrom: "editor" } } };
+    let asked = 0;
+    const cutsOf = async () => { asked++; return [{ from: "x", to: "y", continuous: false, problems: ["person: no"], reason: "r" }]; };
+    const recorded = { ...run, cutVerdicts: undefined, jobs: [...run.jobs, filmJob] };
+    const a = await ledger(recorded, dir, { settingOf: async () => "outdoor", cutsOf });
+    expect(a.entries.find((e) => e.id === "film.cuts")).toMatchObject({ ok: true, detail: "cuts continuous: 2/2" });
+    expect(asked).toBe(0);
+    const b = await ledger({ ...run, cutVerdicts: undefined }, dir, { settingOf: async () => "outdoor", cutsOf });
+    expect(b.entries.find((e) => e.id === "film.cuts")).toMatchObject({ ok: false, detail: "cuts continuous: 0/1 · x->y person: no" });
+    expect(asked).toBe(1);
+    // keyframes-only runs never ask
+    await ledger({ ...run, mode: "keyframes", cutVerdicts: undefined }, dir, { settingOf: async () => "outdoor", cutsOf });
+    expect(asked).toBe(1);
+  });
+});
+
 describe("judge mix in the run report (quota chain)", async () => {
   const { judgeMix } = await import("./report");
   it("counts the final verdict model of every gated image, sonnet as its own bucket", () => {

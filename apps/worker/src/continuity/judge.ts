@@ -180,7 +180,7 @@ export interface CutInput {
 
 /**
  * Editor pass §8: "does this cut feel continuous?" One vision call per cut, two images.
- * Built and tested with a fake client; NOT called anywhere yet (wired into the golden run after review).
+ * Wired in behind CUT_CHECK=1 (off by default): the assembly job record and the golden full-mode ledger (continuity/cuts.ts).
  */
 export async function judgeCut(llm: LlmClient, input: CutInput): Promise<CutVerdict> {
   const { value, model } = await llm.structured(CutReplySchema, {

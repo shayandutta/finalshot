@@ -119,6 +119,55 @@ export interface ShotPlan {
   clipSec: number; // what the clip really holds
   payoff?: boolean; // the hero shot (the payoff beat, importance 3); else the last shot
   timePasses?: boolean; // the plan says time passes before this shot -> dissolve into it (§5)
+  continues?: boolean; // the plan says this shot picks up the previous one's action -> the previous shot is cut on action (§2)
+}
+
+/**
+ * Cut on action (§2, PHASE 4): when the next shot continues this one, this shot's window ends at its motion
+ * peak near the tail instead of the default window end. Candidate ends lie within one handle (HANDLE_SEC) of
+ * the default end, inside the clip; the window keeps its length and must still pass the rules (SSIM floor,
+ * no drift). The peak is the largest frame step into the window's last frame; a tie goes to the end nearest
+ * the default. null = no candidate passes (the default window is kept).
+ */
+export function cutOnAction(m: ClipMeasure, w: Pick<Window, "start" | "frames">): { start: number; end: number; peak: number } | null {
+  const total = m.ssim.length;
+  const handle = Math.round(HANDLE_SEC * m.fps);
+  const def = w.start + w.frames; // exclusive
+  let best: { start: number; end: number; peak: number } | null = null;
+  for (let e = Math.max(w.frames, def - handle); e <= Math.min(total, def + handle); e++) {
+    const cand = scoreWindow(m, e - w.frames, w.frames);
+    if (cand.broken) continue;
+    const peak = m.motion[e - 1] ?? 0;
+    if (!best || peak > best.peak + 1e-9 || (Math.abs(peak - best.peak) <= 1e-9 && Math.abs(e - def) < Math.abs(best.end - def))) best = { start: e - w.frames, end: e, peak };
+  }
+  return best;
+}
+
+/** The source frame the cut shows last for a window ending at outSec (what a continuing keyframe starts from). */
+export function lastSourceFrame(outSec: number, fps: number): number {
+  return Math.max(0, Math.ceil(outSec * fps - 1e-6) - 1);
+}
+
+/**
+ * One shot's cut window: the best window (§2) of `sec` inside the clip, or (cutOnAction) the window ending at the
+ * motion peak near the tail. The window is whole source frames; the cut keeps exactly `sec` of it.
+ */
+export function shotWindow(m: ClipMeasure, sec: number, opts: { cutOnAction?: boolean } = {}): { inSec: number; outSec: number; score: number; reason: string } {
+  const clipEnd = m.ssim.length / m.fps;
+  const w = bestWindow(m, sec);
+  const plain = { inSec: round(w.inSec, 4), outSec: round(Math.min(w.inSec + sec, clipEnd), 4), score: w.score, reason: w.reason };
+  if (!opts.cutOnAction) return plain;
+  const c = cutOnAction(m, w);
+  if (!c) return { ...plain, reason: `${plain.reason}; cut on action: no window near the tail passes, kept the default end` };
+  const outSec = Math.min(c.end / m.fps, clipEnd);
+  const inSec = Math.max(0, outSec - sec);
+  const s = scoreWindow(m, c.start, w.frames);
+  return { inSec: round(inSec, 4), outSec: round(Math.min(inSec + sec, clipEnd), 4), score: s.score, reason: `${w.reason}; cut on action at ${outSec.toFixed(2)} s (motion peak ${c.peak.toFixed(2)}% at frame ${c.end - 1}; default end ${plain.outSec.toFixed(2)} s)` };
+}
+
+/** A non-hero shot's cut length in seconds (whole film frames), as shotLengths gives it. */
+export function plainShotSec(plannedSec: number, clipSec: number): number {
+  return Math.max(1, Math.floor(Math.min(plannedSec, MAX_SHOT_SEC, clipSec - HANDLE_SEC) * FILM_FPS + 1e-6)) / FILM_FPS;
 }
 
 /**
@@ -148,9 +197,9 @@ export function buildEdl(shots: (ShotPlan & { measure: ClipMeasure })[], look: P
   const L = shotLengths(shots);
   const entries: EdlEntry[] = shots.map((s, i) => {
     const sec = L.frames[i]! / FILM_FPS;
-    const w = bestWindow(s.measure, sec);
-    // the window is whole source frames; the cut keeps exactly `sec` of it from its start
-    const inSec = round(w.inSec, 4), outSec = round(Math.min(w.inSec + sec, s.measure.ssim.length / s.measure.fps), 4);
+    // the next shot picks up this one's action: end this one on its motion peak (cut on action)
+    const w = shotWindow(s.measure, sec, { cutOnAction: shots[i + 1]?.continues === true });
+    const { inSec, outSec } = w;
     const cutIn: CutIn = i === 0 ? "fade_in" : L.dissolveFrames[i] ? "dissolve" : "hard";
     const cutInSec = cutIn === "fade_in" ? FADE_IN_SEC : cutIn === "dissolve" ? L.dissolveFrames[i]! / FILM_FPS : undefined;
     const why = [w.reason, i === L.heroIndex ? "hero shot" : "", cutIn === "dissolve" ? "time passes: dissolve" : ""].filter(Boolean).join("; ");

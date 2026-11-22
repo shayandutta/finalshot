@@ -26,6 +26,14 @@ export interface CheckOptions {
   filmOf?: (run: RunRecord, dir: string) => Promise<NonNullable<RunRecord["filmVerdict"]>>;
   /** the strong judge (GEMINI_VISION_MODEL); verdicts by any other model are flagged */
   judgeModel?: string;
+  /** editor pass §8 cut check on the film (CUT_CHECK=1, full runs), when the assembly job did not record one; cached into run.cutVerdicts */
+  cutsOf?: (run: RunRecord, dir: string) => Promise<RunRecord["cutVerdicts"]>;
+}
+
+/** The cut check the assembly job recorded (CUT_CHECK=1): its verdicts, from the latest final_film job that has them. */
+export function recordedCuts(run: Pick<RunRecord, "jobs">): RunRecord["cutVerdicts"] {
+  const job = [...run.jobs].reverse().find((j) => j.type === "final_film" && Array.isArray((j.request?.cuts as { verdicts?: unknown } | undefined)?.verdicts));
+  return job ? ((job.request!.cuts as { verdicts: NonNullable<RunRecord["cutVerdicts"]> }).verdicts) : undefined;
 }
 
 export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {}): Promise<{ entries: LedgerEntry[]; metrics: Metrics; ssim: { a: string; b: string; ssim: number }[] }> {
@@ -197,7 +205,9 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
     { id: "film.removable", label: "Film: no shot could be removed without losing anything", ok: f.removable.answer !== "yes", detail: `${f.removable.shot ? `${f.removable.shot}: ` : ""}${f.removable.reason}` },
     { id: "film.payoff", label: "Film: does the ending pay off the opening?", ok: f.payoff.answer !== "no", detail: f.payoff.reason },
   ] : [];
-  // editor pass §8: the cut check, its own film-level line (cached on the run, never mixed into the locks)
+  // editor pass §8: the cut check, its own film-level line (cached on the run, never mixed into the locks):
+  // the assembly job's own record first (no extra call), else the golden judge when CUT_CHECK=1
+  if (run.mode === "full" && run.film && !run.cutVerdicts) run.cutVerdicts = recordedCuts(run) ?? (opts.cutsOf ? await opts.cutsOf(run, dir).catch(() => undefined) : undefined);
   if (run.cutVerdicts?.length) {
     const c = cutsSummary(run.cutVerdicts);
     const bad = run.cutVerdicts.filter((v) => !v.continuous);

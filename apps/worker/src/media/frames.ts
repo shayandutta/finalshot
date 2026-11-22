@@ -61,6 +61,27 @@ export async function extractFrames(video: Buffer, fractions: number[]): Promise
 }
 
 /**
+ * One PNG frame of a clip: by source frame index (0-based, at the clip's own frame rate), or its very last
+ * decoded frame ("last": every frame is written over one file, so the last one stays). PHASE 4: the frame
+ * a continuing shot's keyframe starts from.
+ */
+export async function clipFrameAt(video: Buffer, frame: number | "last"): Promise<Buffer> {
+  const dir = await mkdtemp(join(tmpdir(), "frameloop-frame-"));
+  try {
+    const input = join(dir, "in.mp4"), out = join(dir, "f.png");
+    await writeFile(input, video);
+    const args = frame === "last"
+      ? ["-i", input, "-update", "1", "-fps_mode", "passthrough", out]
+      : ["-i", input, "-vf", `select=eq(n\\,${Math.max(0, Math.floor(frame))})`, "-frames:v", "1", "-fps_mode", "vfr", out];
+    await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { maxBuffer: 64 * 1024 * 1024 });
+    if (!existsSync(out)) throw new Error(`no frame ${frame} in the clip`);
+    return await readFile(out);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
  * How closely the clip follows its keyframe (QUICKSTART_MASTERPLAN §5.7 programmatic checks):
  * SSIM (0..1) of the clip's first frame and of its last frame against the keyframe, at the clip's
  * size. An image-to-video clip should START on its keyframe (first ~1); the last frame tells how

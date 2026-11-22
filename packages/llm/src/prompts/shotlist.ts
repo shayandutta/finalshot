@@ -11,7 +11,7 @@
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v13"; // v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v14"; // v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -27,6 +27,17 @@ Story first (plan this before any shot):
 - Every shot except the last has "endState": where every person and thing is at its last instant.
   The next shot's firstFrame starts from that end state (same side of the frame, same pose or the
   next moment of it), so the cut is continuous.
+- Continuity across a cut (fields per shot, all optional):
+  "continues": true when this shot picks up the previous shot's action at the same moment, in the same
+  place (the reach, then the hand closing on the ledge). Its firstFrame starts from the previous shot's
+  endState pose, word for word where it can. Only for a shot right after one in the same location.
+  Cut on action: when the next shot continues this one, this shot ENDS MID-MOTION: its endState is the
+  movement under way (mid-stride, the arm still rising), not a finished pose, so the cut lands on the action.
+  "timePasses": true when time passes before this shot (it opens with a dissolve); never with "continues".
+  "direction": the screen direction of the main movement: "ltr" (left to right), "rtl" (right to left),
+  "toward" (the camera) or "away"; leave it out when nothing moves across the frame. Within one scene the
+  screen direction is kept across every cut: a person walking left to right keeps walking left to right in
+  the next shot. Reverse it only when the reversal is the shot's action (they turn back: change.kind "action").
 - A place where two or more people share a shot gets "lineOfAction": who is screen-left, who is
   screen-right; every shot there keeps that side (the 180-degree rule) and their eyelines meet.
 - Coverage: the key moment (the most important beat), when it has 3 or more shots, runs wide, then

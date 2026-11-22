@@ -1,0 +1,296 @@
+{
+  "sequence": [
+    {
+      "title": "The Last Lighthouse",
+      "characters": [
+        {
+          "id": "c1",
+          "name": "Mara",
+          "description": "Woman in her thirties, short black hair, weathered face, yellow oilskin raincoat over a grey wool sweater, dark boots",
+          "appearance": {
+            "face": "weathered oval face, dark brown eyes, thin scar on left cheek",
+            "hair": "short black hair, cropped at the jaw",
+            "build": "woman in her thirties, lean and wiry, average height",
+            "outfit": "yellow oilskin raincoat over a grey wool sweater, dark navy trousers",
+            "footwear": "dark brown leather boots"
+          }
+        },
+        {
+          "id": "c2",
+          "name": "Old Tomas",
+          "description": "Lean man in his seventies, white beard, deep-set eyes, navy pea coat, flat cap, carries a brass lantern",
+          "appearance": {
+            "face": "lined face, deep-set pale blue eyes, full white beard",
+            "hair": "white hair under a navy flat cap",
+            "build": "lean man in his seventies, slightly stooped",
+            "outfit": "navy pea coat with brass buttons, grey scarf, charcoal trousers",
+            "footwear": "black rubber sea boots"
+          }
+        }
+      ],
+      "locations": [
+        {
+          "id": "l1",
+          "name": "Lighthouse cliff",
+          "description": "Rocky cliff top at dusk, white lighthouse with a red band, wind-bent grass, stormy sea below",
+          "lineOfAction": "Mara screen-left, Tomas screen-right; the camera stays on the lens side"
+        },
+        {
+          "id": "l2",
+          "name": "Lamp room",
+          "description": "Small round room at the top of the lighthouse, huge glass lens, brass fittings, rain on the windows",
+          "lineOfAction": "Mara screen-left, Tomas screen-right; the camera stays on the lens side"
+        }
+      ],
+      "shots": [
+        {
+          "id": "s1",
+          "order": 1,
+          "characterIds": [
+            "c1"
+          ],
+          "locationId": "l1",
+          "action": "Mara climbs the last steps of the cliff path, rain whipping her coat.",
+          "camera": "wide",
+          "durationSec": 5,
+          "firstFrame": "Wide shot, eye level. Mara climbs the last steps of the cliff path, rain whipping her coat, seen at the first instant.",
+          "beatId": "b1",
+          "change": {
+            "kind": "action",
+            "text": "Mara climbs the last steps of the cliff path, rain whipping her coat."
+          },
+          "endState": "End of s1: Mara climbs the last steps of the cliff path, rain whipping her coat."
+        },
+        {
+          "id": "s2",
+          "order": 2,
+          "characterIds": [
+            "c2"
+          ],
+          "locationId": "l1",
+          "action": "Old Tomas waits in the lighthouse doorway, lantern raised.",
+          "camera": "medium",
+          "durationSec": 4,
+          "firstFrame": "Medium shot, eye level. Old Tomas waits in the lighthouse doorway, lantern raised, seen at the first instant.",
+          "beatId": "b2",
+          "change": {
+            "kind": "info",
+            "text": "Old Tomas waits in the lighthouse doorway, lantern raised."
+          },
+          "endState": "End of s2: Old Tomas waits in the lighthouse doorway, lantern raised."
+        },
+        {
+          "id": "s3",
+          "order": 3,
+          "characterIds": [
+            "c1",
+            "c2"
+          ],
+          "locationId": "l2",
+          "action": "They stand by the dark lens; Tomas hands Mara the lantern.",
+          "camera": "over_shoulder",
+          "durationSec": 5,
+          "firstFrame": "Over-the-shoulder shot, eye level. They stand by the dark lens; Tomas hands Mara the lantern, seen at the first instant.",
+          "beatId": "b3",
+          "change": {
+            "kind": "action",
+            "text": "They stand by the dark lens; Tomas hands Mara the lantern."
+          },
+          "endState": "End of s3: They stand by the dark lens; Tomas hands Mara the lantern.",
+          "continues": true
+        },
+        {
+          "id": "s4",
+          "order": 4,
+          "characterIds": [
+            "c1"
+          ],
+          "locationId": "l2",
+          "action": "Mara lights the lamp and the lens begins to turn, light sweeping her face.",
+          "camera": "close",
+          "durationSec": 6,
+          "firstFrame": "Close shot, eye level. Mara lights the lamp and the lens turn, light sweeping her face, seen at the first instant.",
+          "beatId": "b4",
+          "change": {
+            "kind": "emotion",
+            "text": "Mara lights the lamp and the lens begins to turn, light sweeping her face."
+          },
+          "endState": "End of s4: Mara lights the lamp and the lens begins to turn, light sweeping her face."
+        }
+      ],
+      "beats": [
+        {
+          "id": "b1",
+          "kind": "hook",
+          "text": "Mara reaches the lighthouse in the storm.",
+          "importance": 2
+        },
+        {
+          "id": "b2",
+          "kind": "build",
+          "text": "Old Tomas waits for her.",
+          "importance": 1
+        },
+        {
+          "id": "b3",
+          "kind": "turn",
+          "text": "Tomas hands Mara the lantern.",
+          "importance": 2
+        },
+        {
+          "id": "b4",
+          "kind": "payoff",
+          "text": "Mara lights the lamp.",
+          "importance": 3
+        }
+      ]
+    },
+    {
+      "title": "The Last Lighthouse",
+      "characters": [
+        {
+          "id": "c1",
+          "name": "Mara",
+          "description": "Woman in her thirties, short black hair, weathered face, yellow oilskin raincoat over a grey wool sweater, dark boots",
+          "appearance": {
+            "face": "weathered oval face, dark brown eyes, thin scar on left cheek",
+            "hair": "short black hair, cropped at the jaw",
+            "build": "woman in her thirties, lean and wiry, average height",
+            "outfit": "yellow oilskin raincoat over a grey wool sweater, dark navy trousers",
+            "footwear": "dark brown leather boots"
+          }
+        },
+        {
+          "id": "c2",
+          "name": "Old Tomas",
+          "description": "Lean man in his seventies, white beard, deep-set eyes, navy pea coat, flat cap, carries a brass lantern",
+          "appearance": {
+            "face": "lined face, deep-set pale blue eyes, full white beard",
+            "hair": "white hair under a navy flat cap",
+            "build": "lean man in his seventies, slightly stooped",
+            "outfit": "navy pea coat with brass buttons, grey scarf, charcoal trousers",
+            "footwear": "black rubber sea boots"
+          }
+        }
+      ],
+      "locations": [
+        {
+          "id": "l1",
+          "name": "Lighthouse cliff",
+          "description": "Rocky cliff top at dusk, white lighthouse with a red band, wind-bent grass, stormy sea below",
+          "lineOfAction": "Mara screen-left, Tomas screen-right; the camera stays on the lens side"
+        },
+        {
+          "id": "l2",
+          "name": "Lamp room",
+          "description": "Small round room at the top of the lighthouse, huge glass lens, brass fittings, rain on the windows",
+          "lineOfAction": "Mara screen-left, Tomas screen-right; the camera stays on the lens side"
+        }
+      ],
+      "shots": [
+        {
+          "id": "s1",
+          "order": 1,
+          "characterIds": [
+            "c1"
+          ],
+          "locationId": "l1",
+          "action": "Mara climbs the last steps of the cliff path, rain whipping her coat.",
+          "camera": "wide",
+          "durationSec": 5,
+          "firstFrame": "Wide shot, eye level. Mara climbs the last steps of the cliff path, rain whipping her coat, seen at the first instant.",
+          "beatId": "b1",
+          "change": {
+            "kind": "action",
+            "text": "Mara climbs the last steps of the cliff path, rain whipping her coat."
+          },
+          "endState": "End of s1: Mara climbs the last steps of the cliff path, rain whipping her coat.",
+          "direction": "ltr"
+        },
+        {
+          "id": "s2",
+          "order": 2,
+          "characterIds": [
+            "c2"
+          ],
+          "locationId": "l1",
+          "action": "Old Tomas waits in the lighthouse doorway, lantern raised.",
+          "camera": "medium",
+          "durationSec": 4,
+          "firstFrame": "Medium shot, eye level. Old Tomas waits in the lighthouse doorway, lantern raised, seen at the first instant.",
+          "beatId": "b2",
+          "change": {
+            "kind": "info",
+            "text": "Old Tomas waits in the lighthouse doorway, lantern raised."
+          },
+          "endState": "End of s2: Old Tomas waits in the lighthouse doorway, lantern raised.",
+          "continues": true,
+          "direction": "left to right"
+        },
+        {
+          "id": "s3",
+          "order": 3,
+          "characterIds": [
+            "c1",
+            "c2"
+          ],
+          "locationId": "l2",
+          "action": "They stand by the dark lens; Tomas hands Mara the lantern.",
+          "camera": "over_shoulder",
+          "durationSec": 5,
+          "firstFrame": "Over-the-shoulder shot, eye level. They stand by the dark lens; Tomas hands Mara the lantern, seen at the first instant.",
+          "beatId": "b3",
+          "change": {
+            "kind": "action",
+            "text": "They stand by the dark lens; Tomas hands Mara the lantern."
+          },
+          "endState": "End of s3: They stand by the dark lens; Tomas hands Mara the lantern."
+        },
+        {
+          "id": "s4",
+          "order": 4,
+          "characterIds": [
+            "c1"
+          ],
+          "locationId": "l2",
+          "action": "Mara lights the lamp and the lens begins to turn, light sweeping her face.",
+          "camera": "close",
+          "durationSec": 6,
+          "firstFrame": "Close shot, eye level. Mara lights the lamp and the lens turn, light sweeping her face, seen at the first instant.",
+          "beatId": "b4",
+          "change": {
+            "kind": "emotion",
+            "text": "Mara lights the lamp and the lens begins to turn, light sweeping her face."
+          },
+          "endState": "End of s4: Mara lights the lamp and the lens begins to turn, light sweeping her face."
+        }
+      ],
+      "beats": [
+        {
+          "id": "b1",
+          "kind": "hook",
+          "text": "Mara reaches the lighthouse in the storm.",
+          "importance": 2
+        },
+        {
+          "id": "b2",
+          "kind": "build",
+          "text": "Old Tomas waits for her.",
+          "importance": 1
+        },
+        {
+          "id": "b3",
+          "kind": "turn",
+          "text": "Tomas hands Mara the lantern.",
+          "importance": 2
+        },
+        {
+          "id": "b4",
+          "kind": "payoff",
+          "text": "Mara lights the lamp.",
+          "importance": 3
+        }
+      ]
+    }
+  ]
+}

@@ -257,3 +257,42 @@ describe("A2.5 reference video STRUCTURE: pacing in code", () => {
     expect(structureShotCount(3, 30, 5)).toBe(8); // never fewer than the handle minimum: payoff 5 s + 4 s shots
   });
 });
+
+describe("PHASE 4 continuity fields and checks (EDITOR_PASS §6)", () => {
+  const plan = (shots: Record<string, unknown>[]) => ShotListSchema.parse({
+    title: "t", realPeople: [],
+    characters: [{ id: "c1", name: "Ana", description: "a climber", appearance: { face: "oval", hair: "short dark", build: "slim", outfit: "red jacket", footwear: "hiking boots" } }],
+    locations: [{ id: "l1", name: "Ridge", description: "a rocky ridge", interior: false }, { id: "l2", name: "Hut", description: "a stone hut", interior: true }],
+    shots: shots.map((s, i) => ({ id: `s${i + 1}`, order: i + 1, characterIds: ["c1"], locationId: "l1", action: "She climbs up the rock.", firstFrame: `Shot ${i + 1}.`, camera: i % 2 ? "close" : "wide", ...s })),
+  });
+  it("the new fields parse and are optional (old plans stay valid)", async () => {
+    const { checkContinuity } = await import("./shotList");
+    const p = plan([{}, { continues: true, direction: "ltr" }, { timePasses: true, direction: null }]);
+    expect(p.shots.map((s) => [s.continues, s.timePasses, s.direction])).toEqual([[undefined, undefined, undefined], [true, undefined, "ltr"], [undefined, true, null]]);
+    expect(checkContinuity(p)).toEqual([]);
+    expect(checkContinuity(base())).toEqual([]);
+  });
+  it("continues needs a shot before it in the same place, and never goes with timePasses", async () => {
+    const { checkContinuity } = await import("./shotList");
+    expect(checkContinuity(plan([{ continues: true }])).join(" ")).toMatch(/s1 has "continues": true but is the first shot/);
+    expect(checkContinuity(plan([{}, { continues: true, locationId: "l2" }])).join(" ")).toMatch(/s2 has "continues": true but shot s1 before it is in another place \(l1 vs l2\)/);
+    expect(checkContinuity(plan([{}, { continues: true, timePasses: true }])).join(" ")).toMatch(/s2 has both "continues" and "timePasses"/);
+    // checked in story order, not array order
+    const shuffled = plan([{}, { continues: true }]);
+    shuffled.shots.reverse();
+    expect(checkContinuity(shuffled)).toEqual([]);
+  });
+  it("screen direction: opposite ways back to back in one place need the reversal to be the action", async () => {
+    const { checkContinuity } = await import("./shotList");
+    expect(checkContinuity(plan([{ direction: "ltr" }, { direction: "rtl", change: { kind: "info", text: "x" } }])).join(" ")).toMatch(/s1 \(ltr\) and s2 \(rtl\) follow each other in the same place moving opposite ways/);
+    expect(checkContinuity(plan([{ direction: "rtl" }, { direction: "ltr" }]))).toHaveLength(1);
+    expect(checkContinuity(plan([{ direction: "ltr" }, { direction: "rtl", change: { kind: "action", text: "she turns back" } }]))).toEqual([]);
+    expect(checkContinuity(plan([{ direction: "ltr" }, { direction: "rtl", locationId: "l2" }]))).toEqual([]); // a new place: a new scene
+    expect(checkContinuity(plan([{ direction: "ltr" }, { direction: "toward" }]))).toEqual([]);
+  });
+  it("free-form direction words are normalised before validation", async () => {
+    const { normalizeShotListJson } = await import("./shotList");
+    const j = normalizeShotListJson({ shots: [{ direction: "left to right" }, { direction: "Towards camera" }, { direction: "none" }, { direction: "sideways" }] }) as { shots: { direction: unknown }[] };
+    expect(j.shots.map((s) => s.direction)).toEqual(["ltr", "toward", null, "sideways"]);
+  });
+});

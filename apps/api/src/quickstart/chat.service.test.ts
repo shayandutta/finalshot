@@ -178,6 +178,44 @@ describe("Quickstart session (Q2)", () => {
     expect(order).toHaveLength(plan.shots.length);
   });
 
+  it("PHASE 4: the repair loop rejects a 'continues' shot in another place; CONTINUITY_LAST_FRAME=1 adds only that shot's video -> keyframe edge", async () => {
+    const s = await chat.create(user, { text: "A keeper and a stranger relight an old lighthouse. [fixture:continuity]", aspect: "16:9", durationSec: 20, attachmentIds: [] });
+    projects.push(s.projectId);
+    let now = s;
+    for (let i = 0; i < 100 && now.status === "planning"; i++) { await new Promise((r) => setTimeout(r, 50)); now = await chat.get(user, s.id); }
+    expect(now.status).toBe("ready");
+    // the first reply had s3 continuing s2 across places (l1 -> l2): one repair, the second reply passes
+    expect(now.messages.flatMap((m) => m.steps ?? []).find((x) => x.id === "check")?.note).toMatch(/Fixed 1 issue/);
+    const shots = (now.plan as { shots: { id: string; continues?: boolean; direction?: string | null }[] }).shots;
+    expect(shots.find((x) => x.id === "s2")).toMatchObject({ continues: true, direction: "ltr" }); // "left to right" normalised
+    expect(shots.find((x) => x.id === "s3")!.continues).toBeUndefined();
+
+    const prev = process.env.CONTINUITY_LAST_FRAME;
+    process.env.CONTINUITY_LAST_FRAME = "1";
+    try {
+      await chat.approve(user, s.id);
+    } finally {
+      if (prev === undefined) delete process.env.CONTINUITY_LAST_FRAME; else process.env.CONTINUITY_LAST_FRAME = prev;
+    }
+    const nodes = await prisma.node.findMany({ where: { projectId: s.projectId } });
+    const of = (type: string, planKey: string) => nodes.find((n) => n.type === type && n.planKey === planKey)!;
+    const cont = await prisma.edge.findMany({ where: { projectId: s.projectId, from: { type: "shot_video" }, to: { type: "shot_keyframe" } } });
+    expect(cont.map((e) => [e.fromNodeId, e.toNodeId])).toEqual([[of("shot_video", "s1").id, of("shot_keyframe", "s2").id]]);
+    // the plan fields never reach node params (hashed): only the edge changes s2's keyframe hash
+    for (const n of nodes) expect(JSON.stringify(n.params)).not.toMatch(/"(continues|timePasses|direction)"/);
+    // the keyframe that continues waits for shot 1's video (its job exists, queued behind it)
+    const kfJob = await prisma.job.findFirst({ where: { nodeId: of("shot_keyframe", "s2").id } });
+    expect(kfJob).not.toBeNull();
+
+    // flag off on a follow-up sync: the edge goes, nothing else changes
+    const { hashes: before } = await prisma.$transaction((tx) => projectHashes(tx, s.projectId));
+    await prisma.$transaction((tx) => new QuickstartService(db, llm).syncIn(tx, s.projectId, now.plan as never));
+    expect(await prisma.edge.count({ where: { projectId: s.projectId, from: { type: "shot_video" }, to: { type: "shot_keyframe" } } })).toBe(0);
+    const { hashes: after } = await prisma.$transaction((tx) => projectHashes(tx, s.projectId));
+    const changed = [...after].filter(([id, h]) => before.get(id) !== h).map(([id]) => nodes.find((n) => n.id === id)!);
+    expect(changed.map((n) => `${n.type}:${n.planKey ?? ""}`).sort()).toEqual(["final_film:", "shot_keyframe:s2", "shot_video:s2"]);
+  });
+
   it("a plan that names real people cannot be approved until they are made fictional", async () => {
     const s = await planned();
     expect(s.plan!.realPeople).toEqual([]); // the planner returns [] for fictional ideas
