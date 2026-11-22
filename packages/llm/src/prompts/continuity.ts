@@ -202,3 +202,31 @@ each verdict in the single-shot format: {"medium": "...", "mediumConsistent": tr
 export function continuityPairPrompt(a: ContinuityPromptInput, b: ContinuityPromptInput, imagesInA: number): string {
   return ["SHOT A", continuityPrompt(a), "", "SHOT B", continuityPrompt({ ...b, startAt: imagesInA + 1 })].join("\n");
 }
+
+/** Editor pass §8: one cut, two images (the last frame of the shot before, the first frame of the shot after, both trimmed). */
+export const CUT_PROMPT_VERSION = "cut-v1";
+export const CUT_SYSTEM = `You are a film editor checking ONE cut. Image 1 is the LAST frame of the shot before the cut;
+Image 2 is the FIRST frame of the shot after it, as the audience sees them back to back. Answer four
+questions "yes", "no" or "n/a", each with a reason of at most 15 words. When in doubt, answer the way that
+flags a problem. A change of camera size or angle is NOT a problem by itself: judge what carries across.
+- person: is it the same person (face, hair, outfit, accessories), in a position that follows from Image 1?
+  "n/a" only when nobody is visible in one of the images.
+- place: is it the same place (terrain, landmarks, weather)? "n/a" when the shot list says the place changes.
+- light: do the time of day, light direction and colour carry across (no jump from dawn to noon, no new sun)?
+- direction: does screen direction hold (someone moving or facing left-to-right keeps that direction)?
+  "n/a" when nobody moves or faces a side.
+Reply with JSON only:
+{"person": {"answer": "yes", "reason": "..."}, "place": {...}, "light": {...}, "direction": {...}, "reason": "one line overall"}`;
+
+export function cutPrompt(input: {
+  from: { id: string; action: string; camera?: string; endState?: string };
+  to: { id: string; action: string; camera?: string };
+  timePasses?: boolean;
+}): string {
+  const shot = (s: { id: string; action: string; camera?: string }) => `shot ${s.id}${s.camera ? `, ${s.camera}` : ""}: ${s.action}`;
+  return [
+    `Image 1 = the last frame of ${shot(input.from)}${input.from.endState ? ` (it ends: ${input.from.endState})` : ""}`,
+    `Image 2 = the first frame of ${shot(input.to)}`,
+    input.timePasses ? "The plan says time passes between these shots (a dissolve): light and positions may change; person and place must still match." : "No time passes between these shots: the action continues straight across the cut.",
+  ].join("\n");
+}

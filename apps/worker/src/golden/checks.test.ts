@@ -28,4 +28,18 @@ describe("golden ledger on the Mountain Wanderer fixture", () => {
     expect(ok("reference.asImage")).toBe(false);
     expect(ok("aspect.film")).toBe(false);
   });
+
+  it("editor pass §8: cached cut verdicts add 'cuts continuous: k/n' as a film line, never a lock", async () => {
+    const run = JSON.parse(await readFile(join(dir, "run.json"), "utf8")) as RunRecord;
+    run.cutVerdicts = [
+      { from: "s1", to: "s2", continuous: true, problems: [], reason: "flows" },
+      { from: "s2", to: "s3", continuous: false, problems: ["light: sun jumps up"], reason: "light jumps" },
+    ];
+    const before = (await ledger({ ...run, cutVerdicts: undefined }, dir, { settingOf: async () => "outdoor" })).metrics.locksTotal;
+    const { entries, metrics } = await ledger(run, dir, { settingOf: async () => "outdoor" });
+    const cut = entries.find((e) => e.id === "film.cuts")!;
+    expect(cut.ok).toBe(false);
+    expect(cut.detail).toBe("cuts continuous: 1/2 · s2->s3 light: sun jumps up");
+    expect(metrics.locksTotal).toBe(before);
+  });
 });

@@ -61,6 +61,8 @@ export interface RunRecord {
   /** A2.5 gallery ideas: the gallery video's shot list (from its analysis), thumbnails under gallery/ */
   galleryShots?: { index: number; durationSec: number; size?: string; cameraMove: string; action?: string; file: string }[];
   /** A2.5 film-level judge on the shot list + the keyframes in order (cached) */
+  /** editor pass §8: one verdict per cut of the edited film ("cuts continuous: k/n") */
+  cutVerdicts?: { from: string; to: string; continuous: boolean; problems: string[]; reason: string; model?: string }[];
   filmVerdict?: { story: FilmAnswer; follows: FilmAnswer; removable: FilmAnswer & { shot?: string }; payoff: FilmAnswer; model: string; problems: string[] };
 }
 export interface FilmAnswer { answer: "yes" | "no" | "n/a"; reason: string }

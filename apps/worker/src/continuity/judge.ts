@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { CONTINUITY_PAIR_SYSTEM, CONTINUITY_SYSTEM, continuityPairPrompt, continuityPrompt, FILM_SYSTEM, filmPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
-import { checkContinuityReply, ContinuityReplySchema, filmProblems, FilmReplySchema, scoreShot, type FilmReply, type ShotVerdict } from "@frameloop/shared";
+import { CONTINUITY_PAIR_SYSTEM, CONTINUITY_SYSTEM, continuityPairPrompt, continuityPrompt, CUT_SYSTEM, cutPrompt, FILM_SYSTEM, filmPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
+import { checkContinuityReply, ContinuityReplySchema, CutReplySchema, cutVerdict, filmProblems, FilmReplySchema, scoreShot, type CutVerdict, type FilmReply, type ShotVerdict } from "@frameloop/shared";
 
 export interface JudgeInput {
   frames: Buffer[]; // four frames of the shot (JUDGE_FRAMES)
@@ -166,4 +166,37 @@ export async function judgeFilm(llm: LlmClient, input: { title: string; beats: {
     ...(input.model ? { model: input.model } : {}),
   });
   return { ...value, model, problems: filmProblems(value) };
+}
+
+export interface CutInput {
+  from: { id: string; action: string; camera?: string; endState?: string };
+  to: { id: string; action: string; camera?: string };
+  timePasses?: boolean;
+  last: Buffer; // the last frame of `from` after trimming (cutFrames)
+  first: Buffer; // the first frame of `to` after trimming
+  projectId?: string;
+  model?: string;
+}
+
+/**
+ * Editor pass §8: "does this cut feel continuous?" One vision call per cut, two images.
+ * Built and tested with a fake client; NOT called anywhere yet (wired into the golden run after review).
+ */
+export async function judgeCut(llm: LlmClient, input: CutInput): Promise<CutVerdict> {
+  const { value, model } = await llm.structured(CutReplySchema, {
+    purpose: "continuity",
+    system: CUT_SYSTEM,
+    prompt: cutPrompt(input),
+    images: [input.last, input.first].map((data) => ({ mimeType: "image/png", data })),
+    projectId: input.projectId,
+    ...(input.model ? { model: input.model } : {}),
+  });
+  return cutVerdict(input.from.id, input.to.id, value, model);
+}
+
+/** Every cut of a film, in order (n shots -> n-1 verdicts). */
+export async function judgeCuts(llm: LlmClient, cuts: CutInput[]): Promise<CutVerdict[]> {
+  const out: CutVerdict[] = [];
+  for (const c of cuts) out.push(await judgeCut(llm, c));
+  return out;
 }

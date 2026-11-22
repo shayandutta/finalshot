@@ -197,3 +197,36 @@ export function filmProblems(r: FilmReply): string[] {
   if (r.payoff.answer === "no") out.push(`no payoff: ${r.payoff.reason}`);
   return out;
 }
+
+/**
+ * Editor pass §8 (docs/EDITOR_PASS.md): "do the cuts feel continuous?" One question per cut, shown the
+ * last frame of shot N and the first frame of shot N+1 AFTER trimming. Four yes/no checks (person,
+ * place, light, direction), "n/a" when a check doesn't apply (no person on one side, a deliberate
+ * change of place). A cut is continuous when none is "no". Added to the golden ledger as
+ * `cuts continuous: k/n`.
+ */
+export const CUT_CHECKS = ["person", "place", "light", "direction"] as const;
+export type CutCheckName = (typeof CUT_CHECKS)[number];
+export const CutReplySchema = z.object({
+  person: check, // the same person (face, hair, outfit), in a position that follows from the last frame
+  place: check, // the same place, or a change the plan calls for
+  light: check, // the same time of day, light direction and colour
+  direction: check, // screen direction kept (moving / facing the same way across the cut)
+  reason: z.string().min(1).max(200),
+});
+export type CutReply = z.infer<typeof CutReplySchema>;
+export interface CutVerdict extends CutReply { from: string; to: string; continuous: boolean; problems: string[]; model?: string }
+
+/** The failed checks of one cut, as short problems; [] = the cut is continuous. */
+export function cutProblems(r: CutReply): string[] {
+  return CUT_CHECKS.filter((c) => r[c].answer === "no").map((c) => `${c}: ${r[c].reason}`);
+}
+export function cutVerdict(from: string, to: string, r: CutReply, model?: string): CutVerdict {
+  const problems = cutProblems(r);
+  return { ...r, from, to, continuous: problems.length === 0, problems, ...(model ? { model } : {}) };
+}
+/** "cuts continuous: k/n" for the golden ledger. */
+export function cutsSummary(verdicts: Pick<CutVerdict, "continuous">[]): { passed: number; total: number; label: string } {
+  const passed = verdicts.filter((v) => v.continuous).length;
+  return { passed, total: verdicts.length, label: `cuts continuous: ${passed}/${verdicts.length}` };
+}
