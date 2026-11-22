@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { CONTINUITY_PAIR_SYSTEM, CONTINUITY_SYSTEM, continuityPairPrompt, continuityPrompt, CUT_SYSTEM, cutPrompt, FILM_SYSTEM, filmPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
-import { checkContinuityReply, ContinuityReplySchema, CutReplySchema, cutVerdict, filmProblems, FilmReplySchema, scoreShot, type CutVerdict, type FilmReply, type ShotVerdict } from "@frameloop/shared";
+import { CLIP_CHECK_SYSTEM, clipCheckPrompt, CONTINUITY_PAIR_SYSTEM, CONTINUITY_SYSTEM, continuityPairPrompt, continuityPrompt, CUT_SYSTEM, cutPrompt, FILM_SYSTEM, filmPrompt, PICK_SYSTEM, pickPrompt, type LlmClient } from "@frameloop/llm";
+import { applyClipCheck, checkClipReply, checkContinuityReply, ClipReplySchema, ContinuityReplySchema, CutReplySchema, cutVerdict, filmProblems, FilmReplySchema, scoreShot, type ClipPlan, type ClipResult, type CutVerdict, type FilmReply, type ShotVerdict } from "@frameloop/shared";
 
 export interface JudgeInput {
   frames: Buffer[]; // four frames of the shot (JUDGE_FRAMES)
@@ -25,6 +25,7 @@ export interface JudgeInput {
   priorState?: string; // what earlier shots at this place left behind
   crowd?: boolean; // bystanders belong in the place
   objects?: string[]; // hero objects the shot plans, one of each ("Red Door: ..."): the judge counts them
+  clip?: ClipPlan & { fractions?: number[] }; // the frames come from ONE video clip: bodies checked over time (clipCheck)
 }
 
 /** Frames sampled per shot: start, one third, two thirds, end. */
@@ -63,7 +64,7 @@ function judgeParts(input: JudgeInput) {
   return { images, prompt };
 }
 
-export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<ShotVerdict> {
+export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<ShotVerdict & { clip?: ClipResult }> {
   const { images, prompt } = judgeParts(input);
   const { value, model } = await llm.structured(ContinuityReplySchema, {
     purpose: "continuity",
@@ -74,7 +75,26 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
     ...(input.model ? { model: input.model } : {}),
     check: checkContinuityReply,
   });
-  return { ...scoreShot(value, { photographic: true }), model }; // Q4 adds the look lock; photographic is the default
+  const verdict = { ...scoreShot(value, { photographic: true }), model }; // Q4 adds the look lock; photographic is the default
+  return input.clip ? judgeClipOverTime(llm, input, input.clip, verdict) : verdict;
+}
+
+/**
+ * A clip (item 4): a second call with ONLY its frames, no references and no plan names (flash-lite copied the
+ * planned animal's name into every frame when the check rode in the continuity call). Code compares the frames.
+ */
+export async function judgeClipOverTime(llm: LlmClient, input: Pick<JudgeInput, "frames" | "projectId" | "model">, clip: NonNullable<JudgeInput["clip"]>, verdict: ShotVerdict): Promise<ShotVerdict & { clip: ClipResult }> {
+  const frames = input.frames.length;
+  const { value, model } = await llm.structured(ClipReplySchema, {
+    purpose: "continuity",
+    system: CLIP_CHECK_SYSTEM,
+    prompt: clipCheckPrompt({ frames, ...(clip.fractions ? { fractions: clip.fractions } : {}) }),
+    images: input.frames.map((data) => ({ mimeType: "image/png", data })),
+    projectId: input.projectId,
+    ...(input.model ? { model: input.model } : {}),
+    check: (v) => checkClipReply(v, frames),
+  });
+  return applyClipCheck(verdict, value, { ...clip, frames }, model);
 }
 
 const OVERLOADED = /\b503\b|UNAVAILABLE|high demand|overloaded/i;

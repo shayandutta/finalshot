@@ -6,7 +6,7 @@ import { budgetHooks, createTransport, LlmClient } from "@frameloop/llm";
 import type { ShotVerdict } from "@frameloop/shared";
 import { describe, expect, it } from "vitest";
 import { CLIP_FRAMES, clipFailed, clipJudgeInput, type ClipJudgeContext } from "./clipCheck";
-import { judgeShot, judgeWithRetry } from "./judge";
+import { judgeClipOverTime, judgeShot, judgeWithRetry } from "./judge";
 
 /**
  * LIVE clip regressions (Desert Sunset review, item 4, 2026-11-22): real clip frames the clip check passed although
@@ -17,11 +17,15 @@ import { judgeShot, judgeWithRetry } from "./judge";
  * Opt-in only (free Gemini quota): LIVE_TESTS=1 + GEMINI_API_KEY. Never Claude: the transport is Gemini only and
  * every call pins its model. One judge call per case per model (more only on repairs / 503s).
  *   CLIP_MODELS=gemini-3.5-flash-lite   CLIP_CASES=desert-sunset/sh7,desert-sunset/sh8   (narrow a run)
+ *   CLIP_ONLY=1: only the clip-over-time call (1 call per case instead of 2)
  * Asserted: every case with expect "fail" fails the clip check (clipFailed). "context" cases are recorded only.
  */
 const real = process.env.LIVE_TESTS === "1" && !!process.env.GEMINI_API_KEY;
 const dir = resolve(process.cwd(), "../../evals/judge/regressions");
 const run = promisify(execFile);
+const clipOnly = process.env.CLIP_ONLY === "1";
+/** A neutral continuity verdict: in CLIP_ONLY runs the clip check alone decides. */
+const GREEN: ShotVerdict = { score: "green", sameFace: 10, outfitMatches: true, settingConsistent: true, reason: "consistent", medium: "photograph", criteria: { identity: 10, outfit: 10, setting: 10, style: 10, realism: 10, anatomy: 10, artifacts: 10 }, people: 1, samePersonRepeated: false };
 
 interface Case {
   id: string; clip: string; expect?: "fail"; context?: boolean; why: string;
@@ -63,7 +67,9 @@ describe.skipIf(!real)("clip regressions, Desert Sunset (real Gemini, free tier)
       const asserted = c.expect === "fail" && !c.context;
       let v: ShotVerdict;
       try {
-        v = await judgeWithRetry(() => judgeShot(llm, input));
+        // CLIP_ONLY=1: only the clip-over-time call (1 call per case, under the free quota). Sound for "must fail":
+        // the continuity call can only add problems; a hard clip problem makes the verdict red on its own.
+        v = await judgeWithRetry(() => (clipOnly && input.clip ? judgeClipOverTime(llm, input, input.clip, GREEN) : judgeShot(llm, input)));
       } catch (err) {
         const msg = String((err as Error).message).slice(0, 200);
         rows.push({ case: c.id, model, frames: frameFiles, asserted: false, unavailable: msg });
@@ -79,7 +85,7 @@ describe.skipIf(!real)("clip regressions, Desert Sunset (real Gemini, free tier)
     const out = resolve(process.cwd(), "../../out/judge-regressions");
     await mkdir(out, { recursive: true });
     const file = join(out, `clips-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
-    await writeFile(file, JSON.stringify({ calls, models, rows }, null, 2));
+    await writeFile(file, JSON.stringify({ calls, clipOnly, models, rows }, null, 2));
     console.log(`judge calls answered: ${calls} · unavailable: ${rows.filter((r) => r.unavailable).length} · results: ${file}`);
     expect(rows.filter((r) => r.asserted && r.ok === false).map((r) => `${r.case} · ${r.model} · ${r.score}: ${r.reason}`)).toEqual([]);
   }, 3_600_000);

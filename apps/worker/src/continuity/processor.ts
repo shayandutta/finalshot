@@ -1,5 +1,5 @@
-import { CONTINUITY_PROMPT_VERSION, QuotaExceededError } from "@frameloop/llm";
-import { applyKeyframeCheck, type ShotVerdict } from "@frameloop/shared";
+import { CLIP_CHECK_VERSION, CONTINUITY_PROMPT_VERSION, QuotaExceededError } from "@frameloop/llm";
+import { applyKeyframeCheck, judgedBy, type ClipResult, type ShotVerdict } from "@frameloop/shared";
 import { sha256 } from "@frameloop/shared/hash";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
@@ -13,14 +13,96 @@ import { fullError } from "../generation/finalize";
 /** How long to wait before retrying when the free LLM quota is used up. */
 export const QUOTA_RETRY_MS = 30 * 60_000;
 
+/** Stored on every clip verdict and part of its cache key: the continuity prompt + the clip check prompt. */
+export const CLIP_JUDGE_VERSION = `${CONTINUITY_PROMPT_VERSION}+${CLIP_CHECK_VERSION}`;
+
+export interface ClipCheck {
+  verdict: ShotVerdict & { clip?: ClipResult };
+  cacheKey: string;
+  framesKeys: string[];
+  cached: boolean;
+  judgedBy: string;
+}
+
 /**
- * Continuity checker (SPEC §6.3):
- * 1. 4 frames (start, 1/3, 2/3, end) -> MinIO
- * 2. references from the DAG (character sheets, location)
- * 3. cache key = sha256(frames + references + prompt version); hit -> reuse verdict, no LLM call
- * 4. one vision call per shot -> per-frame verdicts -> green / amber / red
- * 5. store + publish so the badge appears
+ * One clip's check (SPEC §6.3 + Desert Sunset item 4), shared by the continuity job and the CLIP_RETAKE path:
+ * 1. 5 frames (start, 25%, 50%, 75%, end) -> MinIO
+ * 2. references from the DAG (character sheets: people and animals; location)
+ * 3. cache key = sha256(frames + references + prompt versions); hit -> reuse verdict, no LLM call
+ * 4. one vision call: the continuity questions + the bodies over time -> green / amber / red
+ * 5. the programmatic first/last-frame check against the keyframe
+ * Nothing is stored here; the caller stores the result (clipResultData).
  */
+export async function checkClip(deps: Deps, args: { projectId: string; videoNodeId: string; video: Buffer; jobId: string }): Promise<ClipCheck> {
+  const { prisma, storage } = deps;
+  const frames = await extractFrames(args.video, CLIP_FRAMES);
+  const framesKeys = await Promise.all(
+    frames.map(async (bytes, i) => {
+      const key = `projects/${args.projectId}/nodes/${args.videoNodeId}/continuity/${args.jobId}-f${i + 1}.png`;
+      await storage.put(key, bytes, "image/png");
+      return key;
+    }),
+  );
+
+  const refs = await loadReferences(prisma, args.videoNodeId);
+  const refNodes = [...refs.characters, ...(refs.location ? [refs.location] : [])];
+  const missing = refNodes.find((n) => !n.outputKey);
+  if (missing) throw new Error(`reference ${missing.type} ${missing.id} has no image yet`);
+  const refImages = await Promise.all(refNodes.map((n) => storage.get(n.outputKey!)));
+  // continuity ACROSS shots: the keyframes of up to 2 other shots of this film (the first ones, then the nearest)
+  const siblings = await prisma.node.findMany({
+    where: { projectId: args.projectId, type: "shot_keyframe", outputKey: { not: null }, id: { not: refs.keyframe.id } },
+    orderBy: { createdAt: "asc" }, take: 2, select: { outputKey: true },
+  });
+  const otherShots = await Promise.all(siblings.map((n) => storage.get(n.outputKey!)));
+
+  const cacheKey = sha256(Buffer.concat([...frames, ...refImages, ...otherShots, Buffer.from(CLIP_JUDGE_VERSION)]));
+  const cached = await prisma.continuityResult.findFirst({ where: { cacheKey }, orderBy: { createdAt: "desc" } });
+
+  let verdict: ShotVerdict & { clip?: ClipResult };
+  if (cached) {
+    const criteria = cached.criteria as unknown as ShotVerdict["criteria"] & { clip?: ClipResult };
+    verdict = {
+      score: cached.score, sameFace: cached.sameFace, outfitMatches: cached.outfitMatches, settingConsistent: cached.settingConsistent, reason: cached.reason,
+      medium: (cached.medium ?? "photograph") as ShotVerdict["medium"], criteria,
+      people: 1, samePersonRepeated: false, // not stored for clips; the keyframe gate checks them
+      model: cached.judgeModel ?? undefined,
+      ...(criteria?.clip ? { clip: criteria.clip } : {}),
+    };
+  } else {
+    const p = (n: { params: unknown }) => n.params as Record<string, string>;
+    verdict = await judgeShot(deps.llm, clipJudgeInput({
+      frames,
+      keyframe: { params: p(refs.keyframe) },
+      sheets: refs.characters.map((c, i) => ({ params: p(c), image: refImages[i]! })),
+      ...(refs.location ? { location: { params: p(refs.location), image: refImages[refs.characters.length]! } } : {}),
+      otherShots,
+      projectId: args.projectId,
+    }));
+  }
+
+  // programmatic first/last-frame check against the keyframe (free, no LLM)
+  if (refs.keyframe.outputKey) {
+    const sim = await keyframeSimilarity(args.video, await storage.get(refs.keyframe.outputKey)).catch(() => null);
+    if (sim) verdict = { ...applyKeyframeCheck(verdict, sim), ...(verdict.clip ? { clip: verdict.clip } : {}) };
+  }
+  return { verdict, cacheKey, framesKeys, cached: !!cached, judgedBy: judgedBy(verdict.model) };
+}
+
+/** The ContinuityResult row of one clip check (the verdict, which model judged it, which prompt versions). */
+export function clipResultData(nodeId: string, jobId: string, c: ClipCheck) {
+  return { nodeId, jobId, cacheKey: c.cacheKey, framesKeys: c.framesKeys, ...stored(c.verdict), judgeVersion: CLIP_JUDGE_VERSION };
+}
+
+/** What a job record keeps about a clip check (item 8): who judged, with which prompts, on which frames. */
+export function clipJudgeRecord(c: ClipCheck) {
+  return {
+    judgedBy: c.judgedBy, judgeModel: c.verdict.model ?? null, judgeVersion: CLIP_JUDGE_VERSION, frames: CLIP_FRAMES, cached: c.cached,
+    score: c.verdict.score, reason: c.verdict.reason, ...(c.verdict.clip ? { clipProblems: c.verdict.clip.hard } : {}),
+  };
+}
+
+/** The continuity job: check the node's current clip, store the verdict, publish the badge. */
 export async function processContinuity(deps: Deps, jobId: string): Promise<ShotVerdict | null> {
   const { prisma, storage } = deps;
   const job = await prisma.job.findUnique({ where: { id: jobId }, include: { node: true } });
@@ -30,62 +112,16 @@ export async function processContinuity(deps: Deps, jobId: string): Promise<Shot
 
   await prisma.job.update({ where: { id: jobId }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
 
-  const frames = await extractFrames(await storage.get(job.node.outputKey), CLIP_FRAMES);
-  const framesKeys = await Promise.all(
-    frames.map(async (bytes, i) => {
-      const key = `projects/${job.projectId}/nodes/${job.nodeId}/continuity/${jobId}-f${i + 1}.png`;
-      await storage.put(key, bytes, "image/png");
-      return key;
-    }),
-  );
-
-  const refs = await loadReferences(prisma, job.nodeId);
-  const refNodes = [...refs.characters, ...(refs.location ? [refs.location] : [])];
-  const missing = refNodes.find((n) => !n.outputKey);
-  if (missing) throw new Error(`reference ${missing.type} ${missing.id} has no image yet`);
-  const refImages = await Promise.all(refNodes.map((n) => storage.get(n.outputKey!)));
-  // continuity ACROSS shots: the keyframes of up to 2 other shots of this film (the first ones, then the nearest)
-  const siblings = await prisma.node.findMany({
-    where: { projectId: job.projectId, type: "shot_keyframe", outputKey: { not: null }, id: { not: refs.keyframe.id } },
-    orderBy: { createdAt: "asc" }, take: 2, select: { outputKey: true },
-  });
-  const otherShots = await Promise.all(siblings.map((n) => storage.get(n.outputKey!)));
-
-  const cacheKey = sha256(Buffer.concat([...frames, ...refImages, ...otherShots, Buffer.from(CONTINUITY_PROMPT_VERSION)]));
-  const cached = await prisma.continuityResult.findFirst({ where: { cacheKey }, orderBy: { createdAt: "desc" } });
-
-  let verdict: ShotVerdict;
-  if (cached) {
-    verdict = {
-      score: cached.score, sameFace: cached.sameFace, outfitMatches: cached.outfitMatches, settingConsistent: cached.settingConsistent, reason: cached.reason,
-      medium: (cached.medium ?? "photograph") as ShotVerdict["medium"], criteria: cached.criteria as unknown as ShotVerdict["criteria"],
-      people: 1, samePersonRepeated: false, // not stored for clips; the keyframe gate checks them
-      model: cached.judgeModel ?? undefined,
-    };
-    log.info({ cacheKey }, "continuity cache hit, no LLM call");
-  } else {
-    const p = (n: { params: unknown }) => n.params as Record<string, string>;
-    verdict = await judgeShot(deps.llm, clipJudgeInput({
-      frames,
-      keyframe: { params: p(refs.keyframe) },
-      sheets: refs.characters.map((c, i) => ({ params: p(c), image: refImages[i]! })),
-      ...(refs.location ? { location: { params: p(refs.location), image: refImages[refs.characters.length]! } } : {}),
-      otherShots,
-      projectId: job.projectId,
-    }));
-  }
-
-  // programmatic first/last-frame check against the keyframe (free, no LLM)
-  if (refs.keyframe.outputKey) {
-    const sim = await keyframeSimilarity(await storage.get(job.node.outputKey), await storage.get(refs.keyframe.outputKey)).catch(() => null);
-    if (sim) verdict = applyKeyframeCheck(verdict, sim);
-  }
+  const check = await checkClip(deps, { projectId: job.projectId, videoNodeId: job.nodeId, video: await storage.get(job.node.outputKey), jobId });
+  const { verdict } = check;
+  if (check.cached) log.info({ cacheKey: check.cacheKey, judgedBy: check.judgedBy }, "continuity cache hit, no LLM call");
 
   await prisma.$transaction([
-    prisma.continuityResult.create({ data: { nodeId: job.nodeId, jobId, cacheKey, framesKeys, ...stored(verdict), judgeVersion: CONTINUITY_PROMPT_VERSION } }),
-    prisma.job.update({ where: { id: jobId }, data: { status: "succeeded", finishedAt: new Date(), costActual: 0, error: null } }),
+    prisma.continuityResult.create({ data: clipResultData(job.nodeId, jobId, check) }),
+    // item 8: the job record says which model judged the clip
+    prisma.job.update({ where: { id: jobId }, data: { status: "succeeded", finishedAt: new Date(), costActual: 0, error: null, request: clipJudgeRecord(check) as never } }),
   ]);
-  log.info({ score: verdict.score, sameFace: verdict.sameFace, cached: Boolean(cached) }, "continuity checked");
+  log.info({ score: verdict.score, sameFace: verdict.sameFace, cached: check.cached, judgedBy: check.judgedBy, judgeVersion: CLIP_JUDGE_VERSION, clipProblems: verdict.clip?.hard ?? [] }, `continuity checked (judged by ${check.judgedBy})`);
   await publish(deps.redis, {
     projectId: job.projectId, nodeId: job.nodeId, jobId, status: job.node.status,
     continuity: { score: verdict.score, reason: verdict.reason },
@@ -125,9 +161,9 @@ export async function handleContinuity(deps: Deps, bull: BullJob<{ jobId: string
 }
 
 /** The verdict fields that have columns (people counts only matter to the keyframe gate). */
-function stored(v: ShotVerdict) {
-  // only real columns go to Prisma: accessories (and any other verdict extra) live in the criteria JSON.
-  // (Ridge at Dawn, 2026-11-21: "Unknown argument `accessories`" lost 2 of 3 clip checks)
-  const { people: _p, samePersonRepeated: _s, model, checks, interior: _i, shotMatch: _m, accessories, ...rest } = v;
-  return { ...rest, criteria: { ...rest.criteria, ...(checks ? { checks } : {}), ...(accessories ? { accessories } : {}) } as never, judgeModel: model ?? null };
+export function stored(v: ShotVerdict & { clip?: ClipResult }) {
+  // only real columns go to Prisma: accessories, objects, the clip check (and any other verdict extra) live in the
+  // criteria JSON. (Ridge at Dawn, 2026-11-21: "Unknown argument `accessories`" lost 2 of 3 clip checks)
+  const { people: _p, samePersonRepeated: _s, model, checks, interior: _i, shotMatch: _m, accessories, objects, clip, ...rest } = v;
+  return { ...rest, criteria: { ...rest.criteria, ...(checks ? { checks } : {}), ...(accessories ? { accessories } : {}), ...(objects ? { objects } : {}), ...(clip ? { clip } : {}) } as never, judgeModel: model ?? null };
 }

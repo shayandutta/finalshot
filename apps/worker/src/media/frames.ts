@@ -30,8 +30,22 @@ export async function probeVideo(video: Buffer): Promise<{ width: number; height
   }
 }
 
+/** The last instant a frame is asked for: this far before the clip's end (a seek AT the end gives no frame). */
+export const END_MARGIN_SEC = 0.1;
+
 /**
- * Grab PNG frames at the given fractions of the video (SPEC §6.3: 25% and 75%).
+ * Pure: the timestamps (seconds) for frames at the given fractions of a clip. Fractions are clamped to 0..1; the end
+ * is pulled back by END_MARGIN_SEC (never below 0), so 1 means "the last frame". A clip shorter than the margin gives
+ * every frame at 0 (the same first frame N times: still N frames, in order).
+ */
+export function frameTimes(duration: number, fractions: number[]): number[] {
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error(`could not sample frames: bad duration ${duration}`);
+  const last = Math.max(0, duration - END_MARGIN_SEC);
+  return fractions.map((f) => Math.round(Math.min(last, Math.max(0, Math.min(1, f)) * duration) * 1000) / 1000);
+}
+
+/**
+ * Grab PNG frames at the given fractions of the video (SPEC §6.3: 25% and 75%; the clip check: 0/25/50/75/100%).
  * Works in a temp folder that is always cleaned up.
  */
 export async function extractFrames(video: Buffer, fractions: number[]): Promise<Buffer[]> {
@@ -40,16 +54,17 @@ export async function extractFrames(video: Buffer, fractions: number[]): Promise
     const input = join(dir, "in.mp4");
     await writeFile(input, video);
     const duration = await probeDuration(input);
+    const times = frameTimes(duration, fractions);
     const frames: Buffer[] = [];
-    for (const [i, f] of fractions.entries()) {
+    for (const [i, t] of times.entries()) {
       const out = join(dir, `f${i}.png`);
       // -ss before -i seeks fast; one frame out. Near the end of a short clip the seek can land
       // past the last frame (no output), so step back until a frame comes out.
-      let at = duration * f;
+      let at = t;
       for (let tries = 0; ; tries++) {
         await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-ss", Math.max(0, at).toFixed(3), "-i", input, "-frames:v", "1", out]);
         if (existsSync(out)) break;
-        if (tries >= 5 || at <= 0) throw new Error(`no frame at ${(duration * f).toFixed(2)}s of a ${duration.toFixed(2)}s video`);
+        if (tries >= 5 || at <= 0) throw new Error(`no frame at ${t.toFixed(2)}s of a ${duration.toFixed(2)}s video`);
         at -= Math.max(0.05, duration * 0.05);
       }
       frames.push(await readFile(out));
