@@ -1,12 +1,13 @@
 import { CONTINUITY_PROMPT_VERSION, QuotaExceededError } from "@frameloop/llm";
-import { applyKeyframeCheck, asksForCameraLook, type ShotVerdict } from "@frameloop/shared";
+import { applyKeyframeCheck, type ShotVerdict } from "@frameloop/shared";
 import { sha256 } from "@frameloop/shared/hash";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { extractFrames, keyframeSimilarity } from "../media/frames";
-import { JUDGE_FRAMES, judgeShot } from "./judge";
+import { judgeShot } from "./judge";
 import { loadReferences } from "./references";
+import { CLIP_FRAMES, clipJudgeInput } from "./clipCheck";
 import { fullError } from "../generation/finalize";
 
 /** How long to wait before retrying when the free LLM quota is used up. */
@@ -29,7 +30,7 @@ export async function processContinuity(deps: Deps, jobId: string): Promise<Shot
 
   await prisma.job.update({ where: { id: jobId }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
 
-  const frames = await extractFrames(await storage.get(job.node.outputKey), JUDGE_FRAMES);
+  const frames = await extractFrames(await storage.get(job.node.outputKey), CLIP_FRAMES);
   const framesKeys = await Promise.all(
     frames.map(async (bytes, i) => {
       const key = `projects/${job.projectId}/nodes/${job.nodeId}/continuity/${jobId}-f${i + 1}.png`;
@@ -64,18 +65,14 @@ export async function processContinuity(deps: Deps, jobId: string): Promise<Shot
     log.info({ cacheKey }, "continuity cache hit, no LLM call");
   } else {
     const p = (n: { params: unknown }) => n.params as Record<string, string>;
-    verdict = await judgeShot(deps.llm, {
+    verdict = await judgeShot(deps.llm, clipJudgeInput({
       frames,
-      sheets: refImages.slice(0, refs.characters.length),
-      location: refs.location ? refImages[refs.characters.length] : undefined,
-      characters: refs.characters.map((c) => p(c).description ?? ""),
-      locationText: refs.location ? p(refs.location).description : undefined,
-      action: p(refs.keyframe).action ?? "",
+      keyframe: { params: p(refs.keyframe) },
+      sheets: refs.characters.map((c, i) => ({ params: p(c), image: refImages[i]! })),
+      ...(refs.location ? { location: { params: p(refs.location), image: refImages[refs.characters.length]! } } : {}),
       otherShots,
-      // the clip is judged on gaze too (Ridge at Dawn s3: the keyframe looked away, the clip grinned into the lens)
-      ...(refs.characters.length && !asksForCameraLook(`${p(refs.keyframe).firstFrame ?? ""} ${p(refs.keyframe).action ?? ""}`) ? { gaze: "nobody looks into the camera" } : {}),
       projectId: job.projectId,
-    });
+    }));
   }
 
   // programmatic first/last-frame check against the keyframe (free, no LLM)

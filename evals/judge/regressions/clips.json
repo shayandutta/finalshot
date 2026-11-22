@@ -1,0 +1,59 @@
+{
+ "source": "Desert Sunset (project cmwrqo3uf0006unuyfp75dw7t, 2026-11-22): clip frames from out/desert-sunset/before/clip-sh*.mp4 (our own generated, fictional). clip-shN-fP.jpg = the frame at P% of the clip (f0/f25/f50/f75/f100: the 5-frame sample; f2/f33/f66/f98: the 4 frames the clip check sampled before, extracted like extractFrames does: -ss duration*P/100). References: ref-1 = Rider (person), ref-3 = Camel (animal; the film's real sheet, which has two heads), place-1 = the location; kf-sh1/kf-sh2 = the film's first two keyframes (the processor sends them as 'other shots').",
+ "plan": {
+  "characters": [{ "id": "c1", "name": "Rider", "kind": "person" }],
+  "subjects": [{ "id": "s1", "name": "Camel", "kind": "animal" }]
+ },
+ "models": ["gemini-3.5-flash-lite"],
+ "cases": [
+  {
+   "id": "desert-sunset/sh5",
+   "clip": "desert-sunset/clip-sh5",
+   "keyframe": { "params": { "action": "The camel paces forward rhythmically while carrying the rider across the dune.", "firstFrame": "Medium shot, eye-level, left third; the rider and camel walking forward along the undulating ridge line.", "people": 1, "camera": "medium" } },
+   "sheets": [
+    { "file": "ref-1.jpg", "kind": "person", "description": "Rider: A solitary traveler traversing the dunes. Face: Weathered profile with a sharp jawline and dark skin. Hair: Hidden beneath a turban. Build: Lean and athletic. Outfit: A loose desert tunic in tan cotton, and dark trousers. Footwear: Leather desert boots. Always wearing: a vibrant red turban." },
+    { "file": "ref-3.jpg", "kind": "animal", "description": "Camel: A sturdy single-humped camel carrying the rider." }
+   ],
+   "location": { "file": "place-1.jpg", "description": "Thar Desert Dunes: Tall, rolling ridges of fine sand stretching to the horizon under a vast open sky." },
+   "otherShots": ["desert-sunset/kf-sh1.jpg", "desert-sunset/kf-sh2.jpg"],
+   "context": true,
+   "why": "Context (recorded only): planned 'camel carrying the rider'; the keyframe already shows the rider walking BESIDE the camel (keyframe layer)."
+  },
+  {
+   "id": "desert-sunset/sh6",
+   "clip": "desert-sunset/clip-sh6",
+   "keyframe": { "params": { "action": "The fiery sun dips lower, finally touching the horizon line in a burst of twilight light.", "firstFrame": "Wide shot, low angle, center frame; the vast expanse of dune ridges under the vibrant sky.", "people": 0, "camera": "wide" } },
+   "sheets": [],
+   "location": { "file": "place-1.jpg", "description": "Thar Desert Dunes: Tall, rolling ridges of fine sand stretching to the horizon under a vast open sky." },
+   "otherShots": ["desert-sunset/kf-sh1.jpg", "desert-sunset/kf-sh2.jpg"],
+   "context": true,
+   "why": "Context (recorded only): planned as an empty landscape (characterIds [], subjectIds []); the keyframe added a camel (keyframe layer)."
+  },
+  {
+   "id": "desert-sunset/sh7",
+   "clip": "desert-sunset/clip-sh7",
+   "keyframe": { "params": { "action": "The rider gazes steadily ahead into the desert expanse.", "firstFrame": "Close shot, eye-level, center frame; the profile of the rider looking forward with the red turban framing the face.", "people": 1, "camera": "close" } },
+   "sheets": [
+    { "file": "ref-1.jpg", "kind": "person", "description": "Rider: A solitary traveler traversing the dunes. Face: Weathered profile with a sharp jawline and dark skin. Hair: Hidden beneath a turban. Build: Lean and athletic. Outfit: A loose desert tunic in tan cotton, and dark trousers. Footwear: Leather desert boots. Always wearing: a vibrant red turban." },
+    { "file": "ref-3.jpg", "kind": "animal", "description": "Camel: A sturdy single-humped camel carrying the rider." }
+   ],
+   "location": { "file": "place-1.jpg", "description": "Thar Desert Dunes: Tall, rolling ridges of fine sand stretching to the horizon under a vast open sky." },
+   "otherShots": ["desert-sunset/kf-sh1.jpg", "desert-sunset/kf-sh2.jpg"],
+   "expect": "fail",
+   "why": "MUST FAIL (Shayan's review, item 4): the animal's head behind the rider turns into another kind of animal's head mid-clip; at the end the rider also looks into the lens."
+  },
+  {
+   "id": "desert-sunset/sh8",
+   "clip": "desert-sunset/clip-sh8",
+   "keyframe": { "params": { "action": "The pair walks deeper into the twilight landscape, shrinking against the massive scale of the dunes.", "firstFrame": "Wide shot, high angle, center frame; the silhouette of the rider and camel seen far away on the ridge.", "people": 1, "camera": "wide" } },
+   "sheets": [
+    { "file": "ref-1.jpg", "kind": "person", "description": "Rider: A solitary traveler traversing the dunes. Face: Weathered profile with a sharp jawline and dark skin. Hair: Hidden beneath a turban. Build: Lean and athletic. Outfit: A loose desert tunic in tan cotton, and dark trousers. Footwear: Leather desert boots. Always wearing: a vibrant red turban." },
+    { "file": "ref-3.jpg", "kind": "animal", "description": "Camel: A sturdy single-humped camel carrying the rider." }
+   ],
+   "location": { "file": "place-1.jpg", "description": "Thar Desert Dunes: Tall, rolling ridges of fine sand stretching to the horizon under a vast open sky." },
+   "otherShots": ["desert-sunset/kf-sh1.jpg", "desert-sunset/kf-sh2.jpg"],
+   "expect": "fail",
+   "why": "MUST FAIL (Shayan's review, item 4): the rider on the animal splits into two people walking side by side, one with the animal's legs."
+  }
+ ]
+}
