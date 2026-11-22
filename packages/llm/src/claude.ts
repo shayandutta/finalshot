@@ -200,6 +200,19 @@ export class FallbackTransport implements LlmTransport {
       try {
         return await this.fallback.complete({ ...req, model: undefined, quickFail: undefined });
       } catch (fallbackErr) {
+        // Gemini was only overloaded (503, not quota) and the fallback can't run (capped / out / no credit):
+        // wait the overload out on Gemini's own backoff (30 s, 2 min, 5 min) instead of failing the plan
+        const overloadOnly = !(err instanceof QuotaExceededError) && ((err as { status?: number })?.status === 503 || /"status"\s*:\s*"UNAVAILABLE"|high demand|overloaded/i.test(why));
+        const fallbackOut = fallbackErr instanceof BudgetExceededError || fallbackErr instanceof QuotaExceededError;
+        if (overloadOnly && fallbackOut) {
+          this.onFallback?.(req.purpose, `fallback unavailable (${String((fallbackErr as Error).message).slice(0, 120)}); retrying Gemini with backoff`);
+          try {
+            return await this.primary.complete({ ...req, quickFail: undefined });
+          } catch (retryErr) {
+            if (retryErr instanceof Error) retryErr.message = `Gemini stayed unavailable after backoff (${retryErr.message.slice(0, 200)}); fallback: ${(fallbackErr as Error).message}`;
+            throw retryErr;
+          }
+        }
         // say BOTH reasons: "Claude capped" alone hides that Gemini is the one that is out (same error class kept)
         if (fallbackErr instanceof Error) fallbackErr.message = `Gemini is unavailable (${why}) and the fallback failed: ${fallbackErr.message}`;
         throw fallbackErr;

@@ -119,6 +119,25 @@ describe("quota fallback: Gemini first, Claude when Gemini is out of quota or ov
     expect(err.message).toMatch(/Claude daily cap reached \(all projects, today, CLAUDE_MAX_USD\): \$4.1940 of \$0.5/);
     expect(err.message).not.toMatch(/for this project/);
   });
+  it("Gemini 503 + Claude capped: retries Gemini WITHOUT quickFail (its own backoff) and returns its answer", async () => {
+    const asked: unknown[] = [];
+    let n = 0;
+    const t = new FallbackTransport(
+      { name: "gemini", complete: async (r) => { asked.push(r.quickFail); if (n++ === 0) throw Object.assign(new Error('{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}'), { status: 503 }); return reply("gemini-3.5-flash-lite"); } },
+      new ClaudeTransport({ model: "claude-sonnet-5-5", client: fake([{}]).client, capUsd: 0.5, spentUsd: () => 4.194 }),
+    );
+    expect((await t.complete(req)).model).toBe("gemini-3.5-flash-lite");
+    expect(asked).toEqual([true, undefined]);
+  });
+  it("Gemini QUOTA + Claude capped: no Gemini retry (the model is out until the reset)", async () => {
+    let calls = 0;
+    const t = new FallbackTransport(
+      { name: "gemini", complete: async () => { calls++; throw new QuotaExceededError("gemini-3.5-flash is out until 2026-11-23T08:00 UTC: daily quota"); } },
+      new ClaudeTransport({ model: "claude-sonnet-5-5", client: fake([{}]).client, capUsd: 0.5, spentUsd: () => 4.194 }),
+    );
+    await expect(t.complete(req)).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(calls).toBe(1);
+  });
   it("any other error is thrown, never hidden by the fallback", async () => {
     const t = new FallbackTransport({ name: "gemini", complete: async () => { throw new Error("400 bad request"); } }, { name: "claude", complete: async () => reply("claude") });
     await expect(t.complete(req)).rejects.toThrow(/400/);
