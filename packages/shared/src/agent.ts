@@ -66,6 +66,7 @@ export interface ChatMessage {
   attachments?: { id: string; url?: string }[];
   inputKind?: "script"; // the first message is a full script (ViMax Script2Video), not an idea
   referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; // A2.5
+  planner?: "claude"; // this session plans on Claude (the planner A/B); default = the server's planner
   steps?: StepState[];
   summary?: string; // "Planned in 11s · 4 shots"
   plan?: ShotList;
@@ -97,12 +98,14 @@ export const SessionCreateBody = z.object({
   // A2.5: an uploaded reference video and what to copy from it (never people's likeness, logos or text)
   referenceVideo: z.object({ assetId: z.string(), role: z.enum(["structure", "style", "motion"]) }).optional(),
   attachmentIds: z.array(z.string()).max(4).default([]),
+  // the planner A/B (2026-11-22): plan this session on Claude; needs ANTHROPIC_API_KEY on the server
+  planner: z.enum(["claude"]).optional(),
   videoModel: z.enum(["modal:wan22", "modal:ltx2", "kaggle:wan2.2-ti2v-5b"]).optional(), // the picker; empty = the default
   // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true, planner: true }).partial({ fictional: true });
 
 /** Credits the plan will cost once generated (same table the jobs use). */
 export function estimatePlanCredits(plan: ShotList): number {

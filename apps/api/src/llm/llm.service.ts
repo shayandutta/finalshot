@@ -11,6 +11,8 @@ import { PrismaService } from "../prisma.service";
 @Injectable()
 export class LlmService {
   readonly client: LlmClient;
+  /** planning on Claude (story, script, shot list, ref selector; judging stays on Gemini): only with ANTHROPIC_API_KEY */
+  readonly claude: LlmClient | null;
 
   constructor(private readonly prisma: PrismaService) {
     // every call logged, per-project budget, cached steps, and the daily free-quota guard (90%)
@@ -22,6 +24,10 @@ export class LlmService {
     // every failed call, retries included, with the provider's full error text (key redacted)
     const onError = (e: LlmErrorEvent) => (e.final ? logger.error(e, "llm call failed") : logger.warn(e, "llm call failed, retrying"));
     this.client = new LlmClient(createTransport(env, { onError }), hooks);
+    // the key is read by the Anthropic SDK from the environment; it is never logged
+    this.claude = env.LLM_PROVIDER === "gemini" && process.env.ANTHROPIC_API_KEY
+      ? new LlmClient(createTransport({ ...env, LLM_PLANNER: "claude", CLAUDE_PLANNER_MODEL: process.env.CLAUDE_PLANNER_MODEL, CLAUDE_MAX_USD: Number(process.env.CLAUDE_MAX_USD ?? 5) }, { onError }), hooks)
+      : null;
   }
 }
 

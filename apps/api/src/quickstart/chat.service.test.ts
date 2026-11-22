@@ -20,6 +20,7 @@ const llm = { client: new LlmClient(new FixtureTransport(join(process.cwd(), "..
 const storage = new StorageService();
 const chat = new QuickstartChatService(db, llm, new QuickstartService(db, llm), new JobsService(db, new ProviderRegistry("mock")), storage);
 const user = DEV_USER_ID;
+const GRANT_KEY = `test-grant-chat-${Date.now()}`;
 const projects: string[] = [];
 
 async function planned() {
@@ -46,7 +47,7 @@ async function finishAll(projectId: string) {
 
 beforeAll(async () => {
   await prisma.user.upsert({ where: { id: user }, update: {}, create: { id: user, name: "Dev User" } });
-  await prisma.creditEntry.upsert({ where: { idempotencyKey: "test-grant-chat" }, update: {}, create: { userId: user, type: "grant", amount: 10_000, idempotencyKey: "test-grant-chat" } });
+  await prisma.creditEntry.upsert({ where: { idempotencyKey: GRANT_KEY }, update: {}, create: { userId: user, type: "grant", amount: 10_000, idempotencyKey: GRANT_KEY } }); // a fresh grant per run: a once-only grant ran dry over many runs
 });
 afterAll(async () => {
   await prisma.project.deleteMany({ where: { id: { in: projects } } });
@@ -202,6 +203,10 @@ describe("Quickstart session (Q2)", () => {
     expect(kf.cameraMoveText).toBe("slow orbit around her");
     expect(video).toMatchObject({ cameraMoveText: "slow orbit around her", light: "Faint amber glow on the horizon before sunrise" });
     expect(typeof video.camera).toBe("string");
+  });
+
+  it("planner: claude is refused with a clear message when the server has no ANTHROPIC_API_KEY (no silent fallback to Gemini)", async () => {
+    await expect(chat.create(user, { text: "A hiker climbs a ridge at dawn", aspect: "16:9", durationSec: 15, attachmentIds: [], planner: "claude" })).rejects.toThrow(/needs ANTHROPIC_API_KEY/);
   });
 
   it("film file names", () => {

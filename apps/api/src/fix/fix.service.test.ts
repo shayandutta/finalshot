@@ -18,6 +18,7 @@ import { FixService } from "./fix.service";
  *   SH3 "[fixture:stubborn]"  red   -> planner can't fix it; stops after 2 rounds
  */
 loadEnv();
+const RUN = Date.now(); // a fresh credit grant per run (a once-only grant ran dry over many runs)
 const prisma = createPrisma();
 const db = { db: prisma } as PrismaService;
 const llm = { client: new LlmClient(new FixtureTransport(join(process.cwd(), "../../fixtures/llm"))) } as LlmService;
@@ -53,7 +54,7 @@ async function generatedWithVerdicts(scores: Record<string, "green" | "red">) {
 
 beforeAll(async () => {
   await prisma.user.upsert({ where: { id: user }, update: {}, create: { id: user, name: "Dev User" } });
-  await prisma.creditEntry.upsert({ where: { idempotencyKey: "test-grant-fix" }, update: {}, create: { userId: user, type: "grant", amount: 10_000, idempotencyKey: "test-grant-fix" } });
+  await prisma.creditEntry.upsert({ where: { idempotencyKey: `test-grant-fix-${RUN}` }, update: {}, create: { userId: user, type: "grant", amount: 10_000, idempotencyKey: `test-grant-fix-${RUN}` } }); // fresh per run
   projectId = (await graph.createProject(user, "fix test")).id;
   await add("char", "character_sheet", { description: "woman, yellow raincoat" });
   await add("loc", "location_ref", { description: "cliff" });

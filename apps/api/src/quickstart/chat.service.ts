@@ -57,14 +57,15 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" } }) {
+  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; planner?: "claude" }) {
+    if (body.planner === "claude" && !this.llm.claude) throw new UnprocessableEntityException("planner \"claude\" needs ANTHROPIC_API_KEY on the server (see the .env line in the report)");
     if (body.referenceVideo) {
       const v = await this.prisma.db.userAsset.findFirst({ where: { id: body.referenceVideo.assetId, userId, kind: "video" } });
       if (!v) throw new UnprocessableEntityException("reference video not found");
     }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -282,6 +283,8 @@ export class QuickstartChatService implements OnModuleDestroy {
       }
     };
 
+    // the planner for this session: Claude when the first message asked for it (the A/B), else the default
+    const plannerLlm = ((messages.find((m) => m.role === "user") as ChatMessage | undefined)?.planner === "claude" && this.llm.claude) || this.llm.client;
     try {
       await step("read", async () => ({ value: null, note: `${words(text)} words` }));
       const references = await step("understand", async () => {
@@ -310,15 +313,15 @@ export class QuickstartChatService implements OnModuleDestroy {
         // a short idea gets a story first; a pasted script, or an idea that already is a full story
         // (FULL_STORY_WORDS+), goes straight to the script. The A2.5 rules apply to the shot list either way.
         const story = inputKind === "idea" && words(text) < FULL_STORY_WORDS
-          ? (await this.llm.client.structured(StorySchema, { purpose: "story", system: DEVELOP_STORY_SYSTEM, prompt: developStoryPrompt(text, requirement), projectId })).value
+          ? (await plannerLlm.structured(StorySchema, { purpose: "story", system: DEVELOP_STORY_SYSTEM, prompt: developStoryPrompt(text, requirement), projectId })).value
           : undefined;
         const storyText = story ? `${story.title}\n${story.logline}\nSetting: ${story.setting}\nGoal: ${story.goal}\nCharacters: ${story.characters.map((c) => `${c.name} (${c.traits}; wants: ${c.motivation})`).join("; ") || "none"}\n\n${story.narrative}` : text;
         // the scene count scales with the film's length (a 60 s film may need more than 6 scenes)
-        const script = (await this.llm.client.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement), projectId, check: (v) => checkScript(v.scenes, s.durationSec) })).value.scenes;
+        const script = (await plannerLlm.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement), projectId, check: (v) => checkScript(v.scenes, s.durationSec) })).value.scenes;
         return { value: { story, script }, note: `${story ? `"${story.title}" · ` : inputKind === "idea" ? "full story: no story step · " : ""}${script.length} scene${script.length > 1 ? "s" : ""}` };
       });
       const { value: planned, repairs } = await step("plan", async () => {
-        const r = await this.llm.client.structured(ShotListSchema, {
+        const r = await plannerLlm.structured(ShotListSchema, {
           purpose: "shotlist",
           system: SHOTLIST_SYSTEM,
           prompt: agentPlanPrompt({ text, durationSec: s.durationSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
@@ -349,7 +352,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           ...planned.locations.map((l) => ({ kind: "location" as const, id: l.id, text: `The location image of ${l.name}: ${l.description}` })),
         ];
         if (!people.length) return { value: null, note: "no recurring people: places only" };
-        const picked = await this.llm.client.structured(RefSelectionSchema, { purpose: "refselect", system: REF_SELECT_SYSTEM, prompt: refSelectPrompt({ refs: refs.map((r) => r.text), shots: planned.shots.map((x) => ({ id: x.id, firstFrame: x.firstFrame })) }), projectId }).then((r) => r.value).catch(() => ({ shots: [] }));
+        const picked = await plannerLlm.structured(RefSelectionSchema, { purpose: "refselect", system: REF_SELECT_SYSTEM, prompt: refSelectPrompt({ refs: refs.map((r) => r.text), shots: planned.shots.map((x) => ({ id: x.id, firstFrame: x.firstFrame })) }), projectId }).then((r) => r.value).catch(() => ({ shots: [] }));
         let chosen = 0;
         for (const shot of planned.shots) {
           const answer = picked.shots.find((x) => x.shotId === shot.id);

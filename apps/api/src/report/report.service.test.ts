@@ -12,6 +12,7 @@ import { ReportService } from "./report.service";
  * videoGenerations = 3 successful, accepted = 2 -> (3 - 2) / 2 = 0.5
  */
 loadEnv();
+const RUN = Date.now(); // a fresh credit grant per run (a once-only grant ran dry over many runs)
 const prisma = createPrisma();
 const storage = { storage: { presignedUrl: async (k: string) => `http://minio/${k}` } } as unknown as StorageService;
 const reports = new ReportService({ db: prisma } as PrismaService, storage);
@@ -39,7 +40,7 @@ async function verdict(nodeId: string, jobInputHash: string, score: "green" | "a
 
 beforeAll(async () => {
   await prisma.user.upsert({ where: { id: user }, update: {}, create: { id: user, name: "Dev User" } });
-  await prisma.creditEntry.upsert({ where: { idempotencyKey: "test-grant-report" }, update: {}, create: { userId: user, type: "grant", amount: 10_000, idempotencyKey: "test-grant-report" } });
+  await prisma.creditEntry.upsert({ where: { idempotencyKey: `test-grant-report-${RUN}` }, update: {}, create: { userId: user, type: "grant", amount: 10_000, idempotencyKey: `test-grant-report-${RUN}` } }); // fresh per run
   projectId = (await prisma.project.create({ data: { userId: user, title: "report test" } })).id;
 
   const kf1 = await node("shot_keyframe", { action: "first", camera: "wide" });
