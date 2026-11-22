@@ -1,6 +1,6 @@
 "use client";
 import {
-  addLocation, appearanceText, usesSpec, CAMERA_HEIGHTS, CAMERA_PRESETS, CAMERAS, HEADROOMS, resolveSpec, SHOT_SIZES, SPEC_FACINGS, THIRDS, withUserEdit,
+  addLocation, appearanceText, usesSpec, CAMERA_HEIGHTS, CAMERA_PRESETS, CAMERAS, HEADROOMS, HORIZONS, resolveSpec, SHOT_SIZES, SPEC_FACINGS, THIRDS, TRANSITIONS, withUserEdit,
   type NewLocation, type ShotList, type ShotSpecInput,
 } from "@frameloop/shared";
 import { ArrowDown, ArrowUp, ChevronDown, Lock, MapPinPlus, Trash2, Unlock } from "lucide-react";
@@ -63,7 +63,7 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
     } catch { /* the form keeps its text; the button is disabled until name + description are set */ }
   };
 
-  const enumSelect = (field: "size" | "cameraHeight" | "move" | "third" | "facing" | "headroom", values: readonly string[], aria: string) => (
+  const enumSelect = (field: "size" | "cameraHeight" | "move" | "third" | "facing" | "headroom" | "horizon" | "transitionOut", values: readonly string[], aria: string) => (
     <select aria-label={aria} className={input} value={spec[field] ?? ""} disabled={fromScript(field)}
       onChange={(e) => setSpec(field, (e.target.value || undefined) as never)}>
       <option value="">auto{shown?.[field] !== undefined ? ` (${words(String(shown[field]))})` : ""}</option>
@@ -197,6 +197,33 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
             <label className={label}>Third {scriptNote("third")} {enumSelect("third", THIRDS, "Subject third")}</label>
             <label className={label}>Facing {scriptNote("facing")} {enumSelect("facing", SPEC_FACINGS, "Facing")}</label>
             <label className={label}>Headroom {enumSelect("headroom", HEADROOMS, "Headroom")}</label>
+            <label className={label}>Horizon {enumSelect("horizon", HORIZONS, "Horizon")}</label>
+            <label className={`${label} col-span-2`}>Leading lines
+              <input aria-label="Leading lines" className={`${input} w-full`} value={spec.leadingLines ?? ""} placeholder="none" onChange={(e) => setSpec("leadingLines", e.target.value)} />
+            </label>
+            <label className={`${label} col-span-3 flex-row items-center gap-2`}>
+              <input type="checkbox" aria-label="Small in the frame" checked={spec.small ?? !!resolved?.subjectMaxPct} onChange={(e) => setSpec("small", e.target.checked)} /> Small in the frame (at most 20% of its height)
+            </label>
+            {loc?.interior && (
+              <label className={`${label} col-span-3`}>Set dressing (lamps on, furniture, small props)
+                <input aria-label="Set dressing" className={`${input} w-full`} value={spec.setDressing ?? ""} placeholder={resolved?.setDressing ?? "auto"} onChange={(e) => setSpec("setDressing", e.target.value)} />
+              </label>
+            )}
+          </fieldset>
+
+          <fieldset className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <legend className="mb-1 text-xs font-medium text-text-muted">Rhythm and transition</legend>
+            <label className={label}>On screen (s)
+              <input type="number" min={0.5} max={5} step={0.5} aria-label="On-screen seconds" className={input} value={spec.cutSec ?? ""} placeholder={String(shot.durationSec)}
+                onChange={(e) => setSpec("cutSec", e.target.value ? Math.min(5, Math.max(0.5, Math.round(Number(e.target.value) * 2) / 2)) : undefined)} />
+            </label>
+            <label className={label}>Speed
+              <input type="number" min={0.25} max={4} step={0.25} aria-label="Speed" className={input} value={spec.speed ?? ""} placeholder="1" onChange={(e) => setSpec("speed", e.target.value ? Number(e.target.value) : undefined)} />
+            </label>
+            <label className={label}>Into next shot {enumSelect("transitionOut", TRANSITIONS, "Transition out")}</label>
+            <label className={`${label} flex-row items-center gap-2`}>
+              <input type="checkbox" aria-label="Silence beat" checked={!!spec.silence} onChange={(e) => setSpec("silence", e.target.checked || undefined)} /> Silence beat
+            </label>
           </fieldset>
 
           <fieldset className="grid gap-2">
