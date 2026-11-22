@@ -204,9 +204,10 @@ describe("Quickstart session (Q2)", () => {
     expect(cont.map((e) => [e.fromNodeId, e.toNodeId])).toEqual([[of("shot_video", "s1").id, of("shot_keyframe", "s2").id]]);
     // the plan fields never reach node params (hashed): only the edge changes s2's keyframe hash
     for (const n of nodes) expect(JSON.stringify(n.params)).not.toMatch(/"(continues|timePasses|direction)"/);
-    // the keyframe that continues waits for shot 1's video (its job exists, queued behind it)
+    // storyboard first (Part D, Shayan 2026-11-22): approve queues references + keyframes only; the keyframe that
+    // continues from shot 1's video has no job until shot 1 is animated
     const kfJob = await prisma.job.findFirst({ where: { nodeId: of("shot_keyframe", "s2").id } });
-    expect(kfJob).not.toBeNull();
+    expect(kfJob).toBeNull();
 
     // flag off on a follow-up sync: the edge goes, nothing else changes
     const { hashes: before } = await prisma.$transaction((tx) => projectHashes(tx, s.projectId));
@@ -243,9 +244,8 @@ describe("Quickstart session (Q2)", () => {
     const videos = await prisma.node.findMany({ where: { projectId: s.projectId, type: "shot_video" }, orderBy: { createdAt: "asc" } });
     expect(videos.every((v) => v.modelId !== "still:ffmpeg")).toBe(true);
     expect((videos[0]!.params as { motion?: string }).motion).toBe("ambient"); // kept as a plan note
-    // priced like any other clip (the mock model is free here, so compare with a live shot)
-    const [amb, live] = await Promise.all([0, 1].map((i) => prisma.job.findFirstOrThrow({ where: { nodeId: videos[i]!.id } })));
-    expect(amb!.provider).toBe(live!.provider);
+    // the same video model as any other clip (no video job before "Animate approved shots": storyboard first)
+    expect(videos[0]!.modelId).toBe(videos[1]!.modelId);
   });
 
   it("the real approve path keeps the camera words, the scene light and the shot size on the nodes (not just in unit prompts)", async () => {
