@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { createMockJob, mockPath } from "../local/jobStore";
 import { PermanentError, ProviderQuotaError, TransientError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
+import { modalAppNameFromUrl, modalBreaker, type ModalBreaker } from "./breaker";
 
 export type ModalVideoModel = "ltx2" | "wan22";
 
@@ -10,6 +11,15 @@ export interface ModalOptions {
   proxySecret: string;
   model: ModalVideoModel;
   fetchFn?: typeof fetch;
+  /** the Modal app behind `url` (default: parsed from the URL) */
+  appName?: string;
+  /** the worker-side "2 failed calls -> stop the app" guard (default: one shared per app, stopping via MODAL_CLI) */
+  breaker?: ModalBreaker;
+}
+
+/** The breaker for an endpoint: the one passed in, else the shared one for its app. */
+export function breakerFor(opts: { url: string; appName?: string; breaker?: ModalBreaker }, fallbackApp: string): ModalBreaker {
+  return opts.breaker ?? modalBreaker(opts.appName ?? modalAppNameFromUrl(opts.url) ?? fallbackApp);
 }
 
 /** H100 on Modal (modal.com/pricing, 2026-11-20). */
@@ -35,12 +45,15 @@ function retryable(err: unknown, method: string): boolean {
 }
 
 /** One authenticated call to the deployed Modal endpoint; credit/limit errors become ProviderQuotaError.
- *  Network failures are tried up to 3 times (5 s, 20 s) before they become a TransientError. */
+ *  Network failures are tried up to 3 times (5 s, 20 s) before they become a TransientError.
+ *  With a breaker: refused at once when the app was stopped; a 5xx counts as a failed call (network
+ *  errors on our side do not). */
 export async function modalCall(
-  opts: Pick<ModalOptions, "url" | "proxyKey" | "proxySecret" | "fetchFn"> & { retryDelaysMs?: number[] },
+  opts: Pick<ModalOptions, "url" | "proxyKey" | "proxySecret" | "fetchFn"> & { retryDelaysMs?: number[]; breaker?: ModalBreaker },
   path: string,
   init: RequestInit = {},
 ): Promise<Record<string, unknown>> {
+  opts.breaker?.check();
   const delays = opts.retryDelaysMs ?? MODAL_NETWORK_RETRY_MS;
   const method = (init.method ?? "GET").toUpperCase();
   let res: Response | undefined;
@@ -58,7 +71,10 @@ export async function modalCall(
   const text = await res.text();
   if (res.status === 402 || /insufficient|out of credit|billing|spend limit/i.test(text)) throw new ProviderQuotaError(`Modal credit used up: ${text.slice(0, 200)}`);
   if (res.status === 429) throw new ProviderQuotaError("Modal rate limit");
-  if (res.status >= 500) throw new TransientError(`Modal ${res.status}: ${text.slice(0, 200)}`);
+  if (res.status >= 500) {
+    await opts.breaker?.failure(`Modal ${res.status}: ${text.slice(0, 200)}`);
+    throw new TransientError(`Modal ${res.status}: ${text.slice(0, 200)}`);
+  }
   if (!res.ok) throw new PermanentError(`Modal ${res.status}: ${text.slice(0, 200)}`);
   return JSON.parse(text) as Record<string, unknown>;
 }
@@ -71,9 +87,11 @@ export async function modalCall(
 export class ModalVideoAdapter implements ProviderAdapter {
   readonly id: string;
   readonly capabilities = { kind: "video" as const, imageRefs: 1, maxDurationSec: 10, audio: true, pollMs: [5000, 5000, 10000] };
+  private readonly opts: ModalOptions & { breaker: ModalBreaker };
 
-  constructor(private readonly opts: ModalOptions) {
+  constructor(opts: ModalOptions) {
     if (!opts.url || !opts.proxyKey || !opts.proxySecret) throw new Error("set MODAL_VIDEO_URL, MODAL_PROXY_KEY and MODAL_PROXY_SECRET in .env");
+    this.opts = { ...opts, breaker: breakerFor(opts, "frameloop-video") };
     this.id = `modal:${opts.model}`;
   }
 
@@ -100,8 +118,10 @@ export class ModalVideoAdapter implements ProviderAdapter {
     if (r.state === "failed") {
       const error = String(r.error ?? "Modal job failed");
       if (/insufficient|credit|billing|spend limit/i.test(error)) throw new ProviderQuotaError(`Modal credit used up: ${error}`);
+      await this.opts.breaker.failure(error);
       return { state: "failed", error };
     }
+    this.opts.breaker.success();
     const id = await createMockJob("modal");
     const file = mockPath(`${id}.mp4`);
     await writeFile(file, Buffer.from(String(r.video_b64), "base64"));
