@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GeminiTransport, genAIClientOptions, vertexFromEnv } from "./gemini";
 import { ChainTransport, MemoryExhaustionStore } from "./quota";
+import { scopeStore } from "./factory";
 import { isVertexBillingError, vertexCostUsd, vertexSpentUsd, VertexPausedError } from "./vertexSpend";
 
 describe("Gemini on Vertex AI behind GEMINI_BACKEND=vertex (Shayan 2026-11-22; not switched on yet)", () => {
@@ -63,5 +64,14 @@ describe("Vertex is paid (Shayan 2026-11-22): key file, ledger, $30 cap, billing
     const f = join(mkdtempSync(join(tmpdir(), "vx-")), "ledger.jsonl");
     writeFileSync(f, [JSON.stringify({ app: "vertex", jobUsd: 0.25 }), JSON.stringify({ app: "anthropic", jobUsd: 9 }), JSON.stringify({ app: "vertex", jobUsd: 0.5 }), "{torn"].join("\n"));
     expect(vertexSpentUsd(f)).toBeCloseTo(0.75);
+  });
+});
+
+describe("quota marks are per backend", () => {
+  it("an AI Studio mark on flash does not block flash on Vertex", async () => {
+    const base = new MemoryExhaustionStore();
+    await base.mark("gemini-3.5-flash", Date.now() + 3_600_000, "daily quota");
+    expect(await scopeStore(base, "vertex:").until("gemini-3.5-flash")).toBeNull();
+    expect(await scopeStore(base, "").until("gemini-3.5-flash")).not.toBeNull();
   });
 });

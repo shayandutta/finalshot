@@ -33,8 +33,10 @@ export interface LlmConfig {
 export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEvent) => void; store?: ExhaustionStore } = {}): LlmTransport {
   if (cfg.LLM_PROVIDER === "gemini") {
     // one shared "model X is out until T" registry (Redis in the apps; memory otherwise)
-    const store = opts.store ?? new MemoryExhaustionStore();
     const vertex = vertexFromEnv();
+    // quota marks are per backend: an AI Studio daily-quota mark must never block flash on Vertex (2026-11-23:
+    // a stale "flash out until 13:30 IST" mark sent a Vertex Script-mode plan to flash-lite)
+    const store = scopeStore(opts.store ?? new MemoryExhaustionStore(), vertex ? "vertex:" : "");
     // Vertex is paid: every call in the ledger, VERTEX_MAX_USD (default $30) pauses jobs (Shayan 2026-11-22)
     const vertexBudget = vertex ? { capUsd: vertexCap(), spentUsd: () => vertexSpentUsd(ledgerPath()), onSpend: (s: Parameters<typeof appendVertexSpend>[1]) => appendVertexSpend(ledgerPath(), s) } : undefined;
     const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, ...(vertex ? { vertex, vertexBudget } : {}), textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
@@ -77,6 +79,12 @@ export class PlanModelTransport implements LlmTransport {
       return this.gemini.complete({ ...req, model: this.liteModel });
     }
   }
+}
+
+/** The same registry under a key prefix (one namespace per Gemini backend). */
+export function scopeStore(store: ExhaustionStore, prefix: string): ExhaustionStore {
+  if (!prefix) return store;
+  return { until: (m) => store.until(prefix + m), mark: (m, u, r) => store.mark(prefix + m, u, r) };
 }
 
 /** Vertex hard cap in $ (env VERTEX_MAX_USD, default 30). */
