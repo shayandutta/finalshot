@@ -79,3 +79,12 @@ describe("phase 0: every invalid reply is recorded (purpose, model, attempt, tex
     expect(seen[1]!.errors.join(" ")).toMatch(/title/);
   });
 });
+
+describe("Claude caps come from .env when the app's parsed env lacks them", async () => {
+  const { claudeCaps } = await import("./factory");
+  it("CLAUDE_MAX_USD=0.5 and JUDGE_CLAUDE_DAILY_CAP_USD=0.4 are read, not the $8 / $3 defaults", () => {
+    expect(claudeCaps({}, { CLAUDE_MAX_USD: "0.5", JUDGE_CLAUDE_DAILY_CAP_USD: "0.4" })).toEqual({ total: 0.5, judge: 0.4 });
+    expect(claudeCaps({}, {})).toEqual({ total: 8, judge: 3 });
+    expect(claudeCaps({ CLAUDE_MAX_USD: 1 }, { CLAUDE_MAX_USD: "0.5" }).total).toBe(1);
+  });
+});

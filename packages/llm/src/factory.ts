@@ -34,7 +34,7 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
     // Claude needs a key (read by the SDK from the environment, never logged)
     const hasClaude = !!process.env.ANTHROPIC_API_KEY;
-    const claudeFor = (model: string) => new ClaudeTransport({ model, onSpend: appendClaudeSpend, capUsd: cfg.CLAUDE_MAX_USD ?? 8, spentUsd: () => claudeSpentUsd(), store,
+    const claudeFor = (model: string) => new ClaudeTransport({ model, onSpend: appendClaudeSpend, capUsd: claudeCaps(cfg).total, spentUsd: () => claudeSpentUsd(), store,
       onSchemaRejected: (message) => appendInvalidReply({ purpose: "schema", model, attempt: 0, text: "", errors: [`structured outputs rejected our schema: ${message}`] }) });
     const note = (from: string, to: string | null, why: string) => opts.onError?.({ purpose: "continuity", model: from, attempt: 0, message: `${from} unavailable (${why}); ${to ? `switching to ${to}` : "no model left: waiting for the quota reset"}`, final: false });
     // judging: flash -> flash-lite -> Claude Sonnet (Claude only when both Gemini models are out; $3/day cap)
@@ -42,7 +42,7 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     const links: ChainLink[] = [{ model: cfg.GEMINI_VISION_MODEL, transport: gemini }];
     if (cfg.JUDGE_ON_QUOTA !== "wait" && lite !== cfg.GEMINI_VISION_MODEL) links.push({ model: lite, transport: gemini });
     if (hasClaude) {
-      const cap = cfg.JUDGE_CLAUDE_DAILY_CAP_USD ?? Number(process.env.JUDGE_CLAUDE_DAILY_CAP_USD ?? 3);
+      const cap = claudeCaps(cfg).judge;
       links.push({ model: cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5", transport: claudeFor(cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5"), capUsd: cap, spentUsd: () => claudeSpentUsd(undefined, undefined, "continuity") });
     }
     const judging = new ChainTransport(links, store, { onSwitch: note });
@@ -53,6 +53,15 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     return new RoutedTransport(gemini, { continuity: judging, ...Object.fromEntries(CLAUDE_PLANNING_PURPOSES.map((p) => [p, planning])) });
   }
   return new FixtureTransport(findFixtures());
+}
+
+/**
+ * Claude caps ($ per UTC day): the config object first, then the process environment (.env), then the
+ * defaults. The apps pass their parsed env, which does not carry these keys, so .env must be read here.
+ */
+export function claudeCaps(cfg: Pick<LlmConfig, "CLAUDE_MAX_USD" | "JUDGE_CLAUDE_DAILY_CAP_USD"> = {}, env: Record<string, string | undefined> = process.env): { total: number; judge: number } {
+  const num = (v: unknown, d: number) => (v === undefined || v === "" || Number.isNaN(Number(v)) ? d : Number(v));
+  return { total: num(cfg.CLAUDE_MAX_USD ?? env.CLAUDE_MAX_USD, 8), judge: num(cfg.JUDGE_CLAUDE_DAILY_CAP_USD ?? env.JUDGE_CLAUDE_DAILY_CAP_USD, 3) };
 }
 
 /** The repo's spend ledger (out/spend/ledger.jsonl at the repo root, next to pnpm-workspace.yaml). */
