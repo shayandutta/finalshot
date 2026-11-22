@@ -28,7 +28,9 @@ APP_NAME = "frameloop-wan-motion"
 app = modal.App(APP_NAME)
 MOTIONFIX_REPO = "rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix"
 MOTIONFIX_HIGH, MOTIONFIX_LOW = "wan2.2_i2v_lightx2v_motion_fix_high.safetensors", "wan2.2_i2v_lightx2v_motion_fix_low.safetensors"
-motion_image = image.pip_install("opencv-python-headless==4.10.0.84").add_local_python_source("frameloop_video")
+motion_image = image.add_local_python_source("frameloop_video")
+# optical flow runs on a small CPU box (the GPU image ends with local files, so no pip step can follow them)
+flow_image = modal.Image.debian_slim(python_version="3.11").pip_install("opencv-python-headless==4.10.0.84", "numpy<2.1")
 
 # variant -> (adapters + weights or None for LoRAs off, steps, cfg high, cfg low, size, first guess gen s per 3 s clip)
 VARIANTS = {
@@ -44,6 +46,7 @@ SEED = 4242
 COLD_GUESS_S = 45 + 120  # boot + load (bake-off: load ~72 s) + the slow-mo fix LoRA download
 
 
+@app.function(image=flow_image, cpu=2, memory=2048, timeout=300, retries=0)
 def flow_stats(mp4: bytes) -> dict:
     import tempfile
 
@@ -98,8 +101,23 @@ class WanMotion(Metered):
         self.pipe.load_lora_weights(LIGHTNING_REPO, weight_name=f"{LIGHTNING_DIR}/high_noise_model.safetensors", adapter_name="lightning")
         self.pipe.load_lora_weights(LIGHTNING_REPO, weight_name=f"{LIGHTNING_DIR}/low_noise_model.safetensors", adapter_name="lightning_2",
                                     load_into_transformer_2=True)
-        self.pipe.load_lora_weights(hi, adapter_name="motionfix")
-        self.pipe.load_lora_weights(lo, adapter_name="motionfix_2", load_into_transformer_2=True)
+        # ComfyUI-format file: LoRA pairs + extra full-weight "diff" keys diffusers can't load -> keep the LoRA pairs
+        # (+ their alphas) only; if even that fails, variant c is skipped and a/b/d still run
+        self.motionfix_ok, self.motionfix_note = False, ""
+        try:
+            from safetensors.torch import load_file
+
+            def lora_only(path):
+                sd = load_file(path)
+                keep = {k: v for k, v in sd.items() if "lora_" in k or (k.endswith(".alpha") and any(k[:-6] + x in sd for x in (".lora_down.weight", ".lora_A.weight")))}
+                return keep, len(sd) - len(keep)
+            hsd, hdrop = lora_only(hi)
+            lsd, ldrop = lora_only(lo)
+            self.pipe.load_lora_weights(hsd, adapter_name="motionfix")
+            self.pipe.load_lora_weights(lsd, adapter_name="motionfix_2", load_into_transformer_2=True)
+            self.motionfix_ok, self.motionfix_note = True, f"loaded LoRA pairs only; dropped {hdrop} high / {ldrop} low non-LoRA keys"
+        except Exception as e:  # noqa: BLE001
+            self.motionfix_note = f"slow-mo fix LoRA not loadable in diffusers: {str(e)[:200]}"
         self.pipe.enable_model_cpu_offload()
         self.pipe.vae.enable_tiling()
         self.load_seconds = time.time() - t0
@@ -111,6 +129,8 @@ class WanMotion(Metered):
         import torch
 
         adapters, steps, cfg_hi, cfg_lo, (width, height), _ = VARIANTS[variant]
+        if variant == "c_slowmofix" and not self.motionfix_ok:
+            return {"skipped": self.motionfix_note}
         if adapters is None:
             self.pipe.disable_lora()
         else:
@@ -126,7 +146,8 @@ class WanMotion(Metered):
         mp4 = _encode(out.frames[0], 16, None, None)
         cold, self.cold = self.cold, False
         return {"video_b64": base64.b64encode(mp4).decode(), "gen_seconds": t1 - t0, "load_seconds": self.load_seconds,
-                "container_age_s": self.age(), "cold": cold, "frames": frames, "size": [w, h], **flow_stats(mp4)}
+                "container_age_s": self.age(), "cold": cold, "frames": frames, "size": [w, h],
+                **({"note": self.motionfix_note} if variant == "c_slowmofix" else {})}
 
 
 @app.local_entrypoint()
@@ -155,9 +176,19 @@ def main(inputs: str, out: str, cap: float = 2.0, only: str = ""):
         img = base64.b64encode(open(os.path.join(inputs, s["image"]), "rb").read()).decode()
         c0 = time.time()
         r = wd.call(m.generate.remote, (img, s["prompt"], float(s["seconds"]), variant, SEED), est, f"{variant} {shot}")
+        if "skipped" in r:
+            rec["skipped"] = r["skipped"]
+            print(json.dumps(rec), flush=True)
+            results.append(rec)
+            continue
         path = os.path.join(out, "raw", f"{shot}--{variant}.mp4")
+        mp4 = base64.b64decode(r.pop("video_b64"))
         with open(path, "wb") as f:
-            f.write(base64.b64decode(r.pop("video_b64")))
+            f.write(mp4)
+        try:
+            r.update(flow_stats.remote(mp4))
+        except Exception as e:  # noqa: BLE001  the metric must never lose a paid clip
+            r["flow_error"] = str(e)[:200]
         measured[variant] = r["gen_seconds"]
         rec.update(file=path, wall_s=round(time.time() - c0, 1), gen_s=round(r["gen_seconds"], 1), load_s=round(r["load_seconds"], 1),
                    cold=r["cold"], frames=r["frames"], size=r["size"], flow_mean=r.get("flow_mean"), flow_p90=r.get("flow_p90"),
