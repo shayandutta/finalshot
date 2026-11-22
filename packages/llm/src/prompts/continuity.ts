@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v13"; // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v15"; // v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -22,6 +22,11 @@ PEOPLE. people = the number of human figures in the busiest shot frame. Count ev
 figure, even if several are copies of the same person. samePersonRepeated = true if one person
 appears more than once in the same frame (for example front, side and back views of the same man
 standing side by side, as on a character sheet). The references never count.
+
+OBJECTS. When HERO OBJECTS TO COUNT are listed, the shot plans exactly ONE of each. Give one entry per item:
+{"item": "<its name only>", "count": N, "reason": "..."}, N = how many separate copies of that object the shot
+frame shows. Count every copy, even one cut by the frame edge or half hidden (two identical objects side by side = 2;
+one whole object and a second copy cut by the frame edge = 2). The references never count.
 
 Step 2. Answer each check "yes", "no" or "n/a", each with a one-line reason (at most 15 words)
 that names what you see. "no" only when you can point to the problem; when in doubt, "no".
@@ -47,21 +52,35 @@ Only when the plan below asks for them (otherwise leave them out):
 - emotion: does the face clearly show the PLANNED EMOTION? A neutral face is "no".
 - surface: is the place and the surface the subject stands or moves on what the plan says ("on the
   water" needs open water, not a pier, beach or ground)?
-- gaze: is the GAZE as planned? Unless the plan says the person looks into the camera, "no" when
-  anyone looks straight into the lens; eyes on the action, the place or each other are "yes".
+- gaze: is the GAZE as planned? Look at the PUPILS of every visible face. Unless the plan says the person
+  looks into the camera, "no" when anyone's pupils point at the viewer: eye contact with the camera, even a
+  slight or relaxed one, a calm stare into the lens, or a smile at the camera. A face turned towards the
+  camera ("front angle", "facing camera") must still look PAST the lens. "yes" only when the eyes clearly
+  look off the lens: at the action, the place, the horizon to one side, up, down or at each other.
+  Judge the pupils from the IMAGE, never from the plan or the caption: a face turned to the camera whose
+  pupils sit in the MIDDLE of both eye openings is looking into the lens ("no"), whatever the plan says the
+  person is looking at. Looking at something else needs the pupils off-centre (towards a corner, up or down)
+  or the head turned away. Start the gaze "reason" with where the pupils sit in the eye openings ("pupils
+  centred", "pupils towards the left corners", "pupils up", "eyes closed") and how the face is turned, then answer.
+  Pupils centred in a face that shows both eyes = "no", even when the head is turned slightly: a small head
+  turn does not move the look off the lens; only off-centre pupils or a face in profile do.
 - props: do the objects show the STATE THEY ARE IN BY NOW (eaten food stays eaten, a torn letter stays
   torn, a poured glass stays poured)? An object back in its earlier state is "no".
 - samePerson: is the main person the SAME PERSON as in the PREVIOUS SHOT image (same face shape, age,
   features, hair)? A different face, even in the same clothes, is "no". "n/a" when either has nobody.
 - onePlace: is this ONE coherent place with ONE terrain that matches the setting described, INCLUDING THE
-  GROUND IN THE FOREGROUND? Look at the ground nearest the camera: a road, a car park, a lookout platform,
-  a flat paved or gravel area, or any ground other than the described terrain is "no" (Ridge at Dawn: a
-  rocky ridge behind a flat paved foreground is "no"). A second place or another setting is "no".
+  GROUND IN THE FOREGROUND? Look at the ground nearest the camera (the bottom of the frame) and name it in
+  the reason: the described terrain must fill it; a road, a car park, a lookout platform, a flat paved or
+  gravel area, a flat slab, an ice sheet, a frozen lake, a salt flat or any smooth ground under a "rocky",
+  "jagged" or "shale" place is "no" (a rocky ridge behind a flat foreground is "no"). A second place or
+  another setting is "no".
 - lens: does a close or medium shot of a person look shot on a NATURAL portrait lens (50-85 mm, from a
   normal distance)? A face that looks stretched or bulging (big nose and forehead, small ears, a
   fisheye curve), a camera inches from the face, or a close face seen from far below is "no".
-- sameLight: is it the SAME LIGHT as the PREVIOUS SHOT image (same time of day, same light direction and
-  colour; no flash where the previous shot had none, no sunrise where it was still before dawn)?
+- sameLight: is it the SAME LIGHT as the PREVIOUS SHOT image, taken minutes earlier in the same place? Compare
+  the time of day (night, blue hour, sunrise, day, sunset), where the light comes from, and its colour
+  temperature (cool blue, neutral, warm golden). Any of them changing is "no": blue dusk then bright day, a
+  pale cool sky then a warm golden sun on the face, a flash where the previous shot had none.
 interior: true if the frames show an indoor space (a room, even with a window to the outside).
 accessories: when ACCESSORIES TO CHECK are listed, one entry per item: {"item": "...", "answer":
 "yes" if it is clearly visible on that person, or if the shot's framing leaves that part of the body out
@@ -85,6 +104,7 @@ proof that a drawn style is acceptable.
 reason (overall): at most 15 words, the single most important problem, or "consistent" if none.
 Reply with JSON only:
 {"medium": "...", "mediumConsistent": true, "people": 1, "samePersonRepeated": false, "interior": false,
+ "objects": [{"item": "...", "count": 1, "reason": "..."}] (only when HERO OBJECTS TO COUNT are listed),
  "checks": {"photograph": {"answer": "yes", "reason": "..."}, "peopleCount": {...}, "cameraSize": {...},
  "action": {...}, "setting": {...}, "identity": {...}, "outfit": {...}, "anatomy": {...}}, "reason": "..."}`;
 
@@ -116,6 +136,8 @@ export interface ContinuityPromptInput {
   gaze?: string;
   /** what earlier shots at this place left behind (props keep that state) */
   priorState?: string;
+  /** hero objects the shot plans, one of each ("Red Door: a freestanding crimson door"): the judge counts them */
+  objects?: string[];
   /** bystanders belong in the place: count only the planned main people */
   crowd?: boolean;
   /** pairs: image numbering starts here (the second shot's images follow the first shot's) */
@@ -149,6 +171,7 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.previousShot ? ["Answer \"framing\", \"samePerson\" and \"sameLight\" against the PREVIOUS SHOT image."] : []),
     ...(input.interior !== undefined ? [`The place is planned ${input.interior ? "INDOORS" : "OUTDOORS, in the open air"}.`] : []),
     ...(input.accessories?.length ? [`ACCESSORIES TO CHECK: ${input.accessories.join("; ")}`] : []),
+    ...(input.objects?.length ? [`HERO OBJECTS TO COUNT (one of each is planned; answer "objects"): ${input.objects.join("; ")}`] : []),
   ];
   return [`The shot: ${input.action}`, "The film's look: photographic, live action.", ...plan, "", ...lines, "", "Return one verdict for the whole shot."].join("\n");
 }

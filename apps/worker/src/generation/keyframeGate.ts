@@ -1,9 +1,9 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, isPublicPlace, keyframeGateProblems, saysAlone, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, isPropKind, isPublicPlace, keyframeGateProblems, saysAlone, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
-import { judgeShotPaired as judgeShot } from "../continuity/judge";
+import { judgeShotPaired as judgeShot, withGazeVote, type JudgeInput } from "../continuity/judge";
 import { dominantHueShare } from "../media/hue";
 import { compositionSimilarity, DUPLICATE_COMPOSITION } from "../media/frames";
 
@@ -25,7 +25,7 @@ export interface GateResult {
   warnings: string[]; // shown, not blocking (e.g. one-colour light)
   hueShare: number;
   planned: number;
-  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "checks" | "accessories" | "model" | "shotMatch" | "interior">;
+  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "checks" | "accessories" | "objects" | "model" | "shotMatch" | "interior">;
   duplicateOf?: { nodeId: string; similarity: number };
   /** a hard fail (wrong medium, people count, indoor/outdoor, duplicate): never picked */
   hard: boolean;
@@ -42,54 +42,88 @@ export interface GateResult {
 /** Above this share of coloured pixels in one 60° hue window the light is "one colour" (Paratha: 0.996-1.0). */
 export const ONE_HUE_SHARE = 0.92;
 
+/** What a keyframe's judge call needs from the graph: the node's params, its reference parents, the previous shot. */
+export interface KeyframeJudgeContext {
+  image: Buffer;
+  params: { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string; camera?: string };
+  /** character_sheet parents (people, and the hero objects / products / vehicles the shot plans); image when generated */
+  sheets: { params: { description?: string; kind?: string }; image?: Buffer }[];
+  location?: { params: { description?: string; name?: string; interior?: boolean; crowd?: boolean }; image?: Buffer };
+  previous?: Buffer; // the shot just before, at the same place
+  priorState?: string;
+  model?: string;
+  projectId?: string;
+}
+
+/**
+ * Pure: the judge input for one keyframe (the gate and the LIVE regression suite both use it, so the suite
+ * asks exactly what the product asks). Returns the input plus what the gate compares the answers with.
+ */
+export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput; planned: number; crowd: boolean; interior?: boolean } {
+  const { params, location } = c;
+  const text = (p: { description?: string }) => String(p.description ?? "");
+  const characters = c.sheets.filter((s) => s.params.kind === undefined || s.params.kind === "person");
+  // planned people: every person in the shot (recurring ones have a reference, one-shot ones only text)
+  const planned = typeof params.people === "number" ? params.people : characters.length;
+  // supervisor review item 3: the people count means the main characters; passers-by are allowed in a
+  // public place (a street, a market, a bus) unless the shot or place says alone / empty
+  const crowd = !!location?.params.crowd || (!!location && isPublicPlace(`${String(location.params.name ?? "")} ${text(location.params)}`) && !saysAlone(`${text(location.params)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
+  const planText = [params.firstFrame, params.action, params.framingText].filter(Boolean).join(" ");
+  const interior = location?.params.interior;
+  // judge v14 (Phase 3 review): the hero objects the shot plans are counted like people (anywhere-door: two red doors)
+  const objects = c.sheets.filter((s) => isPropKind(s.params.kind)).map((s) => text(s.params)).filter(Boolean);
+  const input: JudgeInput = {
+    frames: [c.image],
+    sheets: c.sheets.flatMap((s) => (s.image ? [s.image] : [])),
+    location: location?.image,
+    characters: c.sheets.map((s) => text(s.params)),
+    locationText: location ? text(location.params) : undefined,
+    action: String(params.action ?? ""),
+    shotPlan: params.firstFrame, // R3: judged against its own planned first frame
+    plannedPeople: planned,
+    interior,
+    accessories: params.accessories,
+    ...(c.previous ? { previousShot: c.previous } : {}),
+    ...(params.emotion ? { emotion: params.emotion } : {}),
+    ...(crowd ? { crowd: true } : {}),
+    // close/medium shots of people: no wide-angle distortion or low-angle close face (Ridge at Dawn s3)
+    ...(planned > 0 && ["close", "medium", "over_shoulder"].includes(String(params.camera)) ? { lens: true } : {}),
+    // A3 notes: nobody looks into the camera unless the shot asks; props keep their state
+    ...(planned > 0 ? { gaze: asksForCameraLook(planText) ? "the shot asks for a look into the camera" : "nobody looks into the camera" } : {}),
+    // judge v14: a WIDE keyframe shows the place, so its ground is checked like a plate's (Ridge s1: an ice slab under a rocky ridge)
+    ...(params.camera === "wide" && location && text(location.params) ? { place: text(location.params) } : {}),
+    ...(objects.length ? { objects } : {}),
+    ...(c.priorState ? { priorState: c.priorState } : {}),
+    ...(c.model ? { model: c.model } : {}),
+    ...(c.projectId ? { projectId: c.projectId } : {}),
+  };
+  return { input, planned, crowd, ...(interior !== undefined ? { interior } : {}) };
+}
+
 export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node[]; image: Buffer; projectId: string }): Promise<GateResult> {
   // references are checked on their own: photograph, and exactly one person (character) or none (place)
   if (args.node.type === "character_sheet" || args.node.type === "location_ref") return gateReference(deps, args);
   const sheets = args.parents.filter((p) => p.type === "character_sheet");
-  const characters = sheets.filter((p) => (p.params as { kind?: string }).kind === undefined || (p.params as { kind?: string }).kind === "person");
   const location = args.parents.find((p) => p.type === "location_ref");
   const get = (n: Node) => deps.storage.get(n.outputKey!);
-  const text = (n: Node) => String((n.params as { description?: string }).description ?? "");
-  const params = args.node.params as { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string };
-  const lp = location ? (location.params as { interior?: boolean; crowd?: boolean }) : undefined;
-  // supervisor review item 3: the people count means the main characters; passers-by are allowed in a
-  // public place (a street, a market, a bus) unless the shot or place says alone / empty
-  const crowd = !!lp?.crowd || (!!location && isPublicPlace(`${String((location.params as { name?: string }).name ?? "")} ${text(location)}`) && !saysAlone(`${text(location)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
-  const previous = await previousShotImage(deps, args.node);
-  const priorState = await priorStateFor(deps, args.node);
-  const planText = [params.firstFrame, params.action, params.framingText].filter(Boolean).join(" ");
   const project = await deps.prisma.project.findUnique({ where: { id: args.projectId }, select: { judgeModel: true } });
+  const { input, planned, crowd, interior } = keyframeJudgeInput({
+    image: args.image,
+    params: args.node.params as KeyframeJudgeContext["params"],
+    sheets: await Promise.all(sheets.map(async (n) => ({ params: n.params as KeyframeJudgeContext["sheets"][number]["params"], ...(n.outputKey ? { image: await get(n) } : {}) }))),
+    ...(location ? { location: { params: location.params as NonNullable<KeyframeJudgeContext["location"]>["params"], ...(location.outputKey ? { image: await get(location) } : {}) } } : {}),
+    previous: await previousShotImage(deps, args.node),
+    priorState: await priorStateFor(deps, args.node),
+    model: project?.judgeModel ?? undefined,
+    projectId: args.projectId,
+  });
   let verdict: ShotVerdict;
   try {
-    verdict = await judgeShot(deps.llm, {
-      frames: [args.image],
-      sheets: await Promise.all(sheets.filter((c) => c.outputKey).map(get)),
-      location: location?.outputKey ? await get(location) : undefined,
-      characters: sheets.map(text),
-      locationText: location ? text(location) : undefined,
-      action: String(params.action ?? ""),
-      shotPlan: params.firstFrame, // R3: judged against its own planned first frame
-      plannedPeople: typeof params.people === "number" ? params.people : characters.length,
-      interior: location ? (location.params as { interior?: boolean }).interior : undefined,
-      accessories: params.accessories,
-      ...(previous ? { previousShot: previous } : {}),
-      ...(params.emotion ? { emotion: params.emotion } : {}),
-      ...(crowd ? { crowd: true } : {}),
-      // close/medium shots of people: no wide-angle distortion or low-angle close face (Ridge at Dawn s3)
-      ...((params.people ?? characters.length) > 0 && ["close", "medium", "over_shoulder"].includes(String((args.node.params as { camera?: string }).camera)) ? { lens: true } : {}),
-      // A3 notes: nobody looks into the camera unless the shot asks; props keep their state
-      ...((params.people ?? characters.length) > 0 ? { gaze: asksForCameraLook(planText) ? "the shot asks for a look into the camera" : "nobody looks into the camera" } : {}),
-      ...(priorState ? { priorState } : {}),
-      model: project?.judgeModel ?? undefined,
-      projectId: args.projectId,
-    });
+    verdict = await withGazeVote(deps.llm, input, await judgeShot(deps.llm, input));
   } catch (err) {
     if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`keyframe check waiting for judge quota: ${err.message}`, err.retryAfterMs);
     throw err;
   }
-  // planned people: every person in the shot (recurring ones have a reference, one-shot ones only text)
-  const planned = typeof params.people === "number" ? params.people : characters.length;
-  const interior = location ? (location.params as { interior?: boolean }).interior : undefined;
   const problems = keyframeGateProblems(verdict, planned, { interior, crowd });
   // R3 distinctness (programmatic): never the same picture as another shot of this film
   const duplicateOf = await duplicateOfOther(deps, args.node, args.image);
@@ -217,10 +251,12 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
   return { warnings: flat ? [`one-colour light (${Math.round(share * 100)}% of the colour in one hue band)`] : [], hueShare: Math.round(share * 1000) / 1000 };
 }
 
+/** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens) doesn't match the plan|^accessory missing|^prop missing/.test(p);
+
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
-  const { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } = v;
-  const soft = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens) doesn't match the plan|^accessory missing/.test(p);
-  return { ok: problems.length === 0, problems, hard: problems.some((p) => !soft(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } };
+  const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior } = v;
+  return { ok: problems.length === 0, problems, hard: problems.some((p) => !isSoftProblem(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, ...(objects ? { objects } : {}), model, shotMatch, interior } };
 }
 
 /** On with a real judge. Canned fixture replies cannot count people, so mock runs skip it unless KEYFRAME_GATE=1 (tests). */

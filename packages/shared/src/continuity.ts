@@ -47,6 +47,8 @@ export const ContinuityReplySchema = z.object({
   }),
   // one yes/no per named accessory the plan lists (glasses, a red scarf): a miss means regenerate
   accessories: z.array(z.object({ item: z.string().min(1).max(120), answer: z.enum(["yes", "no"]), reason: z.string().min(1).max(160) })).optional(),
+  // judge v14: one count per HERO OBJECT the shot plans (a red door): every visible copy counts, like people
+  objects: z.array(z.object({ item: z.string().min(1).max(120), count: z.number().int().min(0).max(20), reason: z.string().min(1).max(160) })).optional(),
   reason: z.string().min(1).max(200),
 });
 export type ContinuityReply = z.infer<typeof ContinuityReplySchema>;
@@ -61,6 +63,25 @@ export function checkContinuityReply(reply: ContinuityReply): string[] {
 
 export type ContinuityScore = "green" | "amber" | "red";
 
+/**
+ * Hero props (judge v14, Phase 3 review 2026-11-22: anywhere-door sh2/sh4 showed TWO red doors). The shot's
+ * recurring subjects of these kinds are counted like people; each is planned exactly once. Animals are
+ * left out (a herd or a dog's double is a different question).
+ */
+export const PROP_KINDS = ["object", "product", "vehicle"] as const;
+export const isPropKind = (kind?: string | null) => !!kind && (PROP_KINDS as readonly string[]).includes(kind);
+export type ObjectCount = { item: string; count: number; reason: string };
+
+/** The planned count of every hero object is 1: a copy (2+) is a hard fail, none in frame a soft one. */
+export function objectCountProblems(objects: ObjectCount[] | undefined): { hard: string[]; soft: string[] } {
+  const hard: string[] = [], soft: string[] = [];
+  for (const o of objects ?? []) {
+    if (o.count > 1) hard.push(`${o.count} × ${o.item} in frame, 1 planned (${o.reason})`);
+    else if (o.count === 0) soft.push(`prop missing: ${o.item} (${o.reason})`);
+  }
+  return { hard, soft };
+}
+
 export interface ShotVerdict {
   score: ContinuityScore;
   sameFace: number; // = identity (kept for the badge and older views)
@@ -71,6 +92,7 @@ export interface ShotVerdict {
   criteria: Criteria; // derived from checks (yes = 10, no = 3), for older views
   checks?: Checks; // judge v3: the yes/no answers with reasons
   accessories?: { item: string; answer: "yes" | "no"; reason: string }[];
+  objects?: ObjectCount[]; // judge v14: how many of each planned hero object the frame shows
   people: number;
   samePersonRepeated: boolean;
   model?: string; // which model judged (a "-lite" fallback is a weaker judge)
@@ -105,6 +127,7 @@ export const isWeakerJudge = (model?: string | null) => !!model && /lite/i.test(
  * Returns the problems; empty = pass.
  */
 export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts: { photographic?: boolean; interior?: boolean; crowd?: boolean; reference?: "character" | "place" | "object" } = {}): string[] {
+  // hero objects (v14): the judge counts only the objects the shot plans, so any count it returns is checked
   const problems: string[] = [];
   // hard fails (red)
   if ((opts.photographic ?? true) && v.medium !== "photograph") problems.push(`looks like ${v.medium.replace("_", " ")}, not a photograph`);
@@ -112,6 +135,8 @@ export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts
   // a crowded place (a busy market): bystanders are expected, so the judge counts only the main people
   else if (opts.crowd ? v.checks?.peopleCount?.answer === "no" : v.people !== plannedPeople) problems.push(opts.crowd ? `main people: ${v.checks?.peopleCount?.reason ?? "wrong count"} (${plannedPeople} planned)` : `${v.people} ${v.people === 1 ? "person" : "people"} in frame, ${plannedPeople} planned`);
   if (opts.interior !== undefined && v.interior !== undefined && v.interior !== opts.interior) problems.push(opts.interior ? "outdoors, but the place is indoors" : "indoors, but the place is outdoors");
+  const props = objectCountProblems(v.objects);
+  problems.push(...props.hard); // a copied hero object is the same failure as a copied person: hard
   // references are not shots (supervisor review 1a/1b, 2026-11-21): a place plate is an EMPTY place
   // (never judged on a shot's size, pose or action: "Arthur is missing" failed paratha's kitchen), and a
   // character sheet is judged on identity, outfit and anatomy only ("studio floor instead of sprinting
@@ -134,6 +159,7 @@ export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts
     if (a?.answer === "no") problems.push(`${c} doesn't match the plan: ${a.reason}`);
   }
   for (const a of v.accessories ?? []) if (a.answer === "no") problems.push(`accessory missing: ${a.item}`);
+  problems.push(...props.soft);
   if (v.score === "red" && problems.length === 0) problems.push(v.reason);
   return problems;
 }
@@ -149,11 +175,13 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
   const c = reply.checks as Checks;
   const no = CHECKS.filter((k) => c[k]?.answer === "no");
   const missing = [...(reply.accessories ?? []).filter((a) => a.answer === "no"), ...EXTRA_CHECKS.filter((k) => c[k]?.answer === "no").map((k) => ({ item: k, reason: c[k]!.reason }))];
-  const hard = (photographic && reply.medium !== "photograph") || !reply.mediumConsistent || reply.samePersonRepeated || no.some((k) => HARD.includes(k));
+  const props = objectCountProblems(reply.objects);
+  const hard = (photographic && reply.medium !== "photograph") || !reply.mediumConsistent || reply.samePersonRepeated || no.some((k) => HARD.includes(k)) || props.hard.length > 0;
   const first = no[0];
-  const score: ContinuityScore = hard ? "red" : no.length || missing.length ? "amber" : "green";
+  const score: ContinuityScore = hard ? "red" : no.length || missing.length || props.soft.length ? "amber" : "green";
   const reason = photographic && reply.medium !== "photograph" ? `looks like ${reply.medium.replace("_", " ")}, not a photograph · ${reply.reason}`
     : !reply.mediumConsistent ? `frames switch medium or style · ${reply.reason}`
+    : props.hard[0] && !first ? props.hard[0]
     : first ? `${LABEL[first]}: ${c[first].reason}` : missing[0] ? `missing ${missing[0].item}: ${missing[0].reason}` : reply.reason;
   const pts = (k: CheckName) => (c[k]?.answer === "no" ? 3 : 10);
   const criteria: Criteria = { identity: pts("identity"), outfit: pts("outfit"), setting: pts("setting"), style: reply.mediumConsistent ? 10 : 3, realism: pts("photograph"), anatomy: pts("anatomy"), artifacts: pts("anatomy") };
@@ -168,6 +196,7 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
     criteria,
     checks: c,
     ...(reply.accessories ? { accessories: reply.accessories } : {}),
+    ...(reply.objects ? { objects: reply.objects } : {}),
     people: reply.people,
     samePersonRepeated: reply.samePersonRepeated,
     interior: reply.interior,
