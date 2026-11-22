@@ -1,6 +1,6 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, bodyCountFields, isPropKind, isPublicPlace, keyframeGateProblems, saysAlone, type BodyCountReply, type KeyframeGateOpts, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, type BodyCountReply, type KeyframeGateOpts, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -142,7 +142,19 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   const duplicateOf = await duplicateOfOther(deps, args.node, args.image);
   if (duplicateOf) problems.push(`the same picture as another shot (composition ${duplicateOf.similarity.toFixed(2)}): change size, angle or placement`);
   const r = result(problems, planned, verdict, await hueWarnings(args.image));
+  logJudged(deps, args, "keyframe", r);
   return { ...r, hard: r.hard || !!duplicateOf, ...(duplicateOf ? { duplicateOf } : {}) };
+}
+
+/** One gate try as the job record keeps it (request.gate[]): the verdict, its problems and who judged it (item 8). */
+export function gateRecord(t: GateResult) {
+  return { ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict, judgedBy: judgedBy(t.verdict.model) };
+}
+
+/** Item 8: one log line per judged image saying which model judged it (the job record keeps it in request.gate). */
+export function logJudged(deps: Pick<Deps, "logger">, args: { node: Pick<Node, "id" | "type">; projectId: string }, what: "keyframe" | "reference", r: GateResult): void {
+  const by = judgedBy(r.verdict.model);
+  deps.logger.info({ nodeId: args.node.id, projectId: args.projectId, nodeType: args.node.type, judgedBy: by, judgeModel: r.verdict.model, ok: r.ok, problems: r.problems }, `${what} judged (judged by ${by})`);
 }
 
 /**
@@ -235,6 +247,7 @@ async function gateReference(deps: Deps, args: { node: Node; image: Buffer; proj
   }
   const problems = referenceGateProblems(verdict, ref);
   const r = result(problems, ref.planned, verdict, await hueWarnings(args.image));
+  logJudged(deps, { node: args.node, projectId: args.projectId }, "reference", r);
   return ref.crowd && verdict.people > 0 ? { ...r, warnings: [...r.warnings, `${verdict.people} bystanders (a crowded place)`] } : r;
 }
 

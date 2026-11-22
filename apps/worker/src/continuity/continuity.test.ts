@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createPrisma, createStorage, enqueueContinuityJob, loadEnv } from "@frameloop/db";
-import { CONTINUITY_PROMPT_VERSION, FixtureTransport, GeminiTransport, LlmClient } from "@frameloop/llm";
+import { CLIP_CHECK_VERSION, CONTINUITY_PROMPT_VERSION, FixtureTransport, GeminiTransport, LlmClient } from "@frameloop/llm";
 import type { Job as BullJob } from "bullmq";
 import { ProviderRegistry } from "@frameloop/providers";
 import { Redis } from "ioredis";
@@ -88,15 +88,17 @@ afterAll(async () => {
 });
 
 describe("continuity checker", () => {
-  it("a mock video gets a green badge, stored with its four frames, criteria and judge version", async () => {
+  it("a mock video gets a green badge, stored with its five frames, criteria, judge version and who judged", async () => {
     const s = await shot("she looks over the edge", "testsrc=s=320x240:d=2");
     const { jobId, verdict } = await check(s);
     expect(verdict?.score).toBe("green");
-    expect(await llmCalls(s.projectId)).toBe(1);
+    expect(await llmCalls(s.projectId)).toBe(2); // the continuity call + the clip-over-time call (item 4)
 
     const result = await prisma.continuityResult.findFirstOrThrow({ where: { jobId } });
-    expect(result.framesKeys).toHaveLength(4);
-    expect(result.judgeVersion).toBe(CONTINUITY_PROMPT_VERSION);
+    expect(result.framesKeys).toHaveLength(5);
+    expect(result.judgeVersion).toBe(`${CONTINUITY_PROMPT_VERSION}+${CLIP_CHECK_VERSION}`);
+    expect(result.judgeModel).toBe("fixture:default");
+    expect((await prisma.job.findUniqueOrThrow({ where: { id: jobId } })).request).toMatchObject({ judgedBy: "fixture:default", frames: [0, 0.25, 0.5, 0.75, 1] }); // item 8
     expect(result.medium).toBe("photograph");
     expect(result.criteria).toMatchObject({ identity: 10, outfit: 10, checks: { identity: { answer: "yes" } } }); // judge v3: yes/no, stored with derived criteria
     expect((await prisma.job.findUniqueOrThrow({ where: { id: jobId } })).status).toBe("succeeded");
@@ -107,7 +109,7 @@ describe("continuity checker", () => {
     await check(s);
     const again = await check(s);
     expect(again.verdict?.score).toBe("green");
-    expect(await llmCalls(s.projectId)).toBe(1);
+    expect(await llmCalls(s.projectId)).toBe(2); // one clip check (2 calls), then a cache hit
     expect(await prisma.continuityResult.count({ where: { nodeId: s.videoId } })).toBe(2);
   });
 

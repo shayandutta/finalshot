@@ -42,5 +42,40 @@
       "reason": "hands and faces correct"
     }
   },
-  "reason": "consistent"
+  "reason": "consistent",
+  "frames": [
+    {
+      "people": 1,
+      "animals": [],
+      "note": "one person, nothing strange"
+    },
+    {
+      "people": 1,
+      "animals": [],
+      "note": "one person, nothing strange"
+    },
+    {
+      "people": 1,
+      "animals": [],
+      "note": "one person, nothing strange"
+    },
+    {
+      "people": 1,
+      "animals": [],
+      "note": "one person, nothing strange"
+    },
+    {
+      "people": 1,
+      "animals": [],
+      "note": "one person, nothing strange"
+    }
+  ],
+  "sameKind": {
+    "answer": "yes",
+    "reason": "the person stays the same in every frame"
+  },
+  "bodiesIntact": {
+    "answer": "yes",
+    "reason": "one whole body in every frame"
+  }
 }
