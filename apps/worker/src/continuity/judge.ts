@@ -24,6 +24,7 @@ export interface JudgeInput {
   gaze?: string; // planned gaze (nobody looks into the camera unless asked)
   priorState?: string; // what earlier shots at this place left behind
   crowd?: boolean; // bystanders belong in the place
+  objects?: string[]; // hero objects the shot plans, one of each ("Red Door: ..."): the judge counts them
 }
 
 /** Frames sampled per shot: start, one third, two thirds, end. */
@@ -57,6 +58,7 @@ function judgeParts(input: JudgeInput) {
     gaze: input.gaze,
     priorState: input.priorState,
     crowd: input.crowd,
+    objects: input.objects,
   };
   return { images, prompt };
 }

@@ -1,6 +1,6 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, isPublicPlace, keyframeGateProblems, saysAlone, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, isPropKind, isPublicPlace, keyframeGateProblems, saysAlone, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { judgeShotPaired as judgeShot, type JudgeInput } from "../continuity/judge";
@@ -25,7 +25,7 @@ export interface GateResult {
   warnings: string[]; // shown, not blocking (e.g. one-colour light)
   hueShare: number;
   planned: number;
-  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "checks" | "accessories" | "model" | "shotMatch" | "interior">;
+  verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "checks" | "accessories" | "objects" | "model" | "shotMatch" | "interior">;
   duplicateOf?: { nodeId: string; similarity: number };
   /** a hard fail (wrong medium, people count, indoor/outdoor, duplicate): never picked */
   hard: boolean;
@@ -70,6 +70,8 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
   const crowd = !!location?.params.crowd || (!!location && isPublicPlace(`${String(location.params.name ?? "")} ${text(location.params)}`) && !saysAlone(`${text(location.params)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
   const planText = [params.firstFrame, params.action, params.framingText].filter(Boolean).join(" ");
   const interior = location?.params.interior;
+  // judge v14 (Phase 3 review): the hero objects the shot plans are counted like people (anywhere-door: two red doors)
+  const objects = c.sheets.filter((s) => isPropKind(s.params.kind)).map((s) => text(s.params)).filter(Boolean);
   const input: JudgeInput = {
     frames: [c.image],
     sheets: c.sheets.flatMap((s) => (s.image ? [s.image] : [])),
@@ -88,6 +90,9 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     ...(planned > 0 && ["close", "medium", "over_shoulder"].includes(String(params.camera)) ? { lens: true } : {}),
     // A3 notes: nobody looks into the camera unless the shot asks; props keep their state
     ...(planned > 0 ? { gaze: asksForCameraLook(planText) ? "the shot asks for a look into the camera" : "nobody looks into the camera" } : {}),
+    // judge v14: a WIDE keyframe shows the place, so its ground is checked like a plate's (Ridge s1: an ice slab under a rocky ridge)
+    ...(params.camera === "wide" && location && text(location.params) ? { place: text(location.params) } : {}),
+    ...(objects.length ? { objects } : {}),
     ...(c.priorState ? { priorState: c.priorState } : {}),
     ...(c.model ? { model: c.model } : {}),
     ...(c.projectId ? { projectId: c.projectId } : {}),
@@ -247,11 +252,11 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 }
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
-export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens) doesn't match the plan|^accessory missing/.test(p);
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens) doesn't match the plan|^accessory missing|^prop missing/.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
-  const { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } = v;
-  return { ok: problems.length === 0, problems, hard: problems.some((p) => !isSoftProblem(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, model, shotMatch, interior } };
+  const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior } = v;
+  return { ok: problems.length === 0, problems, hard: problems.some((p) => !isSoftProblem(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, ...(objects ? { objects } : {}), model, shotMatch, interior } };
 }
 
 /** On with a real judge. Canned fixture replies cannot count people, so mock runs skip it unless KEYFRAME_GATE=1 (tests). */
