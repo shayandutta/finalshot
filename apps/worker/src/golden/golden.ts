@@ -1,5 +1,7 @@
 import { createPrisma, createStorage, loadEnv, type PrismaClient } from "@frameloop/db";
 import { judgeFilm } from "../continuity/judge";
+import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutPlanShot } from "../continuity/cuts";
+import type { Edl } from "../assembly/edl";
 import { GALLERY_DIR, galleryIdeas, importGallery } from "./gallery";
 import type { ReferenceVideoAnalysis } from "@frameloop/shared";
 import { findUp } from "@frameloop/providers";
@@ -214,6 +216,24 @@ function filmJudge(mode: "keyframes" | "full") {
   };
 }
 
+/**
+ * Editor pass §8 cut check for a full run whose assembly job did not record one (CUT_CHECK=1, Gemini, pinned
+ * judge): frames from the saved film (the raw cut when A7 finishing ran), at the cuts of the job's EDL, else
+ * of the plain stitch. undefined = off.
+ */
+function cutJudge(mode: "keyframes" | "full") {
+  if (mode !== "full" || !cutCheckEnabled(process.env) || process.env.LLM_PROVIDER !== "gemini" || has("no-judge")) return undefined;
+  const { llm } = evalLlm();
+  return async (r: RunRecord, dir: string) => {
+    const filmJob = [...r.jobs].reverse().find((j) => j.type === "final_film" && j.status === "succeeded");
+    const edl = filmJob?.request?.edl as Edl | undefined;
+    const film = await readFile(join(dir, r.film!.raw ?? r.film!.file));
+    const plan = (r.plan?.shots ?? []) as CutPlanShot[];
+    const cut = edl ? { edl, cutFrom: "editor" as const } : { edl: plainEdl(r.clips.map((c) => ({ id: c.shotId, durationSec: c.duration }))), cutFrom: "plain" as const };
+    return (await checkFilmCuts(llm, { film, plan, ...cut, model: goldenJudge(mode) })).verdicts;
+  };
+}
+
 type Baseline = Record<string, { date: string; ideas: Record<string, Metrics> }>;
 const BASELINE = join(GOLDEN_DIR, "baseline.json");
 async function loadBaseline(): Promise<Baseline> {
@@ -253,7 +273,7 @@ async function attachGallery(r: RunRecord, dir: string): Promise<void> {
 
 async function check(r: RunRecord, dir: string, baseline: Baseline): Promise<IdeaResult> {
   await attachGallery(r, dir);
-  const { entries, metrics, ssim } = await ledger(r, dir, { settingOf: settingJudge(), filmOf: filmJudge(r.mode), judgeModel: goldenJudge(r.mode) });
+  const { entries, metrics, ssim } = await ledger(r, dir, { settingOf: settingJudge(), filmOf: filmJudge(r.mode), cutsOf: cutJudge(r.mode), judgeModel: goldenJudge(r.mode) });
   await writeFile(join(dir, "run.json"), JSON.stringify(r, null, 2)); // includes cached setting verdicts
   await sheets(r, dir);
   const result: IdeaResult = { run: r, entries, metrics, ssim, diff: diff(metrics, baseline[r.mode]?.ideas[r.idea.id]) };

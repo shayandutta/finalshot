@@ -9,6 +9,7 @@ import { probeVideo } from "../media/frames";
 import { assembleFilm } from "./assemble";
 import { formatEdl, type Edl } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
+import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { clipTiming, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv, rawFilmKey } from "./finish";
 
 const WAIT_MS = 3_000;
@@ -75,6 +76,17 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, ...("edl" in edit ? { edl: edit.edl } : { edlSkipped: edit.skipped }) } as object } });
     job.request = { ...request, ...("edl" in edit ? { edl: edit.edl } : { edlSkipped: edit.skipped }) } as typeof job.request;
   }
+  // editor pass §8, the cut check (PHASE 4): off by default (CUT_CHECK=1); judged on the cut film, before
+  // finishing (same frames), and recorded on the job; a failed check never fails the film
+  const cuts = await cutCheckRecord(deps, process.env, { projectId: job.projectId, film, edl: edit && "edl" in edit ? edit.edl : undefined, shots: ordered.map((s, i) => ({ id: s.planKey ?? s.id, durationSec: probes[i]!.duration })) });
+  if (cuts) {
+    if ("cutsSkipped" in cuts) log.warn({ reason: cuts.cutsSkipped }, "cut check skipped");
+    else log.info({ cuts: cuts.cuts.summary }, "cut check");
+    const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
+    const next = { ...request, ...cuts };
+    await prisma.job.update({ where: { id: job.id }, data: { request: next as object } });
+    job.request = next as typeof job.request;
+  }
   // A7 finishing: off by default (FINISH_ENABLED=1 or params.finish); off -> the film above, untouched
   let output = film;
   if (finishOn) {
@@ -118,7 +130,7 @@ export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }
 async function editShots(deps: Deps, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<EditShot[] | { skipped: string }> {
   const { prisma, storage } = deps;
   const session = await prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean }[] } | null;
+  const plan = (session?.plan ?? null) as { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean }[] } | null;
   const out: EditShot[] = [];
   for (const [i, v] of ordered.entries()) {
     const kf = (await prisma.edge.findFirst({ where: { toNodeId: v.id, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
@@ -132,6 +144,7 @@ async function editShots(deps: Deps, projectId: string, ordered: { id: string; p
       plannedSec: Number((v.params as { durationSec?: number }).durationSec ?? 5),
       payoff: beat ? beat.kind === "payoff" || beat.importance === 3 : false,
       timePasses: shot?.timePasses === true,
+      continues: shot?.continues === true, // the shot before it is cut on action (§2)
       clip: clips[i]!,
       keyframe: await storage.get(kf.outputKey),
       clipFlaggedDrift: typeof last === "number" && last < LAST_FRAME_DRIFT,
@@ -141,4 +154,23 @@ async function editShots(deps: Deps, projectId: string, ordered: { id: string; p
   // one hero only: the first payoff shot (else buildEdl takes the last shot)
   const hero = out.findIndex((s) => s.payoff);
   return out.map((s, i) => ({ ...s, payoff: i === hero }));
+}
+
+/**
+ * What the assembly job records for the cut check: null when CUT_CHECK is off; { cuts } with one verdict per
+ * cut of the film as cut (the editor's EDL, else the plain stitch of whole clips); { cutsSkipped } when the
+ * check failed (the film is never failed by it).
+ */
+export async function cutCheckRecord(deps: Pick<Deps, "prisma" | "llm">, env: Record<string, string | undefined>, args: { projectId: string; film: Buffer; edl?: Edl; shots: { id: string; durationSec: number }[] }): Promise<{ cuts: CutCheckRecord } | { cutsSkipped: string } | null> {
+  if (!cutCheckEnabled(env)) return null;
+  const cut = args.edl ? { edl: args.edl, cutFrom: "editor" as const } : { edl: plainEdl(args.shots), cutFrom: "plain" as const };
+  return cutCheck(deps, args.projectId, args.film, cut).then((cuts) => ({ cuts }), (err: Error) => ({ cutsSkipped: `cut check failed: ${err.message.slice(0, 300)}` }));
+}
+
+/** The cut check on a cut film: the plan's words per shot (session plan, by plan id) and the project's pinned judge. */
+async function cutCheck(deps: Pick<Deps, "prisma" | "llm">, projectId: string, film: Buffer, cut: { edl: Edl; cutFrom: "editor" | "plain" }): Promise<CutCheckRecord> {
+  const session = await deps.prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
+  const plan = ((session?.plan ?? null) as { shots?: CutPlanShot[] } | null)?.shots ?? [];
+  const project = await deps.prisma.project.findUnique({ where: { id: projectId }, select: { judgeModel: true } });
+  return checkFilmCuts(deps.llm, { film, edl: cut.edl, plan, cutFrom: cut.cutFrom, projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}) });
 }
