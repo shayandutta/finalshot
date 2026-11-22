@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { budgetHooks, createTransport, LlmClient } from "@frameloop/llm";
 import { keyframeGateProblems, type ShotVerdict } from "@frameloop/shared";
 import { describe, expect, it } from "vitest";
-import { isSoftProblem, keyframeJudgeInput } from "../generation/keyframeGate";
+import { isSoftProblem, keyframeJudgeInput, referenceGateProblems, referenceJudgeInput, type ReferenceJudgeContext } from "../generation/keyframeGate";
 import { judgeShot, judgeWithRetry } from "./judge";
 
 /**
@@ -20,22 +20,39 @@ import { judgeShot, judgeWithRetry } from "./judge";
  * printed, written to the results file, never counted as a pass or a fail (re-run it later).
  * Asserted: gaze on BOTH models; object count, ground (onePlace) and sameLight on gemini-3.5-flash (the
  * product judge); flash-lite's answers on those are recorded only. "disputed" cases are recorded only.
+ * Desert Sunset (Shayan's review items 1-3, 2026-11-22): REFERENCE cases ("reference": the sheet's node type and
+ * params) are asked exactly what the reference gate asks (referenceJudgeInput) and expect the whole gate to
+ * fail or pass; keyframe cases with "animalHard" expect a HARD gate problem about an animal. Both asserted on
+ * every model (the product falls back to flash-lite when flash is out of quota).
  */
 const real = process.env.LIVE_TESTS === "1" && !!process.env.GEMINI_API_KEY;
 const dir = resolve(process.cwd(), "../../evals/judge/regressions");
 const PRODUCT_JUDGE = "gemini-3.5-flash";
 
-type Expect = { gaze?: "no" | "yes"; sameLight?: "no"; onePlace?: "no"; objectCount?: Record<string, number> };
+type Expect = { gaze?: "no" | "yes"; sameLight?: "no"; onePlace?: "no"; objectCount?: Record<string, number>; gate?: "fail" | "pass"; animalHard?: true };
 interface Case {
   id: string; image: string; previous?: string; expect: Expect; why: string; disputed?: boolean;
-  params: { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string; camera?: string };
-  sheets: { file: string; description: string; kind?: string }[];
+  params?: { action?: string; firstFrame?: string; people?: number; accessories?: string[]; emotion?: string; framingText?: string; camera?: string };
+  sheets?: { file: string; description: string; kind?: string }[];
   location?: { file?: string; description: string; interior?: boolean; crowd?: boolean };
+  /** a reference image (character sheet / place plate) instead of a keyframe */
+  reference?: { type: ReferenceJudgeContext["type"]; params: ReferenceJudgeContext["params"] };
 }
 
-/** What a verdict must show for one expectation; returns the miss, or undefined when it holds. */
-export function missOf(v: ShotVerdict, check: keyof Expect, want: Expect[keyof Expect], plannedPeople: number): string | undefined {
+/**
+ * What a verdict must show for one expectation; returns the miss, or undefined when it holds.
+ * gateProblems: the product gate's problems for this verdict (reference or keyframe gate).
+ */
+export function missOf(v: ShotVerdict, check: keyof Expect, want: Expect[keyof Expect], plannedPeople: number, gateProblems: string[] = []): string | undefined {
   const answer = (c: string) => (v.checks as Record<string, { answer: string; reason: string } | undefined> | undefined)?.[c];
+  if (check === "gate") {
+    const failed = gateProblems.length > 0;
+    return (want === "fail") === failed ? undefined : `gate ${failed ? "FAILED" : "PASSED"}, expected ${String(want)} (${failed ? gateProblems.join("; ") : v.reason})`;
+  }
+  if (check === "animalHard") {
+    const hard = gateProblems.filter((p) => !isSoftProblem(p));
+    return hard.some((p) => /^animal/i.test(p)) ? undefined : `no hard animal problem (gate: ${gateProblems.length ? gateProblems.join("; ") : "passed"})`;
+  }
   if (check === "objectCount") {
     const objects = (v as { objects?: { item: string; count: number }[] }).objects ?? [];
     const hard = keyframeGateProblems(v, plannedPeople).filter((p) => !isSoftProblem(p));
@@ -63,14 +80,18 @@ describe.skipIf(!real)("judge regressions, Phase 3 review (real Gemini, free tie
     const img = (f: string) => readFile(join(dir, f));
     const rows: { case: string; model: string; check: string; ok?: boolean; asserted: boolean; miss?: string; unavailable?: string; answers?: unknown }[] = [];
     for (const model of models) for (const c of meta.cases.filter((x) => !only || only.includes(x.id))) {
-      const { input, planned } = keyframeJudgeInput({
+      // a reference is asked what the reference gate asks; a keyframe what the keyframe gate asks
+      const ref = c.reference ? referenceJudgeInput({ type: c.reference.type, params: c.reference.params, image: await img(c.image), model }) : undefined;
+      const kf = ref ? undefined : keyframeJudgeInput({
         image: await img(c.image),
-        params: c.params,
-        sheets: await Promise.all(c.sheets.map(async (s) => ({ params: { description: s.description, kind: s.kind }, image: await img(`${c.id.split("/")[0]}/${s.file}`) }))),
+        params: c.params ?? {},
+        sheets: await Promise.all((c.sheets ?? []).map(async (s) => ({ params: { description: s.description, kind: s.kind }, image: await img(`${c.id.split("/")[0]}/${s.file}`) }))),
         ...(c.location ? { location: { params: c.location, ...(c.location.file ? { image: await img(`${c.id.split("/")[0]}/${c.location.file}`) } : {}) } } : {}),
         ...(c.previous ? { previous: await img(c.previous) } : {}),
         model,
       });
+      const { input, planned } = (ref ?? kf)!;
+      const gateOf = (v: ShotVerdict) => ref ? referenceGateProblems(v, ref) : keyframeGateProblems(v, planned, { ...(kf!.interior !== undefined ? { interior: kf!.interior } : {}), crowd: kf!.crowd });
       let v: ShotVerdict;
       try {
         v = await judgeWithRetry(() => judgeShot(llm, input));
@@ -80,12 +101,13 @@ describe.skipIf(!real)("judge regressions, Phase 3 review (real Gemini, free tie
         console.log(`UNAVAILABLE ${c.id} · ${model}: ${msg}`);
         continue;
       }
-      const answers = { people: v.people, samePersonRepeated: v.samePersonRepeated, objects: (v as { objects?: unknown }).objects, checks: v.checks, model: v.model };
+      const gate = gateOf(v);
+      const answers = { people: v.people, samePersonRepeated: v.samePersonRepeated, objects: (v as { objects?: unknown }).objects, animals: (v as { animals?: unknown }).animals, creatures: (v as { creatures?: unknown }).creatures, checks: v.checks, gate, model: v.model };
       for (const [check, want] of Object.entries(c.expect) as [keyof Expect, Expect[keyof Expect]][]) {
-        const miss = missOf(v, check, want, planned);
-        const asserted = !c.disputed && (check === "gaze" || model === PRODUCT_JUDGE);
+        const miss = missOf(v, check, want, planned, gate);
+        const asserted = !c.disputed && (check === "gaze" || check === "gate" || check === "animalHard" || model === PRODUCT_JUDGE);
         rows.push({ case: c.id, model, check, ok: !miss, asserted, ...(miss ? { miss } : {}), answers });
-        console.log(`${miss ? "MISS" : "ok  "} ${asserted ? "" : "(recorded) "}${c.id} · ${model} · ${check}${miss ? ` · ${miss}` : ""}`);
+        console.log(`${miss ? "MISS" : "ok  "} ${asserted ? "" : "(recorded) "}${c.id} · ${model} · ${check}${miss ? ` · ${miss}` : ""}${!miss && (check === "gate" || check === "animalHard") ? ` · gate: ${gate.length ? gate.join("; ") : "passed"}` : ""}`);
       }
     }
     const out = resolve(process.cwd(), "../../out/judge-regressions");

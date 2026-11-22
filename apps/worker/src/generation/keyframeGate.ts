@@ -205,44 +205,71 @@ async function duplicateOfOther(deps: Deps, node: Node, image: Buffer): Promise<
  * with exactly one person (character) or nobody (place) before any keyframe may use it.
  */
 async function gateReference(deps: Deps, args: { node: Node; image: Buffer; projectId: string }): Promise<GateResult> {
-  const kind = (args.node.params as { kind?: string }).kind;
-  const lp = args.node.params as { crowd?: boolean };
   // the location image must be the surface/setting its shots need ("on the water" = water, not a pier).
   // The shots come from the graph (its keyframes), not params: params are hashed, a new shot must
   // not remake the place.
   const here = args.node.type === "location_ref"
     ? (await deps.prisma.edge.findMany({ where: { fromNodeId: args.node.id, to: { type: "shot_keyframe" } }, include: { to: true } })).map((e) => String((e.to.params as { firstFrame?: string; action?: string }).firstFrame ?? (e.to.params as { action?: string }).action ?? "")).filter(Boolean)
     : [];
-  const surface = here.length ? `The shots planned here: ${here.map((t, i) => `(${i + 1}) ${t}`).join(" ")} Does this place give them the surface and setting they need?` : undefined;
-  const planned = args.node.type === "character_sheet" && (!kind || kind === "person") ? 1 : 0;
   const project = await deps.prisma.project.findUnique({ where: { id: args.projectId }, select: { judgeModel: true } });
+  const ref = referenceJudgeInput({ type: args.node.type as ReferenceJudgeContext["type"], params: args.node.params as ReferenceJudgeContext["params"], image: args.image, shotsHere: here, model: project?.judgeModel ?? undefined, projectId: args.projectId });
   let verdict: ShotVerdict;
   try {
-    verdict = await judgeShot(deps.llm, {
-      frames: [args.image], sheets: [], characters: [],
-      action: planned
-        ? `Reference photo of one person, full body, ${(args.node.params as { view?: string }).view === "side" ? "in profile" : (args.node.params as { view?: string }).view === "back" ? "seen from behind" : "facing the camera"}, plain backdrop: ${String((args.node.params as { description?: string }).description ?? "")}`
-        : kind ? `Reference photo of the ${kind} alone on a plain backdrop, no people: ${String((args.node.params as { description?: string }).description ?? "")}`
-        : lp.crowd ? `Reference photo of a place where bystanders belong: ${String((args.node.params as { description?: string }).description ?? "")}`
-        : `Reference photo of an empty place, no people: ${String((args.node.params as { description?: string }).description ?? "")}`,
-      ...(surface ? { surface } : {}),
-      // supervisor review: a plate is ONE coherent place and terrain (Ridge's had a slope over a paved foreground)
-      ...(args.node.type === "location_ref" ? { place: String((args.node.params as { description?: string }).description ?? "") } : {}),
-      model: project?.judgeModel ?? undefined,
-      projectId: args.projectId,
-    });
+    verdict = await judgeShot(deps.llm, ref.input);
   } catch (err) {
     if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`reference check waiting for judge quota: ${err.message}`, err.retryAfterMs);
     throw err;
   }
+  const problems = referenceGateProblems(verdict, ref);
+  const r = result(problems, ref.planned, verdict, await hueWarnings(args.image));
+  return ref.crowd && verdict.people > 0 ? { ...r, warnings: [...r.warnings, `${verdict.people} bystanders (a crowded place)`] } : r;
+}
+
+/** What a reference's judge call needs: its node type, params and image (and, for a place, the shots planned there). */
+export interface ReferenceJudgeContext {
+  type: "character_sheet" | "location_ref";
+  params: { description?: string; kind?: string; view?: string; crowd?: boolean };
+  image: Buffer;
+  /** location plates: the planned first frame (or action) of every shot at this place */
+  shotsHere?: string[];
+  model?: string;
+  projectId?: string;
+}
+
+/**
+ * Pure: the judge input for one reference image (the gate and the LIVE regression suite both use it, so the
+ * suite asks exactly what the product asks), plus what the gate compares the answers with.
+ */
+export function referenceJudgeInput(c: ReferenceJudgeContext): { input: JudgeInput; planned: number; reference: "character" | "place" | "object"; crowd: boolean } {
+  const { kind, view } = c.params;
+  const description = String(c.params.description ?? "");
+  const here = c.shotsHere ?? [];
+  const surface = here.length ? `The shots planned here: ${here.map((t, i) => `(${i + 1}) ${t}`).join(" ")} Does this place give them the surface and setting they need?` : undefined;
+  const planned = c.type === "character_sheet" && (!kind || kind === "person") ? 1 : 0;
+  const input: JudgeInput = {
+    frames: [c.image], sheets: [], characters: [],
+    action: planned
+      ? `Reference photo of one person, full body, ${view === "side" ? "in profile" : view === "back" ? "seen from behind" : "facing the camera"}, plain backdrop: ${description}`
+      : kind ? `Reference photo of the ${kind} alone on a plain backdrop, no people: ${description}`
+      : c.params.crowd ? `Reference photo of a place where bystanders belong: ${description}`
+      : `Reference photo of an empty place, no people: ${description}`,
+    ...(surface ? { surface } : {}),
+    // supervisor review: a plate is ONE coherent place and terrain (Ridge's had a slope over a paved foreground)
+    ...(c.type === "location_ref" ? { place: description } : {}),
+    ...(c.model ? { model: c.model } : {}),
+    ...(c.projectId ? { projectId: c.projectId } : {}),
+  };
+  const crowd = c.type === "location_ref" && !!c.params.crowd;
+  const reference = c.type === "location_ref" ? "place" as const : !kind || kind === "person" ? "character" as const : "object" as const;
+  return { input, planned, reference, crowd };
+}
+
+/** Pure: a reference's problems from its verdict; empty = keyframes may use it. */
+export function referenceGateProblems(verdict: ShotVerdict, r: Pick<ReturnType<typeof referenceJudgeInput>, "planned" | "reference" | "crowd">): string[] {
   // identity/outfit scores mean nothing without references: only medium + people count
   // a crowded place (a busy market) may show bystanders: that's a warning, not a failure
-  const crowd = args.node.type === "location_ref" && !!lp.crowd;
-  const reference = args.node.type === "location_ref" ? "place" as const : !kind || kind === "person" ? "character" as const : "object" as const;
-  const all = keyframeGateProblems({ ...verdict, score: "green" }, planned, { reference });
-  const problems = crowd ? all.filter((p) => !/people in frame|person in frame/.test(p)) : all;
-  const r = result(problems, planned, verdict, await hueWarnings(args.image));
-  return crowd && verdict.people > 0 ? { ...r, warnings: [...r.warnings, `${verdict.people} bystanders (a crowded place)`] } : r;
+  const all = keyframeGateProblems({ ...verdict, score: "green" }, r.planned, { reference: r.reference });
+  return r.crowd ? all.filter((p) => !/people in frame|person in frame/.test(p)) : all;
 }
 
 async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShare: number }> {

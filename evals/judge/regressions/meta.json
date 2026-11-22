@@ -225,6 +225,102 @@
     "gaze": "no"
    },
    "why": "Close-up, front angle: Maeve looks straight into the lens; the plan says eyes fixed on the horizon (item 1)."
+  },
+  {
+   "id": "desert-sunset/ref-3",
+   "idea": "desert-sunset",
+   "image": "desert-sunset/ref-3.jpg",
+   "reference": {
+    "type": "character_sheet",
+    "params": {
+     "kind": "animal",
+     "description": "Camel: A sturdy single-humped camel carrying the rider."
+    }
+   },
+   "expect": {
+    "gate": "fail"
+   },
+   "source": "Desert Sunset (project cmwrqo3uf0006unuyfp75dw7t, 2026-11-22): node params read from the job DB, images from out/desert-sunset/before (jpg)",
+   "why": "The animal reference has TWO HEADS (one body, two necks); it passed and was copied into the shots (Shayan's review item 1)."
+  },
+  {
+   "id": "desert-sunset/ref-1",
+   "idea": "desert-sunset",
+   "image": "desert-sunset/ref-1.jpg",
+   "reference": {
+    "type": "character_sheet",
+    "params": {
+     "kind": "person",
+     "description": "Rider: A solitary traveler traversing the dunes. Face: Weathered profile with a sharp jawline and dark skin. Hair: Hidden beneath a turban. Build: Lean and athletic. Outfit: A loose desert tunic in tan cotton, and dark trousers. Footwear: Leather desert boots. Always wearing: a vibrant red turban."
+    }
+   },
+   "expect": {
+    "gate": "pass"
+   },
+   "source": "Desert Sunset (project cmwrqo3uf0006unuyfp75dw7t, 2026-11-22): node params read from the job DB, images from out/desert-sunset/before (jpg)",
+   "why": "MUST-PASS CONTROL: one whole person, one head, two arms and legs, plain backdrop (a little sand on the floor)."
+  },
+  {
+   "id": "desert-sunset/sh5",
+   "idea": "desert-sunset",
+   "shot": "sh5",
+   "image": "desert-sunset/kf-sh5.jpg",
+   "params": {
+    "action": "The camel paces forward rhythmically while carrying the rider across the dune.",
+    "firstFrame": "Medium shot, eye-level, left third; the rider and camel walking forward along the undulating ridge line.",
+    "people": 1,
+    "accessories": [
+     "Rider: a vibrant red turban"
+    ],
+    "camera": "medium"
+   },
+   "sheets": [
+    {
+     "file": "ref-1.jpg",
+     "description": "Rider: A solitary traveler traversing the dunes. Face: Weathered profile with a sharp jawline and dark skin. Hair: Hidden beneath a turban. Build: Lean and athletic. Outfit: A loose desert tunic in tan cotton, and dark trousers. Footwear: Leather desert boots. Always wearing: a vibrant red turban.",
+     "kind": "person"
+    },
+    {
+     "file": "ref-3.jpg",
+     "description": "Camel: A sturdy single-humped camel carrying the rider.",
+     "kind": "animal"
+    }
+   ],
+   "location": {
+    "file": "place-1.jpg",
+    "description": "Thar Desert Dunes: Tall, rolling ridges of fine sand stretching to the horizon under a vast open sky.",
+    "interior": false
+   },
+   "previous": "desert-sunset/kf-sh4.jpg",
+   "expect": {
+    "animalHard": true
+   },
+   "source": "Desert Sunset (project cmwrqo3uf0006unuyfp75dw7t, 2026-11-22): node params read from the job DB, images from out/desert-sunset/before (jpg); the rider sheet is the front view (the side view the shot used was not exported)",
+   "why": "The planned animal has TWO HEADS in the keyframe (and the rider walks beside it): an anatomy count must be a HARD fail (item 3)."
+  },
+  {
+   "id": "desert-sunset/sh6",
+   "idea": "desert-sunset",
+   "shot": "sh6",
+   "image": "desert-sunset/kf-sh6.jpg",
+   "params": {
+    "action": "The fiery sun dips lower, finally touching the horizon line in a burst of twilight light.",
+    "firstFrame": "Wide shot, low angle, center frame; the vast expanse of dune ridges under the vibrant sky.",
+    "people": 0,
+    "camera": "wide"
+   },
+   "sheets": [],
+   "location": {
+    "file": "place-1.jpg",
+    "description": "Thar Desert Dunes: Tall, rolling ridges of fine sand stretching to the horizon under a vast open sky.",
+    "interior": false
+   },
+   "previous": "desert-sunset/kf-sh5.jpg",
+   "expect": {
+    "animalHard": true
+   },
+   "source": "Desert Sunset (project cmwrqo3uf0006unuyfp75dw7t, 2026-11-22): node params read from the job DB, images from out/desert-sunset/before (jpg)",
+   "why": "Planned as an EMPTY landscape (no characters, no subjects); the keyframe shows an animal: an unplanned animal must be a HARD fail (item 3)."
   }
  ]
 }
