@@ -11,7 +11,7 @@
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v12"; // v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v13"; // v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -64,7 +64,9 @@ Rules:
   motion ("slowly turns", "starts to"): describe the pose itself.
   Every shot has its own composition: two shots never share the same size, angle and placement.
 - "facing": which way the main person faces at that first moment: "camera", "side" (profile or
-  three-quarter) or "away" (seen from behind). Match the firstFrame.
+  three-quarter) or "away" (seen from behind). Match the firstFrame. A face close-up is "side"
+  (three-quarter) with the eyes on something named in the scene ("eyes on the sunrise over the range"),
+  never a face looking up into the camera; "camera" only when the user asks for a look into the lens.
 - "action" says only what the people or things do in that single shot, in one or two sentences,
   in visualizable terms (concrete poses, directions, colours). Camera movement never goes in "action".
 - "cameraMove" is only what the camera does: one of static, pan, tilt, dolly_in, dolly_out, truck,

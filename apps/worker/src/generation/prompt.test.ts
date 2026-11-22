@@ -53,3 +53,10 @@ describe("light lock and lens", () => {
     }
   });
 });
+
+describe("place images: the described ground right up to the camera (Ridge at Dawn's paved foreground)", () => {
+  it("the plate prompt names its terrain for the foreground", () => {
+    const p = buildPrompt({ type: "location_ref", params: { description: "Ridge: a steep, frost-covered rocky ridge", interior: false }, seed: 1 }, []);
+    expect(p).toMatch(/The ground right up to the camera is the terrain described: Ridge: a steep, frost-covered rocky ridge/);
+  });
+});

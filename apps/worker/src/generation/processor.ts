@@ -141,15 +141,27 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Place image has problems after ${PLATE_TRIES} tries: kept the best one (${kept.problems[0] ?? ""})` });
     return { out: all[best]!, gate: { ...kept, warnings: [...kept.warnings, `place image has problems: best of ${PLATE_TRIES} kept: ${kept.problems.join("; ")}`] } };
   };
+  /** The kept keyframe still looks into the lens: one more attempt with the eye line spelled out; kept only if its gaze passes. */
+  const gazeLastTry = async (picked: { out: Generated; gate: Gate }, tries: Gate[]): Promise<{ out: Generated; gate: Gate }> => {
+    lastGazeFail = true;
+    const third = await generate(await retryInput(picked.gate.planned, 2), { gateRetry: true, gazeTry: 3 });
+    const gate = await gateKeyframe(deps, { node: job.node, parents, image: third.bytes, projectId: job.projectId });
+    tries.push(gate);
+    return gate.ok || (!gate.hard && !gazeFailed(gate)) ? { out: third, gate: { ...gate, ok: true } } : picked;
+  };
   const gated = (job.node.type === "shot_keyframe" || job.node.type === "character_sheet" || job.node.type === "location_ref") && keyframeGateOn(deps);
   const what = job.node.type === "shot_keyframe" ? "keyframe" : "reference";
   /** The retry prompt after a failed check: another seed + the planned head count spelled out. */
+  let lastGazeFail = false;
+  const gazeFailed = (g?: Gate) => !!g?.problems.some((p) => /^gaze /.test(p));
   const retryInput = async (planned: number, attempt = 1) => {
     const base = await buildInput();
     const people = planned === 0 ? "Nobody in the frame" : planned === 1 ? "Exactly one person in the frame, shown once" : `Exactly ${planned} different people in the frame, each shown once`;
     // a place image: empty, and ONE terrain (Ridge at Dawn's plate stitched a rocky slope onto a paved foreground)
+    // a gaze failure (someone looked into the lens): the retry names the eye line explicitly
+    const gaze = job.node.type === "shot_keyframe" && lastGazeFail ? " The person's eyes look past the camera at the place or the action, never into the lens; the face is seen from the side of the lens." : "";
     const place = job.node.type === "location_ref" ? ` An empty place with nobody in it. One single coherent place and one terrain throughout, exactly as described: ${String((job.node.params as { description?: string }).description ?? "")}.` : "";
-    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place} A real photograph taken with a camera, one single image, not several views.` };
+    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place}${gaze} A real photograph taken with a camera, one single image, not several views.` };
   };
   /** best-of-2, pairwise (ViMax): neither passed, but neither is a hard fail -> the judge picks the closer one (amber). */
   const pickOfTwo = async (first: Generated, second: Generated, tries: Gate[]): Promise<{ out: Generated; gate: Gate }> => {
@@ -196,7 +208,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     let state = b!;
     if (state.phase === "gen") {
       // crashed while generating the retry: the provider job (if any) is polled again, not paid twice
-      const second = job.providerJobId && job.providerJobId !== state.candidates[0]?.id ? await fetchFinished(job.providerJobId) : await generate(await retryInput(state.gates[0]?.planned ?? 1), { gateRetry: true });
+      const second = job.providerJobId && job.providerJobId !== state.candidates[0]?.id ? await fetchFinished(job.providerJobId) : await generate(await ((lastGazeFail = gazeFailed(state.gates[0])), retryInput(state.gates[0]?.planned ?? 1)), { gateRetry: true });
       await wait({ ...state, phase: "wait", since: Date.now(), candidates: [...state.candidates, await keep(1, second)] });
     }
     if (state.phase === "wait") {
@@ -213,6 +225,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
         const next: BatchState = { ...state, round: 2, phase: "gen", gates: [gate] };
         await writeBatch(prisma, job.id, next);
         await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${what[0]!.toUpperCase()}${what.slice(1)} check: ${gate.problems[0]}. Trying again.` });
+        lastGazeFail = gazeFailed(gate);
         const second = await generate(await retryInput(gate.planned), { gateRetry: true });
         await wait({ ...next, phase: "wait", since: Date.now(), candidates: [...state.candidates, await keep(1, second)] });
       }
@@ -222,6 +235,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       const tries = [...state.gates, await gateKeyframe(deps, { node: job.node, parents, image: cands[1]!.bytes, projectId: job.projectId })];
       let picked = await pickOfTwo(cands[0]!, cands[1]!, tries);
       if (!picked.gate.ok && job.node.type === "location_ref") picked = await plateLastTry(cands, tries);
+      else if (job.node.type === "shot_keyframe" && gazeFailed(picked.gate)) picked = await gazeLastTry(picked, tries);
       await saveGates(tries);
       if (!picked.gate.ok && job.node.type !== "location_ref") throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${picked.gate.problems.join("; ")}`);
       out = picked.out;
@@ -240,11 +254,13 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       log.warn({ problems: gate.problems, verdict: gate.verdict }, `${what} rejected, regenerating once`);
       await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${what[0]!.toUpperCase()}${what.slice(1)} check: ${gate.problems[0]}. Trying again.` });
       const first = out;
+      lastGazeFail = gazeFailed(gate);
       out = await generate(await retryInput(gate.planned), { gateRetry: true });
       tries.push(await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId }));
       const second = out;
       ({ out, gate } = await pickOfTwo(first, out, tries));
       if (!gate.ok && job.node.type === "location_ref") ({ out, gate } = await plateLastTry([first, second], tries));
+      else if (job.node.type === "shot_keyframe" && gazeFailed(gate)) ({ out, gate } = await gazeLastTry({ out, gate }, tries));
     }
     await saveGates(tries);
     if (!gate.ok && job.node.type !== "location_ref") throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after 2 tries: ${gate.problems.join("; ")}`);

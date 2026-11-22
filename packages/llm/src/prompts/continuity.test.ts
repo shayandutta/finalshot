@@ -40,3 +40,11 @@ describe("judge v10: same person and same light as the previous shot", () => {
     expect(continuityPrompt({ action: "a", characters: [], previousShot: true, frames: 1 } as never)).toMatch(/"samePerson" and "sameLight" against the PREVIOUS SHOT/);
   });
 });
+
+describe("judge v12: onePlace looks at the foreground ground", () => {
+  it("a flat paved foreground under a ridge is a no", async () => {
+    const { CONTINUITY_SYSTEM } = await import("./continuity");
+    expect(CONTINUITY_SYSTEM).toMatch(/INCLUDING THE\s+GROUND IN THE FOREGROUND/);
+    expect(CONTINUITY_SYSTEM).toMatch(/a road, a car park, a lookout platform/);
+  });
+});

@@ -59,7 +59,8 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
         // the plate is the ground the shots stand on: seen from that ground, which fills the foreground
         // (Ridge at Dawn's plate had a flat paved foreground under a rocky ridge, and each shot used a different part)
         extra: [params.crowd ? "Bystanders go about their day in the background" : "The place is empty of people",
-          "Seen from eye level standing on that same ground, which fills the foreground and continues into the distance"],
+          "Seen from eye level standing on that same ground, which fills the foreground and continues into the distance",
+          `The ground right up to the camera is the terrain described: ${desc(node)}`],
       });
     case "shot_keyframe": {
       // ViMax "Image N" addressing: one line per input image, in the order they are sent. References

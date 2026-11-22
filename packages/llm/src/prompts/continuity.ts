@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v11"; // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v12"; // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -53,9 +53,10 @@ Only when the plan below asks for them (otherwise leave them out):
   torn, a poured glass stays poured)? An object back in its earlier state is "no".
 - samePerson: is the main person the SAME PERSON as in the PREVIOUS SHOT image (same face shape, age,
   features, hair)? A different face, even in the same clothes, is "no". "n/a" when either has nobody.
-- onePlace: is this ONE coherent place with ONE terrain that matches the setting described? Two different
-  grounds stitched together (a rocky slope over a flat paved foreground), a second place, or a setting
-  other than the one described is "no".
+- onePlace: is this ONE coherent place with ONE terrain that matches the setting described, INCLUDING THE
+  GROUND IN THE FOREGROUND? Look at the ground nearest the camera: a road, a car park, a lookout platform,
+  a flat paved or gravel area, or any ground other than the described terrain is "no" (Ridge at Dawn: a
+  rocky ridge behind a flat paved foreground is "no"). A second place or another setting is "no".
 - sameLight: is it the SAME LIGHT as the PREVIOUS SHOT image (same time of day, same light direction and
   colour; no flash where the previous shot had none, no sunrise where it was still before dawn)?
 interior: true if the frames show an indoor space (a room, even with a window to the outside).

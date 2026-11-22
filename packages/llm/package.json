@@ -14,6 +14,7 @@
     "vitest": "3.2.4"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.12.0",
     "@frameloop/shared": "workspace:*",
     "@google/genai": "2.32.0",
     "zod": "4.1.12"
