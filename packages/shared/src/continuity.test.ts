@@ -129,3 +129,43 @@ describe("editor pass: cut continuity (§8)", () => {
     expect(CutReplySchema.safeParse({ person: yes, place: yes, light: yes, reason: "x" }).success).toBe(false);
   });
 });
+
+describe("judge v14: hero objects are counted like people", () => {
+  const door = (count: number) => ({ item: "Red Door", count, reason: count === 2 ? "a second red door on the right" : "one red door" });
+  it("one of each planned object passes", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    const v = scoreShot(r({ objects: [door(1)] }));
+    expect(v.score).toBe("green");
+    expect(v.objects).toEqual([door(1)]);
+    expect(keyframeGateProblems(v, 1)).toEqual([]);
+  });
+  it("a copied hero object (two doors) is red and a hard gate problem, like a copied person", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    const v = scoreShot(r({ objects: [door(2)] }));
+    expect(v.score).toBe("red");
+    expect(v.reason).toMatch(/2 × Red Door in frame, 1 planned/);
+    expect(keyframeGateProblems(v, 1)).toEqual(["2 × Red Door in frame, 1 planned (a second red door on the right)"]);
+  });
+  it("a planned object missing from the frame is amber and a soft problem", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    const v = scoreShot(r({ objects: [{ item: "Red Door", count: 0, reason: "no door visible" }] }));
+    expect(v.score).toBe("amber");
+    expect(keyframeGateProblems(v, 1)).toEqual(["prop missing: Red Door (no door visible)"]);
+  });
+  it("references are not counted (no objects asked) and the reply schema accepts the field", async () => {
+    const { ContinuityReplySchema, isPropKind, objectCountProblems } = await import("./continuity");
+    expect(ContinuityReplySchema.safeParse(r({ objects: [door(2)] })).success).toBe(true);
+    expect(ContinuityReplySchema.safeParse(r()).success).toBe(true);
+    expect(objectCountProblems(undefined)).toEqual({ hard: [], soft: [] });
+    expect(["object", "product", "vehicle"].every(isPropKind)).toBe(true);
+    expect(isPropKind("person") || isPropKind("animal") || isPropKind(undefined)).toBe(false);
+  });
+  it("gaze, sameLight and onePlace 'no' on a keyframe stay soft problems (regenerate)", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    for (const c of ["gaze", "sameLight", "onePlace"] as const) {
+      const v = scoreShot(r({ checks: { ...r().checks, [c]: { answer: "no", reason: "x" } } }));
+      expect(v.score).toBe("amber");
+      expect(keyframeGateProblems(v, 1)).toEqual([`${c} doesn't match the plan: x`]);
+    }
+  });
+});
