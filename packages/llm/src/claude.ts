@@ -193,7 +193,7 @@ export class FallbackTransport implements LlmTransport {
     try {
       return await this.primary.complete({ ...req, quickFail: true });
     } catch (err) {
-      if (!isGeminiUnavailable(err)) throw err;
+      if (!isGeminiUnavailable(err) || (err as Error)?.name === "VertexPausedError") throw err; // Vertex paused: wait, no Claude
       this.fallbacks++;
       const why = String((err as Error).message ?? err).slice(0, 200);
       this.onFallback?.(req.purpose, why);
