@@ -49,8 +49,8 @@ function api() {
   const base = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? `http://localhost:${process.env.API_PORT ?? 4000}`;
   const token = process.env.DEV_API_TOKEN ?? "";
   // network blips and 5xx: 3 tries with backoff (outage-proofing, 2026-11-21)
-  return <T = any>(method: string, path: string, body?: unknown): Promise<T> => withRetry(`${method} ${path}`, async () => {
-    const res = await fetch(`${base}${path}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  return <T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> => withRetry(`${method} ${path}`, async () => {
+    const res = await fetch(`${base}${path}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
     const text = await res.text();
     if (!res.ok) throw new HttpError(`${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`, res.status, text);
     return (text ? JSON.parse(text) : null) as T;
@@ -162,22 +162,31 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
     }
     // --plan-only: check the planner (story, beats, shots, references) for $0, no images
     if (has("plan-only")) return await collectRun(prisma, storage, dir, { ...base(), status: "done" });
-    await call("POST", `/quickstart/sessions/${sessionId}/approve${mode === "keyframes" ? "?only=images" : ""}`);
-    console.log(`  ${idea.id}: approved, generating ${mode === "keyframes" ? "references + keyframes" : "the film"}`);
-    let quotaSince: number | null = null;
-    for (const t0 = Date.now(); ;) {
-      const active = await prisma.job.findMany({ where: { projectId, status: { in: ["queued", "running", "waiting_quota"] } }, select: { status: true, error: true } });
-      if (active.length === 0) break;
-      if (active.some((j) => j.status === "waiting_quota")) {
-        quotaSince ??= Date.now();
-        if (Date.now() - quotaSince > 3 * 60_000) {
-          const why = active.find((j) => j.status === "waiting_quota")?.error ?? "free daily limit reached";
-          return { ...(await collectRun(prisma, storage, dir, { ...base(), status: "blocked", error: `waiting for a free quota reset: ${why}` })) };
-        }
-      } else quotaSince = null;
-      if (Date.now() - t0 > (mode === "full" ? 90 : 30) * 60_000) throw new Error("generation took too long");
-      await sleep(5000);
+    // Part D: approve makes references + keyframes only (the storyboard); videos only via "Animate approved shots"
+    await call("POST", `/quickstart/sessions/${sessionId}/approve`);
+    console.log(`  ${idea.id}: approved, generating references + keyframes${mode === "full" ? " (then every keyframe is approved and animated)" : ""}`);
+    /** until nothing is in flight; a quota stop longer than 3 min -> the blocked message */
+    const waitIdle = async (minutes: number): Promise<string | null> => {
+      let quotaSince: number | null = null;
+      for (const t0 = Date.now(); ;) {
+        const active = await prisma.job.findMany({ where: { projectId: projectId!, status: { in: ["queued", "running", "waiting_quota"] } }, select: { status: true, error: true } });
+        if (active.length === 0) return null;
+        if (active.some((j) => j.status === "waiting_quota")) {
+          quotaSince ??= Date.now();
+          if (Date.now() - quotaSince > 3 * 60_000) return `waiting for a free quota reset: ${active.find((j) => j.status === "waiting_quota")?.error ?? "free daily limit reached"}`;
+        } else quotaSince = null;
+        if (Date.now() - t0 > minutes * 60_000) throw new Error("generation took too long");
+        await sleep(5000);
+      }
+    };
+    let blocked = await waitIdle(30);
+    if (!blocked && mode === "full") {
+      // an unattended full run stands in for the director: every keyframe with a current image is approved
+      await prisma.node.updateMany({ where: { projectId: projectId!, type: "shot_keyframe", status: "succeeded", outputKey: { not: null } }, data: { approved: true } });
+      await call("POST", `/quickstart/sessions/${sessionId}/animate`, undefined, { "Idempotency-Key": `golden-animate-${sessionId}` });
+      blocked = await waitIdle(90);
     }
+    if (blocked) return { ...(await collectRun(prisma, storage, dir, { ...base(), status: "blocked", error: blocked })) };
     return await collectRun(prisma, storage, dir, { ...base(), status: "done" });
   } catch (err) {
     const error = (err as Error).message;

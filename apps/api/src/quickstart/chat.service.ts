@@ -17,7 +17,7 @@ const ROLLBACK = Symbol("rollback");
 import { Redis } from "ioredis";
 import { z } from "zod";
 import { env } from "../env";
-import { JobsService } from "../jobs/jobs.service";
+import { JobsService, withIdempotency } from "../jobs/jobs.service";
 import { LlmService } from "../llm/llm.service";
 import { PipelineService } from "../pipeline/pipeline.service";
 import { PrismaService } from "../prisma.service";
@@ -119,24 +119,64 @@ export class QuickstartChatService implements OnModuleDestroy {
     return this.get(userId, s.id);
   }
 
-  /** Inline shot edits on the plan card: validate, re-estimate, store. */
+  /**
+   * Inline shot edits on the plan card: validate, re-estimate, store. Part D (Director mode): after approval the
+   * storyboard edits the same plan; the graph follows it (unchanged shots keep their hashes and images), changed
+   * keyframes go stale and wait for the user's Redo, and new or changed references (an added location's plate) are
+   * made right away through the usual reference checks. Never a video.
+   */
   async editPlan(userId: string, sessionId: string, plan: unknown) {
     const s = await this.own(userId, sessionId);
-    if (s.status !== "ready") throw new ConflictException("the plan can only be edited before approval");
-    const parsed = ShotListSchema.parse(plan);
-    const problems = checkShotList(parsed);
+    if (s.status === "planning" || s.status === "failed") throw new ConflictException("the plan can only be edited once it is ready");
+    const parsed = ShotListSchema.safeParse(plan);
+    if (!parsed.success) throw new UnprocessableEntityException({ message: parsed.error.issues[0]?.message ?? "invalid plan", errors: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`) });
+    const problems = checkShotList(parsed.data);
     if (problems.length) throw new UnprocessableEntityException({ message: problems[0], errors: problems });
     const messages = s.messages as unknown as ChatMessage[];
     const card = [...messages].reverse().find((m) => m.kind === "plan" && !m.superseded);
-    if (card) { card.plan = parsed; card.estimate = estimatePlanCredits(parsed); }
-    await this.save(sessionId, { messages, plan: parsed });
+    if (card) { card.plan = parsed.data; card.estimate = estimatePlanCredits(parsed.data); }
+    if (s.status !== "ready") {
+      await withIdempotency(() => this.prisma.db.$transaction(async (tx) => {
+        await lockProject(tx, s.projectId);
+        await this.quickstart.syncIn(tx, s.projectId, parsed.data);
+        await recomputeStatuses(tx, s.projectId);
+        await this.jobs.createJobsIn(tx, userId, s.projectId, `edit-${sessionId}-${randomUUID().slice(0, 6)}`, (n) => (n.type === "character_sheet" || n.type === "location_ref") && (n.status === "idle" || n.status === "stale"));
+      }));
+    }
+    await this.save(sessionId, { messages, plan: parsed.data });
     return this.get(userId, sessionId);
   }
 
-  /** Approve: build the graph (same path as the canvas), then generate everything. */
-  /** `only: "images"`: golden --keyframes-only (dev): build the graph, make references + keyframes, no videos. */
-  async approve(userId: string, sessionId: string, only?: "images") {
-    if (only && process.env.NODE_ENV === "production") throw new ConflictException("not available");
+  /** "Animate approved shots" (Part D): the only path to video; see JobsService.animateApproved. */
+  async animate(userId: string, sessionId: string, key: string) {
+    const s = await this.own(userId, sessionId);
+    if (s.status === "planning" || s.status === "ready" || s.status === "failed") throw new ConflictException("approve the plan and its keyframes first");
+    const result = await this.jobs.animateApproved(userId, s.projectId, key);
+    const messages = s.messages as unknown as ChatMessage[];
+    const waiting = result.waitingForApproval ? ` ${result.waitingForApproval} shot(s) wait for your approval; the film is cut once every shot is animated.` : "";
+    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: `Animating ${result.animated} approved shot(s).${waiting}` });
+    if (!messages.some((m) => m.kind === "progress")) messages.push({ id: msgId(), role: "assistant", kind: "progress", ts: now() });
+    await this.save(sessionId, { messages, status: "generating" });
+    return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length, animated: result.animated, filmQueued: result.filmQueued };
+  }
+
+  /** "Cancel film" (Part D): stop everything queued or running for this film. */
+  async cancel(userId: string, sessionId: string) {
+    const s = await this.own(userId, sessionId);
+    const result = await this.jobs.cancelProject(userId, s.projectId);
+    const messages = s.messages as unknown as ChatMessage[];
+    const gpu = result.providerNotCancelled.length ? ` ${result.providerNotCancelled.length} GPU call(s) could not be stopped at the provider; they end at the guard's timeout.` : "";
+    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: result.cancelled ? `Cancelled: ${result.cancelled} job(s) stopped.${gpu}` : "Nothing was running." });
+    await this.save(sessionId, { messages, ...(s.status === "generating" ? { status: "done" } : {}) });
+    return { ...(await this.get(userId, sessionId)), ...result };
+  }
+
+  /**
+   * Approve: build the graph (same path as the canvas), then make the references and keyframes ONLY (Part D: the
+   * keyframe storyboard is approved shot by shot before any video; "Animate approved shots" is the only path to
+   * video). `?only=images` (golden --keyframes-only) is the same now.
+   */
+  async approve(userId: string, sessionId: string, _only?: "images") {
     const s = await this.own(userId, sessionId);
     if (s.status !== "ready" || !s.plan) throw new ConflictException("nothing to approve yet");
     const parsed = ShotListSchema.safeParse(s.plan);
@@ -154,9 +194,9 @@ export class QuickstartChatService implements OnModuleDestroy {
     } else {
       await this.quickstart.approve(userId, s.projectId, plan);
     }
-    const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, only ?? "all");
+    const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, "images");
     const messages = s.messages as unknown as ChatMessage[];
-    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Generating your movie." }, { id: msgId(), role: "assistant", kind: "progress", ts: now() });
+    messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Making the storyboard: one keyframe per shot. Approve or redo each one; videos start only when you press Animate." }, { id: msgId(), role: "assistant", kind: "progress", ts: now() });
     await this.save(sessionId, { messages, status: "generating" });
     return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length };
   }

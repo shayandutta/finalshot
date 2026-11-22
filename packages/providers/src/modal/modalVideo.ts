@@ -87,6 +87,20 @@ export async function modalCall(
 }
 
 /**
+ * "Cancel film": POST /cancel/{call_id} on the deployed app (modal.FunctionCall.cancel()). Never throws and never
+ * counts toward the breaker (no retries either): an app deployed before the endpoint existed answers 404 -> false,
+ * and the guard's execution timeout still bounds that call.
+ */
+export async function modalCancel(opts: Pick<ModalOptions, "url" | "proxyKey" | "proxySecret" | "fetchFn">, callId: string): Promise<boolean> {
+  try {
+    const r = await modalCall({ url: opts.url, proxyKey: opts.proxyKey, proxySecret: opts.proxySecret, fetchFn: opts.fetchFn, retryDelaysMs: [] }, `/cancel/${encodeURIComponent(callId)}`, { method: "POST" });
+    return r.cancelled === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Image-to-video on the user's own Modal account (modal/frameloop_video.py). The keyframe goes in
  * the request, the mp4 comes back in the response: no public storage needed. Proxy-auth headers
  * protect the endpoint. Out of Modal credit -> ProviderQuotaError (the caller falls back to Kaggle).
@@ -133,5 +147,9 @@ export class ModalVideoAdapter implements ProviderAdapter {
     const file = mockPath(`${id}.mp4`);
     await writeFile(file, Buffer.from(String(r.video_b64), "base64"));
     return { state: "succeeded", outputUrl: `file://${file}`, costUsd: Number(r.usd_total ?? r.usd_gen ?? 0) }; // generation + its share of a cold start
+  }
+
+  cancel(providerJobId: string): Promise<boolean> {
+    return modalCancel(this.opts, providerJobId);
   }
 }

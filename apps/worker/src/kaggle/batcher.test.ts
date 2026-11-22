@@ -50,7 +50,7 @@ async function project(n: number) {
   const png = (await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=gray:s=832x480", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"], { encoding: "buffer" })).stdout as Buffer;
   const jobs: string[] = [];
   for (let i = 0; i < n; i++) {
-    const kf = await prisma.node.create({ data: { projectId: p.id, type: "shot_keyframe", params: { action: `shot ${i}`, camera: "wide" }, provider: "cloudflare", modelId: "cf:x", seed: 1, status: "succeeded", outputHash: "h" } });
+    const kf = await prisma.node.create({ data: { projectId: p.id, type: "shot_keyframe", params: { action: `shot ${i}`, camera: "wide" }, provider: "cloudflare", modelId: "cf:x", seed: 1, status: "succeeded", outputHash: "h", approved: true } });
     const key = `projects/${p.id}/nodes/${kf.id}/kf.png`;
     await deps.storage.put(key, png, "image/png");
     await prisma.node.update({ where: { id: kf.id }, data: { outputKey: key } });

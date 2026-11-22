@@ -39,7 +39,8 @@ async function planned() {
 async function finishAll(projectId: string) {
   await prisma.$transaction(async (tx) => {
     const { nodes, hashes } = await projectHashes(tx, projectId);
-    for (const n of nodes) await tx.node.update({ where: { id: n.id }, data: { status: "succeeded", outputHash: hashes.get(n.id)!, outputKey: `projects/${projectId}/nodes/${n.id}/out.${n.type === "shot_video" || n.type === "final_film" ? "mp4" : "png"}` } });
+    // Part D: the user approved every keyframe of the storyboard and animated it
+    for (const n of nodes) await tx.node.update({ where: { id: n.id }, data: { status: "succeeded", outputHash: hashes.get(n.id)!, outputKey: `projects/${projectId}/nodes/${n.id}/out.${n.type === "shot_video" || n.type === "final_film" ? "mp4" : "png"}`, ...(n.type === "shot_keyframe" ? { approved: true } : {}) } });
     await tx.job.updateMany({ where: { projectId, status: { in: ["queued", "running"] } }, data: { status: "succeeded", finishedAt: new Date() } });
   });
   const film = await prisma.node.findFirstOrThrow({ where: { projectId, type: "final_film" } });
@@ -131,7 +132,7 @@ describe("Quickstart session (Q2)", () => {
     const jobsBefore = await prisma.job.count({ where: { projectId: s.projectId } });
     await chat.approve(user, s.id); // not refused any more
     const newJobs = await prisma.job.findMany({ where: { projectId: s.projectId }, orderBy: { createdAt: "asc" }, skip: jobsBefore, include: { node: true } });
-    expect(newJobs.map((j) => j.node.type).sort()).toEqual(["final_film", "shot_keyframe", "shot_video"]);
+    expect(newJobs.map((j) => j.node.type).sort()).toEqual(["shot_keyframe"]); // Part D: its video waits for the new keyframe's approval
     expect((newJobs.find((j) => j.node.type === "shot_keyframe")!.node.params as { action: string }).action).toBe(second.action);
   });
 
@@ -170,11 +171,11 @@ describe("Quickstart session (Q2)", () => {
     const jobsBefore = await prisma.job.count({ where: { projectId: s.projectId } });
     await chat.approve(user, s.id);
     const newJobs = await prisma.job.findMany({ where: { projectId: s.projectId }, orderBy: { createdAt: "asc" }, skip: jobsBefore, include: { node: true } });
-    expect(newJobs.map((j) => j.node.type).sort()).toEqual(["final_film", "shot_keyframe", "shot_video"]);
+    expect(newJobs.map((j) => j.node.type).sort()).toEqual(["shot_keyframe"]); // Part D: no video before its keyframe is approved
     expect(newJobs.find((j) => j.node.type === "shot_keyframe")!.node.planKey).toBe("s-new");
     const film = await prisma.node.findFirstOrThrow({ where: { projectId: s.projectId, type: "final_film" } });
     const order = (film.params as { shotOrder: string[] }).shotOrder;
-    expect(order[0]).toBe(newJobs.find((j) => j.node.type === "shot_video")!.nodeId); // the new shot plays first
+    expect(order[0]).toBe((await prisma.node.findFirstOrThrow({ where: { projectId: s.projectId, type: "shot_video", planKey: "s-new" } })).id); // the new shot plays first
     expect(order).toHaveLength(plan.shots.length);
   });
 
@@ -280,5 +281,66 @@ describe("Quickstart session (Q2)", () => {
     const usd = planUsd(plan, "16:9", { draftModel: "bytedance/seedance-2.0/fast/image-to-video" });
     expect(usd).toBeGreaterThan(0.5); // ~$0.24 images + ~$0.53 clip
     expect(usd).toBeLessThan(1.2);
+  });
+});
+
+
+/** Part D, Director mode: keyframes first, approve/redo per shot, "Animate approved shots" is the only path to video. */
+describe("storyboard gate (Part D)", () => {
+  const types = async (projectId: string, skip = 0) => (await prisma.job.findMany({ where: { projectId }, orderBy: { createdAt: "asc" }, skip, include: { node: true } })).map((j) => j.node.type).sort();
+  /** the worker made the references + keyframes (no video ran) */
+  async function imagesDone(projectId: string) {
+    await prisma.$transaction(async (tx) => {
+      const { nodes, hashes } = await projectHashes(tx, projectId);
+      for (const n of nodes.filter((x) => x.type !== "shot_video" && x.type !== "final_film")) await tx.node.update({ where: { id: n.id }, data: { status: "succeeded", outputHash: hashes.get(n.id)!, outputKey: `projects/${projectId}/nodes/${n.id}/out.png` } });
+      await tx.job.updateMany({ where: { projectId, status: { in: ["queued", "running"] } }, data: { status: "succeeded", finishedAt: new Date() } });
+    });
+  }
+
+  it("Approve makes references and keyframes only; Animate is refused until a keyframe is approved, then queues only approved shots", async () => {
+    const s = await planned();
+    await chat.approve(user, s.id);
+    const first = await types(s.projectId);
+    expect(first).not.toContain("shot_video");
+    expect(first).not.toContain("final_film");
+    expect(first).toContain("shot_keyframe");
+    await imagesDone(s.projectId);
+    await expect(chat.animate(user, s.id, `animate-${randomUUID()}`)).rejects.toMatchObject({ status: 422 });
+
+    const keyframes = await prisma.node.findMany({ where: { projectId: s.projectId, type: "shot_keyframe" }, orderBy: { createdAt: "asc" } });
+    const jobs = new JobsService(db, new ProviderRegistry("mock"));
+    await jobs.setApproval(user, keyframes[0]!.id, true);
+    const before = await prisma.job.count({ where: { projectId: s.projectId } });
+    const r = await chat.animate(user, s.id, `animate-${randomUUID()}`);
+    expect(r.animated).toBe(1);
+    expect(r.filmQueued).toBe(false); // the other shots are not approved yet
+    expect(await types(s.projectId, before)).toEqual(["shot_video"]);
+    const video = await prisma.job.findFirstOrThrow({ where: { projectId: s.projectId, node: { type: "shot_video" } }, include: { node: true } });
+    expect(video.node.planKey).toBe(keyframes[0]!.planKey);
+    // a video can never be generated on its own while its keyframe is unapproved
+    const other = await prisma.node.findFirstOrThrow({ where: { projectId: s.projectId, type: "shot_video", planKey: keyframes[1]!.planKey } });
+    await expect(jobs.generateNode(user, other.id, `gen-${randomUUID()}`)).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("Redo makes a new take of one keyframe only and clears its approval; Cancel film stops everything", async () => {
+    const s = await planned();
+    await chat.approve(user, s.id);
+    await imagesDone(s.projectId);
+    const kf = await prisma.node.findFirstOrThrow({ where: { projectId: s.projectId, type: "shot_keyframe" } });
+    const jobs = new JobsService(db, new ProviderRegistry("mock"));
+    await jobs.setApproval(user, kf.id, true);
+    const before = await prisma.job.count({ where: { projectId: s.projectId } });
+    await jobs.redoKeyframe(user, kf.id, `redo-${randomUUID()}`);
+    expect(await types(s.projectId, before)).toEqual(["shot_keyframe"]);
+    const after = await prisma.node.findUniqueOrThrow({ where: { id: kf.id } });
+    expect(after.approved).toBeNull();
+    expect(after.seed).not.toBe(kf.seed);
+
+    const c = await chat.cancel(user, s.id);
+    expect(c.cancelled).toBe(1);
+    const cancelled = await prisma.job.findFirstOrThrow({ where: { projectId: s.projectId, nodeId: kf.id }, orderBy: { createdAt: "desc" } });
+    expect([cancelled.status, cancelled.error]).toEqual(["failed", "cancelled by user"]);
+    expect((await prisma.node.findUniqueOrThrow({ where: { id: kf.id } })).status).toBe("failed");
+    expect(await prisma.outbox.count({ where: { jobId: cancelled.id, status: "pending" } })).toBe(0);
   });
 });

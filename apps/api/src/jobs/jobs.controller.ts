@@ -47,10 +47,31 @@ export class JobsController {
     return this.jobs.costPreview(userId, id);
   }
 
-  /** { approved: true | false | null } -> include / exclude a shot from Re-render final (null = verdict default). */
+  /** { approved: true | false | null }: a shot video in/out of Re-render final (null = verdict default); a shot keyframe approved for Animate (storyboard). */
   @Patch("nodes/:id/approval")
   approval(@UserId() userId: string, @Param("id") id: string, @Body() body: unknown) {
     return this.jobs.setApproval(userId, id, validate(ApprovalBody, body).approved);
+  }
+
+  /** Part D storyboard: 202 { jobIds, skipped, estimatedCredits }: a new take of this keyframe only (approval cleared). */
+  @Post("nodes/:id/redo")
+  @HttpCode(202)
+  redo(@UserId() userId: string, @Param("id") id: string, @Headers("idempotency-key") key: unknown) {
+    return this.jobs.redoKeyframe(userId, id, validate(IdempotencyKey, key));
+  }
+
+  /** "Animate approved shots", the only path to video: 202 { jobIds, skipped, animated, filmQueued, waitingForApproval }. */
+  @Post("projects/:id/animate")
+  @HttpCode(202)
+  animate(@UserId() userId: string, @Param("id") id: string, @Headers("idempotency-key") key: unknown) {
+    return this.jobs.animateApproved(userId, id, validate(IdempotencyKey, key));
+  }
+
+  /** "Cancel film": { cancelled, removedFromQueue, providerCancelled, providerNotCancelled }. */
+  @Post("projects/:id/cancel")
+  @HttpCode(200)
+  cancel(@UserId() userId: string, @Param("id") id: string) {
+    return this.jobs.cancelProject(userId, id);
   }
 
   /** 202 { jobIds, skipped, estimatedCredits }. ?scope=all also generates idle and failed nodes. */

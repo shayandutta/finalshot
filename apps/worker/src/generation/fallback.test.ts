@@ -41,7 +41,7 @@ afterAll(async () => {
 describe("Modal -> Kaggle fallback", () => {
   it("Modal credit used up: the shot switches to Kaggle and waits for the batcher (not failed, not waiting a month)", async () => {
     const p = await prisma.project.create({ data: { userId, title: "fallback" } });
-    const kf = await prisma.node.create({ data: { projectId: p.id, type: "shot_keyframe", params: { action: "x", camera: "wide" }, provider: "mock", modelId: "mock:image", seed: 1, status: "succeeded", outputHash: "h", outputKey: "x.png" } });
+    const kf = await prisma.node.create({ data: { projectId: p.id, type: "shot_keyframe", params: { action: "x", camera: "wide" }, provider: "mock", modelId: "mock:image", seed: 1, status: "succeeded", approved: true, outputHash: "h", outputKey: "x.png" } });
     const vid = await prisma.node.create({ data: { projectId: p.id, type: "shot_video", params: { motionPrompt: "x", durationSec: 3 }, provider: "modal", modelId: "modal:ltx2", seed: 2, status: "queued" } });
     await prisma.edge.create({ data: { projectId: p.id, fromNodeId: kf.id, toNodeId: vid.id } });
     await deps.storage.put("x.png", Buffer.from("png"), "image/png");
@@ -73,7 +73,7 @@ describe("video GPU failure -> living still", async () => {
 
   async function film(modelId: string) {
     const p = await prisma.project.create({ data: { userId, title: "still fallback" } });
-    const kf = await prisma.node.create({ data: { projectId: p.id, type: "shot_keyframe", params: { action: "x", camera: "wide" }, provider: "mock", modelId: "mock:image", seed: 1, status: "succeeded", outputHash: "h", outputKey: "x.png" } });
+    const kf = await prisma.node.create({ data: { projectId: p.id, type: "shot_keyframe", params: { action: "x", camera: "wide" }, provider: "mock", modelId: "mock:image", seed: 1, status: "succeeded", approved: true, outputHash: "h", outputKey: "x.png" } });
     const vid = await prisma.node.create({ data: { projectId: p.id, type: "shot_video", params: { motionPrompt: "x", durationSec: 3 }, provider: "modal", modelId, seed: 2, status: "queued" } });
     const fin = await prisma.node.create({ data: { projectId: p.id, type: "final_film", params: { shotOrder: [vid.id] }, provider: "ffmpeg", modelId: "ffmpeg:concat", seed: 3, status: "queued" } });
     await prisma.edge.createMany({ data: [{ projectId: p.id, fromNodeId: kf.id, toNodeId: vid.id }, { projectId: p.id, fromNodeId: vid.id, toNodeId: fin.id }] });

@@ -92,9 +92,11 @@ describe("fix drifted shots", () => {
     const preview = await fix.preview(user, projectId);
     const res = await fix.confirm(user, projectId, randomUUID(), preview.shots.map((s) => ({ keyframeNodeId: s.keyframeNodeId, newPrompt: s.newPrompt })));
 
-    const jobNodes = (await prisma.job.findMany({ where: { id: { in: res.jobIds } } })).map((j) => j.nodeId).sort();
-    expect(jobNodes).toEqual([ids.kf1, ids.vid1, ids.kf3, ids.vid3].sort());
-    expect(await availableCredits(prisma, user)).toBe(before - preview.estimatedCredits);
+    const jobs = await prisma.job.findMany({ where: { id: { in: res.jobIds } } });
+    // Part D storyboard: the redrawn keyframes wait for the user's approval; their videos are not queued yet
+    expect(jobs.map((j) => j.nodeId).sort()).toEqual([ids.kf1, ids.kf3].sort());
+    expect(res.skipped.map((x) => x.nodeId).sort()).toEqual([ids.vid1, ids.vid3].sort());
+    expect(await availableCredits(prisma, user)).toBe(before - jobs.reduce((t, j) => t + j.costEstimate, 0));
 
     expect((await node("kf1")).fixRounds).toBe(1);
     expect(((await node("kf1")).params as any).action).toBe(preview.shots.find((s) => s.keyframeNodeId === ids.kf1)!.newPrompt);

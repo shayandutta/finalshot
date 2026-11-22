@@ -34,6 +34,8 @@ export interface ProviderAdapter {
   describeRequest?(input: GenInput): Record<string, unknown>;
   submit(input: GenInput): Promise<{ providerJobId: string }>;
   getStatus(providerJobId: string): Promise<ProviderStatus>;
+  /** "Cancel film" (Part D): stop a submitted job at the provider. true = the provider confirmed it; never throws. */
+  cancel?(providerJobId: string): Promise<boolean>;
 }
 
 /** Worth retrying: timeouts, 5xx, network blips. */

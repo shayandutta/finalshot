@@ -1,4 +1,4 @@
-import { Query, BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put } from "@nestjs/common";
+import { Query, BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put } from "@nestjs/common";
 import { FACE_CHECK_SYSTEM } from "@frameloop/llm";
 import { LlmService } from "../llm/llm.service";
 import { checkUpload, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
@@ -9,6 +9,8 @@ import { PrismaService } from "../prisma.service";
 import { StorageService } from "../storage.service";
 import { QuickstartChatService } from "./chat.service";
 import { analyzeReferenceVideoAsset, referenceVideoDuration, type StoredRefVideo } from "./referenceVideo";
+
+const IdempotencyKey = z.string({ error: "Idempotency-Key header is required" }).min(8).max(200);
 
 /** Chat-style Quickstart sessions (dev-token auth, like the rest of the studio API). */
 @Controller()
@@ -33,6 +35,10 @@ export class QuickstartChatController {
   editPlan(@UserId() u: string, @Param("id") id: string, @Body() body: unknown) {
     return this.chat.editPlan(u, id, (body as { plan?: unknown })?.plan);
   }
+
+  /** Part D: "Animate approved shots" (the only path to video) and "Cancel film". */
+  @Post("quickstart/sessions/:id/animate") animate(@UserId() u: string, @Param("id") id: string, @Headers("idempotency-key") key: unknown) { return this.chat.animate(u, id, validate(IdempotencyKey, key)); }
+  @Post("quickstart/sessions/:id/cancel") @HttpCode(200) cancel(@UserId() u: string, @Param("id") id: string) { return this.chat.cancel(u, id); }
 
   @Post("quickstart/sessions/:id/approve") approve(@UserId() u: string, @Param("id") id: string, @Query("only") only?: string) { return this.chat.approve(u, id, only === "images" ? "images" : undefined); }
   /** New video takes from the same approved plan and images (no re-plan, no new images). */
