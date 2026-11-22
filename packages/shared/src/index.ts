@@ -22,3 +22,5 @@ export * from "./models";
 export * from "./referenceVideo";
 export * from "./words";
 export * from "./filmView";
+export * from "./shotSpec";
+export * from "./compilePrompt";

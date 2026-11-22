@@ -94,7 +94,10 @@
         "kind": "action",
         "text": "They stand by the dark lens; Tomas hands Mara the lantern."
       },
-      "endState": "End of s3: They stand by the dark lens; Tomas hands Mara the lantern."
+      "endState": "End of s3: They stand by the dark lens; Tomas hands Mara the lantern.",
+      "spec": {
+        "third": "right"
+      }
     },
     {
       "id": "s4",
