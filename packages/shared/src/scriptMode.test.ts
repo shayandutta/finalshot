@@ -108,3 +108,15 @@ describe("scripted durations and other formats", () => {
     expect(scriptedView("Wide shot, low angle, back to camera")).toEqual({ facing: "away", camera: "wide", angle: "low" });
   });
 });
+
+import { checkShotList as _csl } from "./shotList";
+describe("a Script-mode plan never runs the lock checks (approve/edit/sync call checkShotList without options)", () => {
+  it("locks are skipped when shots carry scriptText, kept otherwise", () => {
+    const base = { title: "t", logline: "l", story: undefined, characters: [], subjects: [], locations: [], beats: [], realPeople: false, references: [],
+      locks: [{ kind: "framing", text: "seen from behind" }] } as never;
+    const shot = { id: "sh1", order: 1, firstFrame: "A man stands.", characterIds: [], subjectIds: [], locationId: null, motion: "live" };
+    const errs = (extra: object) => _csl({ ...(base as object), shots: [{ ...shot, ...extra }] } as never).filter((e) => e.includes("copy those exact words"));
+    expect(errs({ scriptText: "seen from behind" })).toEqual([]);
+    expect(errs({}).length).toBe(1);
+  });
+});
