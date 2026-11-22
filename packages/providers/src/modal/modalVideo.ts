@@ -64,7 +64,11 @@ export async function modalCall(
         headers: { "Content-Type": "application/json", "Modal-Key": opts.proxyKey, "Modal-Secret": opts.proxySecret, ...init.headers },
       });
     } catch (err) {
-      if (attempt >= delays.length || !retryable(err, method)) throw new TransientError(`Modal request failed: ${(err as Error).message}`);
+      if (attempt >= delays.length || !retryable(err, method)) {
+        // name the network cause (ECONNRESET, UND_ERR_SOCKET, ...): "fetch failed" alone hid why finishing failed
+        const code = (err as { cause?: { code?: string } }).cause?.code;
+        throw new TransientError(`Modal request failed: ${(err as Error).message}${code ? ` (${code})` : ""}`);
+      }
       await new Promise((r) => setTimeout(r, delays[attempt]));
     }
   }

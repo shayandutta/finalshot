@@ -1,4 +1,4 @@
-import { PermanentError } from "../types";
+import { PermanentError, TransientError } from "../types";
 import type { ModalBreaker } from "./breaker";
 import { breakerFor, modalCall, type ModalOptions } from "./modalVideo";
 
@@ -46,9 +46,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class ModalFinishAdapter implements FilmFinisher {
   readonly id = "modal:finish";
 
-  private readonly opts: Omit<ModalOptions, "model"> & { pollMs?: number; timeoutMs?: number; breaker: ModalBreaker };
+  private readonly opts: Omit<ModalOptions, "model"> & { pollMs?: number; timeoutMs?: number; submitRetryMs?: number; breaker: ModalBreaker };
 
-  constructor(opts: Omit<ModalOptions, "model"> & { pollMs?: number; timeoutMs?: number }) {
+  /** submitRetryMs: the wait before the one resend of a submit whose upload dropped (default 10 s) */
+  constructor(opts: Omit<ModalOptions, "model"> & { pollMs?: number; timeoutMs?: number; submitRetryMs?: number }) {
     if (!opts.url || !opts.proxyKey || !opts.proxySecret) throw new Error("set MODAL_FINISH_URL, MODAL_PROXY_KEY and MODAL_PROXY_SECRET in .env");
     this.opts = { ...opts, breaker: breakerFor(opts, "frameloop-finish") };
   }
@@ -63,7 +64,18 @@ export class ModalFinishAdapter implements FilmFinisher {
       ...(options.upscaler ? { upscaler: options.upscaler } : {}),
       ...(options.unsharp ? { unsharp: options.unsharp } : {}),
     };
-    const { call_id } = await modalCall(this.opts, "/submit", { method: "POST", body: JSON.stringify(body) });
+    const submit = () => modalCall(this.opts, "/submit", { method: "POST", body: JSON.stringify(body) });
+    let submitted: Record<string, unknown>;
+    try {
+      submitted = await submit();
+    } catch (err) {
+      // retry once after a network drop (2026-11-22 Desert Sunset: the upload broke mid-body, Modal answered the
+      // truncated JSON with 400, no finish job ran). Worst case a 2nd finish job runs (CPU/L4 seconds, cents).
+      if (!(err instanceof TransientError) || !/^Modal request failed/.test(err.message)) throw err;
+      await sleep(this.opts.submitRetryMs ?? 10_000);
+      submitted = await submit();
+    }
+    const { call_id } = submitted;
     const deadline = Date.now() + (this.opts.timeoutMs ?? 15 * 60_000);
     for (;;) {
       const r = await modalCall(this.opts, `/result/${encodeURIComponent(String(call_id))}`);

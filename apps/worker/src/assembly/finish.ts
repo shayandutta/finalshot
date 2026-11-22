@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Logger } from "pino";
 import { FILM } from "./assemble";
+import type { Edl } from "./edl";
 
 const run = promisify(execFile);
 
@@ -55,6 +56,23 @@ export function finisherFromEnv(env: NodeJS.ProcessEnv): FilmFinisher | null {
  */
 export function filmSegments(clips: { duration: number; fps: number; frames?: number }[]): FilmSegment[] {
   return clips.map((c) => ({ frames: Math.max(1, Math.round(c.duration * FILM.fps)), srcFps: c.fps, srcFrames: c.frames }));
+}
+
+/**
+ * The film's shots as the EDITOR cut them (inSec..outSec per entry, 24 fps), with each clip's own frame rate and
+ * the unique source frames in that window, so the finisher drops the repeated frames and interpolates inside each
+ * shot. Full-clip segments did not sum to the cut film, so the finisher left the timing alone and the 16 fps clips
+ * were never smoothed (Desert Sunset, 2026-11-22). null when an entry's clip fps is unknown.
+ */
+export function edlSegments(edl: Edl, fpsByShot: Map<string, number>): FilmSegment[] | null {
+  const out: FilmSegment[] = [];
+  for (const e of edl.entries) {
+    const fps = fpsByShot.get(e.shotId);
+    if (!fps) return null;
+    const sec = e.outSec - e.inSec;
+    out.push({ frames: Math.max(1, Math.round(sec * FILM.fps)), srcFps: fps, srcFrames: Math.max(1, Math.round(sec * fps)) });
+  }
+  return out;
 }
 
 /** A clip's duration (as assembleFilm measures it), frame rate and frame count. */

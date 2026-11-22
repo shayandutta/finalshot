@@ -10,7 +10,7 @@ import { assembleFilm } from "./assemble";
 import { formatEdl, type Edl } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
-import { clipTiming, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv, rawFilmKey } from "./finish";
+import { clipTiming, edlSegments, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv, rawFilmKey } from "./finish";
 
 const WAIT_MS = 3_000;
 const MAX_WAIT_MS = 48 * 60 * 60_000; // shots may wait for a daily quota reset
@@ -90,7 +90,10 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   // A7 finishing: off by default (FINISH_ENABLED=1 or params.finish); off -> the film above, untouched
   let output = film;
   if (finishOn) {
-    const segments = filmSegments(await Promise.all(clips.map(clipTiming)));
+    const timings = await Promise.all(clips.map(clipTiming));
+    // the editor's cut when there is one (trimmed shots), else the whole clips (plain stitch)
+    const fromEdl = edit && "edl" in edit ? edlSegments(edit.edl, new Map(ordered.map((s, i) => [s.planKey ?? s.id, timings[i]!.fps]))) : null;
+    const segments = fromEdl ?? filmSegments(timings);
     // the result page shows "Finishing" from here (filmProgress in @frameloop/shared)
     await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0.8, message: FINISHING_MESSAGE });
     const finished = await finishFilm(film, segments, { enabled: true, finisher: finisherFromEnv(process.env), logger: log, options: finishOptions(process.env) });
