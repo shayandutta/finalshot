@@ -384,7 +384,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           prompt: agentPlanPrompt({ ...(style ? { style } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
-          check: (l) => { const full = withSpec(ShotListSchema.parse(l), style, previous); return [...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
+          check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return [...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
             // Script mode: code copies the script's own words onto each shot (applyScript), so the story checks (beats,
             // "change") and the copy-the-user's-words checks don't apply; checkScriptFidelity guards the script instead
             ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...scriptCheck(scenes, full)]; },
@@ -401,7 +401,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
-        const problems = [...checkShotList(planned, { story: true }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...planTextChecks(planned, text), ...checkContinuity(planned), ...checkEyeLines(planned, text), ...scriptCheck(scenes, planned, { durations: true })];
+        const problems = [...checkShotList(planned, { story: !scenes.length }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...(scenes.length ? [] : planTextChecks(planned, text)), ...checkContinuity(planned), ...checkEyeLines(planned, text), ...scriptCheck(scenes, planned, { durations: true })];
         if (problems.length) throw new Error(problems[0]);
         // no filler: a script shorter than the length picked keeps its own shots (holds run to the clip length)
         const total = planned.shots.reduce((t, x) => t + x.durationSec, 0);
