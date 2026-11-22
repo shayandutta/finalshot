@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CREDIT_COSTS } from "./costs";
 import type { ShotList } from "./shotList";
+import type { ConceptOffer } from "./concept";
 
 /** Film aspect ratios -> generation size (images, video clips and the assembled film). */
 export const ASPECTS = {
@@ -38,6 +39,7 @@ export const MAX_SESSION_SEC = 60;
 export const AGENT_STEPS = [
   { id: "read", label: "Reading your script", phase: "Understanding request" },
   { id: "understand", label: "Understanding the request", phase: "Understanding request" },
+  { id: "concept", label: "Developing 3 concepts", phase: "Creative direction" },
   { id: "video", label: "Reading the reference video", phase: "Understanding request" },
   { id: "story", label: "Writing the story and script", phase: "Planning the film" },
   { id: "plan", label: "Planning the storyboard", phase: "Planning the film" },
@@ -60,7 +62,7 @@ export interface StepState {
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
-  kind: "text" | "steps" | "plan" | "progress";
+  kind: "text" | "steps" | "plan" | "progress" | "concepts";
   ts: string;
   text?: string;
   attachments?: { id: string; url?: string }[];
@@ -68,6 +70,8 @@ export interface ChatMessage {
   referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; // A2.5
   planner?: "claude"; // this session plans on Claude (the planner A/B); default = the server's planner
   style?: "calm_wide"; // Part B: the planner style picked for this session (default = none)
+  concepts?: true; // Part 1: the Creative Director stage runs first (3 concepts, the user picks one)
+  offer?: ConceptOffer; // kind "concepts": the 3 concepts, their scores, the pre-selected one and the user's pick
   steps?: StepState[];
   summary?: string; // "Planned in 11s · 4 shots"
   plan?: ShotList;
@@ -104,12 +108,19 @@ export const SessionCreateBody = z.object({
   // Part B planner style (supervisor, 2026-11-22; off unless picked): "calm_wide" = fewer, longer, mostly wide
   // locked-off shots with the subject small and exactly one close-up as the emotional hero shot
   style: z.enum(["default", "calm_wide"]).optional(),
+  // Part 1 Creative Director: 3 concepts first, the user picks one (the composer: on for Idea mode, an optional
+  // layer for Script mode, off by default there); left out = off (API clients and golden runs plan straight away)
+  concepts: z.boolean().optional(),
   videoModel: z.enum(["modal:wan22", "modal:ltx2", "kaggle:wan2.2-ti2v-5b"]).optional(), // the picker; empty = the default
   // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true, planner: true, style: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true, planner: true, style: true, concepts: true }).partial({ fictional: true });
+
+/** Part 1: the user's pick on the concepts card (or a new set of 3, optionally steered by a note). */
+export const ConceptChooseBody = z.union([z.object({ index: z.number().int().min(0).max(2) }), z.object({ skip: z.literal(true) })]);
+export const ConceptRegenerateBody = z.object({ note: z.string().max(1000).optional() });
 
 /** Credits the plan will cost once generated (same table the jobs use). */
 export function estimatePlanCredits(plan: ShotList): number {

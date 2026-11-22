@@ -1,0 +1,7 @@
+{
+  "scores": [
+    { "index": 0, "surprise": 8, "clarity": 7, "emotionalTurn": 8, "feasibility": 8, "note": "Fresh rule, readable in wide shots; the beam makes the cuts." },
+    { "index": 1, "surprise": 6, "clarity": 7, "emotionalTurn": 6, "feasibility": 7, "note": "Loop stairs are familiar; interiors are tight for wide shots." },
+    { "index": 2, "surprise": 7, "clarity": 6, "emotionalTurn": 7, "feasibility": 5, "note": "Scale shift needs exact matches between toy and real sea." }
+  ]
+}

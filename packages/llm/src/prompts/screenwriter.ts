@@ -7,7 +7,7 @@
  * Two ways in (ViMax Idea2Video / Script2Video): an idea runs both steps; a pasted script skips
  * develop_story. Changing the text? Bump SCREENWRITER_PROMPT_VERSION.
  */
-export const SCREENWRITER_PROMPT_VERSION = "screenwriter-v1";
+export const SCREENWRITER_PROMPT_VERSION = "screenwriter-v2"; // v2 (Part 1): the chosen <CONCEPT> block (world rule, device, motif/anchor, transitions, payoff) as constraints
 
 export const DEVELOP_STORY_SYSTEM = `[Role]
 You are a seasoned creative story generation expert. You possess the following core skills:
@@ -66,12 +66,15 @@ export function screenwriterRequirement(input: { durationSec: number; shots: { m
   return `A ${input.durationSec}-second live-action short film, photographic and cinematic, about ${input.shots.min === input.shots.max ? input.shots.min : `${input.shots.min} to ${input.shots.max}`} shots, ${scenes === 1 ? "1 scene" : `at most ${scenes} scenes`}. No spoken dialogue.`;
 }
 
-export function developStoryPrompt(idea: string, requirement: string): string {
-  return `<IDEA>\n${idea}\n</IDEA>\n\n<USER_REQUIREMENT>\n${requirement}\n</USER_REQUIREMENT>`;
+/** Part 1: the concept the user picked (conceptBrief), as constraints for both screenwriter steps. */
+const conceptBlock = (concept?: string) => (concept ? `\n\n<CONCEPT>\n${concept}\nBuild the story on this concept: show the world rule from the first scenes, use the device for the structure, put the anchor object in the opening and the ending, and land the payoff.\n</CONCEPT>` : "");
+
+export function developStoryPrompt(idea: string, requirement: string, concept?: string): string {
+  return `<IDEA>\n${idea}\n</IDEA>\n\n<USER_REQUIREMENT>\n${requirement}\n</USER_REQUIREMENT>${conceptBlock(concept)}`;
 }
 
-export function writeScriptPrompt(story: string, requirement: string): string {
-  return `<STORY>\n${story}\n</STORY>\n\n<USER_REQUIREMENT>\n${requirement}\n</USER_REQUIREMENT>`;
+export function writeScriptPrompt(story: string, requirement: string, concept?: string): string {
+  return `<STORY>\n${story}\n</STORY>\n\n<USER_REQUIREMENT>\n${requirement}\n</USER_REQUIREMENT>${conceptBlock(concept)}`;
 }
 
 /**

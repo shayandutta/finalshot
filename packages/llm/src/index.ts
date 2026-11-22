@@ -10,6 +10,7 @@ export * from "./prompts/continuity";
 export * from "./prompts/clipCheck";
 export * from "./prompts/fixplan";
 export * from "./prompts/screenwriter";
+export * from "./prompts/concepts";
 export * from "./refVideo";
 export * from "./claude";
 export * from "./quota";

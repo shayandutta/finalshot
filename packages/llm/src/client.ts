@@ -28,7 +28,8 @@ export interface LlmHooks {
 
 /** Steps whose answer depends only on their input: cached by content hash. The shot list is not
  * cached (a re-plan should be able to differ); its inputs (story, script) are. */
-export const CACHED_PURPOSES = new Set(["story", "script", "refvideo", "refselect", "continuity", "reference", "face_check"]);
+// "concepts" is never cached: Regenerate must give a new set
+export const CACHED_PURPOSES = new Set(["concept_judge", "story", "script", "refvideo", "refselect", "continuity", "reference", "face_check"]);
 
 export function requestKey(req: { purpose: string; system: string; prompt: string; images?: { data: Buffer | string }[]; model?: string }, schema: unknown): string {
   const h = createHash("sha256");
