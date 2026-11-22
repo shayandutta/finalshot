@@ -1,5 +1,5 @@
-import { KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, nextUtcReset, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
-import { probeVideo } from "../media/frames";
+import { KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
+import { clipFrameAt, probeVideo } from "../media/frames";
 import { CANCELLED_BY_USER, clipRetakeOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
 import { retakeOnce } from "../continuity/retake";
@@ -139,10 +139,26 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     }
     await prisma.job.update({ where: { id: job.id }, data: { request } });
     if (await cancelled()) throw new PermanentError(CANCELLED_BY_USER); // never submit (and pay for) a cancelled job
-    const { providerJobId: id } = await adapter.submit(input);
+    // Part 3 morph bridge: first-last-frame from the previous shot's last frame to the next shot's keyframe
+    const { providerJobId: id } = bridge ? await submitBridge(input) : await adapter.submit(input);
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });
     log.info({ providerJobId: id, adapter: adapter.id }, "submitted to provider");
     return fetchFinished(id);
+  };
+  const bridge = job.node.type === "shot_video" ? (job.node.params as { bridge?: { from: string; to: string } }).bridge : undefined;
+  const submitBridge = async (input: Awaited<ReturnType<typeof buildInput>>) => {
+    if (!adapter.submitFirstLastFrame) throw new PermanentError(`morph bridge ${bridge!.from} -> ${bridge!.to}: ${adapter.id} has no first-last-frame (the edit cuts hard instead)`);
+    const fromVideo = allParents.find((p) => p.type === "shot_video" && p.outputKey);
+    const toKeyframe = allParents.find((p) => p.type === "shot_keyframe" && p.outputKey);
+    if (!fromVideo || !toKeyframe) throw new PermanentError(`morph bridge ${bridge!.from} -> ${bridge!.to}: needs the previous shot's video and the next shot's keyframe`);
+    const first = await clipFrameAt(await deps.storage.get(fromVideo.outputKey!), "last");
+    const last = await deps.storage.get(toKeyframe.outputKey!);
+    try {
+      return await adapter.submitFirstLastFrame({ ...input, first, last });
+    } catch (err) {
+      if (err instanceof NotDeployedError) throw new PermanentError(err.message); // never retried: nothing to pay for
+      throw err;
+    }
   };
   // every attempt's provider cost (retries and rejected candidates are paid too), by provider job id
   const attemptCost = new Map<string, number>();

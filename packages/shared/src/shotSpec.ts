@@ -152,6 +152,7 @@ export const ResolvedSpecSchema = z.object({
   transitionOut: z.enum(TRANSITIONS).optional(), // omitted = cut
   wipe: z.enum(WIPE_STYLES).optional(),
   transitionIn: z.enum(TRANSITIONS).optional(), // the previous shot's transitionOut (push_through / match_cut shape this shot's start)
+  handover: z.string().optional(), // match_cut / push_through: the previous shot's last instant this shot's first instant copies
   // where each field came from: "user" (edited on the card: locked), "plan" (written by the planner), "script" (the
   // user's script), "derived" (code default)
   sources: z.record(z.string(), z.enum(["user", "plan", "script", "derived"])),
@@ -368,6 +369,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
   // Part 3: what the previous shot hands over (a push-through or match cut shapes this shot's first instant)
   const prev = ordered[ordered.findIndex((x) => x.id === shot.id) - 1];
   const transitionIn = prev?.spec?.transitionOut && prev.spec.transitionOut !== "cut" ? prev.spec.transitionOut : undefined;
+  const handover = (transitionIn === "match_cut" || transitionIn === "push_through") ? (prev!.spec?.actionEnd ?? prev!.endState) : undefined;
 
   return {
     v: 2,
@@ -413,6 +415,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     ...(s.transitionOut && s.transitionOut !== "cut" ? { transitionOut: s.transitionOut } : {}),
     ...(s.transitionOut === "object_wipe" ? { wipe: s.wipe ?? "page" } : {}),
     ...(transitionIn ? { transitionIn } : {}),
+    ...(handover ? { handover } : {}),
     sources: src,
   };
 }
@@ -517,4 +520,42 @@ export function mergeUserEdits<T extends Pick<ShotList, "shots">>(previous: Pick
       return { ...shot, spec: { ...(shot.spec ?? {}), ...kept, userFields: old.userFields } };
     }),
   };
+}
+
+/**
+ * Part 3 planning checks: a transition needs a next shot; a match cut lands in a different place with the same pose
+ * and position (B's start copies A's end: same third and size); a push-through pushes in and names what it pushes into.
+ */
+export function checkTransitions(list: PlanLike): string[] {
+  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  const errors: string[] = [];
+  for (const [i, a] of shots.entries()) {
+    const t = a.spec?.transitionOut;
+    if (!t || t === "cut") continue;
+    const b = shots[i + 1];
+    if (!b) { errors.push(`shot ${a.id} is the last shot but has "spec.transitionOut": "${t}"; a transition needs a next shot: remove it`); continue; }
+    const end = a.spec?.actionEnd ?? a.endState;
+    if (t === "match_cut") {
+      if (!end) errors.push(`shot ${a.id} match-cuts to ${b.id} but has no end pose: write ${a.id}'s "spec.actionEnd" (the pose and shape it ends on)`);
+      if (a.locationId && a.locationId === b.locationId) errors.push(`shot ${a.id} match-cuts to ${b.id} in the same place; a match cut joins two different worlds: give ${b.id} another place or use a plain cut`);
+      const ra = resolveSpec(list, a), rb = resolveSpec(list, b);
+      if (ra.third !== rb.third || ra.size !== rb.size) errors.push(`shot ${a.id} match-cuts to ${b.id}: ${b.id} starts in ${a.id}'s end pose and shape, at the same size and in the same third (set ${b.id} "spec.size": "${ra.size}" and "spec.third": "${ra.third}", and copy the pose into its firstFrame)`);
+    }
+    if (t === "push_through") {
+      const ra = resolveSpec(list, a);
+      if (ra.move !== "push_in" && !ra.moveText) errors.push(`shot ${a.id} pushes through into ${b.id}: its camera pushes in ("spec.move": "push_in")`);
+      if (!end) errors.push(`shot ${a.id} pushes through into ${b.id}: name the object the camera pushes into in "spec.actionEnd" (it fills the frame)`);
+    }
+  }
+  return errors;
+}
+
+/** Part 3 morph: a generated bridge is 1-2 s long. */
+export const MORPH_BRIDGE_SEC = 1.5;
+/** Part 3 morph bridges are made only with MORPH_BRIDGES=1 (off: Wan first-last-frame is NOT deployed; the edit cuts hard). */
+export const morphBridgesOn = (env: Record<string, string | undefined>) => env.MORPH_BRIDGES === "1";
+/** The bridges a plan asks for: every shot with transitionOut "morph" and a next shot (plan ids, in film order). Pure. */
+export function morphBridges(list: Pick<ShotList, "shots">): { from: string; to: string; sec: number }[] {
+  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  return shots.flatMap((s, i) => (s.spec?.transitionOut === "morph" && shots[i + 1] ? [{ from: s.id, to: shots[i + 1]!.id, sec: MORPH_BRIDGE_SEC }] : []));
 }

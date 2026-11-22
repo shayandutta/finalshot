@@ -152,3 +152,28 @@ describe("assembly wiring (pure)", () => {
     expect(edlSegments(edl, new Map([["a", 16]]))).toEqual([{ frames: 96, srcFps: 16, srcFrames: 32 }, { frames: 60, srcFps: 24, srcFrames: 60 }]);
   });
 });
+
+describe("Part 3 morph plumbing (no paid call: Wan FLF NOT deployed)", () => {
+  it("bridges are optional film inputs, placed after the shot they start from", async () => {
+    const { splitBridges, withBridges } = await import("./processor");
+    const v = (id: string, bridge?: { from: string; to: string }) => ({ id, params: { motionPrompt: "m", durationSec: 2, ...(bridge ? { bridge } : {}) } });
+    const { shots, bridges } = splitBridges([v("a"), v("b", { from: "s1", to: "s2" }), v("c")]);
+    expect([shots.map((x) => x.id), bridges.map((x) => x.id)]).toEqual([["a", "c"], ["b"]]);
+    const clipBuf = Buffer.from("bridge");
+    const edit = withBridges({ shots: [{ id: "s1", plannedSec: 3, clip: Buffer.from(""), keyframe: Buffer.from("") }, { id: "s2", plannedSec: 3, clip: Buffer.from(""), keyframe: Buffer.from("") }], structure: {} }, [{ from: "s1", clip: clipBuf }]);
+    expect(edit.shots.map((s) => s.bridgeAfter)).toEqual([clipBuf, undefined]);
+  });
+  it("the Wan first-last-frame method is a stub: it refuses without calling Modal", async () => {
+    const { ModalVideoAdapter, NotDeployedError } = await import("@frameloop/providers");
+    const a = new ModalVideoAdapter({ url: "https://example.invalid", proxyKey: "k", proxySecret: "s", model: "wan" } as never);
+    const input = { nodeType: "shot_video" as const, prompt: "p", seed: 1, width: 1280, height: 720, refImages: [], params: {}, first: Buffer.from(""), last: Buffer.from("") };
+    await expect(a.submitFirstLastFrame(input)).rejects.toBeInstanceOf(NotDeployedError);
+    expect(a.describeFirstLastFrame(input)).toMatchObject({ model: "wan2.2-flf2v", seconds: 1.5 });
+  });
+  it("the plan's morph shots give the bridge list; the flag is off by default", async () => {
+    const { morphBridges, morphBridgesOn } = await import("@frameloop/shared");
+    const shot = (id: string, order: number, t?: "morph") => ({ id, order, characterIds: [], subjectIds: [], locationId: null, firstFrame: "f", action: "a", camera: "wide" as const, angle: "eye_level" as const, facing: "side" as const, cameraMove: "static" as const, weight: 1, durationSec: 3, motion: "live" as const, ...(t ? { spec: { transitionOut: t } } : {}) });
+    expect(morphBridges({ shots: [shot("s1", 1, "morph"), shot("s2", 2), shot("s3", 3, "morph")] })).toEqual([{ from: "s1", to: "s2", sec: 1.5 }]);
+    expect([morphBridgesOn({}), morphBridgesOn({ MORPH_BRIDGES: "1" })]).toEqual([false, true]);
+  });
+});

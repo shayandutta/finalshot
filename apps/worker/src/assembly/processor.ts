@@ -29,14 +29,17 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   const log = deps.logger.child({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId });
 
   const filmParams = job.node.params as { shotOrder?: string[]; onlyOrdered?: boolean; finish?: boolean; editorPass?: boolean };
-  const shots = (await prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } }))
-    .map((e) => e.from)
+  const inputsAll = (await prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } })).map((e) => e.from);
+  // Part 3 morph bridges are optional inputs: a failed one (Wan FLF NOT deployed) never blocks the film, the edit cuts hard
+  const { bridges: bridgeNodes, shots: shotInputs } = splitBridges(inputsAll);
+  const bridgesPending = bridgeNodes.filter((b) => IN_FLIGHT.has(b.status));
+  const shots = shotInputs
     // Re-render final: only the approved shots (listed in shotOrder) make the film
     .filter((s) => !filmParams.onlyOrdered || (filmParams.shotOrder ?? []).includes(s.id))
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   if (shots.length === 0) throw new PermanentError("the final film has no shot videos connected");
 
-  const pending = shots.filter((s) => s.status !== "succeeded");
+  const pending = [...shots.filter((s) => s.status !== "succeeded"), ...bridgesPending];
   if (pending.length > 0) {
     const blocked = pending.find((s) => !IN_FLIGHT.has(s.status));
     if (blocked) throw new PermanentError(`shot video ${blocked.id} is ${blocked.status}; generate it first`);
@@ -64,7 +67,8 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   // editor pass (docs/EDITOR_PASS.md): off by default (EDITOR_PASS=1 or params.editorPass); off -> the plain stitch
   let edit: { film: Buffer; edl: Edl } | { skipped: string } | null = null;
   if (editorPassEnabled(process.env, filmParams.editorPass)) {
-    const shotsIn = await editShots(deps, job.projectId, ordered, clips, probes.map((p) => p.audio));
+    const made = await Promise.all(bridgeNodes.filter((b) => b.status === "succeeded" && b.outputKey).map(async (b) => ({ from: (b.params as { bridge: { from: string } }).bridge.from, clip: await deps.storage.get(b.outputKey!) })));
+    const shotsIn = withBridges(await editShots(deps, job.projectId, ordered, clips, probes.map((p) => p.audio)), made);
     // the A7 finisher grades with the same v2 LUT: grade once only. Part 2: the plan's cold open and end card
     edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn.shots, { size, grade: !finishOn, structure: shotsIn.structure }).catch((err: Error) => ({ skipped: `editor pass failed: ${err.message.slice(0, 300)}` }));
     if ("cardTextSkipped" in edit && edit.cardTextSkipped) log.warn({ reason: edit.cardTextSkipped }, "end card without its line");
@@ -202,4 +206,16 @@ async function cutCheck(deps: Pick<Deps, "prisma" | "llm">, projectId: string, f
   const plan = ((session?.plan ?? null) as { shots?: CutPlanShot[] } | null)?.shots ?? [];
   const project = await deps.prisma.project.findUnique({ where: { id: projectId }, select: { judgeModel: true } });
   return checkFilmCuts(deps.llm, { film, edl: cut.edl, plan, cutFrom: cut.cutFrom, projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}) });
+}
+
+/** Part 3: the film's inputs split into shot videos and morph bridge clips (params.bridge). Pure. */
+export function splitBridges<N extends { params: unknown }>(inputs: N[]): { shots: N[]; bridges: N[] } {
+  const isBridge = (n: N) => !!(n.params as { bridge?: unknown } | null)?.bridge;
+  return { shots: inputs.filter((n) => !isBridge(n)), bridges: inputs.filter(isBridge) };
+}
+
+/** Part 3: each made bridge goes after the shot it starts from (by plan id). Pure. */
+export function withBridges<T extends { shots: EditShot[] } | { skipped: string }>(edit: T, bridges: { from: string; clip: Buffer }[]): T {
+  if ("skipped" in edit || !bridges.length) return edit;
+  return { ...edit, shots: edit.shots.map((s) => { const b = bridges.find((x) => x.from === s.id); return b ? { ...s, bridgeAfter: b.clip } : s; }) };
 }

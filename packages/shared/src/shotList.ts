@@ -2,7 +2,7 @@ import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
 import { verbInText } from "./words";
 import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
-import { AnchorSchema, checkCalmWide, checkComposition, checkScreenFacing, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
+import { AnchorSchema, checkCalmWide, checkComposition, checkScreenFacing, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
 const Entity = z.object({
@@ -662,7 +662,7 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
 export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style">>): string[] {
   const errors: string[] = [];
   // Part B: composition varies across consecutive shots, one screen direction per place, the calm-wide style's rules
-  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...checkCalmWide(list));
+  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...checkCalmWide(list), ...checkTransitions(list));
   if (list.locations) errors.push(...checkPlaceFit(list as Pick<ShotList, "shots" | "locations">));
   if (list.characters && list.subjects) errors.push(...checkPairs(list as CastList), ...checkAnimalContact(list as CastList));
   const shots = [...list.shots].sort((a, b) => a.order - b.order);

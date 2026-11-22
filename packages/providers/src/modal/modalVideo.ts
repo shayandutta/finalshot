@@ -1,6 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { createMockJob, mockPath } from "../local/jobStore";
-import { NetworkDownError, PermanentError, ProviderQuotaError, TransientError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
+import { NetworkDownError, NotDeployedError, PermanentError, ProviderQuotaError, TransientError, type FirstLastFrameInput, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
+/** Part 3: a morph bridge lasts 1-2 s (default 1.5 s). */
+export const BRIDGE_SECONDS = 1.5;
 import { modalAppNameFromUrl, modalBreaker, type ModalBreaker } from "./breaker";
 
 export type ModalVideoModel = "ltx2" | "wan22";
@@ -124,6 +126,21 @@ export class ModalVideoAdapter implements ProviderAdapter {
   }
   describeRequest(input: GenInput) {
     return { model: this.opts.model, prompt: input.prompt, seconds: Math.min(input.durationSec ?? 5, MODAL_MAX_CLIP_SEC), width: input.width, height: input.height, seed: input.seed };
+  }
+
+  /** Part 3 morph: what a Wan first-last-frame bridge request WILL send (for the job record and the Modal side). */
+  describeFirstLastFrame(input: FirstLastFrameInput) {
+    return { model: "wan2.2-flf2v", prompt: input.prompt, seconds: Math.min(Math.max(input.durationSec ?? BRIDGE_SECONDS, 1), 2), width: input.width, height: input.height, seed: input.seed };
+  }
+
+  /**
+   * Part 3 morph bridge (Wan2.2 first-last-frame). TODO: the Modal side is NOT deployed (no /submit_flf endpoint, no
+   * guarded app, no licence check of the FLF weights yet), so this never calls Modal: it refuses, $0. Deploying it
+   * needs Shayan's yes, a price and the guard (CLAUDE.md Money).
+   */
+  async submitFirstLastFrame(input: FirstLastFrameInput): Promise<{ providerJobId: string }> {
+    void this.describeFirstLastFrame(input);
+    throw new NotDeployedError("morph bridge: Wan first-last-frame is NOT deployed on Modal (Part 3 stub; no call made)");
   }
 
   async submit(input: GenInput): Promise<{ providerJobId: string }> {
