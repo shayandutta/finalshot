@@ -6,7 +6,7 @@
  */
 :root {
   /* farsight brand tokens (source: brand/styles.css) */
-  --kohl: #0e0b14; /* page: the kajal black around the third eye */
+  --kohl: #000000; /* page: pure black (Shayan, 2026-11-22); brand kohl was #0e0b14 */
   --ink: #17121f; /* raised surfaces */
   --ink-2: #211a2b; /* derived: chips, hover on surfaces */
   --ink-3: #2b2337; /* derived: hover on chips */
