@@ -3,6 +3,8 @@ import { CONTINUITY_PAIR_SYSTEM, CONTINUITY_SYSTEM, continuityPairPrompt, contin
 import { checkContinuityReply, ContinuityReplySchema, CutReplySchema, cutVerdict, filmProblems, FilmReplySchema, scoreShot, type CutVerdict, type FilmReply, type ShotVerdict } from "@frameloop/shared";
 
 export interface JudgeInput {
+  /** gaze vote: the Nth independent read (2, 3): one prompt line, so each read has its own cache key */
+  vote?: number;
   frames: Buffer[]; // four frames of the shot (JUDGE_FRAMES)
   sheets: Buffer[]; // character sheet image(s)
   location?: Buffer;
@@ -68,13 +70,39 @@ export async function judgeShot(llm: LlmClient, input: JudgeInput): Promise<Shot
   const { value, model } = await llm.structured(ContinuityReplySchema, {
     purpose: "continuity",
     system: CONTINUITY_SYSTEM,
-    prompt: continuityPrompt(prompt),
+    prompt: continuityPrompt(prompt) + (input.vote ? `\n\nIndependent read ${input.vote} of ${GAZE_VOTES}: judge the image afresh.` : ""),
     images: images.map((data) => ({ mimeType: "image/png", data })),
     projectId: input.projectId,
     ...(input.model ? { model: input.model } : {}),
     check: checkContinuityReply,
   });
   return { ...scoreShot(value, { photographic: true }), model }; // Q4 adds the look lock; photographic is the default
+}
+
+/** Judges whose eye-contact answer is a vote: flash-lite gave opposite gaze answers on the same image at
+ *  temperature 0 (2026-11-22: Red Door sh7 caught 1/2 runs). MediaPipe iris landmarks did not separate the
+ *  regression cases either (paratha 0.35-0.43 vs fails 0.40-0.44, overlapping), so: 2 of 3 reads decide. */
+export const GAZE_VOTE_MODELS = new Set(["gemini-3.5-flash-lite"]);
+export const GAZE_VOTES = 3;
+
+/**
+ * Shayan (2026-11-22): a 2-of-3 majority of flash-lite on gaze. Only when that judge answered a gaze check;
+ * more reads (pinned to the same model) until one answer has 2 votes. Other checks keep the first read.
+ */
+export async function withGazeVote(llm: LlmClient, input: JudgeInput, first: ShotVerdict, judge: typeof judgeShot = judgeShot): Promise<ShotVerdict> {
+  const g = first.checks?.gaze;
+  if (!g || !GAZE_VOTE_MODELS.has(first.model ?? "")) return first;
+  const votes = [g];
+  const majority = () => (["yes", "no"] as const).find((a) => votes.filter((v) => v.answer === a).length >= 2);
+  for (let n = 2; n <= GAZE_VOTES && !majority(); n++) {
+    const v = await judge(llm, { ...input, vote: n, model: first.model });
+    if (v.checks?.gaze) votes.push(v.checks.gaze);
+  }
+  const answer = majority() ?? g.answer;
+  const pick = votes.find((v) => v.answer === answer) ?? g;
+  const tally = `gaze vote ${votes.filter((v) => v.answer === answer).length}/${votes.length} (${first.model})`;
+  const checks = { ...first.checks!, gaze: { ...pick, reason: `${pick.reason} [${tally}]` } };
+  return { ...first, checks, gazeVote: votes.map((v) => v.answer) } as ShotVerdict;
 }
 
 const OVERLOADED = /\b503\b|UNAVAILABLE|high demand|overloaded/i;

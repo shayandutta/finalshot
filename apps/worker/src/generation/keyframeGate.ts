@@ -3,7 +3,7 @@ import { ProviderQuotaError } from "@frameloop/providers";
 import { asksForCameraLook, isPropKind, isPublicPlace, keyframeGateProblems, saysAlone, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
-import { judgeShotPaired as judgeShot, type JudgeInput } from "../continuity/judge";
+import { judgeShotPaired as judgeShot, withGazeVote, type JudgeInput } from "../continuity/judge";
 import { dominantHueShare } from "../media/hue";
 import { compositionSimilarity, DUPLICATE_COMPOSITION } from "../media/frames";
 
@@ -119,7 +119,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   });
   let verdict: ShotVerdict;
   try {
-    verdict = await judgeShot(deps.llm, input);
+    verdict = await withGazeVote(deps.llm, input, await judgeShot(deps.llm, input));
   } catch (err) {
     if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`keyframe check waiting for judge quota: ${err.message}`, err.retryAfterMs);
     throw err;

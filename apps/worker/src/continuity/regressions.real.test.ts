@@ -4,7 +4,7 @@ import { budgetHooks, createTransport, LlmClient } from "@frameloop/llm";
 import { keyframeGateProblems, type ShotVerdict } from "@frameloop/shared";
 import { describe, expect, it } from "vitest";
 import { isSoftProblem, keyframeJudgeInput } from "../generation/keyframeGate";
-import { judgeShot, judgeWithRetry } from "./judge";
+import { judgeShot, judgeWithRetry, withGazeVote } from "./judge";
 
 /**
  * LIVE judge regressions (Phase 3 review, 2026-11-22): real keyframes the judge passed although they
@@ -73,7 +73,7 @@ describe.skipIf(!real)("judge regressions, Phase 3 review (real Gemini, free tie
       });
       let v: ShotVerdict;
       try {
-        v = await judgeWithRetry(() => judgeShot(llm, input));
+        v = await judgeWithRetry(async () => withGazeVote(llm, input, await judgeShot(llm, input))); // the product path: flash-lite gaze = 2-of-3 vote
       } catch (err) {
         const msg = String((err as Error).message).slice(0, 200);
         for (const check of Object.keys(c.expect)) rows.push({ case: c.id, model, check, asserted: false, unavailable: msg });
