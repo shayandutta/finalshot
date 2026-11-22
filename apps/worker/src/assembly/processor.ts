@@ -4,11 +4,11 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
-import { formatEdl, type Edl } from "./edl";
+import { formatEdl, type Edl, type EdlOptions } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { clipTiming, edlSegments, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv, rawFilmKey } from "./finish";
@@ -65,8 +65,9 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   let edit: { film: Buffer; edl: Edl } | { skipped: string } | null = null;
   if (editorPassEnabled(process.env, filmParams.editorPass)) {
     const shotsIn = await editShots(deps, job.projectId, ordered, clips, probes.map((p) => p.audio));
-    // the A7 finisher grades with the same v2 LUT: grade once only
-    edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn, { size, grade: !finishOn }).catch((err: Error) => ({ skipped: `editor pass failed: ${err.message.slice(0, 300)}` }));
+    // the A7 finisher grades with the same v2 LUT: grade once only. Part 2: the plan's cold open and end card
+    edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn.shots, { size, grade: !finishOn, structure: shotsIn.structure }).catch((err: Error) => ({ skipped: `editor pass failed: ${err.message.slice(0, 300)}` }));
+    if ("cardTextSkipped" in edit && edit.cardTextSkipped) log.warn({ reason: edit.cardTextSkipped }, "end card without its line");
     if ("skipped" in edit) log.warn({ reason: edit.skipped }, "editor pass skipped; plain stitch");
     else log.info({ edl: formatEdl(edit.edl) }, "film cut from the EDL");
   }
@@ -133,10 +134,10 @@ export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }
  * whether time passes before it (plan field, step 4: read if present) and whether the clip check flagged
  * drift. Any shot without a keyframe -> { skipped } and the plain stitch.
  */
-async function editShots(deps: Deps, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<EditShot[] | { skipped: string }> {
+export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<{ shots: EditShot[]; structure: Pick<EdlOptions, "coldOpen" | "endCard"> } | { skipped: string }> {
   const { prisma, storage } = deps;
   const session = await prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean }[] } | null;
+  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
   const out: EditShot[] = [];
   for (const [i, v] of ordered.entries()) {
     const kf = (await prisma.edge.findFirst({ where: { toNodeId: v.id, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
@@ -151,6 +152,8 @@ async function editShots(deps: Deps, projectId: string, ordered: { id: string; p
       payoff: beat ? beat.kind === "payoff" || beat.importance === 3 : false,
       timePasses: shot?.timePasses === true,
       continues: shot?.continues === true, // the shot before it is cut on action (§2)
+      // Part 2 rhythm + Part 3 transitions, from the plan's spec
+      ...editFields(shot?.spec),
       clip: clips[i]!,
       keyframe: await storage.get(kf.outputKey),
       clipFlaggedDrift: typeof last === "number" && last < LAST_FRAME_DRIFT,
@@ -159,7 +162,27 @@ async function editShots(deps: Deps, projectId: string, ordered: { id: string; p
   }
   // one hero only: the first payoff shot (else buildEdl takes the last shot)
   const hero = out.findIndex((s) => s.payoff);
-  return out.map((s, i) => ({ ...s, payoff: i === hero }));
+  return { shots: out.map((s, i) => ({ ...s, payoff: i === hero })), structure: structureOf(plan, out.map((s) => s.id)) };
+}
+
+/** Part 2 / Part 3: what the editor takes from a shot's spec (rhythm, speed, silence, transition). Pure. */
+export function editFields(spec: ShotSpecInput | undefined): Pick<EditShot, "cutSec" | "speed" | "silence" | "transitionOut" | "wipe"> {
+  if (!spec) return {};
+  return {
+    ...(spec.cutSec !== undefined ? { cutSec: spec.cutSec } : {}),
+    ...(spec.speed !== undefined && spec.speed !== 1 ? { speed: spec.speed } : {}),
+    ...(spec.silence ? { silence: true } : {}),
+    ...(spec.transitionOut && spec.transitionOut !== "cut" ? { transitionOut: spec.transitionOut } : {}),
+    ...(spec.wipe ? { wipe: spec.wipe } : {}),
+  };
+}
+
+/** Part 2: the plan's cold open (only a shot that is in the film, never shot 1) and end card. Pure. */
+export function structureOf(plan: Pick<ShotList, "coldOpen" | "endCard"> | null | undefined, ids: string[]): Pick<EdlOptions, "coldOpen" | "endCard"> {
+  return {
+    ...(plan?.coldOpen && ids.indexOf(plan.coldOpen.shotId) > 0 ? { coldOpen: { shotId: plan.coldOpen.shotId } } : {}),
+    ...(plan?.endCard ? { endCard: { ...(plan.endCard.text ? { text: plan.endCard.text } : {}) } } : {}),
+  };
 }
 
 /**

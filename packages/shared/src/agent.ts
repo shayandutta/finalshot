@@ -7,12 +7,13 @@ export const ASPECTS = {
   "16:9": { width: 832, height: 480 },
   "9:16": { width: 480, height: 832 },
   "1:1": { width: 640, height: 640 },
+  "4:3": { width: 640, height: 480 }, // Part 2 item 9: the 4:3 option (planner + keyframe + video sizes + editor)
 } as const;
 export type Aspect = keyof typeof ASPECTS;
 export const sizeFor = (aspect: string | null | undefined) => ASPECTS[(aspect ?? "16:9") as Aspect] ?? ASPECTS["16:9"];
 
 /** Modal (H100) renders clips at 720p, as in the bake-off; Kaggle and the rest stay at sizeFor(). */
-const HD: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1280, height: 720 }, "9:16": { width: 720, height: 1280 }, "1:1": { width: 960, height: 960 } };
+const HD: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1280, height: 720 }, "9:16": { width: 720, height: 1280 }, "1:1": { width: 960, height: 960 }, "4:3": { width: 960, height: 720 } };
 export function videoSizeFor(aspect: string | null | undefined, modelId?: string | null): { width: number; height: number } {
   if (modelId?.startsWith("modal:")) return HD[(aspect ?? "16:9") as Aspect] ?? HD["16:9"];
   return sizeFor(aspect);
@@ -22,7 +23,7 @@ export function videoSizeFor(aspect: string | null | undefined, modelId?: string
  * Still images are made at >= 1024px on the long side (realism: small renders look plastic);
  * the video stage scales them down to sizeFor(). Character references are a portrait full body.
  */
-const IMAGE_SIZES: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1024, height: 576 }, "9:16": { width: 576, height: 1024 }, "1:1": { width: 1024, height: 1024 } };
+const IMAGE_SIZES: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1024, height: 576 }, "9:16": { width: 576, height: 1024 }, "1:1": { width: 1024, height: 1024 }, "4:3": { width: 1024, height: 768 } };
 export function imageSizeFor(aspect: string | null | undefined, nodeType?: string): { width: number; height: number } {
   if (nodeType === "character_sheet") return { width: 768, height: 1024 };
   return IMAGE_SIZES[(aspect ?? "16:9") as Aspect] ?? IMAGE_SIZES["16:9"];
@@ -92,7 +93,7 @@ export type AgentEvent = z.infer<typeof AgentEventSchema>;
 
 export const SessionCreateBody = z.object({
   text: z.string().min(3).max(8000),
-  aspect: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
+  aspect: z.enum(["16:9", "9:16", "1:1", "4:3"]).default("16:9"),
   durationSec: z.number().int().min(4).max(60).default(30),
   // ViMax's two ways in: a short idea (story -> script -> shots) or a full script the user pastes (script -> shots)
   inputKind: z.enum(["idea", "script"]).default("idea"),

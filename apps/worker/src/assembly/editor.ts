@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { FILM } from "./assemble";
-import { AUDIO_XFADE_SEC, buildEdl, entryFrames, FILM_FPS, type Edl, type ShotPlan } from "./edl";
+import { AUDIO_XFADE_SEC, buildEdl, entryFrames, FILM_FPS, OVERLAP_CUTS, type Edl, type EdlOptions, type ShotPlan, type WipeStyle } from "./edl";
+import { BRAND, brandFontFile, drawtextEscape, rasterizeWordmark } from "./endCard";
 import { gradeLut, lutToCube, matchLut, MATCH_STRENGTH_MAX, type LabStats } from "./look";
 import { measureClip, windowLabStats } from "./measure";
 
@@ -32,6 +33,8 @@ export interface CutOptions {
   match?: { stats: LabStats[]; heroIndex: number; strength?: number };
   /** one grade over the whole film (A7 grade v2); false when the A7 finisher grades it later */
   grade?: boolean;
+  /** told whether the end card's line could be drawn (undefined = drawn or no line) */
+  cardText?: (skipped?: string) => void;
 }
 
 /**
@@ -47,7 +50,8 @@ export interface CutOptions {
  */
 export async function cutFilm(clips: Buffer[], edl: Edl, opts: CutOptions = {}): Promise<Buffer> {
   const { width: W, height: H } = opts.size ?? FILM;
-  if (clips.length !== edl.entries.length || clips.length === 0) throw new Error(`EDL has ${edl.entries.length} entries for ${clips.length} clips`);
+  const clipOf = (e: Edl["entries"][number], i: number) => e.clip ?? i;
+  if (edl.entries.length === 0 || edl.entries.some((e, i) => e.kind !== "end_card" && !clips[clipOf(e, i)])) throw new Error(`EDL has ${edl.entries.length} entries for ${clips.length} clips`);
   const { frames, overlap, total } = entryFrames(edl);
   const dir = await mkdtemp(join(tmpdir(), "frameloop-edit-"));
   try {
@@ -56,40 +60,57 @@ export async function cutFilm(clips: Buffer[], edl: Edl, opts: CutOptions = {}):
     let n = 0;
     const esc = (p: string) => p.replace(/[\\:']/g, "\\$&");
     if (opts.grade) await writeFile(join(dir, "grade.cube"), lutToCube(gradeLut(), "frameloop grade v2"));
-    for (const [i, clip] of clips.entries()) {
-      const e = edl.entries[i]!;
-      const file = join(dir, `in${i}.mp4`);
-      await writeFile(file, clip);
+    const silent = (i: number, sec: number) => {
+      const a = n++;
+      inputs.push("-f", "lavfi", "-t", sec.toFixed(6), "-i", "anullsrc=r=48000:cl=stereo");
+      filters.push(`[${a}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=end=${sec.toFixed(6)},asetpts=PTS-STARTPTS[a${i}]`);
+    };
+    const files = new Map<number, { file: string; input?: number }>();
+    for (const [i, e] of edl.entries.entries()) {
       const F = frames[i]!;
-      // the outgoing clip of a hard cut carries 30 ms more audio for the crossfade
+      // the outgoing entry of a hard cut carries 30 ms more audio for the crossfade
       const next = edl.entries[i + 1];
-      const audioSec = F / FILM_FPS + (next && next.cutIn !== "dissolve" ? AUDIO_XFADE_SEC : 0);
+      const audioSec = F / FILM_FPS + (next && !OVERLAP_CUTS.includes(next.cutIn) ? AUDIO_XFADE_SEC : 0);
+      if (e.kind === "end_card") {
+        // Part 2 item 9: the end card, rendered by ffmpeg: brand black, the logo (rasterised wordmark), one line of text
+        await endCardFilter({ dir, W, H, frames: F, text: e.card?.text, label: `v${i}`, inputs, filters, next: () => n++, ...(opts.cardText ? { report: opts.cardText } : {}) });
+        silent(i, audioSec);
+        continue;
+      }
+      const c = clipOf(e, i);
+      let f = files.get(c);
+      if (!f) { f = { file: join(dir, `in${c}.mp4`) }; await writeFile(f.file, clips[c]!); files.set(c, f); }
       let look = "";
-      if (opts.match && i !== opts.match.heroIndex) {
+      if (opts.match && c !== opts.match.heroIndex && opts.match.stats[c]) {
         const cube = join(dir, `match${i}.cube`);
-        await writeFile(cube, lutToCube(matchLut(opts.match.stats[i]!, opts.match.stats[opts.match.heroIndex]!, opts.match.strength ?? MATCH_STRENGTH_MAX), `match ${e.shotId}`));
+        await writeFile(cube, lutToCube(matchLut(opts.match.stats[c]!, opts.match.stats[opts.match.heroIndex]!, opts.match.strength ?? MATCH_STRENGTH_MAX), `match ${e.shotId}`));
         look = `lut3d=file='${esc(cube)}':interp=tetrahedral,`;
       }
       const v = n++;
-      inputs.push("-i", file);
+      inputs.push("-i", f.file);
+      // Part 2: a speed change (setpts) after the trim; the window is in source seconds
+      const speed = e.speed && e.speed !== 1 ? `setpts=(PTS-STARTPTS)/${e.speed},` : "";
       filters.push(
-        `[${v}:v]trim=start=${e.inSec.toFixed(4)}:end=${(e.outSec + 0.5).toFixed(4)},setpts=PTS-STARTPTS,deflicker=mode=pm:size=5,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=${FILM_FPS},${look}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${F},setpts=PTS-STARTPTS,settb=1/${FILM_FPS}[v${i}]`,
+        `[${v}:v]trim=start=${e.inSec.toFixed(4)}:end=${(e.outSec + 0.5).toFixed(4)},setpts=PTS-STARTPTS,${speed}deflicker=mode=pm:size=5,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=${FILM_FPS},${look}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${F},setpts=PTS-STARTPTS,settb=1/${FILM_FPS}[v${i}]`,
       );
-      if (opts.hasAudio?.[i] ?? (await probeAudio(file))) {
+      // a silence beat or a speed change: no clip sound under it (Wan clips have none; music comes in Part 5)
+      if (!e.silence && !speed && (opts.hasAudio?.[c] ?? (await probeAudio(f.file)))) {
         filters.push(`[${v}:a]atrim=start=${e.inSec.toFixed(4)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=end=${audioSec.toFixed(6)},asetpts=PTS-STARTPTS[a${i}]`);
-      } else {
-        const a = n++;
-        inputs.push("-f", "lavfi", "-t", audioSec.toFixed(6), "-i", "anullsrc=r=48000:cl=stereo");
-        filters.push(`[${a}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=end=${audioSec.toFixed(6)},asetpts=PTS-STARTPTS[a${i}]`);
-      }
+      } else silent(i, audioSec);
     }
     // join, left to right
     let v = "v0", a = "a0", at = frames[0]!; // frames so far
-    for (let i = 1; i < clips.length; i++) {
+    for (let i = 1; i < edl.entries.length; i++) {
       const e = edl.entries[i]!;
-      if (e.cutIn === "dissolve") {
+      if (OVERLAP_CUTS.includes(e.cutIn)) {
         const d = overlap[i]! / FILM_FPS;
-        filters.push(`[${v}][v${i}]xfade=transition=fade:duration=${d.toFixed(6)}:offset=${((at - overlap[i]!) / FILM_FPS).toFixed(6)},settb=1/${FILM_FPS}[vj${i}]`);
+        const offset = (at - overlap[i]!) / FILM_FPS;
+        const transition = e.cutIn === "whip_pan" ? "slideleft" : e.cutIn === "object_wipe" ? WIPE_XFADE[e.wipe ?? "page"] : "fade";
+        filters.push(`[${v}][v${i}]xfade=transition=${transition}:duration=${d.toFixed(6)}:offset=${offset.toFixed(6)},settb=1/${FILM_FPS}[vx${i}]`);
+        // Part 3 whip pan: a horizontal motion blur over the fast slide (and a frame either side)
+        filters.push(e.cutIn === "whip_pan"
+          ? `[vx${i}]avgblur=sizeX=${Math.max(2, Math.round(W / 12))}:sizeY=1:enable='between(t,${Math.max(0, offset - 1 / FILM_FPS).toFixed(4)},${(offset + d + 1 / FILM_FPS).toFixed(4)})'[vj${i}]`
+          : `[vx${i}]null[vj${i}]`);
         filters.push(`[${a}][a${i}]acrossfade=d=${d.toFixed(6)}:c1=tri:c2=tri[aj${i}]`);
         at += frames[i]! - overlap[i]!;
       } else {
@@ -125,31 +146,87 @@ export async function cutFilm(clips: Buffer[], edl: Edl, opts: CutOptions = {}):
   }
 }
 
+/** Part 3 object wipe templates (ffmpeg xfade): a soft-edged page sweep, curtains parting, a growing circle. */
+export const WIPE_XFADE: Record<WipeStyle, string> = { page: "smoothleft", curtain: "horzopen", shape: "circleopen" };
+
+let drawtextMemo: Promise<boolean> | undefined;
+/** Whether this ffmpeg has drawtext (libfreetype): the end card's line of text needs it. */
+export const hasDrawtext = () => (drawtextMemo ??= run("ffmpeg", ["-hide_banner", "-filters"]).then(({ stdout }) => /\sdrawtext\s/.test(stdout), () => false));
+
+/**
+ * The end card's video: a brand-black frame, the wordmark (a third of the width, centred, slightly above the middle)
+ * and the line in the brand font below it (only when ffmpeg has drawtext and the font is found; else report() says why).
+ */
+async function endCardFilter(x: { dir: string; W: number; H: number; frames: number; text?: string; label: string; inputs: string[]; filters: string[]; next: () => number; report?: (skipped?: string) => void }): Promise<void> {
+  const logo = rasterizeWordmark(Math.max(2, Math.round(x.W / 3 / 2) * 2));
+  const raw = join(x.dir, `logo-${x.label}.rgba`);
+  await writeFile(raw, logo.rgba);
+  const sec = x.frames / FILM_FPS;
+  const bg = x.next();
+  x.inputs.push("-f", "lavfi", "-t", (sec + 1).toFixed(4), "-i", `color=c=0x${BRAND.bg}:s=${x.W}x${x.H}:r=${FILM_FPS}`);
+  const lg = x.next();
+  x.inputs.push("-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${logo.width}x${logo.height}`, "-i", raw);
+  const font = x.text ? brandFontFile() : undefined;
+  const draw = x.text && font && (await hasDrawtext());
+  x.report?.(x.text && !draw ? (font ? "ffmpeg has no drawtext (libfreetype): the card shows the logo only" : "brand font not found (END_CARD_FONT): the card shows the logo only") : undefined);
+  const textFilter = draw ? `,drawtext=fontfile='${font!.replace(/[\\:']/g, "\\$&")}':text='${drawtextEscape(x.text!)}':fontcolor=0x${BRAND.text}:fontsize=${Math.round(x.H / 16)}:x=(w-text_w)/2:y=h*0.62` : "";
+  x.filters.push(`[${lg}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/${FILM_FPS}/TB[logo${x.label}]`);
+  x.filters.push(`[${bg}:v][logo${x.label}]overlay=x=(W-w)/2:y=H*0.42-h/2:shortest=1,setsar=1,format=yuv420p${textFilter},trim=end_frame=${x.frames},setpts=PTS-STARTPTS,settb=1/${FILM_FPS}[${x.label}]`);
+}
+
 export interface EditShot extends Omit<ShotPlan, "clipSec"> {
   clip: Buffer;
   keyframe: Buffer;
   clipFlaggedDrift?: boolean;
   hasAudio?: boolean;
+  /** Part 3 morph: the generated bridge clip from this shot's last frame to the next shot's first (none yet: Wan FLF NOT deployed) */
+  bridgeAfter?: Buffer;
+}
+
+async function probeDuration(clip: Buffer): Promise<number> {
+  const dir = await mkdtemp(join(tmpdir(), "frameloop-probe-"));
+  try {
+    const f = join(dir, "c.mp4");
+    await writeFile(f, clip);
+    const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]);
+    return Number(stdout.trim()) || 0;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 /**
  * The whole editor pass: measure every clip against its keyframe, build the EDL, measure each window's
  * colour, then cut (colour match toward the hero + one grade). $0: ffmpeg only, no model, no LLM.
+ * Parts 2 + 3: the cold-open flash, the end card and morph bridges come in through `structure`.
  */
-export async function editFilm(shots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean } = {}): Promise<{ film: Buffer; edl: Edl }> {
+export async function editFilm(shots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean; structure?: Pick<EdlOptions, "coldOpen" | "endCard"> } = {}): Promise<{ film: Buffer; edl: Edl; cardTextSkipped?: string }> {
   const measures = await Promise.all(shots.map((s) => measureClip(s.clip, s.keyframe, s.clipFlaggedDrift)));
   const grade = opts.grade ?? true, doMatch = opts.match ?? true;
+  // bridge clips go after the shot clips (clip index = shots.length + k)
+  const bridgeClips: Buffer[] = [];
+  const bridges = new Map<string, { clip: number; sec: number }>();
+  for (const [i, s] of shots.entries()) {
+    if (s.transitionOut !== "morph" || !s.bridgeAfter || !shots[i + 1]) continue;
+    bridges.set(s.id, { clip: shots.length + bridgeClips.length, sec: await probeDuration(s.bridgeAfter) });
+    bridgeClips.push(s.bridgeAfter);
+  }
   const edl = buildEdl(
-    shots.map((s, i) => ({ id: s.id, plannedSec: s.plannedSec, payoff: s.payoff, timePasses: s.timePasses, continues: s.continues, clipSec: measures[i]!.ssim.length / measures[i]!.fps, measure: measures[i]! })),
+    shots.map((s, i) => ({ id: s.id, plannedSec: s.plannedSec, payoff: s.payoff, timePasses: s.timePasses, continues: s.continues, clipSec: measures[i]!.ssim.length / measures[i]!.fps, measure: measures[i]!,
+      ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}), ...(s.speed !== undefined ? { speed: s.speed } : {}), ...(s.silence ? { silence: true } : {}), ...(s.transitionOut ? { transitionOut: s.transitionOut } : {}), ...(s.wipe ? { wipe: s.wipe } : {}) })),
     { grade: grade ? "a7-v2" : "none", match: doMatch ? MATCH_STRENGTH_MAX : 0 },
+    { ...opts.structure, ...(bridges.size ? { bridges } : {}) },
   );
-  const heroIndex = edl.entries.findIndex((e) => e.shotId === edl.look.heroShotId);
-  const stats = doMatch ? await Promise.all(shots.map((s, i) => windowLabStats(s.clip, edl.entries[i]!.inSec, edl.entries[i]!.outSec))) : [];
-  const film = await cutFilm(shots.map((s) => s.clip), edl, {
+  const heroIndex = shots.findIndex((s) => s.id === edl.look.heroShotId);
+  const own = (i: number) => edl.entries.find((e) => e.shotId === shots[i]!.id && !e.kind)!;
+  const stats = doMatch ? await Promise.all(shots.map((s, i) => windowLabStats(s.clip, own(i).inSec, Math.min(own(i).outSec, measures[i]!.ssim.length / measures[i]!.fps)))) : [];
+  let cardTextSkipped: string | undefined;
+  const film = await cutFilm([...shots.map((s) => s.clip), ...bridgeClips], edl, {
     size: opts.size,
-    hasAudio: shots.map((s) => s.hasAudio),
+    hasAudio: [...shots.map((s) => s.hasAudio), ...bridgeClips.map(() => false)],
     grade,
     ...(doMatch ? { match: { stats, heroIndex } } : {}),
+    cardText: (skipped) => { cardTextSkipped = skipped; },
   });
-  return { film, edl };
+  return { film, edl, ...(cardTextSkipped ? { cardTextSkipped } : {}) };
 }

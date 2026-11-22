@@ -106,7 +106,7 @@ export const Composer = forwardRef<ComposerHandle, {
           const bmp = await createImageBitmap(f).catch(() => null);
           if (bmp) {
             const r = bmp.width / bmp.height;
-            onAspect(r < 0.8 ? "9:16" : r > 1.25 ? "16:9" : "1:1");
+            onAspect(r < 0.8 ? "9:16" : r > 1.55 ? "16:9" : r > 1.2 ? "4:3" : "1:1");
             bmp.close();
           }
         }
@@ -190,7 +190,7 @@ export const Composer = forwardRef<ComposerHandle, {
             <Pill icon={<Clapperboard size={14} aria-hidden />} label="Video model" value={videoModel} disabled={lockSettings} onChange={onVideoModel}
               options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />
             <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
-              options={["16:9", "9:16", "1:1"].map((a) => ({ value: a, label: a }))} />
+              options={["16:9", "9:16", "1:1", "4:3"].map((a) => ({ value: a, label: a }))} />
             <Pill icon={<Timer size={14} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
               options={(DURATIONS as readonly number[]).includes(duration) ? DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })) : [...DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })), { value: String(duration), label: `${duration}s` }]} />
             {hero ? (

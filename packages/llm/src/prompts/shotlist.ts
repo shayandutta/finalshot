@@ -206,6 +206,9 @@ Rules:
   "object_wipe": a page, curtain or shape sweeps across the frame into the next shot (done in the edit; "spec.wipe":
   page, curtain or shape); "morph": a generated 1-2 s bridge from this shot's last frame to the next shot's first.
   Use at most a few per film, where the story joins two worlds; most cuts stay plain.
+- Structure options, only when the user's text asks for them: "coldOpen": {"shotId": "<a later shot>"} = a 0.5 s
+  flash of that later shot before shot 1; "endCard": {"text": "<one short line>"} = a closing card with that line and
+  the logo after the last shot. Otherwise leave them out.
 - A shot whose spec lists "userFields" was edited by the user: keep those fields exactly as they are.
 - In a <USER_SCRIPT>, every size, view, framing and place the script states wins over these fields: set them to match.
 - Reply with JSON only, matching the schema. No markdown, no commentary.`;

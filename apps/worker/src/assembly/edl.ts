@@ -4,14 +4,24 @@
  * so the same clips always give the same EDL. Measuring (ffmpeg) lives in measure.ts, cutting in editor.ts.
  */
 
-export type CutIn = "hard" | "fade_in" | "dissolve";
+/** How an entry starts. whip_pan / object_wipe (Part 3) overlap the two shots like a dissolve. */
+export type CutIn = "hard" | "fade_in" | "dissolve" | "whip_pan" | "object_wipe";
+export type WipeStyle = "page" | "curtain" | "shape";
+export type Transition = "cut" | "match_cut" | "push_through" | "whip_pan" | "object_wipe" | "morph";
 export interface EdlEntry {
   shotId: string;
-  inSec: number; outSec: number; // within the clip, after handles
+  inSec: number; outSec: number; // within the clip (source seconds), after handles
   cutIn: CutIn; // how this shot starts
-  cutInSec?: number; // fade / dissolve length
+  cutInSec?: number; // fade / dissolve / whip / wipe length
   reason: string; // "window 0.42-3.92 s, score 0.61 (min SSIM 0.58, motion 0.9%)", ...
   score?: number; // the window score (0 = no window passed the rules)
+  // Part 2 / Part 3 (all optional; an EDL without them cuts exactly as before)
+  clip?: number; // which input clip (default: the entry's own index)
+  kind?: "cold_open" | "bridge" | "end_card"; // a cold-open flash, a morph bridge, the end card (no clip)
+  speed?: number; // speed change (0.5 = half speed): on screen (outSec - inSec) / speed
+  silence?: boolean; // a silence beat: no sound under this entry
+  wipe?: WipeStyle; // object_wipe: which template
+  card?: { text?: string }; // end_card: its one line
 }
 export interface Edl {
   entries: EdlEntry[];
@@ -41,6 +51,18 @@ export const FADE_IN_SEC = 0.5;
 export const FADE_OUT_SEC = 0.8;
 export const DISSOLVE_SEC = 0.5;
 export const AUDIO_XFADE_SEC = 0.03;
+/** Part 3: a whip pan is ~0.3 s of fast pan + motion blur across the cut; an object wipe sweeps for 0.5 s. */
+export const WHIP_SEC = 0.3;
+export const WIPE_SEC = 0.5;
+/** Part 2: a cold-open flash is 0.5 s of a later shot before shot 1. */
+export const COLD_OPEN_SEC = 0.5;
+/** Part 2 pacing floor (Shayan 2026-11-23): the editor never trims a shot below its planned length minus 0.5 s ... */
+export const PACING_FLOOR_SEC = 0.5;
+/** ... and may hold a clip's last frame for at most 0.5 s to reach it. */
+export const MAX_HOLD_SEC = 0.5;
+/** Entries that overlap the one before (cross-transitions). */
+export const OVERLAP_CUTS: readonly CutIn[] = ["dissolve", "whip_pan", "object_wipe"];
+const OVERLAP_DEFAULT: Record<string, number> = { dissolve: 0.5, whip_pan: WHIP_SEC, object_wipe: WIPE_SEC };
 /** §3: the film stays within ±0.5 s of the planned total. */
 export const TOTAL_TOLERANCE_SEC = 0.5;
 export const FILM_FPS = 24;
@@ -120,6 +142,11 @@ export interface ShotPlan {
   payoff?: boolean; // the hero shot (the payoff beat, importance 3); else the last shot
   timePasses?: boolean; // the plan says time passes before this shot -> dissolve into it (§5)
   continues?: boolean; // the plan says this shot picks up the previous one's action -> the previous shot is cut on action (§2)
+  cutSec?: number; // Part 2 rhythm: the planned on-screen length when shorter than the clip (acceleration, 0.5 s flash)
+  speed?: number; // Part 2: speed change in the edit (0.5 = half speed)
+  silence?: boolean; // Part 2: a silence beat
+  transitionOut?: Transition; // Part 3: how this shot hands over to the next one
+  wipe?: WipeStyle;
 }
 
 /**
@@ -165,9 +192,26 @@ export function shotWindow(m: ClipMeasure, sec: number, opts: { cutOnAction?: bo
   return { inSec: round(inSec, 4), outSec: round(Math.min(inSec + sec, clipEnd), 4), score: s.score, reason: `${w.reason}; cut on action at ${outSec.toFixed(2)} s (motion peak ${c.peak.toFixed(2)}% at frame ${c.end - 1}; default end ${plain.outSec.toFixed(2)} s)` };
 }
 
-/** A non-hero shot's cut length in seconds (whole film frames), as shotLengths gives it. */
-export function plainShotSec(plannedSec: number, clipSec: number): number {
-  return Math.max(1, Math.floor(Math.min(plannedSec, MAX_SHOT_SEC, clipSec - HANDLE_SEC) * FILM_FPS + 1e-6)) / FILM_FPS;
+/**
+ * A non-hero shot's on-screen length in seconds (whole film frames), as shotLengths gives it. Part 2 pacing floor:
+ * the planned length, trimmed into the clip's handle only down to plannedSec - 0.5 s; a clip shorter than that is
+ * held on its last frame for at most 0.5 s. A planned cutSec (a flash burst) is kept exactly. speed = the edit's
+ * speed change (the clip lasts clipSec / speed on screen).
+ */
+export function plainShotSec(plannedSec: number, clipSec: number, opts: { cutSec?: number; speed?: number } = {}): number {
+  const speed = opts.speed ?? 1;
+  const screen = clipSec / speed;
+  const sec = opts.cutSec !== undefined ? Math.min(opts.cutSec, screen)
+    : Math.min(Math.max(plannedSec - PACING_FLOOR_SEC, Math.min(plannedSec, (clipSec - HANDLE_SEC) / speed)), screen + MAX_HOLD_SEC);
+  return Math.max(1, Math.floor(sec * FILM_FPS + 1e-6)) / FILM_FPS;
+}
+
+/** Part 3: the cross-transition INTO shot i (the previous shot's transitionOut; time passing = a dissolve). */
+export function transitionInto(shots: Pick<ShotPlan, "timePasses" | "transitionOut">[], i: number): { cut: CutIn; frames: number } {
+  if (i === 0) return { cut: "fade_in", frames: 0 };
+  const out = shots[i - 1]!.transitionOut;
+  const cut: CutIn = out === "whip_pan" ? "whip_pan" : out === "object_wipe" ? "object_wipe" : shots[i]!.timePasses ? "dissolve" : "hard";
+  return { cut, frames: cut === "hard" ? 0 : Math.round(OVERLAP_DEFAULT[cut]! * FILM_FPS) };
 }
 
 /**
@@ -181,50 +225,96 @@ export function shotLengths(shots: ShotPlan[]): { frames: number[]; dissolveFram
   const hero = Math.max(0, shots.findIndex((s) => s.payoff));
   const heroIndex = shots.some((s) => s.payoff) ? hero : shots.length - 1;
   const F = (sec: number) => Math.max(1, Math.floor(sec * FILM_FPS + 1e-6));
-  const dissolveFrames = shots.map((s, i) => (i > 0 && s.timePasses ? Math.round(DISSOLVE_SEC * FILM_FPS) : 0));
-  const plannedSec = shots.reduce((a, s) => a + s.plannedSec, 0);
-  const frames = shots.map((s, i) => (i === heroIndex ? 0 : F(Math.min(s.plannedSec, MAX_SHOT_SEC, s.clipSec - HANDLE_SEC))));
+  // overlaps: a dissolve where time passes, a whip pan / object wipe where the plan asks for one (Part 3)
+  const dissolveFrames = shots.map((_, i) => transitionInto(shots, i).frames);
+  const planned = (s: ShotPlan) => s.cutSec ?? s.plannedSec;
+  const plannedSec = shots.reduce((a, s) => a + planned(s), 0);
+  const frames = shots.map((s, i) => (i === heroIndex ? 0 : Math.round(plainShotSec(s.plannedSec, s.clipSec, { cutSec: s.cutSec, speed: s.speed }) * FILM_FPS)));
   const h = shots[heroIndex]!;
   const want = Math.round(plannedSec * FILM_FPS) - frames.reduce((a, b) => a + b, 0) + dissolveFrames.reduce((a, b) => a + b, 0);
-  frames[heroIndex] = Math.max(1, Math.min(want, F(Math.min(PAYOFF_MAX_SEC, h.clipSec))));
+  const hScreen = h.clipSec / (h.speed ?? 1);
+  // the hero takes the rest, within its clip (+ the 0.5 s hold), never below its own pacing floor
+  const hCap = F(h.cutSec ?? Math.min(PAYOFF_MAX_SEC, hScreen + (planned(h) > hScreen ? MAX_HOLD_SEC : 0)));
+  const hFloor = F(Math.min(h.cutSec ?? Math.max(1 / FILM_FPS, planned(h) - PACING_FLOOR_SEC), hCap / FILM_FPS));
+  frames[heroIndex] = Math.max(1, hFloor, Math.min(want, hCap));
   const filmFrames = frames.reduce((a, b) => a + b, 0) - dissolveFrames.reduce((a, b) => a + b, 0);
   const filmSec = filmFrames / FILM_FPS;
   return { frames, dissolveFrames, plannedSec, filmSec, shortSec: Math.max(0, round(plannedSec - filmSec, 3)), heroIndex };
 }
 
-/** Build the EDL: lengths from the plan, windows from the measurements, cuts from the plan (§2-§5). */
-export function buildEdl(shots: (ShotPlan & { measure: ClipMeasure })[], look: Partial<Edl["look"]> = {}): Edl {
+/** Part 2 / Part 3 structure options for buildEdl (all optional). */
+export interface EdlOptions {
+  /** a 0.5 s flash of a later shot before shot 1 */
+  coldOpen?: { shotId: string };
+  /** the end card: one line + the logo */
+  endCard?: { text?: string; sec?: number };
+  /** morph bridges (generated A-last-frame -> B-first-frame clips), by the shot they follow: clip index + length */
+  bridges?: Map<string, { clip: number; sec: number }>;
+}
+
+/** Build the EDL: lengths from the plan, windows from the measurements, cuts from the plan (§2-§5, Parts 2 + 3). */
+export function buildEdl(shots: (ShotPlan & { measure: ClipMeasure })[], look: Partial<Edl["look"]> = {}, opts: EdlOptions = {}): Edl {
   const L = shotLengths(shots);
-  const entries: EdlEntry[] = shots.map((s, i) => {
-    const sec = L.frames[i]! / FILM_FPS;
+  const entries: EdlEntry[] = [];
+  let extraSec = 0;
+  const cold = opts.coldOpen ? shots.findIndex((s) => s.id === opts.coldOpen!.shotId) : -1;
+  if (cold > 0) {
+    // the flash: the best 0.5 s of that later shot, at the very start (no fade in)
+    const w = shotWindow(shots[cold]!.measure, COLD_OPEN_SEC);
+    entries.push({ shotId: shots[cold]!.id, clip: cold, kind: "cold_open", inSec: w.inSec, outSec: w.outSec, cutIn: "hard", reason: `cold open: ${COLD_OPEN_SEC} s flash of ${shots[cold]!.id} before shot 1; ${w.reason}`, score: round(w.score, 3) });
+    extraSec += COLD_OPEN_SEC;
+  }
+  for (const [i, s] of shots.entries()) {
+    const speed = s.speed && s.speed !== 1 ? s.speed : undefined;
+    const sec = (L.frames[i]! / FILM_FPS) * (speed ?? 1); // source seconds for the on-screen length
     // the next shot picks up this one's action: end this one on its motion peak (cut on action)
     const w = shotWindow(s.measure, sec, { cutOnAction: shots[i + 1]?.continues === true });
-    const { inSec, outSec } = w;
-    const cutIn: CutIn = i === 0 ? "fade_in" : L.dissolveFrames[i] ? "dissolve" : "hard";
-    const cutInSec = cutIn === "fade_in" ? FADE_IN_SEC : cutIn === "dissolve" ? L.dissolveFrames[i]! / FILM_FPS : undefined;
-    const why = [w.reason, i === L.heroIndex ? "hero shot" : "", cutIn === "dissolve" ? "time passes: dissolve" : ""].filter(Boolean).join("; ");
-    return { shotId: s.id, inSec, outSec, cutIn, ...(cutInSec ? { cutInSec } : {}), reason: why, score: round(w.score, 3) };
-  });
-  return {
+    const { inSec } = w;
+    const outSec = round(inSec + sec, 4); // may run past the clip end: the cut holds its last frame (<= 0.5 s)
+    const into = transitionInto(shots, i);
+    // a morph bridge sits between the shots: it starts on this shot's first frame, so the cut into it is hard
+    const bridged = i > 0 && shots[i - 1]!.transitionOut === "morph" && opts.bridges?.has(shots[i - 1]!.id);
+    const first = entries.length === 0;
+    const cutIn: CutIn = first ? "fade_in" : i === 0 ? "hard" : bridged ? "hard" : into.cut;
+    const cutInSec = cutIn === "fade_in" ? FADE_IN_SEC : OVERLAP_CUTS.includes(cutIn) ? L.dissolveFrames[i]! / FILM_FPS : undefined;
+    const why = [w.reason, i === L.heroIndex ? "hero shot" : "", cutIn === "dissolve" ? "time passes: dissolve" : cutIn === "whip_pan" ? "whip pan" : cutIn === "object_wipe" ? `object wipe (${shots[i - 1]!.wipe ?? "page"})` : "",
+      s.cutSec !== undefined ? `planned cut ${s.cutSec} s` : "", speed ? `speed x${speed}` : "", s.silence ? "silence beat" : "",
+      i > 0 && shots[i - 1]!.transitionOut === "morph" && !bridged ? "morph bridge not made (Wan first-last-frame NOT deployed): hard cut" : ""].filter(Boolean).join("; ");
+    entries.push({ shotId: s.id, ...(cold > 0 || opts.bridges?.size ? { clip: i } : {}), inSec, outSec, cutIn, ...(cutInSec ? { cutInSec } : {}), reason: why, score: round(w.score, 3),
+      ...(speed ? { speed } : {}), ...(s.silence ? { silence: true } : {}), ...(cutIn === "object_wipe" ? { wipe: shots[i - 1]!.wipe ?? "page" } : {}) });
+    const bridge = s.transitionOut === "morph" && shots[i + 1] ? opts.bridges?.get(s.id) : undefined;
+    if (bridge) {
+      entries.push({ shotId: `${s.id}>${shots[i + 1]!.id}`, clip: bridge.clip, kind: "bridge", inSec: 0, outSec: round(Math.min(2, bridge.sec), 4), cutIn: "hard", reason: `morph bridge ${s.id} -> ${shots[i + 1]!.id} (generated from the last frame to the next first frame)` });
+      extraSec += Math.min(2, bridge.sec);
+    }
+  }
+  if (opts.endCard) {
+    const sec = opts.endCard.sec ?? 2.5;
+    entries.push({ shotId: "end_card", kind: "end_card", inSec: 0, outSec: sec, cutIn: "dissolve", cutInSec: DISSOLVE_SEC, reason: `end card${opts.endCard.text ? `: "${opts.endCard.text}"` : ""} + logo`, ...(opts.endCard.text ? { card: { text: opts.endCard.text } } : { card: {} }) });
+    extraSec += sec - DISSOLVE_SEC;
+  }
+  const edl: Edl = {
     entries,
     fadeOutSec: FADE_OUT_SEC,
     look: { heroShotId: shots[L.heroIndex]!.id, grade: "a7-v2", grain: 0, ...look },
-    plannedSec: L.plannedSec,
+    plannedSec: round(L.plannedSec + extraSec, 4),
     filmSec: L.filmSec,
   };
+  if (extraSec) edl.filmSec = entryFrames(edl).total / FILM_FPS;
+  return edl;
 }
 
-/** Film frames of each entry (what the assembly cuts) and the overlap of each dissolve. */
+/** Film frames of each entry (what the assembly cuts: on screen, after a speed change) and the overlap of each cross-transition. */
 export function entryFrames(edl: Edl): { frames: number[]; overlap: number[]; total: number } {
-  const frames = edl.entries.map((e) => Math.max(1, Math.round((e.outSec - e.inSec) * FILM_FPS)));
-  const overlap = edl.entries.map((e) => (e.cutIn === "dissolve" ? Math.round((e.cutInSec ?? DISSOLVE_SEC) * FILM_FPS) : 0));
+  const frames = edl.entries.map((e) => Math.max(1, Math.round(((e.outSec - e.inSec) / (e.speed ?? 1)) * FILM_FPS)));
+  const overlap = edl.entries.map((e) => (OVERLAP_CUTS.includes(e.cutIn) ? Math.round((e.cutInSec ?? OVERLAP_DEFAULT[e.cutIn] ?? DISSOLVE_SEC) * FILM_FPS) : 0));
   return { frames, overlap, total: frames.reduce((a, b) => a + b, 0) - overlap.reduce((a, b) => a + b, 0) };
 }
 
 /** One line per cut, for logs and reports. */
 export function formatEdl(edl: Edl): string {
   const lines = edl.entries.map((e, i) =>
-    `${i + 1}. ${e.shotId}  in ${e.inSec.toFixed(3)} s  out ${e.outSec.toFixed(3)} s  (${(e.outSec - e.inSec).toFixed(3)} s)  ${e.cutIn}${e.cutInSec ? ` ${e.cutInSec.toFixed(2)} s` : ""}  | ${e.reason}`);
+    `${i + 1}. ${e.shotId}${e.kind ? ` [${e.kind}]` : ""}  in ${e.inSec.toFixed(3)} s  out ${e.outSec.toFixed(3)} s  (${(e.outSec - e.inSec).toFixed(3)} s${e.speed ? ` at x${e.speed}` : ""})  ${e.cutIn}${e.cutInSec ? ` ${e.cutInSec.toFixed(2)} s` : ""}${e.silence ? "  silence" : ""}  | ${e.reason}`);
   lines.push(`fade out ${edl.fadeOutSec.toFixed(2)} s · hero ${edl.look.heroShotId} · grade ${edl.look.grade} · grain ${edl.look.grain}${edl.look.match !== undefined ? ` · match ${edl.look.match}` : ""}${edl.plannedSec !== undefined ? ` · planned ${edl.plannedSec.toFixed(2)} s, film ${(edl.filmSec ?? 0).toFixed(3)} s` : ""}`);
   return lines.join("\n");
 }

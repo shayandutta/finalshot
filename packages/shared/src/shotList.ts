@@ -203,6 +203,10 @@ export const ShotListSchema = z.object({
   style: z.enum(PLAN_STYLES).optional(),
   // Part B: 1-2 continuity anchors (a character's wardrobe, a key object), compiled into every prompt they apply to
   anchors: z.array(AnchorSchema).max(2).optional(),
+  // Part 2 structure options (off unless the user's text asks): a 0.5 s flash of a later shot before shot 1, and an
+  // end card (one line + the logo, brand fonts) after the last shot; both made by the editor
+  coldOpen: z.object({ shotId: z.string().min(1).max(40) }).optional(),
+  endCard: z.object({ text: z.string().max(80).optional() }).optional(),
 });
 
 export type ShotList = z.infer<typeof ShotListSchema>;
@@ -295,6 +299,12 @@ export function checkShotList(list: ShotList, opts: { story?: boolean; durations
     if (l.interior === false && indoor) errors.push(`location ${l.id} is outdoors (interior: false) but says "${indoor[0]}"; describe open-air surroundings and natural light only`);
   }
 
+  // Part 2 structure: a cold open flashes a LATER shot of this plan before shot 1
+  if (list.coldOpen) {
+    const at = ordered.findIndex((x) => x.id === list.coldOpen!.shotId);
+    if (at < 0) errors.push(`"coldOpen.shotId" is "${list.coldOpen.shotId}", which is not a shot id; name a later shot of the plan or remove "coldOpen"`);
+    else if (at === 0) errors.push(`"coldOpen" flashes shot ${list.coldOpen.shotId}, which is already the first shot; name a later shot or remove "coldOpen"`);
+  }
   const orders = list.shots.map((s) => s.order).sort((a, b) => a - b);
   if (orders.some((o, i) => o !== i + 1)) {
     errors.push(`shot "order" values must be unique and run 1..${list.shots.length} with no gaps (got ${orders.join(", ")})`);

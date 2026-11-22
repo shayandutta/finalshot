@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { assignDurations, calmWideShotRange, ShotListSchema, type ShotList } from "./shotList";
+import { assignDurations, calmWideShotRange, checkShotList, ShotListSchema, type ShotList } from "./shotList";
+import { imageSizeFor, sizeFor, videoSizeFor } from "./agent";
 import { checkComposition, inState, mergeUserEdits, objectStateIn, resolveSpec, splitStartAndChange, stateConflict, withUserEdit } from "./shotSpec";
 import { compileKeyframePrompt, compileVideoPrompt, environmentMotions } from "./compilePrompt";
 
@@ -160,5 +161,17 @@ describe("Part 2 item 1: pacing in the plan", () => {
     const d = assignDurations(plan(6, undefined, { 4: 1, 5: 0.5, 6: 0.5 }), 15, 5).shots.map((s) => s.durationSec);
     expect(d.slice(3)).toEqual([3, 3, 3]); // clips of 3 s (the shortest Wan clip worth making), cut to 1 / 0.5 / 0.5 s
     expect(d.slice(0, 3).reduce((a, b) => a + b, 0)).toBe(13); // 15 - 2 s of flashes
+  });
+});
+
+describe("Part 2 item 9: structure options and 4:3", () => {
+  it("a cold open must flash a LATER shot", () => {
+    const l = umbrella();
+    const two = { ...l, shots: [...l.shots, { ...l.shots[0]!, id: "sh2", order: 2, camera: "close" as const }] };
+    expect(checkShotList({ ...two, coldOpen: { shotId: "sh2" } }).filter((e) => /coldOpen/.test(e))).toEqual([]);
+    expect(checkShotList({ ...two, coldOpen: { shotId: "sh1" } }).filter((e) => /coldOpen/.test(e))).toEqual([expect.stringMatching(/already the first shot/)]);
+  });
+  it("4:3 has keyframe, video and film sizes", () => {
+    expect([imageSizeFor("4:3"), videoSizeFor("4:3", "modal:wan"), sizeFor("4:3")]).toEqual([{ width: 1024, height: 768 }, { width: 960, height: 720 }, { width: 640, height: 480 }]);
   });
 });
