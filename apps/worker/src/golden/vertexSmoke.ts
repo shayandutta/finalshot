@@ -13,7 +13,7 @@ async function main() {
   console.log(`backend vertex: project set ${v.project ? "yes" : "NO"}, location ${v.location}, auth ${v.apiKey ? "Vertex API key" : v.keyFile ? "service-account key file" : "ADC"}`);
   const model = process.env.GEMINI_VISION_MODEL!;
   const t = createTransport({ LLM_PROVIDER: "gemini", GEMINI_API_KEY: process.env.GEMINI_API_KEY ?? "", GEMINI_TEXT_MODEL: process.env.GEMINI_TEXT_MODEL!, GEMINI_VISION_MODEL: model });
-  const res = await t.complete({ purpose: "smoke", model, prompt: 'Reply with the JSON {"ok": true} and nothing else.' });
+  const res = await t.complete({ purpose: "smoke", model, system: "", attempt: 0, prompt: 'Reply with the JSON {"ok": true} and nothing else.' });
   console.log(`reply ${res.text.trim().slice(0, 40)} | ${res.model} | ${res.inputTokens} in / ${res.outputTokens} out | ~$${vertexCostUsd(res.model, res.inputTokens, res.outputTokens).toFixed(6)}`);
 }
 main().catch((e) => { console.error(`smoke failed: ${String((e as Error).message).slice(0, 300)}`); process.exit(1); });
