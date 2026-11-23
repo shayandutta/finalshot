@@ -60,3 +60,11 @@ describe("portal film: world_swap", () => {
     expect(b.size).toBe("close");
   });
 });
+
+describe("portal film: graph rules", () => {
+  it("a keyframe may take the previous shot's keyframe (anchor lock), at most one", async () => {
+    const { checkEdgeTypes } = await import("./nodeTypes");
+    expect(checkEdgeTypes("shot_keyframe", "shot_keyframe", ["character_sheet", "location_ref"])).toBeNull();
+    expect(checkEdgeTypes("shot_keyframe", "shot_keyframe", ["shot_keyframe"])).toMatch(/at most 1/);
+  });
+});

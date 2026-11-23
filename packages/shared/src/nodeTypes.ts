@@ -94,6 +94,8 @@ export const INPUT_RULES: Record<NodeType, { from: NodeType; min: number; max: n
     // PHASE 4 (CONTINUITY_LAST_FRAME=1): a shot that continues the previous one is made from that shot's
     // trimmed last frame, so its keyframe waits for the previous shot's video
     { from: "shot_video", min: 0, max: 1 },
+    // portal film: the shot after a world swap EDITS the previous shot's keyframe (anchor lock), so it waits for it
+    { from: "shot_keyframe", min: 0, max: 1 },
   ],
   shot_video: [{ from: "shot_keyframe", min: 1, max: 1 }],
   final_film: [{ from: "shot_video", min: 1, max: Infinity }],
