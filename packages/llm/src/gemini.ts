@@ -107,6 +107,7 @@ export class GeminiTransport implements LlmTransport {
             responseMimeType: "application/json",
             ...(req.jsonSchema ? { responseJsonSchema: req.jsonSchema } : {}),
             temperature: req.purpose === "continuity" ? 0 : 0.4, // the judge should give the same verdict for the same frames
+            ...(isJudgePurpose(req.purpose) ? { thinkingConfig: judgeThinkingConfig(model) } : {}),
           },
         });
         const inputTokens = res.usageMetadata?.promptTokenCount ?? 0;
@@ -202,6 +203,21 @@ export function vertexFromEnv(env: Record<string, string | undefined> = process.
   const fallback = join(env.HOME ?? homedir(), ".config", "farsight", "vertex.json");
   const keyFile = env.GOOGLE_APPLICATION_CREDENTIALS || (exists(fallback) ? fallback : undefined);
   return { project: env.GOOGLE_CLOUD_PROJECT ?? "", location: env.GOOGLE_CLOUD_LOCATION || "global", ...(env.VERTEX_API_KEY ? { apiKey: env.VERTEX_API_KEY } : {}), ...(keyFile ? { keyFile } : {}) };
+}
+
+/** Judge calls (keyframe / count / clip / reference checks all go out as "continuity"; face and reference-image checks):
+ * yes/no verdicts on images, where thinking tokens are billed as output and add cost, not accuracy (Shayan 2026-11-23).
+ * Planner purposes (shotlist, story, script, concepts, fixplan, ...) keep the model's default thinking. */
+export const JUDGE_PURPOSES: ReadonlySet<string> = new Set(["continuity", "face_check", "reference"]);
+export const isJudgePurpose = (purpose: string) => JUDGE_PURPOSES.has(purpose);
+
+/** The least thinking each model allows (@google/genai ThinkingConfig: "thinkingBudget 0 is DISABLED"; ranges are model
+ * dependent). Gemini 3.x takes thinkingLevel (MINIMAL is its floor; thinking cannot be fully disabled there); 2.5 flash /
+ * flash-lite take budget 0; 2.5 pro cannot turn thinking off, its minimum budget is 128. Never both fields at once. */
+export function judgeThinkingConfig(model: string): { thinkingBudget: number } | { thinkingLevel: "MINIMAL" } {
+  if (/gemini-2\.5-pro/i.test(model)) return { thinkingBudget: 128 };
+  if (/gemini-2\./i.test(model)) return { thinkingBudget: 0 };
+  return { thinkingLevel: "MINIMAL" }; // the SDK enum ThinkingLevel.MINIMAL (the module is loaded lazily, so the literal)
 }
 
 function report0(onError: ((e: LlmErrorEvent) => void) | undefined, purpose: string, model: string, attempt: number, status: number, message: string) {
