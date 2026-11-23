@@ -149,7 +149,7 @@ describe("assembly wiring (pure)", () => {
   it("finisher segments: the end card at 24 fps, a speed change shown longer than its source", async () => {
     const { edlSegments } = await import("./finish");
     const edl: Edl = { entries: [{ shotId: "a", inSec: 0, outSec: 2, cutIn: "fade_in", speed: 0.5, reason: "" }, { shotId: "end_card", kind: "end_card", inSec: 0, outSec: 2.5, cutIn: "dissolve", cutInSec: 0.5, reason: "" }], fadeOutSec: 0.8, look: { heroShotId: "a", grade: "none", grain: 0 } };
-    expect(edlSegments(edl, new Map([["a", 16]]))).toEqual([{ frames: 96, srcFps: 16, srcFrames: 32 }, { frames: 60, srcFps: 24, srcFrames: 60 }]);
+    expect(edlSegments(edl, new Map([["a", 16]]))).toEqual([{ frames: 84, speed: 0.5, srcFps: 16, srcFrames: 32 }, { frames: 12, srcFps: 24, srcFrames: 12 }, { frames: 48, offset: 12, srcFps: 24, srcFrames: 60 }]);
   });
 });
 
@@ -163,11 +163,15 @@ describe("Part 3 morph plumbing (no paid call: Wan FLF NOT deployed)", () => {
     const edit = withBridges({ shots: [{ id: "s1", plannedSec: 3, clip: Buffer.from(""), keyframe: Buffer.from("") }, { id: "s2", plannedSec: 3, clip: Buffer.from(""), keyframe: Buffer.from("") }], structure: {} }, [{ from: "s1", clip: clipBuf }]);
     expect(edit.shots.map((s) => s.bridgeAfter)).toEqual([clipBuf, undefined]);
   });
-  it("the Wan first-last-frame method is a stub: it refuses without calling Modal", async () => {
-    const { ModalVideoAdapter, NotDeployedError } = await import("@frameloop/providers");
-    const a = new ModalVideoAdapter({ url: "https://example.invalid", proxyKey: "k", proxySecret: "s", model: "wan" } as never);
-    const input = { nodeType: "shot_video" as const, prompt: "p", seed: 1, width: 1280, height: 720, refImages: [], params: {}, first: Buffer.from(""), last: Buffer.from("") };
-    await expect(a.submitFirstLastFrame(input)).rejects.toBeInstanceOf(NotDeployedError);
+  it("the Wan first-last-frame bridge posts both frames to the deployed /submit_flf (Shayan 2026-11-23: deploy approved)", async () => {
+    const { ModalVideoAdapter } = await import("@frameloop/providers");
+    const calls: { url: string; body: string }[] = [];
+    const fetchFn = (async (url: string, init: { body: string }) => { calls.push({ url, body: init.body }); return new Response(JSON.stringify({ call_id: "fc-1" }), { status: 200 }); }) as never;
+    const a = new ModalVideoAdapter({ url: "https://example.invalid", proxyKey: "k", proxySecret: "s", model: "wan", fetchFn } as never);
+    const input = { nodeType: "shot_video" as const, prompt: "p", seed: 1, width: 1280, height: 720, refImages: [], params: {}, first: Buffer.from("A"), last: Buffer.from("B") };
+    expect(await a.submitFirstLastFrame(input)).toEqual({ providerJobId: "fc-1" });
+    expect(calls[0]!.url).toMatch(/\/submit_flf$/);
+    expect(JSON.parse(calls[0]!.body)).toMatchObject({ first_b64: "QQ==", last_b64: "Qg==", seconds: 1.5 });
     expect(a.describeFirstLastFrame(input)).toMatchObject({ model: "wan2.2-flf2v", seconds: 1.5 });
   });
   it("the plan's morph shots give the bridge list; the flag is off by default", async () => {
