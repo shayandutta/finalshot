@@ -12,6 +12,9 @@ CPU for checks). No Modal import here.
                source (any fps, any speed change) -> 48 fps, then pairs blended to 24 fps (180-degree shutter)
   grade        one 3D LUT we generate here (gentle S-curve, highlight roll-off, slightly lower
                saturation with skin hues protected, a very small cool-shadow / warm-highlight split)
+  grade v3     (GRADE_V3=1 on the worker, off until approved) contrast-preserving, black point kept, no global
+               teal/cool split; one LUT per place look (golden / blue_dusk / overcast / neon_night / neutral),
+               applied per segment (each shot gets its own place's look)
 
 Frames are float tensors in [0, 1], shape (3, H, W), RGB.
 """
@@ -441,4 +444,98 @@ def apply_lut(frames_u8: torch.Tensor, lut: np.ndarray, device, batch: int = 8) 
         grid = (x.permute(0, 2, 3, 1) * 2 - 1).reshape(1, B, H, W, 3)  # (x=r, y=g, z=b)
         y = F.grid_sample(vol, grid, mode="bilinear", padding_mode="border", align_corners=True)  # (1,3,B,H,W)
         out[i:i + batch] = (y[0].permute(1, 0, 2, 3).clamp(0, 1) * 255 + 0.5).byte().cpu()
+    return out
+
+
+# ----------------------------------------------------------------------------------------------
+# Grade v3 (GRADE_V3=1, off until Shayan approves): the v2 grade lifted the shadows (shadow_lift + a 0.022 toe ->
+# milky blacks) and pushed every shot the same cool-shadow way (a global teal cast). v3 keeps the black point
+# (input black -> output black), keeps contrast on both sides of the pivot, has no global split, and gives each
+# PLACE its own look from its light / time of day (the worker sends one look per segment).
+
+GRADE_V3 = {
+    "contrast": 0.22,       # S-curve above the pivot
+    "contrast_low": 0.18,   # ... and below: close to the top, so contrast is kept (v2 was 0.06 + a lift)
+    "shadow_lift": 0.0,     # no lift: blacks stay black
+    "pivot": 0.46,
+    "toe": 0.0,             # input black lands on output black (no milky blacks)
+    "knee": 0.82,
+    "white": 0.98,
+    "saturation": 0.96,
+    "skin_saturation": 1.0,
+    "split": 0.0,           # no global cool-shadow / warm-highlight split (the teal lift)
+}
+
+# Per-place looks. gain: white balance on mids/highlights (blacks are never tinted, so they stay neutral black);
+# sat: saturation scale on top of the base; contrast: added to both contrast terms.
+PLACE_LOOKS = {
+    "neutral":    {"gain": (1.00, 1.00, 1.00), "sat": 1.00, "contrast": 0.00},
+    "golden":     {"gain": (1.05, 1.01, 0.92), "sat": 1.04, "contrast": 0.02},   # warm sun, sunset, firelight
+    "blue_dusk":  {"gain": (0.94, 0.98, 1.07), "sat": 0.94, "contrast": 0.02},   # blue hour, moonlight
+    "overcast":   {"gain": (0.99, 1.00, 1.01), "sat": 0.90, "contrast": -0.04},  # soft, flat sky light
+    "neon_night": {"gain": (1.02, 0.97, 1.04), "sat": 1.08, "contrast": 0.05},   # saturated practicals, deep blacks
+}
+
+
+def look_params(look: str | None) -> dict:
+    return PLACE_LOOKS.get(look or "neutral", PLACE_LOOKS["neutral"])
+
+
+def build_lut_v3(look: str | None = "neutral", n: int = 33) -> np.ndarray:
+    """(n, n, n, 3) float32 [r][g][b] -> rgb, for one place look. Black stays black; grey stays grey in 'neutral'."""
+    lp = look_params(look)
+    g = dict(GRADE_V3)
+    g["contrast"] = max(0.0, g["contrast"] + lp["contrast"])
+    g["contrast_low"] = max(0.0, g["contrast_low"] + lp["contrast"])
+    r, gg, b = np.meshgrid(*(np.linspace(0, 1, n),) * 3, indexing="ij")
+    rgb = np.stack([r, gg, b], -1)
+    W = np.array([0.2126, 0.7152, 0.0722])
+    luma = rgb @ W
+    new_luma = _tone(luma, g)
+    scale = np.where(luma > 1e-4, new_luma / np.maximum(luma, 1e-4), 1.0)[..., None]
+    out = np.where(luma[..., None] > 1e-4, rgb * scale, new_luma[..., None])
+    # saturation (base x look), skin hues protected
+    mx, mn = rgb.max(-1), rgb.min(-1)
+    d = np.maximum(mx - mn, 1e-6)
+    hue = np.where(mx == rgb[..., 0], ((rgb[..., 1] - rgb[..., 2]) / d) % 6,
+                   np.where(mx == rgb[..., 1], (rgb[..., 2] - rgb[..., 0]) / d + 2, (rgb[..., 0] - rgb[..., 1]) / d + 4)) * 60
+    skin = np.clip(1 - np.abs(hue - 30) / 25, 0, 1) * (mx - mn > 0.02)
+    sat = (g["saturation"] + (g["skin_saturation"] - g["saturation"]) * skin) * lp["sat"]
+    sat = np.where(skin > 0, np.minimum(sat, 1.04), sat)  # skin never pushed far, in any look
+    ol = (out @ W)[..., None]
+    out = ol + (out - ol) * sat[..., None]
+    # the look's white balance, faded in from the shadows (0 at black, full from luma 0.25): blacks stay neutral
+    w = np.clip(new_luma / 0.25, 0, 1)[..., None]
+    gain = np.array(lp["gain"])
+    out = out * (1 + (gain - 1) * w)
+    # keep the luma the tone curve chose (the gain moves hue, not exposure)
+    nl = out @ W
+    out = out * np.where(nl > 1e-4, new_luma / np.maximum(nl, 1e-4), 1.0)[..., None]
+    return np.clip(out, 0, 1).astype(np.float32)
+
+
+def segment_looks(segments: list | None, n_frames: int) -> list[tuple[int, int, str]]:
+    """[(start, end, look)] output-frame ranges from the segments' `frames` + `look`; one neutral range when the
+    segments don't add up to the film (timing was left alone) or carry no look."""
+    if not segments or sum(int(s["frames"]) for s in segments) != n_frames:
+        return [(0, n_frames, "neutral")]
+    out, pos = [], 0
+    for s in segments:
+        k = int(s["frames"])
+        look = s.get("look") if s.get("look") in PLACE_LOOKS else "neutral"
+        out.append((pos, pos + k, look))
+        pos += k
+    return out
+
+
+def apply_grade_v3(frames_u8: torch.Tensor, segments: list | None, device, luts: dict | None = None, batch: int = 8) -> torch.Tensor:
+    """Grade v3: each segment's frames through its own place look's LUT (built once per look)."""
+    luts = {} if luts is None else luts
+    out = torch.empty_like(frames_u8)
+    for a, z, look in segment_looks(segments, frames_u8.shape[0]):
+        if z <= a:
+            continue
+        if look not in luts:
+            luts[look] = build_lut_v3(look)
+        out[a:z] = apply_lut(frames_u8[a:z], luts[look], device, batch=batch)
     return out

@@ -54,4 +54,18 @@ describe("finish request carries motion blur and the editor's timing", () => {
     expect(bodies[0]).toMatchObject({ motion_blur: true, segments: [{ frames: 24, src_fps: 16, src_frames: null }, { frames: 40, src_fps: 16, src_frames: 14, speed: 0.5, offset: 12 }] });
     expect(bodies[0]!.segments).toEqual([{ frames: 24, src_fps: 16, src_frames: null }, { frames: 40, src_fps: 16, src_frames: 14, speed: 0.5, offset: 12 }]);
   });
+  it("grade_v3 and each segment's look are sent only with GRADE_V3", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const steps = [json({ call_id: "a" }), done(), json({ call_id: "b" }), done()];
+    const fn = (async (_url: string, init?: RequestInit) => {
+      if (init?.body) bodies.push(JSON.parse(String(init.body)));
+      return steps.shift()!;
+    }) as unknown as typeof fetch;
+    const segs = [{ frames: 24, srcFps: 16, look: "golden" as const }, { frames: 24, srcFps: 16, look: "blue_dusk" as const }];
+    await adapter(fn).finish(Buffer.from("raw"), segs, { gradeV3: true });
+    await adapter(fn).finish(Buffer.from("raw"), segs, {});
+    expect(bodies[0]).toMatchObject({ grade_v3: true, segments: [{ look: "golden" }, { look: "blue_dusk" }] });
+    expect(bodies[1]!.grade_v3).toBeUndefined();
+    expect(bodies[1]!.segments).toEqual([{ frames: 24, src_fps: 16, src_frames: null }, { frames: 24, src_fps: 16, src_frames: null }]);
+  });
 });

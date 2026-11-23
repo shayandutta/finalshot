@@ -4,6 +4,7 @@ import { Workflow } from "lucide-react";
 import Link from "next/link";
 import type { ApiNode } from "@/lib/types";
 import { FLAGS } from "@/lib/flags";
+import { playVideo } from "@/lib/playVideo";
 
 const scoreColor = (s?: string) => (s === "green" ? "text-ok" : s === "amber" ? "text-warn" : s === "red" ? "text-bad" : "text-smoke");
 
@@ -53,7 +54,7 @@ export function HowItWasMadePanel({ projectId, nodes, report, aspect }: { projec
                         {kf?.outputUrl && <img src={kf.outputUrl} alt={`keyframe ${s.index}`} className="h-full w-full object-contain" />}
                       </div>
                       <div className="w-[130px] overflow-hidden rounded-lg border border-line bg-kohl" style={{ aspectRatio: ratio }}>
-                        {clip?.outputUrl && <video src={clip.outputUrl} muted loop playsInline preload="metadata" className="h-full w-full object-contain" onMouseEnter={(e) => void e.currentTarget.play()} onMouseLeave={(e) => e.currentTarget.pause()} />}
+                        {clip?.outputUrl && <video src={clip.outputUrl} muted loop playsInline preload="metadata" className="h-full w-full object-contain" onMouseEnter={(e) => playVideo(e.currentTarget)} onMouseLeave={(e) => e.currentTarget.pause()} />}
                       </div>
                       <div className="min-w-0 space-y-1">
                         <p className="text-bone/80"><span className="font-mono text-smoke">{s.index}</span> · {s.action}</p>

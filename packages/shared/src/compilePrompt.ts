@@ -4,7 +4,8 @@ import { inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, WAN_MOVE,
 /**
  * Part B: the keyframe (FLUX) and Wan prompts COMPILED from a shot's resolved spec (shotSpec.ts), by code. Same spec
  * in, same prompt out. Positive phrasing only (FLUX has no negative prompt; Wan at guidance 1.0 ignores one), so the
- * spec's negatives go to compileNegative (stored on the job request for inspection), never into the prompt text.
+ * spec's negatives go to compileNegative (stored on the job request; the checker uses them) and reach the KEYFRAME
+ * prompt only as one short positive constraint ("The frame contains no ..."); the Wan prompt never sees them.
  */
 
 const ANGLE_WORDS: Record<ResolvedSpec["angle"], string> = { eye_level: "eye level", low: "low angle looking up", high: "high angle looking down", overhead: "overhead, looking straight down" };
@@ -17,6 +18,8 @@ const HEADROOM_WORDS: Record<ResolvedSpec["headroom"], string> = { tight: "the t
 const THIRD_WORDS: Record<ResolvedSpec["third"], string> = { left: "in the left third of the frame", centre: "in the centre of the frame", right: "in the right third of the frame" };
 
 const trim = (t: string) => t.trim().replace(/[.\s]+$/, "");
+/** "a, b or c" */
+export const listOr = (xs: string[]) => { const t = xs.map(trim).filter(Boolean); return t.length < 2 ? (t[0] ?? "") : `${t.slice(0, -1).join(", ")} or ${t[t.length - 1]}`; };
 
 /** The lens line: the spec's focal length with the look it gives (people at 50-85 mm keep natural proportions). */
 export function lensLine(mm: number): string {
@@ -138,6 +141,8 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     ...(spec.hero ? [heroLine(spec)] : []),
     ...spec.anchors.map((a) => `Continuity: ${trim(a)}, exactly as in every other shot`),
     ...(spec.negatives.includes("people") && !spec.people ? ["The place is empty: only the place itself is in the frame"] : []),
+    // klein has no negative prompt: "Must not appear" becomes one positive constraint sentence
+    ...(spec.negatives.length ? [`The frame contains no ${listOr(spec.negatives.map((n) => n.trim().replace(/^(a|an|the|any)\s+/i, "")))}`] : []),
   ].map(trim).filter(Boolean).join(". ");
   const p = spec.place;
   const light = [

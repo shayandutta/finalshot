@@ -129,4 +129,10 @@ describe("Shot Spec v2: prompts compiled from params.spec", () => {
     const p = buildPrompt({ type: "shot_video", params: { motionPrompt: "She raises the lantern.", durationSec: 4 }, seed: 1 }, []);
     expect(p).toBe(motionPrompt("She raises the lantern."));
   });
+  it("Retake clip: the take's note ends the Wan prompt (spec and older plans)", () => {
+    const v2 = buildPrompt({ type: "shot_video", params: { motionPrompt: "She raises the lantern.", durationSec: 4, spec, retakeNote: "She lifts it slowly, no head turn" }, seed: 9 }, []);
+    expect(v2).toBe(`${compileVideoPrompt(spec, { action: "She raises the lantern." }).trim()} She lifts it slowly, no head turn.`);
+    const old = buildPrompt({ type: "shot_video", params: { motionPrompt: "She raises the lantern.", retakeNote: "slower" }, seed: 9 }, []);
+    expect(old.endsWith(" slower.")).toBe(true);
+  });
 });

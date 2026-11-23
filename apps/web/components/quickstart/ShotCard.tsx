@@ -93,10 +93,14 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
         <div className="mb-3 rounded-chip border border-border bg-surface-1 p-2.5" aria-label="Your script for this shot">
           <div className="mb-1 flex items-center justify-between text-[11px] uppercase tracking-wider text-text-faint">
             <span>Your script, word for word</span>
-            <button onClick={() => setScriptEdit((v) => !v)} className="inline-flex items-center gap-1 normal-case tracking-normal text-text-muted hover:text-text" aria-pressed={scriptEdit}>
-              {scriptEdit ? <Unlock size={12} aria-hidden /> : <Lock size={12} aria-hidden />} {scriptEdit ? "Lock words" : "Edit words"}
+            <button onClick={() => setScriptEdit((v) => !v)} aria-pressed={scriptEdit}
+              className="inline-flex items-center gap-1.5 rounded-chip border border-border bg-surface-2 px-2 py-1 text-xs normal-case tracking-normal text-text hover:border-accent hover:text-accent">
+              {scriptEdit ? <Unlock size={13} aria-hidden /> : <Lock size={13} aria-hidden />} {scriptEdit ? "Lock your words again" : "Unlock to edit your script words"}
             </button>
           </div>
+          <p className="mb-1.5 text-[11px] text-text-faint">
+            {scriptEdit ? "Editing: these words are used exactly as you type them." : "Your words are locked so the planner can't change them. Unlock to edit them yourself."}
+          </p>
           {scriptEdit
             ? <textarea aria-label="Script words" rows={3} className={`${input} w-full`} value={shot.scriptText} onChange={(e) => onChange({ scriptText: e.target.value })} />
             : <p className="whitespace-pre-wrap text-sm text-text">{shot.scriptText}</p>}
@@ -235,6 +239,7 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
             <label className={label}>Must not appear (comma-separated)
               <input aria-label="Negatives" className={`${input} w-full`} defaultValue={(spec.negatives ?? []).join(", ")} placeholder={resolved?.negatives.join(", ") || "nothing"}
                 onBlur={(e) => setSpec("negatives", e.target.value.split(",").map((x) => x.trim()).filter(Boolean).map((x) => x.slice(0, 80)).slice(0, 8))} />
+              <span className="text-[11px] normal-case tracking-normal text-text-faint">Used by the checker; the image model has no negative prompt, so the frame description also says &quot;The frame contains no ...&quot;.</span>
             </label>
           </fieldset>
         </div>

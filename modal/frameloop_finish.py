@@ -188,7 +188,7 @@ class Finisher(Metered):
     def finish(self, video_b64: str, segments: list | None = None, short_edge: int = 1080, fps: int = 24,
                upscale: bool = True, interpolate: bool = True, grade: bool = True,
                upscaler: str = "x2plus", denoise: float = 0.2, grain: float = 0.0, seed: int = 7, unsharp: float = 0.0,
-               motion_blur: bool = False) -> dict:
+               motion_blur: bool = False, grade_v3: bool = False) -> dict:
         """mp4 in -> finished mp4 out (+ per-stage seconds). `segments`: the film's shots in order,
         [{frames, src_fps, src_frames}] in output-fps frames (from assembly). None -> the input is one
         raw clip at its own fps (no repeats to remove). upscaler: x2plus (Real-ESRGAN x2plus; 720p
@@ -208,6 +208,7 @@ class Finisher(Metered):
             with open(src, "wb") as f:
                 f.write(base64.b64decode(video_b64))
             info = _ffprobe(src)
+            film_segments = segments  # the worker's segments, with each shot's place look (grade v3)
             v = next(s for s in info["streams"] if s["codec_type"] == "video")
             has_audio = any(s["codec_type"] == "audio" for s in info["streams"])
             w, h = int(v["width"]), int(v["height"])
@@ -268,7 +269,12 @@ class Finisher(Metered):
 
             # 3) grade
             t3 = time.time()
-            if grade:
+            if grade and grade_v3:
+                # GRADE_V3: per-place look, black point kept, no global teal; the looks follow the worker's segments
+                looks_in = film_segments if film_segments is not None and sum(int(x["frames"]) for x in film_segments) == frames.shape[0] else None
+                self.luts_v3 = getattr(self, "luts_v3", {})
+                frames = fc.apply_grade_v3(frames, looks_in, self.dev, self.luts_v3, batch=4)
+            elif grade:
                 frames = fc.apply_lut(frames, self.lut, self.dev, batch=4)
             torch.cuda.synchronize()
             t["grade"] = time.time() - t3
@@ -303,7 +309,7 @@ class Finisher(Metered):
         t["total"] = time.time() - t0
         return {"video_b64": base64.b64encode(mp4).decode(), "seconds": {k: round(x, 2) for k, x in t.items()}, "load_seconds": round(self.load_seconds, 2),
                 "cold": cold, "enter_at": self.enter_at, "frames_out": int(frames.shape[0]), "interpolated_frames": made, "motion_blur": motion_blur, "size": [tw, th], "fps": fps, "upscale_path": path, "grain": grain,
-                "usd_per_sec": FINISH_USD_PER_SEC, "gpu": "L4", "models": {"upscale": path if upscaler == "lanczos" else {"x2plus": "Real-ESRGAN x2plus", "general": f"realesr-general-x4v3 (denoise {denoise})", "resize": "bicubic"}[upscaler], "interpolate": "Practical-RIFE 4.26", "grade": "frameloop LUT v1"}}
+                "usd_per_sec": FINISH_USD_PER_SEC, "gpu": "L4", "models": {"upscale": path if upscaler == "lanczos" else {"x2plus": "Real-ESRGAN x2plus", "general": f"realesr-general-x4v3 (denoise {denoise})", "resize": "bicubic"}[upscaler], "interpolate": "Practical-RIFE 4.26", "grade": "frameloop LUT v3 (per place)" if grade_v3 else "frameloop LUT v1"}}
 
 
 @app.function(image=image, timeout=300, cpu=2, memory=4096)
@@ -377,12 +383,13 @@ def api():
         grain: float = 0.0
         unsharp: float = 0.0
         motion_blur: bool = False  # FINISH_MOTION_BLUR on the worker; off until Shayan approves the look
+        grade_v3: bool = False  # GRADE_V3 on the worker: per-place look grade; off until Shayan approves
 
     @web.post("/submit")
     def submit(job: Job):
         call = Finisher().finish.spawn(job.video_b64, job.segments, job.short_edge, job.fps, upscale=job.upscale,
                                        upscaler=job.upscaler, denoise=job.denoise, grain=job.grain, unsharp=job.unsharp,
-                                       motion_blur=job.motion_blur)
+                                       motion_blur=job.motion_blur, grade_v3=job.grade_v3)
         return {"call_id": call.object_id, "submitted_at": time.time()}
 
     @web.get("/usage")

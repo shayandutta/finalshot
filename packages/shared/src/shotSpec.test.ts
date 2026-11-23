@@ -113,8 +113,9 @@ describe("compiled prompts: Desert s2, rider on the camel (constructed fixture)"
     expect(video).toContain("Their eyes stay on the sun low over the dunes ahead the whole time, never on the camera.");
     expect(video).toContain("Rider wears exactly: A loose desert tunic in tan cotton, and dark trousers; Leather desert boots; a red turban.");
   });
-  it("negatives never reach the positive prompts; they compile apart", () => {
-    expect(compileKeyframePrompt(spec) + compileVideoPrompt(spec)).not.toMatch(/second camel|walking beside/);
+  it("negatives reach the keyframe only as one positive constraint, never the Wan prompt; they also compile apart", () => {
+    expect(compileKeyframePrompt(spec)).toContain("The frame contains no second camel or person walking beside the camel.");
+    expect(compileVideoPrompt(spec)).not.toMatch(/second camel|walking beside/);
     expect(compileNegative(spec)).toBe("a second camel, a person walking beside the camel, eye contact with the camera");
   });
   it("the user's own camera words win over the preset", () => {
@@ -125,6 +126,7 @@ describe("compiled prompts: Desert s2, rider on the camel (constructed fixture)"
     const e = resolveSpec(d, { ...d.shots[0]!, characterIds: [], subjectIds: [] });
     expect(e.negatives).toEqual(["people", "animals"]);
     expect(compileKeyframePrompt(e)).toContain("The place is empty: only the place itself is in the frame");
+    expect(compileKeyframePrompt(e)).toContain("The frame contains no people or animals.");
   });
 });
 

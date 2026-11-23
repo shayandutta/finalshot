@@ -1,4 +1,4 @@
-import type { ChatMessage, OutputLimits, VideoChoice, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
+import type { ChatMessage, ClipTake, OutputLimits, VideoChoice, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
 import type { ApiNode, ApiProject, ProjectSummary } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL!;
@@ -77,6 +77,12 @@ export const api = {
   setApproval: (nodeId: string, approved: boolean | null) => request<{ nodeId: string; approved: boolean | null; effective: boolean }>("PATCH", `/nodes/${nodeId}/approval`, { approved }),
   /** a new take of one keyframe only (its approval is cleared) */
   redoKeyframe: (nodeId: string) => request<{ jobIds: string[]; skipped: { nodeId: string; reason: string }[]; estimatedCredits: number }>("POST", `/nodes/${nodeId}/redo`, undefined, idem()),
+  /** "Retake clip" (after the film exists): the shot video's takes, whether it can be retaken, the estimate */
+  clipTakes: (nodeId: string) => request<{ nodeId: string; takes: ClipTake[]; canRetake: boolean; blocked: string | null; filmStale: boolean; estimate: { clipUsd: number; clipCredits: number } }>("GET", `/nodes/${nodeId}/takes`),
+  /** a new take of one shot's video (new seed + optional note); the keyframe stays */
+  retakeClip: (nodeId: string, note?: string) => request<{ jobIds: string[]; skipped: { nodeId: string; reason: string }[]; estimatedCredits: number }>("POST", `/nodes/${nodeId}/retake`, note ? { note } : {}, idem()),
+  /** use this take: the film re-assembles + re-finishes with it */
+  pickTake: (nodeId: string, jobId: string) => request<{ picked: string; jobIds: string[]; filmQueued: boolean }>("POST", `/nodes/${nodeId}/takes/${jobId}/pick`, undefined, idem()),
   /** "Animate approved shots": the only path to video */
   animate: (sessionId: string) => request<Session & { jobs: number; animated: number; filmQueued: boolean }>("POST", `/quickstart/sessions/${sessionId}/animate`, undefined, idem()),
   /** "Cancel film": stops every queued/running job of the film */

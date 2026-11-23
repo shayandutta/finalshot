@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { PageHeader } from "./PageHeader";
+import { playVideo } from "@/lib/playVideo";
 
 const TICK = { green: "bg-ok", amber: "bg-warn", red: "bg-bad" } as const;
 const timecode = (s: number) => `00:${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -39,7 +40,7 @@ export function FilmView({ projectId }: { projectId: string }) {
           {report.shots.map((shot, i) => (
             <li key={shot.videoNodeId} className="w-44 shrink-0">
               <button
-                onClick={() => { if (player.current) { player.current.currentTime = starts[i]!; void player.current.play(); } }}
+                onClick={() => { if (player.current) { player.current.currentTime = starts[i]!; playVideo(player.current); } }}
                 className="w-full rounded-chip border border-border bg-surface-1 p-2 text-left hover:border-accent"
               >
                 <div className={`mb-2 h-1 rounded-full ${shot.current ? TICK[shot.current.score] : "bg-border"}`} title={shot.current?.reason ?? "not checked"} />

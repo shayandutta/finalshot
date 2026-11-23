@@ -1,7 +1,7 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, releaseCredits, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
-import { CANCELLED_BY_USER, canApproveKeyframe, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, parentsOf, QUEUES, round4, videoSizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
+import { CANCELLED_BY_USER, canApproveKeyframe, clipTakes, retakeBlockReason, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, parentsOf, QUEUES, round4, videoSizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import { randomInt } from "node:crypto";
@@ -248,6 +248,103 @@ export class JobsService implements OnModuleDestroy {
         await recomputeStatuses(tx, node.projectId);
         const refs = new Set((await tx.edge.findMany({ where: { toNodeId: nodeId, from: { type: { in: ["character_sheet", "location_ref"] } } } })).map((e) => e.fromNodeId));
         return this.createJobsIn(tx, userId, node.projectId, key, (n) => n.id === nodeId || (refs.has(n.id) && ["idle", "stale", "failed"].includes(n.status)));
+      }),
+    );
+  }
+
+  /** What "Retake clip" needs to know about a shot video, read inside the caller's transaction (or the db). */
+  private async retakeState(tx: Tx, node: Node) {
+    const [film, feeds, active] = await Promise.all([
+      tx.node.findFirst({ where: { projectId: node.projectId, type: "final_film" } }),
+      tx.edge.count({ where: { fromNodeId: node.id, to: { type: "shot_keyframe" } } }),
+      tx.job.findFirst({ where: { nodeId: node.id, status: ACTIVE } }),
+    ]);
+    const blocked = retakeBlockReason({
+      videoType: node.type, videoStatus: node.status, hasOutput: !!node.outputKey, filmExists: !!film?.outputKey,
+      inFlight: !!active || (IN_FLIGHT as readonly string[]).includes(node.status), feedsKeyframe: feeds > 0,
+    });
+    return { film, blocked, active };
+  }
+
+  /** GET /nodes/:id/takes: a shot video's finished takes (newest first), whether it can be retaken, and the estimate. */
+  async clipTakes(userId: string, nodeId: string) {
+    const db = this.prisma.db;
+    const node = await db.node.findFirst({ where: { id: nodeId, project: { userId } } });
+    if (!node) throw new NotFoundException(`node ${nodeId} not found`);
+    if (node.type !== "shot_video") throw new UnprocessableEntityException("only shot videos have takes");
+    const [jobs, state] = await Promise.all([
+      db.job.findMany({ where: { nodeId, kind: "generation", status: "succeeded", outputKey: { not: null } }, select: { id: true, status: true, outputKey: true, request: true, finishedAt: true }, orderBy: { finishedAt: "desc" }, take: 8 }),
+      this.retakeState(db as unknown as Tx, node),
+    ]);
+    const clip = await this.estimate(db as unknown as Tx, node);
+    return {
+      nodeId, takes: clipTakes(node, jobs), outputKeys: Object.fromEntries(jobs.map((j) => [j.id, j.outputKey!])),
+      canRetake: state.blocked === null, blocked: state.blocked, filmStale: state.film?.status === "stale",
+      // re-finishing is an ffmpeg assembly + the Modal CPU finisher: no $ estimate exists for it (NOT MEASURED)
+      estimate: { clipUsd: round4(clip.usd), clipCredits: clip.credits },
+    };
+  }
+
+  /**
+   * POST /nodes/:id/retake ("Retake clip", storyboard, after the film exists): a new take of ONE shot video. The
+   * approved keyframe stays; the video gets a new seed and the optional note (appended to the Wan prompt). Only this
+   * clip is queued; the film waits until the user picks a take (pickTake).
+   */
+  async retakeClip(userId: string, nodeId: string, key: string, note?: string) {
+    const node = await this.prisma.db.node.findFirst({ where: { id: nodeId, project: { userId } } });
+    if (!node) throw new NotFoundException(`node ${nodeId} not found`);
+    await this.pipeline?.ensureRun(node.projectId);
+    return withIdempotency(() =>
+      this.prisma.db.$transaction(async (tx) => {
+        await lockProject(tx, node.projectId);
+        const replay = await tx.job.findMany({ where: { idempotencyKey: { startsWith: `${key}:` } } });
+        if (replay.length > 0) return { jobIds: replay.map((j) => j.id), skipped: [], estimatedCredits: sum(replay) };
+        const fresh = await tx.node.findUniqueOrThrow({ where: { id: nodeId } });
+        const { blocked, active } = await this.retakeState(tx, fresh);
+        if (blocked) { if (active) throw new ConflictException(blocked); throw new UnprocessableEntityException(blocked); }
+        const { retakeNote: _old, ...rest } = fresh.params as Record<string, unknown>;
+        const params = note ? { ...rest, retakeNote: note } : rest;
+        await tx.node.update({ where: { id: nodeId }, data: { seed: randomInt(1, 2_147_483_647), params: params as object } });
+        await recomputeStatuses(tx, node.projectId);
+        return this.createJobsIn(tx, userId, node.projectId, key, (n) => n.id === nodeId);
+      }),
+    );
+  }
+
+  /**
+   * POST /nodes/:id/takes/:jobId/pick: the shot uses that take (its seed + note restored, so its output is current
+   * again), and the film re-assembles + re-finishes from the stored clips. No other clip re-renders. Picking the take
+   * the film was made from makes the film current again (nothing queued).
+   */
+  async pickTake(userId: string, nodeId: string, jobId: string, key: string) {
+    const node = await this.prisma.db.node.findFirst({ where: { id: nodeId, project: { userId } } });
+    if (!node) throw new NotFoundException(`node ${nodeId} not found`);
+    if (node.type !== "shot_video") throw new UnprocessableEntityException("only shot videos have takes");
+    await this.pipeline?.ensureRun(node.projectId);
+    return withIdempotency(() =>
+      this.prisma.db.$transaction(async (tx) => {
+        await lockProject(tx, node.projectId);
+        const replay = await tx.job.findMany({ where: { idempotencyKey: { startsWith: `${key}:` } } });
+        if (replay.length > 0) return { picked: jobId, jobIds: replay.map((j) => j.id), filmQueued: true };
+        if (await tx.job.findFirst({ where: { nodeId, status: ACTIVE } })) throw new ConflictException("a take of this shot is still being made");
+        const take = await tx.job.findFirst({ where: { id: jobId, nodeId, kind: "generation", status: "succeeded", outputKey: { not: null } } });
+        if (!take) throw new NotFoundException(`take ${jobId} not found`);
+        const fresh = await tx.node.findUniqueOrThrow({ where: { id: nodeId } });
+        const r = (take.request ?? {}) as { seed?: unknown; retakeNote?: unknown };
+        const { retakeNote: _old, ...rest } = fresh.params as Record<string, unknown>;
+        const params = typeof r.retakeNote === "string" && r.retakeNote ? { ...rest, retakeNote: r.retakeNote } : rest;
+        await tx.node.update({
+          where: { id: nodeId },
+          data: { seed: typeof r.seed === "number" ? r.seed : fresh.seed, params: params as object, outputKey: take.outputKey, outputHash: take.inputHash, status: "stale" },
+        });
+        const { nodes } = await recomputeStatuses(tx, node.projectId);
+        if (nodes.find((n) => n.id === nodeId)?.status !== "succeeded") {
+          throw new UnprocessableEntityException("this take was made from an earlier version of the shot (it was edited since), so it can't be used as it is");
+        }
+        const film = nodes.find((n) => n.type === "final_film");
+        if (!film || film.status === "succeeded") return { picked: jobId, jobIds: [], filmQueued: false };
+        const result = await this.createJobsIn(tx, userId, node.projectId, key, (n) => n.id === film.id);
+        return { picked: jobId, jobIds: result.jobIds, filmQueued: result.jobIds.length > 0, skipped: result.skipped };
       }),
     );
   }

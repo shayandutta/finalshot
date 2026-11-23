@@ -16,6 +16,7 @@ import { DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, VIDEO_CHOICES, type VideoChoice 
 import { MovieCard } from "./MovieCard";
 import { PlanCard } from "./PlanCard";
 import { StoryboardCard } from "./StoryboardCard";
+import { playVideo } from "@/lib/playVideo";
 
 /** Slot sizes/offsets measured from the reference: a 410px centre film, two smaller ones each side, tucked behind. */
 const SLOTS = [
@@ -56,7 +57,7 @@ function HeroCard({ film, slot, center, onPick }: { film: HeroFilm; slot: (typeo
   useEffect(() => {
     const v = video.current;
     if (!v) return;
-    if (center) void v.play().catch(() => undefined); else v.pause();
+    if (center) playVideo(v); else v.pause();
   }, [center]);
   return (
     <button type="button" onClick={center ? undefined : onPick} aria-label={center ? film.title : `Show ${film.title}`} tabIndex={center ? -1 : 0}
