@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import type { Logger } from "pino";
 import { PINK_NOISE, resolveAmbience, type AmbienceKey, type AmbienceSource } from "./ambience";
 import { entryFrames, FILM_FPS, MAX_HOLD_SEC, PACING_FLOOR_SEC, TOTAL_TOLERANCE_SEC, type Edl } from "./edl";
+import { musicHitRanges, prePayoffSilence, resolveSfx, sfxCues, type SfxCue, type SfxSource } from "./sfx";
 
 const run = promisify(execFile);
 
@@ -52,19 +53,40 @@ const DEFAULT_MUSIC = { bpm: 88, feel: "cinematic, understated" };
 /** What the music prompt reads from the plan: the concept's sound idea + device, the shots' moods. */
 export interface SoundPlan {
   concept?: { sound?: string; device?: string } | null;
-  shots?: { id: string; locationId?: string | null; spec?: { mood?: string } }[];
+  shots?: { id: string; locationId?: string | null; action?: string; spec?: { mood?: string; intensity?: string; transitionOut?: string; action?: string } }[];
   locations?: { id: string; name?: string; description?: string; interior?: boolean }[];
 }
 
-/** The ACE-Step caption + tempo for the film. Always instrumental, no vocals. Pure. */
+/**
+ * C6: the film's intensity (the shots' C7 action intensity) sets the bed's energy and nudges the tempo: any FAST shot
+ * = driving with hits; mostly brisk = steady momentum; all calm = sparse. NOT MEASURED against listeners.
+ */
+export const INTENSITY_MUSIC: Record<"calm" | "brisk" | "fast", { words: string; bpmShift: number }> = {
+  calm: { words: "sparse and gentle, long sustained notes", bpmShift: -6 },
+  brisk: { words: "steady forward momentum, light percussion", bpmShift: 0 },
+  fast: { words: "high energy, driving percussion, builds to accented hits", bpmShift: 12 },
+};
+export function filmIntensity(plan: SoundPlan | null | undefined): "calm" | "brisk" | "fast" | undefined {
+  const all = (plan?.shots ?? []).map((s) => s.spec?.intensity).filter((x): x is "calm" | "brisk" | "fast" => x === "calm" || x === "brisk" || x === "fast");
+  if (!all.length) return undefined;
+  if (all.includes("fast")) return "fast";
+  return all.filter((x) => x === "brisk").length * 2 >= all.length ? "brisk" : "calm";
+}
+
+/**
+ * The ACE-Step caption + tempo for the film. Always instrumental, no vocals. C6: built from the concept's sound idea
+ * first (it leads the caption), then the device's feel, the film's intensity and the commonest moods. Pure.
+ */
 export function musicPrompt(plan: SoundPlan | null | undefined): { caption: string; bpm: number } {
   const device = plan?.concept?.device;
   const m = device && (CONCEPT_DEVICES as readonly string[]).includes(device) ? DEVICE_MUSIC[device as ConceptDevice] : DEFAULT_MUSIC;
   const moods = new Map<string, number>();
   for (const s of plan?.shots ?? []) { const k = s.spec?.mood?.trim().toLowerCase(); if (k) moods.set(k, (moods.get(k) ?? 0) + 1); }
   const mood = [...moods.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => k).join(", ");
-  const parts = ["instrumental film score, no vocals", m.feel, mood, plan?.concept?.sound?.trim().replace(/\.$/, ""), `${m.bpm} bpm`].filter(Boolean);
-  return { caption: parts.join(", ").slice(0, 500), bpm: m.bpm };
+  const level = filmIntensity(plan);
+  const bpm = Math.min(140, Math.max(60, m.bpm + (level ? INTENSITY_MUSIC[level].bpmShift : 0)));
+  const parts = ["instrumental film score, no vocals", plan?.concept?.sound?.trim().replace(/\.$/, ""), m.feel, level ? INTENSITY_MUSIC[level].words : "", mood, `${bpm} bpm`].filter(Boolean);
+  return { caption: parts.join(", ").slice(0, 500), bpm };
 }
 
 /** Each entry's span on the film timeline (seconds) and the cut moment into the next (the middle of an overlap). */
@@ -194,7 +216,13 @@ export interface MixInput {
   sources: Map<AmbienceKey, AmbienceSource>;
   fadeInSec?: number;
   fadeOutSec?: number;
+  /** C6: SFX accents (whooshes, impacts, music hits), each with its resolved source (CC0 file or lavfi synth) */
+  sfx?: { cue: SfxCue; source: SfxSource }[];
+  /** C6: the whole mix goes silent here (just before the payoff beat) */
+  silence?: { startSec: number; endSec: number } | null;
 }
+/** The pre-payoff silence ramps in and out this fast (a breath, not a click). */
+export const SILENCE_RAMP_SEC = 0.06;
 
 /** The one gain (dB) that takes a mix to TARGET_LUFS without its true peak passing TARGET_TP; null = silent. Pure. */
 export function loudnessGainDb(lufs: number, truePeak: number): number | null {
@@ -249,7 +277,17 @@ export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buf
       filters.push(`[${n++}:a]${fmt},atrim=end=${len.toFixed(4)},asetpts=PTS-STARTPTS,volume=${src.gainDb}dB${fades.length ? `,${fades.join(",")}` : ""},adelay=${Math.round(c.startSec * 1000)}:all=1[amb${k}]`);
       labels.push(`[amb${k}]`);
     }
-    const tail = [mix.fadeInSec ? `afade=t=in:st=0:d=${mix.fadeInSec}` : "", mix.fadeOutSec ? `afade=t=out:st=${Math.max(0, T - mix.fadeOutSec).toFixed(6)}:d=${mix.fadeOutSec}` : ""].filter(Boolean);
+    for (const [k, { cue, source }] of (mix.sfx ?? []).entries()) {
+      if (cue.startSec >= T) continue;
+      if (source.kind === "file") inputs.push("-i", source.path);
+      else inputs.push("-f", "lavfi", "-i", source.lavfi);
+      filters.push(`[${n++}:a]${fmt},atrim=end=${cue.durSec.toFixed(4)},asetpts=PTS-STARTPTS,volume=${source.gainDb}dB,adelay=${Math.round(cue.startSec * 1000)}:all=1[sfx${k}]`);
+      labels.push(`[sfx${k}]`);
+    }
+    const tail = [
+      mix.silence ? `volume='${gainExpr([{ ...mix.silence, db: null, why: "pre-payoff silence" }], SILENCE_RAMP_SEC)}':eval=frame` : "",
+      mix.fadeInSec ? `afade=t=in:st=0:d=${mix.fadeInSec}` : "", mix.fadeOutSec ? `afade=t=out:st=${Math.max(0, T - mix.fadeOutSec).toFixed(6)}:d=${mix.fadeOutSec}` : "",
+    ].filter(Boolean);
     filters.push(`${labels.join("")}amix=inputs=${labels.length}:duration=first:normalize=0,atrim=end=${T.toFixed(6)}${tail.length ? `,${tail.join(",")}` : ""}[mix]`);
     const mixed = join(dir, "mix.wav");
     await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...inputs, "-filter_complex", filters.join(";"), "-map", "[mix]", "-c:a", "pcm_f32le", "-ar", "48000", mixed], { maxBuffer: 16 * 1024 * 1024 });
@@ -275,6 +313,9 @@ export interface SoundRecord {
   music?: { provider: string; caption: string; bpm: number; beats: number; usd: number; seconds?: Record<string, number>; cold?: boolean } | { skipped: string };
   snapped?: SnapMove[];
   ambience?: { key: AmbienceKey; from: string; startSec: number; endSec: number }[];
+  /** C6: every SFX accent (what, when, why, from which file or synth) and the pre-payoff silence */
+  sfx?: { key: string; atSec: number; why: string; from: string }[];
+  silence?: { startSec: number; endSec: number } | null;
   lufs?: number;
   truePeak?: number;
 }
@@ -302,12 +343,19 @@ export async function composeAndSnap(edl: Edl, limits: Map<string, SnapLimit>, a
 }
 
 /** The ambience + mix half, on the cut film. Every place's bed is resolved (CC0 file or fallback) and recorded. */
-export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]> }> {
+export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"] }> {
   const cues = ambienceCues(edl, args.keyOf);
   const sources = new Map<AmbienceKey, AmbienceSource>();
   for (const c of cues) if (!sources.has(c.key)) sources.set(c.key, resolveAmbience(c.key, args.env));
   const first = edl.entries[0];
-  const r = await mixSound(film, { ...(args.music ? { music: args.music.bytes } : {}), cues, gains: musicGainRanges(edl), sources, fadeInSec: first?.cutIn === "fade_in" ? first.cutInSec ?? 0 : 0, fadeOutSec: edl.fadeOutSec });
+  // C6 sound design: SFX accents on the big moves, music hits (a lift) on the big-move peaks, silence before the payoff
+  const sfx = sfxCues(edl, args.plan?.shots ?? []).map((cue) => ({ cue, source: resolveSfx(cue.key, cue.durSec, args.env) }));
+  const silence = prePayoffSilence(edl);
+  const gains = [...musicGainRanges(edl), ...(args.music ? musicHitRanges(edl) : [])];
+  const r = await mixSound(film, { ...(args.music ? { music: args.music.bytes } : {}), cues, gains, sources, sfx, silence, fadeInSec: first?.cutIn === "fade_in" ? first.cutInSec ?? 0 : 0, fadeOutSec: edl.fadeOutSec });
   const from = (s: AmbienceSource | undefined) => (!s ? "none" : s.kind === "file" ? s.path : `${s.kind} (${s.reason})`);
-  return { ...r, ambience: cues.map((c) => ({ key: c.key, from: from(sources.get(c.key)), startSec: c.startSec, endSec: c.endSec })) };
+  return {
+    ...r, ambience: cues.map((c) => ({ key: c.key, from: from(sources.get(c.key)), startSec: c.startSec, endSec: c.endSec })),
+    sfx: sfx.map(({ cue, source }) => ({ key: cue.key, atSec: cue.peakSec, why: cue.why, from: source.kind === "file" ? source.path : `synth (${source.reason})` })), silence,
+  };
 }
