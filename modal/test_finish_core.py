@@ -57,6 +57,66 @@ class Retiming(unittest.TestCase):
         self.assertEqual([round(t, 3) for _, _, t in plan[:4]], [0.0, 0.667, 0.333, 0.0])
 
 
+class MotionBlur(unittest.TestCase):
+    def test_16_to_48_is_a_clean_3x_then_pairs(self):
+        bp = fc.blend_plan(49, 16, 74)
+        self.assertEqual(len(bp), 74)
+        # 48 fps frame m sits at source position m/3: output k averages m = 2k and 2k+1
+        pos = [i0 + t for pair in bp[:3] for i0, _, t in pair]
+        self.assertEqual([round(x, 3) for x in pos], [0.0, 0.333, 0.667, 1.0, 1.333, 1.667])
+        self.assertTrue(all(i1 - i0 <= 1 for pair in bp for i0, i1, _ in pair))
+        self.assertTrue(all(i1 <= 48 for pair in bp for _, i1, _ in pair))  # never past the segment
+
+    def test_blend_is_the_average_of_the_pair_and_stays_inside_the_segment(self):
+        seg = torch.arange(5, dtype=torch.float32).view(5, 1, 1, 1).expand(5, 3, 2, 2).clone() / 10
+        lerp = lambda a, b, t: a + (b - a) * t  # noqa: E731  (a linear stand-in for RIFE)
+        out, made = fc.retime_segment(lerp, seg, 16, None, False, 7, 24, motion_blur=True)
+        self.assertEqual(out.shape[0], 7)
+        # frame 0 = mean(src 0, src 1/3) = 1/6 of a step; frame 1 = mean(2/3, 1) = 5/6
+        self.assertAlmostEqual(out[0, 0, 0, 0].item(), 0.1 / 6, places=5)
+        self.assertAlmostEqual(out[1, 0, 0, 0].item(), 0.1 * 5 / 6, places=5)
+        self.assertLessEqual(out.max().item(), 0.4 + 1e-6)
+        self.assertGreater(made, 0)
+
+    def test_every_source_fps_and_speed_conforms(self):
+        self.assertEqual(fc.segment_timing(16), (16.0, True))
+        self.assertEqual(fc.segment_timing(24), (24.0, False))
+        self.assertEqual(fc.segment_timing(30), (24.0, False))  # assembly already sampled it at 24
+        self.assertEqual(fc.segment_timing(16, 0.5), (8.0, True))  # slow motion: real in-betweens, not repeats
+        self.assertEqual(fc.segment_timing(16, 2.0), (24.0, False))
+        self.assertEqual(fc.segment_timing(30, raw=True), (30.0, False))
+        # 24 fps (Veo / end card / morph bridge) -> 48 is one in-between per pair, then blended
+        bp = fc.blend_plan(24, 24, 24)
+        self.assertEqual([round(t, 3) for _, _, t in bp[0]], [0.0, 0.5])
+
+    def test_slow_motion_uses_the_real_source_frames(self):
+        # 1 s of a 16 fps clip at speed 0.5 = 48 film frames; assembly shows source k first at film frame 3k
+        eff, dedupe = fc.segment_timing(16, 0.5)
+        u = fc.unique_source_frames(48, eff, 16)
+        self.assertEqual(u[:4], [0, 3, 6, 9])
+        self.assertEqual(len(u), 16)
+        self.assertEqual(len(fc.blend_plan(len(u), eff, 48)), 48)
+
+
+class Speed(unittest.TestCase):
+    def test_81_frames_at_16fps_play_5_06_s(self):
+        """81 / 16 = 5.0625 s. Assembly cuts round(5.0625 * 24) = 122 film frames (121.5 rounds up: the 24 fps
+        grid can't hold it exactly); the finisher keeps every source frame and the frame count, both paths."""
+        n_film = 122
+        u = fc.unique_source_frames(n_film, 16, 81)
+        self.assertEqual(len(u), 81)
+        self.assertEqual(len(fc.retime_plan(81, 16, n_film)), n_film)
+        bp = fc.blend_plan(81, 16, n_film)
+        self.assertEqual(len(bp), n_film)
+        # the last source frame is reached at the end, not before: no speed-up, no slow-down
+        last = [i0 + t for pair in bp for i0, _, t in pair]
+        self.assertEqual(last[240], 80.0)  # 48 fps frame 240 = source 80 (240 / 3), the clip's last frame
+        self.assertTrue(all(x <= 80 for x in last))  # frames 241-243 hold it (the half frame of rounding)
+        dur = len(bp) / 24
+        print(f"\n[speed] 81 frames @ 16 fps -> {len(bp)} frames @ 24 fps = {dur:.4f} s (source 5.0625 s)")
+        self.assertLess(abs(dur - 81 / 16), 0.5 / 24 + 1e-9)
+
+
 class Grain(unittest.TestCase):
     def test_seeded_luma_only_and_subtle(self):
         f = torch.full((2, 3, 32, 32), 128, dtype=torch.uint8)

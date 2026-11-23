@@ -8,7 +8,8 @@ CPU for checks). No Modal import here.
                centre crop; 720p sources take a 1.5x path
   grain        optional fine luma grain, seeded (off unless asked)
   interpolate  Practical-RIFE 4.26 (MIT, weights under the same MIT licence per its README),
-               per segment, never across a cut: 16 fps Wan clips -> 24 fps
+               per segment, never across a cut: 16 fps Wan clips -> 24 fps; with motion blur every
+               source (any fps, any speed change) -> 48 fps, then pairs blended to 24 fps (180-degree shutter)
   grade        one 3D LUT we generate here (gentle S-curve, highlight roll-off, slightly lower
                saturation with skin hues protected, a very small cool-shadow / warm-highlight split)
 
@@ -293,17 +294,50 @@ class Rife:
         return mid[0, :, :h, :w].float().clamp(0, 1).cpu()
 
 
-def retime_segment(rife, seg: torch.Tensor, src_fps: float, src_frames: int | None, dedupe: bool, n_out: int, fps: float = 24.0):
-    """seg (N,3,H,W) float -> (n_out,3,H,W) float at `fps`. Returns (frames, synthesised count)."""
+def segment_timing(src_fps: float, speed: float = 1.0, fps: float = 24.0, raw: bool = False) -> tuple[float, bool]:
+    """(effective source fps inside the film, dedupe?) for one segment. A speed change (the editor's setpts,
+    0.5 = half speed) shows the source at src_fps * speed frames per second of film time, so slow motion is
+    retimed from the real source frames (RIFE fills the gaps) instead of assembly's repeats. When that rate is
+    >= the film rate, every film frame is already a distinct source frame sampled at the film rate (assembly's
+    fps filter dropped the rest): treat the segment as a clean `fps` sequence, nothing to dedupe. A raw clip
+    (segments=None) is its own source at src_fps: no repeats to remove."""
+    if raw:
+        return float(src_fps), False
+    eff = float(src_fps) * float(speed or 1.0)
+    if eff >= fps - 0.01:
+        return float(fps), False
+    return eff, True
+
+
+def blend_plan(n_src: int, src_fps: float, n_out: int, fps: float = 24.0):
+    """Motion blur (FINISH_MOTION_BLUR): retime to 2 x fps (16 -> 48 is a clean 3x: two in-betweens per source
+    pair), then output frame k = the average of intermediate frames 2k and 2k+1, a synthetic 180-degree shutter.
+    Returns, per output frame, the pair of (i0, i1, t) entries (retime_plan's form) to average."""
+    p = retime_plan(n_src, src_fps, 2 * n_out, 2 * fps)
+    return [(p[2 * k], p[2 * k + 1]) for k in range(n_out)]
+
+
+def retime_segment(rife, seg: torch.Tensor, src_fps: float, src_frames: int | None, dedupe: bool, n_out: int, fps: float = 24.0,
+                   motion_blur: bool = False):
+    """seg (N,3,H,W) float -> (n_out,3,H,W) float at `fps`. Returns (frames, synthesised count).
+    motion_blur: via the 2 x fps intermediate, blended in pairs (blend_plan); never reaches past this segment."""
     src = seg[unique_source_frames(seg.shape[0], src_fps, src_frames, fps)] if dedupe else seg
-    plan = retime_plan(src.shape[0], src_fps, n_out, fps)
-    out, made = [], 0
-    for i0, i1, t in plan:
+    cache, made = {}, 0
+
+    def frame(i0, i1, t):
+        nonlocal made
         if t == 0.0:
-            out.append(src[i0])
-        else:
-            out.append(rife(src[i0], src[i1], t))
+            return src[i0]
+        key = (i0, round(t, 6))
+        if key not in cache:
+            cache[key] = rife(src[i0], src[i1], t)
             made += 1
+        return cache[key]
+
+    if motion_blur:
+        out = [(frame(*a) + frame(*b)) * 0.5 for a, b in blend_plan(src.shape[0], src_fps, n_out, fps)]
+    else:
+        out = [frame(*e) for e in retime_plan(src.shape[0], src_fps, n_out, fps)]
     return torch.stack(out), made
 
 
