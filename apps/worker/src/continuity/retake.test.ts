@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { betterTake, retakeOnce, type TakeCheck } from "./retake";
+import { bestOfTwo, betterTake, retakeOnce, type TakeCheck } from "./retake";
 
 /** CLIP_RETAKE (item 4), with fakes: no video is generated, nothing is paid. */
 const pass: TakeCheck = { failed: false, score: "green", hard: 0, soft: 0, reason: "consistent", judgedBy: "gemini-3.5-flash-lite" };
@@ -64,5 +64,29 @@ describe("betterTake", () => {
     expect(betterTake(fail(1, 0, "red"), fail(1, 0, "amber"))).toBe(2);
     expect(betterTake(fail(1, 3), fail(1, 1))).toBe(2);
     expect(betterTake(fail(1, 1), fail(1, 1))).toBe(1);
+  });
+});
+
+describe("B4 best-of-2 (BEST_OF=2): two takes always, the better kept, the other returned", () => {
+  const axes = (bad: number) => ({ motion: bad < 1, artifacts: bad < 2, identity: bad < 3, startState: true, action: true });
+  const ok = (bad: number, soft = 0): TakeCheck => ({ ...pass, score: bad ? "amber" : "green", soft, axes: axes(bad) });
+  it("both pass: the one with fewer failed axes wins; a tie keeps the first", async () => {
+    const r = await bestOfTwo("t1", async (_t, n) => (n === 1 ? ok(2) : ok(1)), async () => "t2");
+    expect(r).toMatchObject({ kept: "t2", keptTake: 2, other: "t1", otherTake: 1, flagged: false, retook: true });
+    const tie = await bestOfTwo("t1", async () => ok(0), async () => "t2");
+    expect(tie).toMatchObject({ kept: "t1", other: "t2" });
+  });
+  it("a hard problem loses to a clean take; both failed = the better, flagged", async () => {
+    expect((await bestOfTwo("t1", async (_t, n) => (n === 1 ? fail(1) : ok(2)), async () => "t2")).kept).toBe("t2");
+    const both = await bestOfTwo("t1", async (_t, n) => (n === 1 ? fail(1) : fail(2)), async () => "t2");
+    expect(both).toMatchObject({ kept: "t1", flagged: true });
+  });
+  it("an unchecked take is not compared; a second take the provider could not make keeps the first", async () => {
+    expect((await bestOfTwo("t1", async (_t, n) => (n === 1 ? null : pass), async () => "t2")).kept).toBe("t2");
+    expect((await bestOfTwo("t1", async (_t, n) => (n === 1 ? pass : null), async () => "t2")).kept).toBe("t1");
+    expect((await bestOfTwo("t1", async () => null, async () => "t2")).kept).toBe("t1");
+    const same = await bestOfTwo("t1", async () => pass, async () => "t1");
+    expect(same).toMatchObject({ kept: "t1", retook: false, checks: [pass] });
+    expect(same.other).toBeUndefined();
   });
 });

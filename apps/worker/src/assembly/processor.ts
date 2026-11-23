@@ -108,8 +108,8 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
       try {
         const m = await soundMix(film, edit.edl, { music: sound.music, plan: sound.plan, keyOf, env: process.env });
         film = m.film;
-        Object.assign(sound.record, { applied: true, lufs: m.lufs, truePeak: m.truePeak, ambience: m.ambience });
-        log.info({ lufs: m.lufs, truePeak: m.truePeak, music: !!sound.music, cues: m.ambience.length }, "sound mixed");
+        Object.assign(sound.record, { applied: true, lufs: m.lufs, truePeak: m.truePeak, ambience: m.ambience, sfx: m.sfx, silence: m.silence });
+        log.info({ lufs: m.lufs, truePeak: m.truePeak, music: !!sound.music, cues: m.ambience.length, sfx: m.sfx.length, silence: m.silence }, "sound mixed");
       } catch (err) {
         sound.record.reason = `sound mix failed: ${(err as Error).message.slice(0, 300)}`;
         log.warn({ reason: sound.record.reason }, "film keeps its own sound");

@@ -103,3 +103,18 @@ describe("clip check over time (Desert Sunset item 4)", () => {
     expect(judgedBy(undefined)).toBe("unknown");
   });
 });
+
+describe("B4 best-of-2 switch", () => {
+  it("BEST_OF=2 only (default 1 take); hero or a Part 8 big move only", async () => {
+    const { bestOfTakes, bestOfShot } = await import("./clipCheck");
+    expect(bestOfTakes({})).toBe(1);
+    expect(bestOfTakes({ BEST_OF: "2" })).toBe(2);
+    expect(bestOfTakes({ BEST_OF: "3" })).toBe(1);
+    expect(bestOfShot({ BEST_OF: "2" }, { hero: true })).toBe(true);
+    expect(bestOfShot({ BEST_OF: "2" }, { move: "fpv" })).toBe(true);
+    expect(bestOfShot({ BEST_OF: "2" }, { move: "static", move2: "crash_zoom_in" })).toBe(true);
+    expect(bestOfShot({ BEST_OF: "2" }, { move: "push_in" })).toBe(false);
+    expect(bestOfShot({}, { hero: true })).toBe(false);
+    expect(bestOfShot({ BEST_OF: "2" }, undefined)).toBe(false);
+  });
+});

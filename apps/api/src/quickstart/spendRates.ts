@@ -85,23 +85,27 @@ export function computeRates(lines: LedgerLine[], jobs: { images: number[]; clip
  * The Veo part of an estimate (A1): which shots render on Veo ("all", or the hero shot ids) and its $ per second (Vertex
  * price table, veoCostUsd). A Veo clip is 4, 6 or 8 s (veoDurationSec), paid in full; the editor trims it.
  */
-export interface VeoEstimate { shots: "all" | ReadonlySet<string>; usdPerSec: number; durationSec: (shotSec: number) => number }
+export interface VeoEstimate { shots: "all" | ReadonlySet<string>; usdPerSec: number; durationSec: (shotSec: number) => number; /** B5: the hero close-up on HERO_TIER full/full1080 */ hero?: { ids: ReadonlySet<string>; usdPerSec: number } }
 
 /**
  * Pure: a film's $ from the rates: the plan, every reference and keyframe image, one cold clip + warm ones, the judge.
  * With `veo`, the Veo shots are priced as Veo seconds x Veo price instead of Wan clips (the Wan cold start is paid only
  * when at least one clip stays on Wan).
  */
-export function filmUsdFromRates(plan: Pick<ShotList, "shots" | "characters" | "locations"> & { subjects?: unknown[] }, r: SpendRates, veo?: VeoEstimate): number {
+export function filmUsdFromRates(plan: Pick<ShotList, "shots" | "characters" | "locations"> & { subjects?: unknown[] }, r: SpendRates, veo?: VeoEstimate, extraTakes?: ReadonlySet<string>): number {
   const shots = plan.shots.length;
   if (!shots) return 0;
   const refs = plan.characters.length + plan.locations.length + (plan.subjects?.length ?? 0);
   const images = (refs + shots) * r.keyframeUsd;
-  const onVeo = veo ? plan.shots.filter((s) => veo.shots === "all" || veo.shots.has(s.id)) : [];
-  const wan = shots - onVeo.length;
-  const veoUsd = onVeo.reduce((a, s) => a + veo!.durationSec(s.durationSec) * veo!.usdPerSec, 0);
+  const isVeo = (s: { id?: string }) => !!veo && (veo.shots === "all" || veo.shots.has(s.id ?? ""));
+  // B4 best-of-2: a shot in extraTakes is made twice (its second take on the same route) and its clip judged twice
+  const twice = plan.shots.filter((s) => extraTakes?.has((s as { id?: string }).id ?? ""));
+  const all = [...plan.shots, ...twice] as { id?: string; durationSec: number }[];
+  const onVeo = all.filter(isVeo);
+  const wan = all.length - onVeo.length;
+  const veoUsd = onVeo.reduce((a, s) => a + veo!.durationSec(s.durationSec) * (veo!.hero?.ids.has(s.id ?? "") ? veo!.hero.usdPerSec : veo!.usdPerSec), 0);
   const clips = (wan ? r.clipColdUsd + (wan - 1) * r.clipWarmUsd : 0) + veoUsd;
-  const judge = (shots * JUDGE_CALLS_PER_SHOT + refs) * r.judgeCallUsd;
+  const judge = (shots * JUDGE_CALLS_PER_SHOT + twice.length + refs) * r.judgeCallUsd;
   return round4(r.planUsd + images + clips + judge);
 }
 

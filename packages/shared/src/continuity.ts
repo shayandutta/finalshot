@@ -144,6 +144,8 @@ export const ContinuityReplySchema = z.object({
   animals: z.number().int().min(0).max(50).optional(),
   // judge v16: one body count per planned person/animal to count: copies, heads, bodies, legs
   creatures: z.array(CreatureCountSchema).optional(),
+  // judge v24 (B3 identity lock): each main person vs their character sheet (face, hair, age, build, wardrobe)
+  identityDrift: z.array(z.object({ item: z.string().min(1).max(120), drift: z.enum(["none", "slight", "different"]), reason: z.string().min(1).max(160) })).optional(),
   reason: z.string().min(1).max(200),
 });
 export type ContinuityReply = z.infer<typeof ContinuityReplySchema>;
@@ -182,6 +184,39 @@ export function objectCountProblems(objects: ObjectCount[] | undefined): { hard:
 }
 
 /**
+ * B3 identity lock (judge v24): each main person compared with their character sheet (front + profile views): face
+ * shape, hair, apparent age, build and wardrobe. "different" (a different person) is HARD: the keyframe is redone,
+ * the clip retaken (CLIP_RETAKE). "slight" (the same person, drifted: hair length, age, face shape a little off) is
+ * SOFT: a keyframe regenerates once, a clip goes amber. Pure.
+ */
+export type IdentityDrift = { item: string; drift: "none" | "slight" | "different"; reason: string };
+export function identityDriftProblems(drift: IdentityDrift[] | undefined): { hard: string[]; soft: string[] } {
+  const hard: string[] = [], soft: string[] = [];
+  for (const d of drift ?? []) {
+    if (d.drift === "different") hard.push(`identity drift: ${d.item} is a different person from the character sheet (${d.reason})`);
+    else if (d.drift === "slight") soft.push(`identity doesn't match the plan: ${d.item} drifts from the character sheet (${d.reason})`);
+  }
+  return { hard, soft };
+}
+
+/**
+ * B3 identity lock: the main people to compare with their character sheets: one entry per PERSON (front, side and back
+ * views of one person share a description and count once), only when a sheet image exists. Animals and props have
+ * their own counts. Pure.
+ */
+export function identityLockFor(sheets: { params: { description?: string; kind?: string }; image?: unknown }[]): string[] {
+  const out: string[] = [];
+  for (const s of sheets) {
+    if (!s.image || !(s.params.kind === undefined || s.params.kind === "person")) continue;
+    const who = personLabel(String(s.params.description ?? ""));
+    if (who && !out.includes(who)) out.push(who);
+  }
+  return out;
+}
+/** "Mira, 30s, short black bob. Outfit: ..." -> "Mira, 30s, short black bob" (first sentence, at most 100 chars). */
+export const personLabel = (d: string) => d.split(/(?<=[.;])\s|\bOutfit:/)[0]!.replace(/[.;\s]+$/, "").trim().slice(0, 100);
+
+/**
  * Part 2 item 3: "small in the frame" asked = the subject's height at most maxPct of the frame (20%). Over it is a
  * soft problem on the first try (regenerate) and a hard one after (never picked). Pure.
  */
@@ -207,6 +242,7 @@ export interface ShotVerdict {
   subjectHeightPct?: number; // judge v18: the main subject's height in % of the frame (asked when it is planned small)
   animals?: number; // judge v16: every animal in the frame (compared with the plan by the gate)
   creatures?: CreatureCount[]; // judge v16: copies, heads, bodies, legs of each planned person/animal counted
+  identityDrift?: IdentityDrift[]; // judge v24 (B3): each main person vs their character sheet
   people: number;
   samePersonRepeated: boolean;
   model?: string; // which model judged (a "-lite" fallback is a weaker judge)
@@ -281,6 +317,9 @@ export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts
   // judge v16 (Desert Sunset): wrong head/leg/body counts of a counted person or animal, and an animal the
   // plan does not have, are hard (a two-headed animal, an animal in a planned empty landscape)
   problems.push(...animalGateProblems(v, opts));
+  // B3 identity lock: a different person from the character sheet is hard (redo); a slight drift soft (regenerate)
+  const drift = opts.reference ? { hard: [], soft: [] } : identityDriftProblems(v.identityDrift);
+  problems.push(...drift.hard);
   // references are not shots (supervisor review 1a/1b, 2026-11-21): a place plate is an EMPTY place
   // (never judged on a shot's size, pose or action: "Arthur is missing" failed paratha's kitchen), and a
   // character sheet is judged on identity, outfit and anatomy only ("studio floor instead of sprinting
@@ -306,6 +345,7 @@ export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts
     problems.push(SOFT_THEN_HARD.includes(c) && (opts.attempt ?? 1) > 1 ? `${c} still wrong after a retry: ${a.reason}` : `${c} doesn't match the plan: ${a.reason}`);
   }
   for (const a of v.accessories ?? []) if (a.answer === "no") problems.push(`accessory missing: ${a.item}`);
+  problems.push(...drift.soft);
   const scale = subjectScaleProblem(v.subjectHeightPct, opts.subjectMaxPct, opts.attempt);
   if (scale) problems.push(scale);
   // a wrong-coloured hero prop: soft on the first try, hard after (the retry said the colour)
@@ -327,16 +367,18 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
   const missing = [...(reply.accessories ?? []).filter((a) => a.answer === "no"), ...EXTRA_CHECKS.filter((k) => c[k]?.answer === "no").map((k) => ({ item: k, reason: c[k]!.reason }))];
   const props = objectCountProblems(reply.objects);
   const bodies = creatureProblems(reply.creatures);
-  const hard = (photographic && reply.medium !== "photograph") || !reply.mediumConsistent || reply.samePersonRepeated || no.some((k) => HARD.includes(k)) || props.hard.length > 0 || bodies.length > 0;
+  const drift = identityDriftProblems(reply.identityDrift);
+  const hard = (photographic && reply.medium !== "photograph") || !reply.mediumConsistent || reply.samePersonRepeated || no.some((k) => HARD.includes(k)) || props.hard.length > 0 || bodies.length > 0 || drift.hard.length > 0;
   const first = no[0];
-  const score: ContinuityScore = hard ? "red" : no.length || missing.length || props.soft.length ? "amber" : "green";
+  const score: ContinuityScore = hard ? "red" : no.length || missing.length || props.soft.length || drift.soft.length ? "amber" : "green";
   const reason = photographic && reply.medium !== "photograph" ? `looks like ${reply.medium.replace("_", " ")}, not a photograph · ${reply.reason}`
     : !reply.mediumConsistent ? `frames switch medium or style · ${reply.reason}`
     : bodies[0] ? bodies[0]
+    : drift.hard[0] ? drift.hard[0]
     : props.hard[0] && !first ? props.hard[0]
     : first ? `${LABEL[first]}: ${c[first].reason}` : missing[0] ? `missing ${missing[0].item}: ${missing[0].reason}` : reply.reason;
   const pts = (k: CheckName) => (c[k]?.answer === "no" ? 3 : 10);
-  const criteria: Criteria = { identity: pts("identity"), outfit: pts("outfit"), setting: pts("setting"), style: reply.mediumConsistent ? 10 : 3, realism: pts("photograph"), anatomy: pts("anatomy"), artifacts: pts("anatomy") };
+  const criteria: Criteria = { identity: drift.hard.length ? 0 : drift.soft.length ? 3 : pts("identity"), outfit: pts("outfit"), setting: pts("setting"), style: reply.mediumConsistent ? 10 : 3, realism: pts("photograph"), anatomy: pts("anatomy"), artifacts: pts("anatomy") };
   const size = c.cameraSize?.answer, act = c.action?.answer;
   return {
     score,
@@ -353,6 +395,7 @@ export function scoreShot(reply: ContinuityReply, opts: { photographic?: boolean
     ...(reply.subjectHeightPct !== undefined ? { subjectHeightPct: reply.subjectHeightPct } : {}),
     ...(reply.animals !== undefined ? { animals: reply.animals } : {}),
     ...(reply.creatures ? { creatures: reply.creatures } : {}),
+    ...(reply.identityDrift ? { identityDrift: reply.identityDrift } : {}),
     people: reply.people,
     samePersonRepeated: reply.samePersonRepeated,
     interior: reply.interior,

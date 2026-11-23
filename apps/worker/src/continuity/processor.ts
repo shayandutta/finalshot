@@ -1,5 +1,5 @@
 import { CLIP_CHECK_VERSION, CONTINUITY_PROMPT_VERSION, QuotaExceededError } from "@frameloop/llm";
-import { applyKeyframeCheck, judgedBy, type ClipResult, type ShotVerdict } from "@frameloop/shared";
+import { applyKeyframeCheck, FIRST_FRAME_MIN, judgedBy, type ClipResult, type ShotVerdict } from "@frameloop/shared";
 import { sha256 } from "@frameloop/shared/hash";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
@@ -8,7 +8,7 @@ import { extractFrames, keyframeSimilarity } from "../media/frames";
 import { judgeShot } from "./judge";
 import { loadReferences } from "./references";
 import { CLIP_FRAMES, clipFailed, clipJudgeInput } from "./clipCheck";
-import type { TakeCheck } from "./retake";
+import type { TakeAxes, TakeCheck } from "./retake";
 import { fullError } from "../generation/finalize";
 import { clipMotion } from "../media/motion";
 import { nearStillRule, type MotionPlanParams, type NearStillResult } from "./nearStill";
@@ -66,13 +66,15 @@ export async function checkClip(deps: Deps, args: { projectId: string; videoNode
 
   let verdict: ShotVerdict & { clip?: ClipResult };
   if (cached) {
-    const criteria = cached.criteria as unknown as ShotVerdict["criteria"] & { clip?: ClipResult };
+    const criteria = cached.criteria as unknown as ShotVerdict["criteria"] & { clip?: ClipResult; checks?: ShotVerdict["checks"]; identityDrift?: ShotVerdict["identityDrift"] };
     verdict = {
       score: cached.score, sameFace: cached.sameFace, outfitMatches: cached.outfitMatches, settingConsistent: cached.settingConsistent, reason: cached.reason,
       medium: (cached.medium ?? "photograph") as ShotVerdict["medium"], criteria,
       people: 1, samePersonRepeated: false, // not stored for clips; the keyframe gate checks them
       model: cached.judgeModel ?? undefined,
       ...(criteria?.clip ? { clip: criteria.clip } : {}),
+      ...(criteria?.checks ? { checks: criteria.checks } : {}),
+      ...(criteria?.identityDrift ? { identityDrift: criteria.identityDrift } : {}),
     };
   } else {
     const p = (n: { params: unknown }) => n.params as Record<string, string>;
@@ -112,6 +114,23 @@ export function clipJudgeRecord(c: ClipCheck) {
   };
 }
 
+/**
+ * B4: the five things best-of-2 compares, from one clip check (true = fine): motion (not near-still), artifacts (anatomy
+ * yes, no body problem over time), identity (no drift from the character sheet, identity not "no"), start state (the
+ * clip starts on its keyframe: first-frame match), action (the planned action). Pure.
+ */
+export function takeAxes(c: Pick<ClipCheck, "verdict" | "motion">): TakeAxes {
+  const v = c.verdict;
+  const first = (v.criteria as { firstFrame?: number } | undefined)?.firstFrame;
+  return {
+    motion: !c.motion?.fail && !c.motion?.flag,
+    artifacts: v.checks?.anatomy?.answer !== "no" && !(v.clip?.hard.length),
+    identity: v.checks?.identity?.answer !== "no" && !(v.identityDrift ?? []).some((d) => d.drift !== "none"),
+    startState: first === undefined || first >= FIRST_FRAME_MIN,
+    action: v.checks?.action?.answer !== "no",
+  };
+}
+
 /** What the CLIP_RETAKE rule needs from a clip check. */
 export function takeCheckOf(c: ClipCheck): TakeCheck {
   const v = c.verdict;
@@ -121,6 +140,7 @@ export function takeCheckOf(c: ClipCheck): TakeCheck {
   const reason = still && !clipFailed(v) ? c.motion!.reason! : v.reason;
   return {
     failed, score: still ? "red" : v.score, hard: clipHard + (v.score === "red" && clipHard === 0 ? 1 : 0) + still, soft: (v.clip?.soft.length ?? 0) + (c.motion?.flag ? 1 : 0), reason, judgedBy: c.judgedBy,
+    axes: takeAxes(c),
     ...(c.motion ? { flowMean: c.motion.flowMean, ...(c.motion.nearStill ? { nearStill: c.motion.fail ? "fail" as const : "flag" as const } : {}) } : {}),
   };
 }
@@ -187,6 +207,6 @@ export async function handleContinuity(deps: Deps, bull: BullJob<{ jobId: string
 export function stored(v: ShotVerdict & { clip?: ClipResult }) {
   // only real columns go to Prisma: accessories, objects, the clip check (and any other verdict extra) live in the
   // criteria JSON. (Ridge at Dawn, 2026-11-21: "Unknown argument `accessories`" lost 2 of 3 clip checks)
-  const { people: _p, samePersonRepeated: _s, model, checks, interior: _i, shotMatch: _m, accessories, objects, clip, ...rest } = v;
-  return { ...rest, criteria: { ...rest.criteria, ...(checks ? { checks } : {}), ...(accessories ? { accessories } : {}), ...(objects ? { objects } : {}), ...(clip ? { clip } : {}) } as never, judgeModel: model ?? null };
+  const { people: _p, samePersonRepeated: _s, model, checks, interior: _i, shotMatch: _m, accessories, objects, clip, identityDrift, ...rest } = v;
+  return { ...rest, criteria: { ...rest.criteria, ...(checks ? { checks } : {}), ...(accessories ? { accessories } : {}), ...(objects ? { objects } : {}), ...(clip ? { clip } : {}), ...(identityDrift ? { identityDrift } : {}) } as never, judgeModel: model ?? null };
 }

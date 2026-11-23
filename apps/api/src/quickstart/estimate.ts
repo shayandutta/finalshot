@@ -1,7 +1,7 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
-import { premiumVideoMode, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
-import { GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { heroTier, heroTierModel, premiumVideoMode, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
+import { bestOfShot, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
 import { filmUsdFromRates, spendRates, type VeoEstimate } from "./spendRates";
 
@@ -95,11 +95,23 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
   // counts only the clips left on Wan)
   if (family === "modal") {
     const veo = veoEstimate(plan);
-    const wanPlan = veo ? { ...plan, shots: plan.shots.filter((s) => !(veo.shots === "all" || veo.shots.has(s.id))) } : plan;
-    return { usd: Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, await spendRates(db), veo)), free: false, ...eta };
+    // B4: BEST_OF=2 makes the hero + big-move shots twice: the estimate counts the extra takes
+    const twice = bestOfShots(plan);
+    const wanShots = plan.shots.filter((s) => !(veo && (veo.shots === "all" || veo.shots.has(s.id))));
+    const wanPlan = { ...plan, shots: [...wanShots, ...wanShots.filter((s) => twice.has(s.id))] };
+    return { usd: Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, await spendRates(db), veo, twice)), free: false, ...eta };
   }
   const paid = family === "fal";
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
+}
+
+/** B4: the shots BEST_OF=2 makes twice (the resolved spec's hero flag or a Part 8 big move), same env as the worker. */
+export function bestOfShots(plan: ShotList, env: Record<string, string | undefined> = process.env): Set<string> {
+  const ids = new Set<string>();
+  for (const s of plan.shots) {
+    try { if (bestOfShot(env, resolveSpec(plan, s))) ids.add(s.id); } catch { /* an unresolvable shot gets one take */ }
+  }
+  return ids;
 }
 
 /**
@@ -109,7 +121,12 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
 export function veoEstimate(plan: ShotList, env: Record<string, string | undefined> = process.env): VeoEstimate | undefined {
   const mode = premiumVideoMode(env);
   if (mode === "off") return undefined;
-  const usdPerSec = veoCostUsd(env.VEO_MODEL || VEO_DEFAULT_MODEL, 1, env.VEO_RESOLUTION === "1080p" ? "1080p" : "720p", env.VEO_AUDIO === "1");
+  const base = { model: env.VEO_MODEL || VEO_DEFAULT_MODEL, resolution: env.VEO_RESOLUTION === "1080p" ? "1080p" as const : "720p" as const };
+  const usdPerSec = veoCostUsd(base.model, 1, base.resolution, env.VEO_AUDIO === "1");
+  // B5: HERO_TIER=full|full1080 prices the hero close-up at full Veo 3.1
+  const tier = heroTier(env);
+  const t = heroTierModel(tier, base);
+  const heroUsdPerSec = veoCostUsd(t.model, 1, t.resolution, env.VEO_AUDIO === "1");
   const heroIds = (): Set<string> => {
     const ids = new Set<string>();
     for (const s of plan.shots) {
@@ -117,5 +134,6 @@ export function veoEstimate(plan: ShotList, env: Record<string, string | undefin
     }
     return ids;
   };
-  return { shots: mode === "all" ? "all" : heroIds(), usdPerSec, durationSec: veoDurationSec };
+  const heroes = heroIds();
+  return { shots: mode === "all" ? "all" : heroes, usdPerSec, durationSec: veoDurationSec, ...(tier !== "fast" ? { hero: { ids: heroes, usdPerSec: heroUsdPerSec } } : {}) };
 }

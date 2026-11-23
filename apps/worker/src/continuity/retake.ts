@@ -11,7 +11,11 @@ export interface TakeCheck {
   /** mean flow (px/frame at 320 px) and the near-still outcome, kept in the job record's clipTakes */
   flowMean?: number;
   nearStill?: "fail" | "flag";
+  /** B4: the five things best-of-2 compares (true = fine): motion, artifacts, identity, start state, action match */
+  axes?: TakeAxes;
 }
+export type TakeAxes = Record<"motion" | "artifacts" | "identity" | "startState" | "action", boolean>;
+const axesFailed = (c: TakeCheck) => (c.axes ? Object.values(c.axes).filter((ok) => !ok).length : 0);
 
 export interface RetakeResult<T> {
   kept: T;
@@ -23,9 +27,12 @@ export interface RetakeResult<T> {
 }
 
 const RANK: Record<ContinuityScore, number> = { green: 0, amber: 1, red: 2 };
-/** The better of two failed takes: fewer hard problems, then the better score, then fewer soft ones; a tie keeps the first. */
+/**
+ * The better of two takes: fewer hard problems, then the better score, then fewer failed axes (motion, artifacts,
+ * identity, start state, action: B4), then fewer soft ones; a tie keeps the first.
+ */
 export function betterTake(a: TakeCheck, b: TakeCheck): 1 | 2 {
-  const key = (c: TakeCheck) => [c.hard, RANK[c.score], c.soft];
+  const key = (c: TakeCheck) => [c.hard, RANK[c.score], axesFailed(c), c.soft];
   const ka = key(a), kb = key(b);
   for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i]! <= kb[i]! ? 1 : 2;
   return 1;
@@ -45,4 +52,29 @@ export async function retakeOnce<T>(first: T, check: (take: T, n: 1 | 2) => Prom
   if (!c2 || !c2.failed) return { kept: second, keptTake: 2, retook: true, flagged: false, checks: [c1, c2] };
   const pick = betterTake(c1, c2);
   return { kept: pick === 1 ? first : second, keptTake: pick, retook: true, flagged: true, checks: [c1, c2] };
+}
+
+export interface BestOfResult<T> extends RetakeResult<T> {
+  /** the take not kept (stays selectable in Retake clip's side-by-side); undefined when the second take was not made */
+  other?: T;
+  otherTake?: 1 | 2;
+}
+
+/**
+ * B4 best-of-2 (BEST_OF=2, hero + big-move shots): a second take is ALWAYS made (another seed, same route), both are
+ * checked, the better one is kept (betterTake). Never a third take. A take the judge could not check is not compared:
+ * the checked one is kept unless it failed; neither checked -> the first. A second take the provider could not make
+ * (`second` returns the first) keeps the first. `flagged` = both takes failed their check.
+ */
+export async function bestOfTwo<T>(first: T, check: (take: T, n: 1 | 2) => Promise<TakeCheck | null>, second: () => Promise<T>): Promise<BestOfResult<T>> {
+  const c1 = await check(first, 1);
+  const t2 = await second();
+  if (t2 === first) return { kept: first, keptTake: 1, retook: false, flagged: !!c1?.failed, checks: [c1] };
+  const c2 = await check(t2, 2);
+  let pick: 1 | 2;
+  if (c1 && c2) pick = betterTake(c1, c2);
+  else if (c1) pick = c1.failed ? 2 : 1;
+  else if (c2) pick = c2.failed ? 1 : 2;
+  else pick = 1;
+  return { kept: pick === 1 ? first : t2, keptTake: pick, retook: true, flagged: !!c1?.failed && !!c2?.failed, checks: [c1, c2], other: pick === 1 ? t2 : first, otherTake: pick === 1 ? 2 : 1 };
 }

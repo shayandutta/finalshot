@@ -43,6 +43,7 @@ export interface JudgeInput {
   equipment?: boolean; // v18: no production equipment in frame (hard)
   heldObjects?: string[]; // v19: a hand visibly holds each (soft first try, hard after)
   wardrobeState?: string[]; // v19: "Name: hood up, glasses on" per person (soft first try, hard after)
+  identityLock?: string[]; // v24 (B3): main people to compare with their character sheets (a different person = hard)
 }
 
 /**
@@ -105,6 +106,7 @@ function judgeParts(input: JudgeInput) {
     equipment: input.equipment,
     heldObjects: input.heldObjects,
     wardrobeState: input.wardrobeState,
+    identityLock: input.identityLock,
   };
   return { images, prompt };
 }

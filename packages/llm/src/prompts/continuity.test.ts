@@ -73,7 +73,7 @@ describe("judge v13: lens (wide-angle distortion / low-angle close face)", () =>
 describe("judge v14: gaze at the pupils, hero objects counted, ground on wide keyframes, sameLight", () => {
   it("bumps the version (it is part of the cache key)", async () => {
     const { CONTINUITY_PROMPT_VERSION } = await import("./continuity");
-    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v23");
+    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v24");
     // v15: gaze from the image, not the plan (Red Door sh7: a plan said "embracing the view", the face stared into the lens)
     expect(CONTINUITY_SYSTEM).toMatch(/from the IMAGE, never from the plan/);
     // general wording only: no example from a regression case (doors) in the prompt
@@ -179,5 +179,15 @@ describe("judge v23 (batch 2, E): the surreal layer", () => {
     expect(CONTINUITY_SYSTEM).toMatch(/- surreal: for each element under SURREAL ELEMENTS/);
     expect(CONTINUITY_SYSTEM).toMatch(/an impossible element the plan does NOT declare/);
     expect(continuityPrompt({ action: "a", characters: [], frames: 1, surreal: ["a humpback whale: floats in the sky (huge)"] })).toContain('SURREAL ELEMENTS (declared by the plan: they are correct and never an unplanned animal, object or place; answer "surreal"): a humpback whale: floats in the sky (huge)');
+  });
+});
+
+describe("judge v24 (batch 3, B3): identity lock", () => {
+  it("lists the people to compare with their sheets and explains none / slight / different", async () => {
+    const { CONTINUITY_SYSTEM, continuityPrompt } = await import("./continuity");
+    expect(CONTINUITY_SYSTEM).toMatch(/IDENTITY LOCK \(only when IDENTITY LOCK is listed below\)/);
+    expect(CONTINUITY_SYSTEM).toMatch(/"different" \(a\s+stranger/);
+    expect(continuityPrompt({ action: "a", characters: [{ description: "Mira" }], frames: 5, identityLock: ["Mira, 30s"] })).toContain('IDENTITY LOCK (answer "identityDrift", one entry each, against their character reference images): Mira, 30s');
+    expect(continuityPrompt({ action: "a", characters: [], frames: 1 })).not.toContain("IDENTITY LOCK");
   });
 });

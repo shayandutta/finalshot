@@ -231,3 +231,35 @@ describe("judge v16 (Desert Sunset): animals and body counts", () => {
     expect(ContinuityReplySchema.safeParse(r({ creatures: [{ ...body(), heads: -1 }] })).success).toBe(false);
   });
 });
+
+describe("B3 identity lock (judge v24): main person vs the character sheet", () => {
+  it("one entry per person: views of one person count once, animals/props and sheets without an image are skipped", async () => {
+    const { identityLockFor } = await import("./continuity");
+    const desc = "Mira, 30s, short black bob, round glasses. Outfit: green raincoat";
+    expect(identityLockFor([
+      { params: { description: desc, kind: "person" }, image: 1 },
+      { params: { description: desc }, image: 1 }, // side view, same person
+      { params: { description: "A grey camel", kind: "animal" }, image: 1 },
+      { params: { description: "Arjun, 60s", kind: "person" } }, // no image yet
+    ])).toEqual(["Mira, 30s, short black bob, round glasses"]);
+  });
+
+  it("a different person is red (retake / redo); a slight drift is amber; none is green", async () => {
+    const { identityDriftProblems } = await import("./continuity");
+    const diff = scoreShot(r({ identityDrift: [{ item: "Mira", drift: "different", reason: "another face, long blond hair" }] }));
+    expect(diff.score).toBe("red");
+    expect(diff.reason).toMatch(/^identity drift: Mira is a different person/);
+    expect(diff.criteria.identity).toBe(0);
+    expect(scoreShot(r({ identityDrift: [{ item: "Mira", drift: "slight", reason: "hair longer" }] })).score).toBe("amber");
+    expect(scoreShot(r({ identityDrift: [{ item: "Mira", drift: "none", reason: "same face" }] })).score).toBe("green");
+    expect(identityDriftProblems([{ item: "Mira", drift: "slight", reason: "older" }]).soft[0]).toMatch(/^identity doesn't match the plan/);
+  });
+
+  it("keyframe gate: different = hard problem, slight = soft (regenerate), references are not judged on it", async () => {
+    const { keyframeGateProblems } = await import("./continuity");
+    const v = (drift: "slight" | "different") => scoreShot(r({ identityDrift: [{ item: "Mira", drift, reason: "jaw" }] }));
+    expect(keyframeGateProblems(v("different"), 1)).toContain("identity drift: Mira is a different person from the character sheet (jaw)");
+    expect(keyframeGateProblems(v("slight"), 1)).toEqual(["identity doesn't match the plan: Mira drifts from the character sheet (jaw)"]);
+    expect(keyframeGateProblems(v("different"), 1, { reference: "character" }).some((p) => p.startsWith("identity drift"))).toBe(false);
+  });
+});
