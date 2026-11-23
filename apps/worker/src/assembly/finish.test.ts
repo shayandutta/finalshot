@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import type { FilmFinisher } from "@frameloop/providers";
 import { ModalFinishAdapter } from "@frameloop/providers";
 import { assembleFilm } from "./assemble";
-import { clipTiming, filmSegments, finishEnabled, finishFilm, finishOptions, rawFilmKey } from "./finish";
+import { clipTiming, edlSegments, filmSegments, finishEnabled, finishFilm, finishOptions, placeLook, rawFilmKey, shotLook, withLooks } from "./finish";
 
 const run = promisify(execFile);
 
@@ -141,4 +141,34 @@ describe.skipIf(process.env.LIVE_TESTS !== "1" || !process.env.MODAL_FINISH_URL)
     expect(r.size).toEqual([1920, 1080]);
     expect(r.bytes.length).toBeGreaterThan(1000);
   }, 15 * 60_000);
+});
+
+describe("GRADE_V3: each place gets its own look", () => {
+  it("is off unless GRADE_V3=1", () => {
+    expect(finishOptions({}).gradeV3).toBeUndefined();
+    expect(finishOptions({ GRADE_V3: "1" }).gradeV3).toBe(true);
+  });
+  it("reads the look from the place's light and time of day", () => {
+    expect(placeLook("low golden sun raking across the dunes", "late afternoon")).toBe("golden");
+    expect(placeLook("warm lantern light", "night")).toBe("golden");
+    expect(placeLook("cool blue light after sunset", "dusk")).toBe("blue_dusk");
+    expect(placeLook("moonlight on the water")).toBe("blue_dusk");
+    expect(placeLook("soft flat light under a grey sky", "overcast morning")).toBe("overcast");
+    expect(placeLook("pink and cyan neon signs reflected in wet asphalt", "night")).toBe("neon_night");
+    expect(placeLook("bright midday sun")).toBe("neutral");
+    expect(placeLook(undefined, undefined)).toBe("neutral");
+  });
+  it("a shot's look comes from its spec (v2) or its older params", () => {
+    expect(shotLook({ spec: { light: "blue hour", time: "dusk" } })).toBe("blue_dusk");
+    expect(shotLook({ light: "candles on the table" })).toBe("golden");
+    expect(shotLook(null)).toBe("neutral");
+  });
+  it("segments carry their shot's look, in the EDL path and the plain stitch", () => {
+    const segs = withLooks(filmSegments([{ duration: 2, fps: 16 }, { duration: 1, fps: 16 }]), ["golden", "overcast"]);
+    expect(segs.map((s) => s.look)).toEqual(["golden", "overcast"]);
+    const edl = { entries: [{ shotId: "a", inSec: 0, outSec: 2 }, { shotId: "b", inSec: 0, outSec: 1 }] } as never;
+    const out = edlSegments(edl, new Map([["a", 16], ["b", 16]]), new Map([["a", "golden" as const], ["b", "blue_dusk" as const]]));
+    expect(out?.map((s) => s.look)).toEqual(["golden", "blue_dusk"]);
+    expect(edlSegments(edl, new Map([["a", 16], ["b", 16]]))?.every((s) => s.look === undefined)).toBe(true);
+  });
 });

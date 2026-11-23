@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import math  # noqa: E402
 
+import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
 import finish_core as fc  # noqa: E402
@@ -151,6 +152,61 @@ class Grain(unittest.TestCase):
         self.assertGreater((a.float() - 128).std().item(), 1)
         self.assertFalse(torch.equal(a[0], a[1]))  # changes every frame
         self.assertTrue(torch.equal(fc.add_grain(f, 0, "cpu"), f))
+
+
+class GradeV3(unittest.TestCase):
+    """GRADE_V3: black point kept, contrast kept, no global teal, a different look per place."""
+
+    def grey(self, lut, v):
+        n = lut.shape[0]
+        i = round(v * (n - 1))
+        return lut[i, i, i]
+
+    def test_black_stays_black_and_white_is_not_clipped_in_every_look(self):
+        for look in fc.PLACE_LOOKS:
+            lut = fc.build_lut_v3(look)
+            self.assertTrue(np.allclose(lut[0, 0, 0], 0, atol=1e-6), look)
+            self.assertGreater(float(lut[-1, -1, -1].mean()), 0.95, look)
+        # v2 lifted the blacks (the milky look); v3 must not
+        self.assertGreater(float(fc.build_lut(33)[0, 0, 0].mean()), 0.01)
+
+    def test_contrast_is_preserved(self):
+        lut = fc.build_lut_v3("neutral")
+        lo, hi = float(self.grey(lut, 0.25).mean()), float(self.grey(lut, 0.75).mean())
+        self.assertGreaterEqual(hi - lo, 0.5 * 0.98)  # the quarter-to-three-quarter spread is kept (or grows)
+        self.assertLess(float(self.grey(lut, 0.125).mean()), 0.125)  # low shadows are not lifted
+        v2 = fc.build_lut(33)
+        self.assertGreater(hi - lo, float(self.grey(v2, 0.75).mean() - self.grey(v2, 0.25).mean()) - 1e-6)
+
+    def test_neutral_has_no_teal_cast(self):
+        lut = fc.build_lut_v3("neutral")
+        for v in (0.06, 0.15, 0.3, 0.5, 0.8):
+            r, g, b = self.grey(lut, v)
+            self.assertAlmostEqual(float(r), float(b), places=5)
+            self.assertAlmostEqual(float(g), float(b), places=5)
+
+    def test_each_place_gets_its_own_look_and_blacks_stay_neutral(self):
+        golden, dusk = fc.build_lut_v3("golden"), fc.build_lut_v3("blue_dusk")
+        r, _, b = self.grey(golden, 0.5)
+        self.assertGreater(float(r - b), 0.03)
+        r, _, b = self.grey(dusk, 0.5)
+        self.assertGreater(float(b - r), 0.03)
+        for lut in (golden, dusk, fc.build_lut_v3("neon_night")):
+            r, g, b = self.grey(lut, 1 / 32)
+            self.assertLess(float(max(r, g, b) - min(r, g, b)), 0.004)  # near-black is not tinted
+        self.assertTrue(np.allclose(fc.build_lut_v3("nonsense"), fc.build_lut_v3("neutral")))
+
+    def test_segments_map_to_frame_ranges(self):
+        segs = [{"frames": 10, "look": "golden"}, {"frames": 5, "look": "blue_dusk"}, {"frames": 3}]
+        self.assertEqual(fc.segment_looks(segs, 18), [(0, 10, "golden"), (10, 15, "blue_dusk"), (15, 18, "neutral")])
+        self.assertEqual(fc.segment_looks(segs, 20), [(0, 20, "neutral")])  # mismatch: one neutral range
+        self.assertEqual(fc.segment_looks(None, 7), [(0, 7, "neutral")])
+
+    def test_apply_grade_v3_grades_each_segment_with_its_look(self):
+        frames = torch.full((4, 3, 2, 2), 128, dtype=torch.uint8)
+        out = fc.apply_grade_v3(frames, [{"frames": 2, "look": "golden"}, {"frames": 2, "look": "blue_dusk"}], torch.device("cpu"))
+        self.assertGreater(int(out[0, 0, 0, 0]), int(out[0, 2, 0, 0]))  # warm: red > blue
+        self.assertGreater(int(out[3, 2, 0, 0]), int(out[3, 0, 0, 0]))  # cool: blue > red
 
 
 if __name__ == "__main__":

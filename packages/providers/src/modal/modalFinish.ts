@@ -11,7 +11,11 @@ export interface FilmSegment {
   speed?: number;
   /** film frames into the shot where this segment starts (the part after a dissolve's overlap) */
   offset?: number;
+  /** GRADE_V3: this shot's place look (golden | blue_dusk | overcast | neon_night | neutral) */
+  look?: PlaceLook;
 }
+
+export type PlaceLook = "golden" | "blue_dusk" | "overcast" | "neon_night" | "neutral";
 
 export interface FinishResult {
   bytes: Buffer;
@@ -32,6 +36,8 @@ export interface FinishOptions {
   unsharp?: number;
   /** FINISH_MOTION_BLUR: RIFE to 48 fps, pairs blended to 24 fps (180-degree shutter), every source conformed */
   motionBlur?: boolean;
+  /** GRADE_V3: contrast-preserving grade, black point kept, one look per place (segments carry `look`) */
+  gradeV3?: boolean;
 }
 
 export interface FilmFinisher {
@@ -63,13 +69,14 @@ export class ModalFinishAdapter implements FilmFinisher {
   async finish(film: Buffer, segments: FilmSegment[], options: FinishOptions = {}): Promise<FinishResult> {
     const body = {
       video_b64: film.toString("base64"),
-      segments: segments.map((s) => ({ frames: s.frames, src_fps: s.srcFps, src_frames: s.srcFrames ?? null, ...(s.speed && s.speed !== 1 ? { speed: s.speed } : {}), ...(s.offset ? { offset: s.offset } : {}) })),
+      segments: segments.map((s) => ({ frames: s.frames, src_fps: s.srcFps, src_frames: s.srcFrames ?? null, ...(s.speed && s.speed !== 1 ? { speed: s.speed } : {}), ...(s.offset ? { offset: s.offset } : {}), ...(options.gradeV3 && s.look ? { look: s.look } : {}) })),
       short_edge: 1080,
       fps: 24,
       upscale: options.upscale ?? false,
       ...(options.upscaler ? { upscaler: options.upscaler } : {}),
       ...(options.unsharp ? { unsharp: options.unsharp } : {}),
       ...(options.motionBlur ? { motion_blur: true } : {}),
+      ...(options.gradeV3 ? { grade_v3: true } : {}),
     };
     const submit = () => modalCall(this.opts, "/submit", { method: "POST", body: JSON.stringify(body) });
     let submitted: Record<string, unknown>;

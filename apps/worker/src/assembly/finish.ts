@@ -1,4 +1,4 @@
-import { ModalFinishAdapter, NetworkDownError, type FilmFinisher, type FilmSegment, type FinishOptions } from "@frameloop/providers";
+import { ModalFinishAdapter, NetworkDownError, type FilmFinisher, type FilmSegment, type FinishOptions, type PlaceLook } from "@frameloop/providers";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -36,7 +36,35 @@ export function finishOptions(env: NodeJS.ProcessEnv): FinishOptions {
   const o: FinishOptions = env.FINISH_RESIZE_1080 === "1" ? { upscale: true, upscaler: "lanczos", unsharp: RESIZE_UNSHARP } : { upscale: false };
   // FINISH_MOTION_BLUR=1: RIFE to 48 fps, frame pairs blended to 24 fps (a 180-degree shutter); off until the look is approved
   if (env.FINISH_MOTION_BLUR === "1") o.motionBlur = true;
+  // GRADE_V3=1: contrast-preserving grade, black point kept, no global teal, one look per place; off until approved
+  if (env.GRADE_V3 === "1") o.gradeV3 = true;
   return o;
+}
+
+/**
+ * Grade v3: a place's look from its light and time of day (the plan's words). Order matters: neon first, clear blue
+ * cues (blue hour, after sunset, moonlight, cool light), then golden (sun low, fire, candles), then dusk/night, then
+ * overcast; anything else is neutral.
+ */
+export function placeLook(light?: string | null, time?: string | null): PlaceLook {
+  const t = `${light ?? ""} ${time ?? ""}`.toLowerCase();
+  if (/\bneon\b|\bcyberpunk\b|\bsigns? glow|\bled\b|nightclub|club light/.test(t)) return "neon_night";
+  if (/blue hour|after sunset|moon|\bcool\b|\bblue light/.test(t)) return "blue_dusk";
+  if (/golden|sunset|sunrise|\bdawn\b|late afternoon|low sun|\bcandle|lantern|firelight|\bfire\b|\bwarm\b|\bamber\b|tungsten/.test(t)) return "golden";
+  if (/\bdusk\b|blue hour|twilight|moon|\bnight\b|after dark|midnight/.test(t)) return "blue_dusk";
+  if (/overcast|cloudy|\bgr[ae]y sky|\bfog|\bmist|\brain|drizzle|diffuse|soft daylight|flat light/.test(t)) return "overcast";
+  return "neutral";
+}
+
+/** A shot video's place look, from its params (a v2 spec's light/time, else the older params.light). */
+export function shotLook(params: unknown): PlaceLook {
+  const p = (params ?? {}) as { spec?: { light?: string; time?: string }; light?: string; time?: string };
+  return placeLook(p.spec?.light ?? p.light, p.spec?.time ?? p.time);
+}
+
+/** Every segment of a shot gets that shot's look (an overlap takes the incoming shot's). Same length in and out. */
+export function withLooks(segments: FilmSegment[], looks: (PlaceLook | undefined)[]): FilmSegment[] {
+  return segments.map((s, i) => (looks[i] ? { ...s, look: looks[i] } : s));
 }
 
 /** Where the un-finished (raw) film is kept next to the finished one, so both can be compared. */
@@ -67,7 +95,7 @@ export function filmSegments(clips: { duration: number; fps: number; frames?: nu
  * shot. Full-clip segments did not sum to the cut film, so the finisher left the timing alone and the 16 fps clips
  * were never smoothed (Desert Sunset, 2026-11-22). null when an entry's clip fps is unknown.
  */
-export function edlSegments(edl: Edl, fpsByShot: Map<string, number>): FilmSegment[] | null {
+export function edlSegments(edl: Edl, fpsByShot: Map<string, number>, lookByShot?: Map<string, PlaceLook>): FilmSegment[] | null {
   // dissolves / whips / wipes overlap two shots (xfade): the film is shorter than the entries' sum. Each overlap is
   // its own segment (already 24 fps film frames, never interpolated across: two shots are on screen), and the shot
   // around it keeps its source timing through `offset` (film frames into the shot where its segment starts).
@@ -83,8 +111,9 @@ export function edlSegments(edl: Edl, fpsByShot: Map<string, number>): FilmSegme
     const ovIn = overlap[i]!, ovOut = overlap[i + 1] ?? 0;
     const own = frames[i]! - ovIn - ovOut;
     if (own < 1) return null; // transitions overlap each other: leave timing alone
-    if (ovIn) out.push({ frames: ovIn, srcFps: FILM.fps, srcFrames: ovIn });
-    out.push({ frames: own, srcFps: fps, srcFrames: Math.max(1, Math.round(sec * fps)), ...(speed ? { speed } : {}), ...(ovIn ? { offset: ovIn } : {}) });
+    const look = lookByShot?.get(e.shotId);
+    if (ovIn) out.push({ frames: ovIn, srcFps: FILM.fps, srcFrames: ovIn, ...(look ? { look } : {}) });
+    out.push({ frames: own, srcFps: fps, srcFrames: Math.max(1, Math.round(sec * fps)), ...(speed ? { speed } : {}), ...(ovIn ? { offset: ovIn } : {}), ...(look ? { look } : {}) });
   }
   return out;
 }
