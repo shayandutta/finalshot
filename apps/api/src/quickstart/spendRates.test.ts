@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import { computeRates, DEFAULT_RATES, filmUsdFromRates, JUDGE_CALLS_PER_SHOT, type LedgerLine } from "./spendRates";
+
+const L = (time: string, app: string, item: string, jobUsd: number | null, guardUsd: number | null = null): LedgerLine => ({ time, app, item, jobUsd, guardUsd });
+const plan = (shots: number, refs = 2) => ({ shots: Array.from({ length: shots }, () => ({})), characters: Array.from({ length: refs - 1 }, () => ({})), locations: [{}], subjects: [] }) as never;
+
+describe("film estimate from real ledger averages (Shayan 2026-11-23)", () => {
+  it("no data: every rate falls back to its constant and says so", () => {
+    const r = computeRates([], { images: [], clips: [] });
+    expect(r).toMatchObject({ ...DEFAULT_RATES });
+    expect(Object.values(r.basis).every((b) => b === "default")).toBe(true);
+    // 6 shots, 2 refs: plan + 8 images + 1 cold + 5 warm + judge
+    const want = 0.05 + 8 * 0.006 + 0.45 + 5 * 0.154 + (6 * JUDGE_CALLS_PER_SHOT + 2) * 0.002;
+    expect(filmUsdFromRates(plan(6), r)).toBeCloseTo(want, 4);
+    expect(filmUsdFromRates(plan(6), r)).toBeGreaterThan(1.05); // the old estimate was too low
+  });
+  it("ledger: judge calls = Vertex continuity lines; plans = planner calls grouped by 15 min gaps; guard factor from video lines", () => {
+    const lines = [
+      L("2026-11-22T10:00:00Z", "vertex", "continuity (gemini-3.5-flash, 1 in / 1 out tokens)", 0.004),
+      L("2026-11-22T10:01:00Z", "vertex", "continuity (gemini-3.5-flash)", 0.002),
+      L("2026-11-22T10:02:00Z", "vertex", "shotlist (gemini-3.5-flash)", 0.03),
+      L("2026-11-22T10:05:00Z", "anthropic", "shotlist (claude-sonnet-5-5)", 0.02),
+      L("2026-11-22T12:00:00Z", "vertex", "story (gemini-3.5-flash)", 0.01),
+      L("2026-11-22T12:00:00Z", "frameloop-video", "film", 0.6, 0.9),
+      L("2026-11-22T13:00:00Z", "frameloop-video", "film 2", 0.4, 0.6),
+      L("2026-11-22T13:00:00Z", "frameloop-video", "deploy", null, 0.03),
+    ];
+    const t = (m: number) => new Date(Date.UTC(2026, 10, 22, 10, m));
+    const r = computeRates(lines, { images: [0.01, 0.02], clips: [{ projectId: "a", usd: 0.4, finishedAt: t(1) }, { projectId: "a", usd: 0.1, finishedAt: t(2) }, { projectId: "a", usd: 0.2, finishedAt: t(3) }, { projectId: "b", usd: 0.6, finishedAt: t(4) }] });
+    expect(r.judgeCallUsd).toBeCloseTo(0.003, 6);
+    expect(r.planUsd).toBeCloseTo((0.05 + 0.01) / 2, 6);
+    expect(r.guardFactor).toBeCloseTo(1.5, 6);
+    expect(r.keyframeUsd).toBeCloseTo(0.015 * 1.5, 6); // medians
+    expect(r.clipColdUsd).toBeCloseTo(0.5 * 1.5, 6);
+    expect(r.clipWarmUsd).toBeCloseTo(0.15 * 1.5, 6);
+    expect(r.basis).toEqual({ guard: "ledger", judge: "ledger", plan: "ledger", keyframe: "jobs", clipCold: "jobs", clipWarm: "jobs" });
+    expect(r.samples).toMatchObject({ judge: 2, plan: 2, clipCold: 2, clipWarm: 2 });
+  });
+});
