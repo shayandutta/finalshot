@@ -19,10 +19,15 @@ export const SPEC_FACINGS = ["toward", "away", "left", "right", "three_quarter"]
 export type SpecFacing = (typeof SPEC_FACINGS)[number];
 export const HEADROOMS = ["tight", "normal", "generous"] as const;
 export const CAMERA_HEIGHTS = ["ground", "knee", "waist", "eye", "high", "overhead"] as const;
-/** Camera-move presets; WAN_MOVE is the wording Wan gets for each one. */
-export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan_right", "tilt_up", "tilt_down", "tracking", "orbit", "handheld", "crane_up", "drone"] as const;
+/**
+ * Camera-move presets (Part 8 kinetic camera library); WAN_MOVE is the wording Wan gets for each one. The first 12 are
+ * the Part B presets (their wording is unchanged, so older plans compile to the same prompts); tracking and drone stay
+ * for older plans. CAMERA_LIBRARY says which ENGINE makes each move.
+ */
+export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan_right", "tilt_up", "tilt_down", "tracking", "orbit", "handheld", "crane_up", "drone",
+  "crane_down", "fpv", "crash_zoom_in", "crash_zoom_out", "dolly_zoom", "whip_pan", "hyperlapse", "head_tracking", "bullet_time"] as const;
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
-export const PLAN_STYLES = ["default", "calm_wide"] as const;
+export const PLAN_STYLES = ["default", "calm_wide", "social"] as const;
 export type PlanStyle = (typeof PLAN_STYLES)[number];
 /** Part 2: where the horizon sits in the frame (composition varies it across a motif). */
 export const HORIZONS = ["low", "middle", "high"] as const;
@@ -43,21 +48,119 @@ export const SMALL_SUBJECT_MAX_PCT = 20;
 /** Part 2 rhythm: on-screen lengths are whole half-seconds (a flash burst is 0.5 s, cut from a longer clip). */
 export const FLASH_SEC = 0.5;
 
-/** The mapping table: preset -> Wan-friendly wording (plain, physical, one move, positive phrasing). */
-export const WAN_MOVE: Record<CameraPreset, string> = {
-  static: "Static locked-off camera on a tripod, the frame does not move",
-  push_in: "The camera pushes in slowly and steadily toward the subject",
-  pull_out: "The camera pulls back slowly and steadily, revealing more of the place",
-  pan_left: "The camera pans slowly to the left",
-  pan_right: "The camera pans slowly to the right",
-  tilt_up: "The camera tilts slowly upward",
-  tilt_down: "The camera tilts slowly downward",
-  tracking: "The camera tracks smoothly alongside the subject at the same pace",
-  orbit: "The camera orbits slowly around the subject",
-  handheld: "Handheld camera with a slight natural sway",
-  crane_up: "The camera rises slowly on a crane",
-  drone: "Aerial drone shot, flying slowly and steadily",
+/**
+ * Part 8: which engine makes a camera move.
+ * - POST: the editor, free (ffmpeg on the cut clip): crash zoom in/out, dolly-zoom feel, handheld shake, whip pan (the
+ *   Part 3 transition), hyperlapse (the Part 2 speed change). The clip itself is generated with `base`'s wording.
+ * - WAN_CAM: the generation moves the camera: Wan2.2-Fun-Camera-Control when it is deployed (`wanCam` = the VideoX-Fun
+ *   pose code, modal/wan_camera.py CAMERA_CODES), until then the camera words in the Wan prompt (WAN_MOVE).
+ * - PREMIUM: hero shot only, a premium video route (FPV, orbit, bullet time; Veo) that is OFF until Shayan approves a
+ *   price; until then the Wan words (premiumRoute).
+ * big = a "big" move: at most one per 10 s of film, on the emotional peak (checkCameraMoves).
+ */
+export const CAMERA_ENGINES = ["POST", "WAN_CAM", "PREMIUM"] as const;
+export type CameraEngine = (typeof CAMERA_ENGINES)[number];
+export interface CameraPresetInfo {
+  name: string;
+  engine: CameraEngine;
+  /** the Wan prompt's camera words for this move */
+  wan: string;
+  big?: boolean;
+  /** WAN_CAM: the VideoX-Fun pose file (null = no camera-control preset: always the words) */
+  wanCam?: string | null;
+  /** POST: the move the clip is generated with when this is the shot's only move */
+  base?: CameraPreset;
+}
+const STATIC_WORDS = "Static locked-off camera on a tripod, the frame does not move";
+const PUSH_WORDS = "The camera pushes in slowly and steadily toward the subject";
+export const CAMERA_LIBRARY: Record<CameraPreset, CameraPresetInfo> = {
+  static: { name: "Static", engine: "WAN_CAM", wan: STATIC_WORDS, wanCam: "STATIC" },
+  push_in: { name: "Push in", engine: "WAN_CAM", wan: PUSH_WORDS, wanCam: "Zoom_In" },
+  pull_out: { name: "Pull out", engine: "WAN_CAM", wan: "The camera pulls back slowly and steadily, revealing more of the place", wanCam: "Zoom_Out" },
+  pan_left: { name: "Pan left", engine: "WAN_CAM", wan: "The camera pans slowly to the left", wanCam: "Pan_Left" },
+  pan_right: { name: "Pan right", engine: "WAN_CAM", wan: "The camera pans slowly to the right", wanCam: "Pan_Right" },
+  tilt_up: { name: "Tilt up", engine: "WAN_CAM", wan: "The camera tilts slowly upward", wanCam: "Pan_Up" },
+  tilt_down: { name: "Tilt down", engine: "WAN_CAM", wan: "The camera tilts slowly downward", wanCam: "Pan_Down" },
+  tracking: { name: "Tracking", engine: "WAN_CAM", wan: "The camera tracks smoothly alongside the subject at the same pace", wanCam: null },
+  orbit: { name: "Orbit", engine: "PREMIUM", wan: "The camera orbits slowly around the subject" },
+  handheld: { name: "Handheld", engine: "POST", wan: "Handheld camera with a slight natural sway", base: "handheld" },
+  crane_up: { name: "Crane up", engine: "WAN_CAM", wan: "The camera rises slowly on a crane", wanCam: "Pan_Up" },
+  drone: { name: "Drone", engine: "WAN_CAM", wan: "Aerial drone shot, flying slowly and steadily", wanCam: null },
+  crane_down: { name: "Crane down", engine: "WAN_CAM", wan: "The camera lowers slowly on a crane", wanCam: "Pan_Down" },
+  fpv: { name: "FPV flight", engine: "PREMIUM", big: true, wan: "First-person drone flight, the camera flies fast and low through the scene, banking smoothly" },
+  crash_zoom_in: { name: "Crash zoom in", engine: "POST", big: true, wan: STATIC_WORDS, base: "static" },
+  crash_zoom_out: { name: "Crash zoom out", engine: "POST", big: true, wan: STATIC_WORDS, base: "static" },
+  dolly_zoom: { name: "Dolly zoom", engine: "POST", big: true, wan: PUSH_WORDS, base: "push_in" },
+  whip_pan: { name: "Whip pan", engine: "POST", wan: STATIC_WORDS, base: "static" },
+  hyperlapse: { name: "Hyperlapse", engine: "POST", wan: "Time-lapse: the camera glides slowly and steadily forward while clouds, light and people move fast", base: "hyperlapse" },
+  head_tracking: { name: "Head tracking", engine: "WAN_CAM", wan: "The camera follows the subject's head closely, keeping the face steady in the frame as they move", wanCam: null },
+  bullet_time: { name: "Bullet time", engine: "PREMIUM", big: true, wan: "Bullet time: the moment almost freezes while the camera arcs slowly around the subject" },
 };
+/** The mapping table: preset -> Wan-friendly wording (plain, physical, one move, positive phrasing). */
+export const WAN_MOVE = Object.fromEntries(CAMERA_PRESETS.map((p) => [p, CAMERA_LIBRARY[p].wan])) as Record<CameraPreset, string>;
+/** The big moves (restraint: at most one per 10 s of film). */
+export const BIG_MOVES = CAMERA_PRESETS.filter((p) => CAMERA_LIBRARY[p].big);
+export const isBigMove = (p: CameraPreset | undefined) => !!p && !!CAMERA_LIBRARY[p].big;
+/** Restraint (Part 8): one big move per this many seconds of film. */
+export const BIG_MOVE_EVERY_SEC = 10;
+/** POST moves the editor applies to the clip itself (whip pan and hyperlapse reuse the transition and the speed change). */
+export const POST_CAMERA = ["crash_zoom_in", "crash_zoom_out", "dolly_zoom", "handheld"] as const;
+export type PostCamera = (typeof POST_CAMERA)[number];
+export const isPostCamera = (p: string | undefined): p is PostCamera => (POST_CAMERA as readonly string[]).includes(p ?? "");
+/** Hyperlapse = the Part 2 speed change at this speed (when the shot sets none). */
+export const HYPERLAPSE_SPEED = 2;
+
+/**
+ * Compound moves (Part 8): up to 2 presets per shot when the engines allow: one generation move (WAN_CAM or PREMIUM)
+ * plus one POST move (e.g. push_in + crash_zoom_in at the end), never two of the same side, never two big moves,
+ * never "static" as one of two. Returns why not, or null.
+ */
+export function compoundProblem(a: CameraPreset, b: CameraPreset): string | null {
+  if (a === b) return `the same move twice ("${a}")`;
+  if (a === "static" || b === "static") return `"static" cannot be combined with another move`;
+  const post = (p: CameraPreset) => CAMERA_LIBRARY[p].engine === "POST";
+  if (post(a) === post(b)) return post(a) ? `two editor (POST) moves ("${a}" + "${b}"); one per shot` : `two generation moves ("${a}" + "${b}"); the camera makes one move per clip`;
+  if (isBigMove(a) && isBigMove(b)) return `two big moves ("${a}" + "${b}"); one per shot`;
+  return null;
+}
+
+/**
+ * The moves a shot's clip is GENERATED with and the moves the editor adds. Pure. A POST move alone is generated with its
+ * base wording (a crash zoom from a locked-off clip, a dolly zoom from a push-in).
+ */
+export function cameraSplit(spec: Pick<ResolvedSpec, "move" | "move2">): { generate: CameraPreset; post: CameraPreset[] } {
+  const moves = [spec.move, ...(spec.move2 ? [spec.move2] : [])];
+  const gen = moves.find((m) => CAMERA_LIBRARY[m].engine !== "POST");
+  const post = moves.filter((m) => CAMERA_LIBRARY[m].engine === "POST");
+  return { generate: gen ?? CAMERA_LIBRARY[post[0]!].base ?? "static", post };
+}
+
+/** Wan2.2-Fun-Camera-Control is used only with WAN_CAMERA=1 (NOT deployed yet: modal/wan_camera.py is a test app). */
+export const wanCameraOn = (env: Record<string, string | undefined>) => env.WAN_CAMERA === "1";
+/**
+ * How the generation makes a shot's camera move: the camera-control pose code when the model is on and the move has
+ * one, else the camera words in the Wan prompt. Pure.
+ */
+export function generationCamera(spec: Pick<ResolvedSpec, "move" | "move2">, env: Record<string, string | undefined>): { mode: "camera_control"; preset: CameraPreset; code: string } | { mode: "words"; preset: CameraPreset; words: string } {
+  const { generate } = cameraSplit(spec);
+  const code = CAMERA_LIBRARY[generate].wanCam;
+  if (wanCameraOn(env) && CAMERA_LIBRARY[generate].engine === "WAN_CAM" && code) return { mode: "camera_control", preset: generate, code };
+  return { mode: "words", preset: generate, words: WAN_MOVE[generate] };
+}
+
+/**
+ * PREMIUM camera route (stub): FPV / orbit / bullet time on the HERO shot only, through a premium video model (Veo),
+ * only with PREMIUM_CAMERA=1 AND Shayan's approval of the price for this film. Off otherwise: the shot is generated on
+ * Wan with the move's words. Pure; nothing calls a premium provider yet.
+ */
+export function premiumRoute(spec: Pick<ResolvedSpec, "move" | "move2" | "hero">, opts: { env: Record<string, string | undefined>; approved?: boolean }): { route: "premium"; preset: CameraPreset } | { route: "wan"; reason?: string } {
+  const p = [spec.move, spec.move2].find((m) => m && CAMERA_LIBRARY[m].engine === "PREMIUM");
+  if (!p) return { route: "wan" };
+  if (!spec.hero) return { route: "wan", reason: `${p}: premium moves are for the hero shot only; generated on Wan with camera words` };
+  if (opts.env.PREMIUM_CAMERA !== "1") return { route: "wan", reason: `${p}: the premium camera route is off (PREMIUM_CAMERA); generated on Wan with camera words` };
+  if (!opts.approved) return { route: "wan", reason: `${p}: the premium camera route needs an approved price for this film; generated on Wan with camera words` };
+  return { route: "premium", preset: p };
+}
 
 export const SIZE_WORDS: Record<ShotSize, string> = {
   extreme_wide: "an extreme wide shot", wide: "a wide shot", medium_wide: "a medium-wide shot (head to knees)",
@@ -74,6 +177,8 @@ export const ShotSpecSchema = z.object({
   facing: z.enum(SPEC_FACINGS).optional(),
   headroom: z.enum(HEADROOMS).optional(),
   move: z.enum(CAMERA_PRESETS).optional(),
+  // Part 8 compound move: a second preset on the other engine (a generation move + an editor move; compoundProblem)
+  move2: z.enum(CAMERA_PRESETS).optional(),
   time: z.string().max(80).optional(), // time of day; default: the place's light line
   lightChange: z.string().max(200).optional(), // how the light differs from the previous shot / moves during this one
   actionStart: z.string().max(400).optional(), // the state at the first instant (default firstFrame)
@@ -133,6 +238,7 @@ export const ResolvedSpecSchema = z.object({
   facing: z.enum(SPEC_FACINGS),
   headroom: z.enum(HEADROOMS),
   move: z.enum(CAMERA_PRESETS),
+  move2: z.enum(CAMERA_PRESETS).optional(), // Part 8 compound move (set only when the plan has one)
   moveText: z.string().optional(), // the user's own camera words: they win over the preset wording
   framingText: z.string().optional(),
   actionStart: z.string(),
@@ -420,6 +526,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     facing,
     headroom: pick("headroom", undefined, s.headroom, size === "close" || size === "extreme_close" ? "tight" : isWideSize(size) && size !== "medium_wide" ? "generous" : "normal"),
     move: pick("move", undefined, s.move, presetFor(shot.cameraMove, shot.direction)),
+    ...(s.move2 ? { move2: s.move2 } : {}),
     ...(shot.cameraMoveText ? { moveText: shot.cameraMoveText } : {}),
     ...(shot.framingText ? { framingText: shot.framingText } : {}),
     actionStart,
@@ -584,6 +691,62 @@ export function checkTransitions(list: PlanLike): string[] {
       if (!end) errors.push(`shot ${a.id} pushes through into ${b.id}: name the object the camera pushes into in "spec.actionEnd" (it fills the frame)`);
     }
   }
+  return errors;
+}
+
+/**
+ * Part 8 camera checks (the planner's repair loop):
+ * - a compound move (spec.move2) pairs a generation move with an editor move (compoundProblem);
+ * - restraint: at most one BIG move (crash zoom, dolly zoom, FPV, bullet time) per 10 s of film, and two big moves at
+ *   least 10 s apart (shot start times from the planned lengths; on-screen cutSec counts). A move the user set on the
+ *   card is never reported (the edit lock).
+ */
+export function checkCameraMoves(list: PlanLike): string[] {
+  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  const errors: string[] = [];
+  const user = (s: Shot, f: string) => !!s.spec?.userFields?.includes(f);
+  for (const s of shots) {
+    const a = s.spec?.move, b = s.spec?.move2;
+    if (!b) continue;
+    const why = compoundProblem(a ?? "static", b);
+    if (why && !user(s, "move2")) errors.push(`shot ${s.id} combines "spec.move" "${a ?? "static"}" with "spec.move2" "${b}": ${why}. A compound move is one camera move (push_in, pan, tilt, crane, orbit ...) plus one editor move (crash_zoom_in/out, dolly_zoom, handheld, whip_pan, hyperlapse); remove "spec.move2" or change it`);
+  }
+  let at = 0;
+  const big: { shot: Shot; sec: number; move: CameraPreset; locked: boolean }[] = [];
+  for (const s of shots) {
+    const m = [s.spec?.move, s.spec?.move2].find((x) => isBigMove(x));
+    if (m) big.push({ shot: s, sec: at, move: m, locked: user(s, s.spec?.move === m ? "move" : "move2") });
+    at += s.spec?.cutSec ?? s.durationSec;
+  }
+  const allowed = Math.max(1, Math.floor(at / BIG_MOVE_EVERY_SEC));
+  if (big.length > allowed && big.some((x) => !x.locked)) {
+    errors.push(`the film has ${big.length} big camera moves (${big.map((x) => `${x.shot.id} ${x.move}`).join(", ")}) in ${Math.round(at)} s; at most ${allowed} (one per ${BIG_MOVE_EVERY_SEC} s): keep the one on the emotional peak and give the others a calm move (static, push_in, pan)`);
+    return errors;
+  }
+  for (let i = 1; i < big.length; i++) {
+    const p = big[i - 1]!, q = big[i]!;
+    if (q.sec - p.sec < BIG_MOVE_EVERY_SEC && !(p.locked && q.locked)) errors.push(`shots ${p.shot.id} (${p.move}) and ${q.shot.id} (${q.move}) put two big camera moves ${Math.round((q.sec - p.sec) * 10) / 10} s apart; big moves are at least ${BIG_MOVE_EVERY_SEC} s apart: keep the one on the emotional peak and give the other a calm move`);
+  }
+  return errors;
+}
+
+/** Part 8 social format: vertical, at most this long, a hook within the first 2 s. */
+export const SOCIAL_MAX_SEC = 35;
+export const SOCIAL_HOOK_SEC = 2;
+/**
+ * The social format's checks (style "social"): a hook in the first 2 s (a cold open, or shot 1 cut to 2 s or less:
+ * a pattern interrupt), text overlays only on shots of the plan, at most 35 s (when lengths are set).
+ */
+export function checkSocial(list: PlanLike & Partial<Pick<ShotList, "coldOpen" | "overlays">>, opts: { durations?: boolean } = {}): string[] {
+  if (list.style !== "social") return [];
+  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  const errors: string[] = [];
+  const first = shots[0];
+  if (first && !list.coldOpen && !((first.spec?.cutSec ?? Infinity) <= SOCIAL_HOOK_SEC)) errors.push(`social format: hook the viewer in the first ${SOCIAL_HOOK_SEC} s: give shot ${first.id} "spec.cutSec" of ${SOCIAL_HOOK_SEC} or less (a striking pattern-interrupt image), or set "coldOpen" to a later, striking shot`);
+  const ids = new Set(shots.map((s) => s.id));
+  for (const o of list.overlays ?? []) if (!ids.has(o.shotId)) errors.push(`"overlays" names shot "${o.shotId}", which is not a shot id; put the text on a shot of the plan or remove it`);
+  const total = shots.reduce((t, s) => t + (s.spec?.cutSec ?? s.durationSec), 0);
+  if (opts.durations !== false && total > SOCIAL_MAX_SEC) errors.push(`social format: the film is ${total} s; at most ${SOCIAL_MAX_SEC} s`);
   return errors;
 }
 

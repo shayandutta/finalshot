@@ -22,6 +22,9 @@ const ROLE_NOTE: Record<VideoRole, string> = {
   motion: "Copies the camera move of each shot",
 };
 
+/** The planner styles the composer offers (Part B calm wide, Part 8 social). */
+export type PlanStyleChoice = "default" | "calm_wide" | "social";
+
 export interface ComposerHandle { focus: () => void; fill: (text: string) => void }
 
 /** A select that looks like a pill (native select underneath: keyboard + screen readers just work). */
@@ -47,7 +50,7 @@ function Pill({ icon, label, value, options, disabled, onChange }: {
 export const Composer = forwardRef<ComposerHandle, {
   hero: boolean; disabled: boolean; aspect: string; duration: number; videoModel: string; lockSettings?: boolean;
   inputKind?: "idea" | "script"; onInputKind?: (k: "idea" | "script") => void;
-  planStyle?: "default" | "calm_wide"; onPlanStyle?: (s: "default" | "calm_wide") => void;
+  planStyle?: PlanStyleChoice; onPlanStyle?: (s: PlanStyleChoice) => void;
   concepts?: boolean; onConcepts?: (on: boolean) => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
   onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }) => Promise<void>;
@@ -185,8 +188,9 @@ export const Composer = forwardRef<ComposerHandle, {
             )}
             {hero && onPlanStyle && (
               // Part B planner style: calm wide = fewer, longer, mostly wide locked-off shots and one close-up
-              <Pill icon={<Crop size={14} aria-hidden />} label="Style" value={planStyle} onChange={(v) => onPlanStyle(v as "default" | "calm_wide")}
-                options={[{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }]} />
+              // Part 8 social: vertical 9:16, at most 35 s, a hook in the first 2 s, text overlays
+              <Pill icon={<Crop size={14} aria-hidden />} label="Style" value={planStyle} onChange={(v) => onPlanStyle(v as PlanStyleChoice)}
+                options={[{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }, { value: "social", label: "Social", title: "Vertical 9:16, up to 35 s, a hook in the first 2 s, text on screen" }]} />
             )}
             {hero && onConcepts && (
               // Part 1 Creative Director: 3 concepts first, you pick one (Idea: on by default; Script: an optional layer, off)

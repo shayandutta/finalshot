@@ -1,3 +1,6 @@
+import { CAMERA_LIBRARY, HYPERLAPSE_SPEED, isPostCamera, type CameraPreset } from "@frameloop/shared";
+import { cameraTiming, seedOf, type EntryCamera } from "./camera";
+
 /**
  * Editor pass (docs/EDITOR_PASS.md, approved with changes 2026-11-22): the edit decision list (EDL)
  * and the pure logic behind it. Code builds the EDL from the plan and from measurements; no LLM call,
@@ -22,13 +25,19 @@ export interface EdlEntry {
   silence?: boolean; // a silence beat: no sound under this entry
   wipe?: WipeStyle; // object_wipe: which template
   card?: { text?: string }; // end_card: its one line
+  // Part 8 (optional)
+  camera?: EntryCamera; // an editor camera move on this entry (crash zoom, dolly-zoom feel, handheld)
+  overlay?: { text: string }; // a text overlay over this entry (social format)
 }
+/** Part 8 sound sync: where a big camera move peaks, in film seconds (Part 5 music snaps its hits to these). */
+export interface CameraPeak { shotId: string; move: CameraPreset; filmSec: number }
 export interface Edl {
   entries: EdlEntry[];
   fadeOutSec: number;
   look: { heroShotId: string; grade: string; grain: number; letterbox?: "2.39:1"; match?: number };
   plannedSec?: number; // the planned total (sum of the planned shot lengths)
   filmSec?: number; // the cut's length (frames / 24): within ±TOTAL_TOLERANCE_SEC of plannedSec
+  peaks?: CameraPeak[]; // Part 8: big-move peaks in film time (set only when the film has a big move)
 }
 
 /** Wan clips are 81 frames at 16 fps (5 s); shots are <= 4 s so every clip keeps a 1 s handle (§2, revised). */
@@ -147,6 +156,7 @@ export interface ShotPlan {
   silence?: boolean; // Part 2: a silence beat
   transitionOut?: Transition; // Part 3: how this shot hands over to the next one
   wipe?: WipeStyle;
+  camera?: CameraPreset[]; // Part 8: the shot's camera moves (spec.move + spec.move2); the editor makes the POST ones
 }
 
 /**
@@ -250,10 +260,26 @@ export interface EdlOptions {
   endCard?: { text?: string; sec?: number };
   /** morph bridges (generated A-last-frame -> B-first-frame clips), by the shot they follow: clip index + length */
   bridges?: Map<string, { clip: number; sec: number }>;
+  /** Part 8 social format: text lines over shots (by plan id) */
+  overlays?: { shotId: string; text: string }[];
+}
+
+/**
+ * Part 8: a shot's camera moves as the editor sees them. Whip pan = the Part 3 whip-pan transition out of the shot
+ * (unless it sets another); hyperlapse = the Part 2 speed change at x2 (unless it sets a speed). Pure.
+ */
+export function withCameraMoves<T extends Pick<ShotPlan, "camera" | "transitionOut" | "speed">>(s: T): T {
+  const c = s.camera ?? [];
+  return {
+    ...s,
+    ...(c.includes("whip_pan") && !s.transitionOut ? { transitionOut: "whip_pan" as const } : {}),
+    ...(c.includes("hyperlapse") && s.speed === undefined ? { speed: HYPERLAPSE_SPEED } : {}),
+  };
 }
 
 /** Build the EDL: lengths from the plan, windows from the measurements, cuts from the plan (§2-§5, Parts 2 + 3). */
-export function buildEdl(shots: (ShotPlan & { measure: ClipMeasure })[], look: Partial<Edl["look"]> = {}, opts: EdlOptions = {}): Edl {
+export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: Partial<Edl["look"]> = {}, opts: EdlOptions = {}): Edl {
+  const shots = input.map(withCameraMoves);
   const L = shotLengths(shots);
   const entries: EdlEntry[] = [];
   let extraSec = 0;
@@ -280,8 +306,13 @@ export function buildEdl(shots: (ShotPlan & { measure: ClipMeasure })[], look: P
     const why = [w.reason, i === L.heroIndex ? "hero shot" : "", cutIn === "dissolve" ? "time passes: dissolve" : cutIn === "whip_pan" ? "whip pan" : cutIn === "object_wipe" ? `object wipe (${shots[i - 1]!.wipe ?? "page"})` : "",
       s.cutSec !== undefined ? `planned cut ${s.cutSec} s` : "", speed ? `speed x${speed}` : "", s.silence ? "silence beat" : "",
       i > 0 && shots[i - 1]!.transitionOut === "morph" && !bridged ? "morph bridge not made (Wan first-last-frame NOT deployed): hard cut" : ""].filter(Boolean).join("; ");
-    entries.push({ shotId: s.id, ...(cold > 0 || opts.bridges?.size ? { clip: i } : {}), inSec, outSec, cutIn, ...(cutInSec ? { cutInSec } : {}), reason: why, score: round(w.score, 3),
-      ...(speed ? { speed } : {}), ...(s.silence ? { silence: true } : {}), ...(cutIn === "object_wipe" ? { wipe: shots[i - 1]!.wipe ?? "page" } : {}) });
+    // Part 8: the editor's camera move (one per shot), timed on the shot's on-screen length
+    const post = s.camera?.find(isPostCamera);
+    const camera = post ? cameraTiming(post, L.frames[i]! / FILM_FPS, post === "handheld" ? seedOf(s.id) : undefined) : undefined;
+    const overlay = opts.overlays?.find((o) => o.shotId === s.id);
+    entries.push({ shotId: s.id, ...(cold > 0 || opts.bridges?.size ? { clip: i } : {}), inSec, outSec, cutIn, ...(cutInSec ? { cutInSec } : {}), reason: [why, post ? `camera: ${post} (editor)` : ""].filter(Boolean).join("; "), score: round(w.score, 3),
+      ...(speed ? { speed } : {}), ...(s.silence ? { silence: true } : {}), ...(cutIn === "object_wipe" ? { wipe: shots[i - 1]!.wipe ?? "page" } : {}),
+      ...(camera ? { camera } : {}), ...(overlay ? { overlay: { text: overlay.text } } : {}) });
     const bridge = s.transitionOut === "morph" && shots[i + 1] ? opts.bridges?.get(s.id) : undefined;
     if (bridge) {
       entries.push({ shotId: `${s.id}>${shots[i + 1]!.id}`, clip: bridge.clip, kind: "bridge", inSec: 0, outSec: round(Math.min(2, bridge.sec), 4), cutIn: "hard", reason: `morph bridge ${s.id} -> ${shots[i + 1]!.id} (generated from the last frame to the next first frame)` });
@@ -301,6 +332,8 @@ export function buildEdl(shots: (ShotPlan & { measure: ClipMeasure })[], look: P
     filmSec: L.filmSec,
   };
   if (extraSec) edl.filmSec = entryFrames(edl).total / FILM_FPS;
+  const peaks = cameraPeaks(edl, shots);
+  if (peaks.length) edl.peaks = peaks;
   return edl;
 }
 
@@ -311,10 +344,39 @@ export function entryFrames(edl: Edl): { frames: number[]; overlap: number[]; to
   return { frames, overlap, total: frames.reduce((a, b) => a + b, 0) - overlap.reduce((a, b) => a + b, 0) };
 }
 
+/** Where each entry starts on the film's timeline, in film frames (a cross-transition overlaps the entry before). */
+export function entryStarts(edl: Edl): number[] {
+  const { frames, overlap } = entryFrames(edl);
+  const starts: number[] = [];
+  let at = 0;
+  for (let i = 0; i < frames.length; i++) { if (i) at += frames[i - 1]! - overlap[i]!; starts.push(at); }
+  return starts;
+}
+
+/**
+ * Part 8 sound sync: the film time of every BIG camera move's peak (the shot's own entry, never a cold-open flash).
+ * An editor move peaks where it says (a crash zoom lands, the dolly zoom's middle); a generated big move (FPV, bullet
+ * time) at the middle of its shot. Pure.
+ */
+export function cameraPeaks(edl: Edl, shots: Pick<ShotPlan, "id" | "camera">[]): CameraPeak[] {
+  const starts = entryStarts(edl);
+  const { frames } = entryFrames(edl);
+  const out: CameraPeak[] = [];
+  for (const [i, e] of edl.entries.entries()) {
+    if (e.kind) continue;
+    const big = shots.find((s) => s.id === e.shotId)?.camera?.find((m) => CAMERA_LIBRARY[m].big);
+    if (!big) continue;
+    const local = e.camera && e.camera.kind === big && e.camera.peakSec !== undefined ? e.camera.peakSec : frames[i]! / FILM_FPS / 2;
+    out.push({ shotId: e.shotId, move: big, filmSec: round(starts[i]! / FILM_FPS + local, 4) });
+  }
+  return out;
+}
+
 /** One line per cut, for logs and reports. */
 export function formatEdl(edl: Edl): string {
   const lines = edl.entries.map((e, i) =>
     `${i + 1}. ${e.shotId}${e.kind ? ` [${e.kind}]` : ""}  in ${e.inSec.toFixed(3)} s  out ${e.outSec.toFixed(3)} s  (${(e.outSec - e.inSec).toFixed(3)} s${e.speed ? ` at x${e.speed}` : ""})  ${e.cutIn}${e.cutInSec ? ` ${e.cutInSec.toFixed(2)} s` : ""}${e.silence ? "  silence" : ""}  | ${e.reason}`);
+  if (edl.peaks?.length) lines.push(`camera peaks: ${edl.peaks.map((p) => `${p.shotId} ${p.move} @ ${p.filmSec.toFixed(2)} s`).join(", ")}`);
   lines.push(`fade out ${edl.fadeOutSec.toFixed(2)} s · hero ${edl.look.heroShotId} · grade ${edl.look.grade} · grain ${edl.look.grain}${edl.look.match !== undefined ? ` · match ${edl.look.match}` : ""}${edl.plannedSec !== undefined ? ` · planned ${edl.plannedSec.toFixed(2)} s, film ${(edl.filmSec ?? 0).toFixed(3)} s` : ""}`);
   return lines.join("\n");
 }

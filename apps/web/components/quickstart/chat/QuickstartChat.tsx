@@ -11,7 +11,7 @@ import { api, type HeroFilm, type Session } from "@/lib/api";
 import { FLAGS } from "@/lib/flags";
 import { AgentStepCard } from "./AgentStepCard";
 import { ConceptCard } from "./ConceptCard";
-import { Composer, type ComposerHandle } from "./Composer";
+import { Composer, type ComposerHandle, type PlanStyleChoice } from "./Composer";
 import { DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, VIDEO_CHOICES, type VideoChoice } from "@frameloop/shared";
 import { MovieCard } from "./MovieCard";
 import { PlanCard } from "./PlanCard";
@@ -81,7 +81,9 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const [aspect, setAspect] = useState("16:9");
   const [duration, setDuration] = useState<number>(DEFAULT_DURATION);
   const [inputKind, setInputKind] = useState<"idea" | "script">("idea");
-  const [planStyle, setPlanStyle] = useState<"default" | "calm_wide">("default");
+  const [planStyle, setPlanStyleState] = useState<PlanStyleChoice>("default");
+  // Part 8: the social format is vertical and at most 35 s (the server enforces it too)
+  const setPlanStyle = (v: PlanStyleChoice) => { setPlanStyleState(v); if (v === "social") { setAspect("9:16"); setDuration((d) => Math.min(d, 30)); } };
   // Part 1: concepts first in Idea mode; in Script mode an optional layer, off unless picked
   const [concepts, setConcepts] = useState(true);
   const pickInputKind = (k: "idea" | "script") => { setInputKind(k); setConcepts(k === "idea"); };
@@ -157,7 +159,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, ...(planStyle === "calm_wide" ? { style: planStyle } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, ...(planStyle !== "default" ? { style: planStyle } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));

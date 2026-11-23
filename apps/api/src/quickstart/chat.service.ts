@@ -5,7 +5,7 @@ import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
   durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
-  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept } from "@frameloop/shared";
+  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat } from "@frameloop/shared";
 import { conceptsOn, developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
@@ -60,7 +60,9 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, body: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; planner?: "claude"; style?: "default" | "calm_wide"; concepts?: boolean }) {
+  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; planner?: "claude"; style?: "default" | "calm_wide" | "social"; concepts?: boolean }) {
+    // Part 8: the social format is vertical and at most 35 s, whatever the composer sent
+    const body = withFormat(input);
     if (body.planner === "claude" && !this.llm.claude) throw new UnprocessableEntityException("planner \"claude\" needs ANTHROPIC_API_KEY on the server (see the .env line in the report)");
     if (body.referenceVideo) {
       const v = await this.prisma.db.userAsset.findFirst({ where: { id: body.referenceVideo.assetId, userId, kind: "video" } });
@@ -68,7 +70,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" ? { style: "calm_wide" as const } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" ? { style: body.style } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -407,7 +409,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       const inputKind = (messages.find((m) => m.role === "user") as { inputKind?: string } | undefined)?.inputKind === "script" ? "script" : "idea";
       // Part B: the planner style (calm wide: the fewest shots the clip length allows, each as long as it can be);
       // a revision keeps the plan's own style
-      const style = (previous as ShotList | undefined)?.style ?? ((messages.find((m) => m.role === "user") as ChatMessage | undefined)?.style === "calm_wide" ? "calm_wide" as const : undefined);
+      const style = (previous as ShotList | undefined)?.style ?? (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.style;
       const scenes: ScriptScene[] = inputKind === "script" && !previous ? parseScript(text) : [];
       const filmSec = scriptedSeconds(scenes) ?? s.durationSec;
       const shotRange = scenes.length && !structure ? scriptShotRange(scenes) : structure
@@ -635,7 +637,7 @@ function scriptCheck(scenes: ScriptScene[], list: ShotList, opts: { durations?: 
  * Part B: code sets the plan's style and its spec version (2 = prompts compiled from shot specs). A revision of an
  * older plan stays on the older prompts, so its nodes keep their hashes and nothing regenerates for this alone.
  */
-function withSpec(list: ShotList, style: "calm_wide" | "default" | undefined, previous: unknown): ShotList {
+function withSpec(list: ShotList, style: ShotList["style"], previous: unknown): ShotList {
   const prev = previous as ShotList | undefined;
   const v2 = prev ? prev.specVersion === 2 : true;
   // the edit lock: a re-plan never changes what the user edited on a card (spec.userFields), it only fills the rest

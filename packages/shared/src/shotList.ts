@@ -3,7 +3,7 @@ import { asksForCameraLook } from "./continuity";
 import { verbInText } from "./words";
 import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
 import { ConceptSchema } from "./concept";
-import { AnchorSchema, checkCalmWide, checkComposition, checkScreenFacing, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
+import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
 const Entity = z.object({
@@ -212,6 +212,9 @@ export const ShotListSchema = z.object({
   // end card (one line + the logo, brand fonts) after the last shot; both made by the editor
   coldOpen: z.object({ shotId: z.string().min(1).max(40) }).optional(),
   endCard: z.object({ text: z.string().max(80).optional() }).optional(),
+  // Part 8 social format: short text overlays on shots (a hook line, a beat), drawn by the editor with the end card's
+  // text rasteriser; only when the style is "social" or the user's text asks for on-screen text
+  overlays: z.array(z.object({ shotId: z.string().min(1).max(40), text: z.string().min(1).max(48) })).max(4).optional(),
 });
 
 export type ShotList = z.infer<typeof ShotListSchema>;
@@ -319,6 +322,8 @@ export function checkShotList(list: ShotList, opts: { story?: boolean; durations
   // the model's own durationSec is ignored (assignDurations sets every length), so this is only checked
   // after code assigned them; in the repair loop it rejected 14-16-shot structure plans at the default 5 s
   if (opts.durations !== false && total > MAX_FILM_SECONDS) errors.push(`total duration is ${total}s; it must be at most ${MAX_FILM_SECONDS}s`);
+  // Part 8 social format: a hook in the first 2 s, overlays on real shots, <= 35 s
+  errors.push(...checkSocial(list, opts));
   return errors;
 }
 
@@ -667,7 +672,7 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
 export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style">>): string[] {
   const errors: string[] = [];
   // Part B: composition varies across consecutive shots, one screen direction per place, the calm-wide style's rules
-  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...checkCalmWide(list), ...checkTransitions(list));
+  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...checkCalmWide(list), ...checkTransitions(list), ...checkCameraMoves(list));
   if (list.locations) errors.push(...checkPlaceFit(list as Pick<ShotList, "shots" | "locations">));
   if (list.characters && list.subjects) errors.push(...checkPairs(list as CastList), ...checkAnimalContact(list as CastList));
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
