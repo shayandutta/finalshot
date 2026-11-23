@@ -285,9 +285,11 @@ export function checkShotList(list: ShotList, opts: { story?: boolean; durations
       }
     }
   }
-  // shot variety: back-to-back shots in one place differ in shot size or camera angle
+  // shot variety: back-to-back shots in one place differ in shot size or camera angle. Not for a Script-mode plan
+  // (shots carry the script's text): the script decides the framing, wherever the plan is checked (approve/edit/sync;
+  // 2026-11-23 THE DOOR could not be approved)
   const ordered = [...list.shots].sort((a, b) => a.order - b.order);
-  for (let i = 1; i < ordered.length; i++) {
+  for (let i = locks ? 1 : ordered.length; i < ordered.length; i++) {
     const a = ordered[i - 1]!, b = ordered[i]!;
     if (a.locationId === b.locationId && a.camera === b.camera && a.angle === b.angle) errors.push(`shots ${a.id} and ${b.id} follow each other in the same place with the same size (${b.camera}) and angle (${b.angle}); change the size or the angle of ${b.id}`);
   }

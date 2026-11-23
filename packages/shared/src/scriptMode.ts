@@ -240,7 +240,7 @@ export function partsFor(sc: ScriptScene, k: number): ScriptPart[] {
  * back for repair (2026-11-23 THE DOOR: these contradicted the script and each other, the plan could not converge).
  */
 export function scriptModeWaivers(errors: string[]): string[] {
-  return errors.filter((e) => !/follow each other in the same place|so the anchor stays in place/.test(e));
+  return errors.filter((e) => !/follow each other in the same place|so the anchor stays in place|name the object the camera pushes into|describes ongoing action/.test(e));
 }
 
 /** The planner sometimes drops "scene" on a repair: with one shot per scene, code fills it from the order (no repair round). */
