@@ -1,9 +1,10 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from "@nestjs/common";
-import { ApprovalBody } from "@frameloop/shared";
+import { ApprovalBody, RetakeBody } from "@frameloop/shared";
 import type { Response } from "express";
 import { z } from "zod";
 import { UserId } from "../common/user-id.decorator";
 import { validate } from "../common/validate";
+import { StorageService } from "../storage.service";
 import { JobsService } from "./jobs.service";
 
 const IdempotencyKey = z.string({ error: "Idempotency-Key header is required" }).min(8).max(200);
@@ -11,7 +12,7 @@ const Scope = z.enum(["stale", "all"]).default("stale");
 
 @Controller()
 export class JobsController {
-  constructor(private readonly jobs: JobsService) {}
+  constructor(private readonly jobs: JobsService, private readonly storage: StorageService) {}
 
   /** 202 { jobId } when a job was created (or already exists); 200 { reused: true } when the output is already current. */
   @Post("nodes/:id/generate")
@@ -58,6 +59,28 @@ export class JobsController {
   @HttpCode(202)
   redo(@UserId() userId: string, @Param("id") id: string, @Headers("idempotency-key") key: unknown) {
     return this.jobs.redoKeyframe(userId, id, validate(IdempotencyKey, key));
+  }
+
+  /** "Retake clip": { takes (newest first, with URLs), canRetake, blocked, filmStale, estimate }. */
+  @Get("nodes/:id/takes")
+  async takes(@UserId() userId: string, @Param("id") id: string) {
+    const { outputKeys, ...r } = await this.jobs.clipTakes(userId, id);
+    const takes = await Promise.all(r.takes.map(async (t) => ({ ...t, outputUrl: await this.storage.storage.presignedUrl(outputKeys[t.jobId]!, 3600) })));
+    return { ...r, takes };
+  }
+
+  /** "Retake clip": 202 { jobIds, skipped, estimatedCredits }: a new take of this shot's video only (new seed + note). */
+  @Post("nodes/:id/retake")
+  @HttpCode(202)
+  retake(@UserId() userId: string, @Param("id") id: string, @Headers("idempotency-key") key: unknown, @Body() body: unknown) {
+    return this.jobs.retakeClip(userId, id, validate(IdempotencyKey, key), validate(RetakeBody, body ?? {}).note || undefined);
+  }
+
+  /** "Use this take": 202 { picked, jobIds, filmQueued }: the shot uses it and the film re-assembles + re-finishes. */
+  @Post("nodes/:id/takes/:jobId/pick")
+  @HttpCode(202)
+  pickTake(@UserId() userId: string, @Param("id") id: string, @Param("jobId") jobId: string, @Headers("idempotency-key") key: unknown) {
+    return this.jobs.pickTake(userId, id, jobId, validate(IdempotencyKey, key));
   }
 
   /** "Animate approved shots", the only path to video: 202 { jobIds, skipped, animated, filmQueued, waitingForApproval }. */

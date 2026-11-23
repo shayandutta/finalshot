@@ -6,10 +6,12 @@ import { toast } from "sonner";
 import { api, type Session } from "@/lib/api";
 import { useProject } from "@/lib/useProject";
 import { ShotCard } from "../ShotCard";
+import { ClipTakes } from "./ClipTakes";
 
 /**
  * Part D, Director mode: the keyframe storyboard, approved BEFORE any video. One tile per shot: its keyframe,
  * Approve / Redo, and Edit (every Shot Spec v2 field; "Save & redo" makes a new take of that keyframe only).
+ * Once the film exists, each shot also offers "Retake clip" (ClipTakes: a new take of its video, picked side by side).
  * "Animate approved shots" is the only path to video; "Cancel film" stops everything queued or running.
  * What each tile offers is decided by storyboardView() in @frameloop/shared (tested there).
  */
@@ -22,6 +24,8 @@ export function StoryboardCard({ session, onSession }: { session: Session; onSes
   useEffect(() => { if (!editing) setDraft(plan); }, [plan, editing]);
   const view = useMemo(() => storyboardView(plan, project?.nodes ?? []), [plan, project?.nodes]);
   const ratio = session.aspect.replace(":", " / ");
+  // "Retake clip" is offered once the film exists
+  const filmExists = (project?.nodes ?? []).some((n) => n.type === "final_film" && !!n.outputUrl);
   const parsed = ShotListSchema.safeParse(draft);
   const problems = parsed.success ? checkShotList(parsed.data) : parsed.error.issues.map((i) => i.message);
 
@@ -89,6 +93,7 @@ export function StoryboardCard({ session, onSession }: { session: Session; onSes
                     className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-line-strong px-2.5 text-[12px] hover:bg-ink-2 disabled:opacity-40"><Pencil size={12} aria-hidden /> Edit</button>
                 </div>
               </div>
+              {s.video && <ClipTakes videoId={s.video.id} videoStatus={s.video.status} filmExists={filmExists} order={s.order} ratio={ratio} onChanged={() => void refresh()} />}
               {editing === s.shotId && draftShot && (
                 <div className="border-t border-line p-3">
                   <ShotCard shot={draftShot} index={s.order - 1} count={draft.shots.length} list={draft} fixedOrder openSpec

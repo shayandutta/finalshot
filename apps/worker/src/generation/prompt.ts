@@ -1,5 +1,5 @@
 import type { GenInput } from "@frameloop/providers";
-import { asksForCameraLook, compileKeyframePrompt, compileVideoPrompt, eyeLineFor, motionPrompt, realisticPrompt, type Camera, type NodeType, type ResolvedSpec } from "@frameloop/shared";
+import { asksForCameraLook, compileKeyframePrompt, compileVideoPrompt, eyeLineFor, motionPrompt, realisticPrompt, withRetakeNote, type Camera, type NodeType, type ResolvedSpec } from "@frameloop/shared";
 
 /**
  * Graph-derived context for a keyframe (never params: params are hashed). lastFrame: the first input image is
@@ -140,11 +140,12 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
     case "shot_video":
       // Part B: a v2 plan's Wan prompt is compiled from the spec; the node's motionPrompt (editable) is its action
       {
+        // "Retake clip": the user's optional note for this take goes at the end of the Wan prompt
         const spec = (node.params as { spec?: ResolvedSpec }).spec;
-        if (spec) return compileVideoPrompt(spec, { action: String(params.motionPrompt ?? "") || undefined });
+        if (spec) return withRetakeNote(compileVideoPrompt(spec, { action: String(params.motionPrompt ?? "") || undefined }), params.retakeNote);
       }
-      return motionPrompt(String(params.motionPrompt ?? ""), params.cameraMove ? String(params.cameraMove) : undefined, params.cameraMoveText ? String(params.cameraMoveText) : undefined, params.framingText ? String(params.framingText) : undefined,
-        { ...(params.light ? { light: String(params.light) } : {}), ...(params.camera ? { camera: String(params.camera) as Camera } : {}), ...(params.eyeLine ? { eyeLine: String(params.eyeLine) } : {}) });
+      return withRetakeNote(motionPrompt(String(params.motionPrompt ?? ""), params.cameraMove ? String(params.cameraMove) : undefined, params.cameraMoveText ? String(params.cameraMoveText) : undefined, params.framingText ? String(params.framingText) : undefined,
+        { ...(params.light ? { light: String(params.light) } : {}), ...(params.camera ? { camera: String(params.camera) as Camera } : {}), ...(params.eyeLine ? { eyeLine: String(params.eyeLine) } : {}) }), params.retakeNote);
     default:
       return "";
   }
