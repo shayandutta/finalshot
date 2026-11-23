@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { batchReleased, type BatchState } from "./batch";
 
-const prismaWith = (requests: ({ batch?: Partial<BatchState> } | null)[]) =>
-  ({ job: { findMany: async () => requests.map((request) => ({ request })) } }) as never;
+const prismaWith = (requests: ({ batch?: Partial<BatchState> } | null)[], seen?: { where?: unknown }) =>
+  ({ job: { findMany: async (args: { where: unknown }) => { if (seen) seen.where = args.where; return requests.map((request) => ({ request })); } } }) as never;
 const job = { id: "j1", projectId: "p", node: { type: "shot_keyframe" } };
 
 describe("batched keyframes on Modal", () => {
@@ -17,5 +17,13 @@ describe("batched keyframes on Modal", () => {
   it("retries wait for the others' judging, so the failures regenerate together", async () => {
     expect(await batchReleased(prismaWith([{ batch: { phase: "judge" } }]), job, 2)).toBe(false);
     expect(await batchReleased(prismaWith([{ batch: { phase: "wait" } }]), job, 2)).toBe(true);
+  });
+  it("refs blocked on an unfinished parent (side sheet waiting on the front sheet) don't hold the batch", async () => {
+    const seen: { where?: any } = {};
+    const ref = { id: "front", projectId: "p", node: { type: "character_sheet" } };
+    expect(await batchReleased(prismaWith([], seen), ref, 1)).toBe(true);
+    expect(seen.where.node.type.in).toEqual(["character_sheet", "location_ref"]);
+    // any unfinished parent excludes the job (not only a shot_video parent)
+    expect(seen.where.node.inEdges).toEqual({ none: { from: { status: { not: "succeeded" } } } });
   });
 });

@@ -46,8 +46,11 @@ export async function writeBatch(prisma: PrismaClient, jobId: string, batch: Bat
 export async function batchReleased(prisma: PrismaClient, job: { id: string; projectId: string; node: { type: string } }, round: 1 | 2): Promise<boolean> {
   const group: NodeType[] = REFS.includes(job.node.type as NodeType) ? REFS : ["shot_keyframe"];
   const others = await prisma.job.findMany({
-    // a continuing keyframe (PHASE 4) waits for the previous shot's VIDEO: it is not part of this image batch
-    where: { projectId: job.projectId, id: { not: job.id }, kind: "generation", status: { in: ["queued", "running"] }, node: { type: { in: group }, modelId: MODAL_IMAGE_MODEL_ID, inEdges: { none: { from: { type: "shot_video", status: { not: "succeeded" } } } } } },
+    // A job whose own parent isn't finished can't generate in this batch, so it must not hold it:
+    // a side/back character sheet waits on the front sheet (which is in this same batch, so waiting
+    // for it would stall until BATCH_MAX_WAIT_MS), and a continuing keyframe (PHASE 4) waits for the
+    // previous shot's VIDEO. Those jobs join a later batch once their parent is done.
+    where: { projectId: job.projectId, id: { not: job.id }, kind: "generation", status: { in: ["queued", "running"] }, node: { type: { in: group }, modelId: MODAL_IMAGE_MODEL_ID, inEdges: { none: { from: { status: { not: "succeeded" } } } } } },
     select: { request: true },
   });
   return others.every((o) => {
