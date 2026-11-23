@@ -199,3 +199,30 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
 export function compileNegative(spec: ResolvedSpec): string {
   return [...spec.negatives, ...(spec.people && !spec.cameraLook ? ["eye contact with the camera"] : [])].join(", ");
 }
+
+/**
+ * Part 6 premium hero: the Veo 3.1 prompt for the hero close-up, from the same spec as the Wan prompt. The approved
+ * keyframe is the first frame (image-to-video), so the prompt only says what MOVES: camera, action, light; Veo follows a
+ * short cinematic prompt better than Wan's long lock list, and takes the spec's negatives as its own negative prompt
+ * (compileNegative). Silent: the film has its own sound (generateAudio false), so no speech or music words.
+ */
+export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}): string {
+  const camera = spec.moveText?.trim() ? spec.moveText.trim() : WAN_MOVE[cameraSplit(spec).generate];
+  const action = trim(x.action ?? spec.action);
+  const gaze = gazeLine(spec, true);
+  const parts = [
+    "Cinematic live-action shot that starts exactly on the given image and keeps every face, hairstyle, outfit and object exactly as in it",
+    `Camera: ${trim(camera)}`,
+    ...(action ? [`Action: ${action}`] : []),
+    ...(spec.actionLater && !action.toLowerCase().includes(trim(spec.actionLater).toLowerCase()) ? [`Then: ${trim(spec.actionLater)}`] : []),
+    ...(spec.actionEnd ? [`It ends with: ${trim(spec.actionEnd)}`] : []),
+    ...(gaze ? [gaze] : []),
+    ...(spec.held ?? []).map((o) => `The ${o} stays in the hand that holds it`),
+    ...(spec.light ? [`Light: ${trim(spec.light)}`] : []),
+    ...(spec.lightChange ? [`The light changes only gently: ${trim(spec.lightChange)}`] : []),
+    ...(spec.mood ? [`Mood: ${trim(spec.mood)}`] : []),
+    lensLine(spec.lensMm),
+    "Subtle, natural, unhurried movement with realistic physics. No text, no subtitles, no cuts",
+  ];
+  return filterTriggers(parts.map(trim).filter(Boolean).map((t) => `${t}.`).join(" "));
+}
