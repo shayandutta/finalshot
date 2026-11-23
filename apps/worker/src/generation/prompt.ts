@@ -1,12 +1,13 @@
 import type { GenInput } from "@frameloop/providers";
-import { anchorEditLine, asksForCameraLook, compileKeyframePrompt, compileVideoPrompt, eraLine, extrasLine, eyeLineFor, lifeLine, motionPrompt, realisticPrompt, withRetakeNote, type Camera, type Life, type NodeType, type ResolvedSpec } from "@frameloop/shared";
+import { anchorEditLine, asksForCameraLook, compileKeyframePrompt, compileGeminiKeyframePrompt, compileVideoPrompt, eraLine, extrasLine, eyeLineFor, lifeLine, motionPrompt, realisticPrompt, withRetakeNote, type Camera, type Life, type NodeType, type ResolvedSpec } from "@frameloop/shared";
 
 /**
  * Graph-derived context for a keyframe (never params: params are hashed). lastFrame: the first input image is
  * the previous shot's trimmed last frame (PHASE 4, CONTINUITY_LAST_FRAME=1; generation/lastFrame.ts). anchor: the first
  * input image is the previous shot's keyframe, which this keyframe EDITS (portal film: the shot after a world swap).
  */
-export type PromptContext = { priorState?: string; lastFrame?: boolean; anchor?: boolean };
+/** engine "gemini" (parity P1): Gemini image keyframes get the whole portrait and the Gemini prompt compiler */
+export type PromptContext = { priorState?: string; lastFrame?: boolean; anchor?: boolean; engine?: "gemini" };
 
 /** The prompt line for the previous shot's last frame (ViMax "Image N" addressing, as the other reference lines). */
 export const lastFrameLine = (n: number) => `Image ${n} is the last frame of the previous shot: continue from this exact moment, same place, same light, same person`;
@@ -108,6 +109,8 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
         const view = String(p(x).view ?? "front");
         images.push(kind === "person" && view === "back"
           ? `Image ${n++} shows ${desc(x).split(":")[0]} from behind, for hair and clothes only; their pose and place in the frame come from the description below`
+          : kind === "person" && ctx.engine === "gemini"
+          ? `Image ${n++} is ${desc(x).split(":")[0]}${view === "side" ? " in profile" : ""}: keep this person's face, hair, build and clothes exactly; their pose and place in the frame come from the description below`
           : kind === "person"
           ? `Image ${n++} is a ${view === "side" ? "profile " : ""}face reference for identity only: ${desc(x).split(":")[0]}'s face and hair; their pose, clothes and place in the frame come from the description below`
           : `Image ${n++} shows the ${kind} (${desc(x).split(":")[0]}): keep its exact look; its position comes from the description below`);
@@ -121,7 +124,7 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       if (params.styleAssetKey) images.push(`Image ${n++} sets the colour grade, light and mood to match`);
       // Part B: a v2 plan's keyframe prompt is COMPILED from the shot's resolved spec (packages/shared compilePrompt.ts)
       const spec = (node.params as { spec?: ResolvedSpec }).spec;
-      if (spec) return compileKeyframePrompt(spec, { images, ...(ctx.priorState ? { priorState: ctx.priorState } : {}), ...(params.firstFrame && (spec.sources?.actionStart !== "plan" && !(spec.actionStart && spec.actionStart !== params.firstFrame)) ? { firstFrame: String(params.firstFrame) } : {}) });
+      if (spec) return (ctx.engine === "gemini" ? compileGeminiKeyframePrompt : compileKeyframePrompt)(spec, { images, ...(ctx.priorState ? { priorState: ctx.priorState } : {}), ...(params.firstFrame && (spec.sources?.actionStart !== "plan" && !(spec.actionStart && spec.actionStart !== params.firstFrame)) ? { firstFrame: String(params.firstFrame) } : {}) });
       const frame = String(params.firstFrame ?? `${camera.replace("_", " ")} shot. ${String(params.action ?? "")}`);
       // Part C Script mode: the user's script for this shot, word for word, before the planner's first frame
       const scripted = params.scriptText ? [`The script for this shot, word for word: ${String(params.scriptText).replace(/[.\s]+$/, "")}`, `The first instant of it: ${frame.replace(/[.\s]+$/, "")}`] : [frame];

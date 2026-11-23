@@ -20,6 +20,7 @@ import { startRelay } from "./outbox/relay";
 import { createQueues } from "./queues";
 import { startSweeper } from "./sweeper";
 import { veoAdapterFromEnv } from "./generation/veoAdapter";
+import { geminiImageAdapterFromEnv } from "./generation/geminiImageAdapter";
 
 /**
  * Worker process: outbox relay -> BullMQ queues -> generation worker,
@@ -55,6 +56,7 @@ async function main() {
     llm: createWorkerLlm(prisma, env, logger, redis), // the shared quota registry lives in Redis
     logger,
     transfer, // R2 for Kaggle (early start + clip-by-clip) and Cloudflare LTX image links
+    gimage: geminiImageAdapterFromEnv(), // parity P1: KEYFRAME_ENGINE=gemini + Vertex -> Gemini 3 Pro Image (3.1 Flash on 429)
     veo: veoAdapterFromEnv(), // A1/Part 6: PREMIUM_VIDEO=all|hero (PREMIUM_HERO=1 = hero) + Vertex -> Veo 3.1 Fast
   };
   await deps.prisma.$queryRaw`SELECT 1`;

@@ -1,4 +1,5 @@
 import { filterTriggers, realisticPrompt } from "./realism";
+import { LOOK_PRESETS, type LookPreset } from "./shortPrompt";
 import { eraLine, extrasLine, extrasMotion, lifeLine, lifeMotion, surrealLine, surrealMotion } from "./world";
 import { cameraSplit, INTENSITY_WORDS, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, VEO_MOVE, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
 
@@ -250,6 +251,60 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
   const last = tries[tries.length - 1]!;
   const keep = Math.max(400, subject.length - (last.length - PROMPT_BUDGET) - 20);
   return realisticPrompt({ medium: LOOK_HEAD, subject: cutAtSentence(subject, keep), setting: shortSetting, light: light || undefined, extra: [lensLine(spec.lensMm)] });
+}
+
+/**
+ * Pipeline parity P1 (2026-11-23): the keyframe prompt for Gemini's image models. A large model reads the whole
+ * prompt, so no budget games; it gets a short photographic brief instead of a pile of realism adjectives (the AI
+ * look): references ("Image N"), the camera, the script's words, the people, the place, the light, then ONE fixed
+ * film-look preset (Higgsfield method). The same spec fields as compileKeyframePrompt, minus the klein workarounds.
+ */
+export function compileGeminiKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}): string {
+  const frame = trim(x.firstFrame ?? spec.actionStart);
+  const scriptStart = spec.scriptText && spec.actionLater ? splitStartAndChange(spec.scriptText).start : spec.scriptText;
+  const states = new Map((spec.objectStates ?? []).map((o) => [o.id, o]));
+  const gaze = gazeLine(spec, false);
+  const p = spec.place;
+  const near = spec.size === "close" || spec.size === "extreme_close";
+  const camera = [
+    `A still frame from a feature film. ${compositionLine(spec).replace(/^Composition: /, "")}, ${spec.lensMm}mm lens${spec.lensMm >= 60 ? ", shallow depth of field" : ""}`,
+    ...(spec.framingText ? [`Framing: ${trim(spec.framingText)}`] : []),
+    ...(spec.moveText ? [`The camera ${trim(spec.moveText).replace(/^the camera /i, "")}; this is its first instant`] : []),
+  ];
+  const lines = [
+    ...(x.images ?? []),
+    ...camera,
+    ...(x.priorState ? [`Earlier in this scene: ${trim(x.priorState)}`] : []),
+    ...(spec.transitionIn === "match_cut" && spec.handover ? [`Match cut: the same pose, outline and position in the frame as the previous shot's last instant (${trim(spec.handover)}), here in this new place`] : []),
+    ...(spec.transitionIn === "push_through" && spec.handover ? [`The frame opens very close on the same kind of thing the previous shot pushed into (${trim(spec.handover)}), the scene beyond it`] : []),
+    ...(worldSwapLine(spec) ? [worldSwapLine(spec)!] : []),
+    ...(scriptStart ? [trim(scriptStart), `This frame is the first instant: ${frame}`] : [frame]),
+    ...spec.wardrobe.map((w) => `${w.name}: ${trim(w.look)}, wearing ${trim(w.outfit)}${w.state ? ` (${trim(w.state)})` : ""}`),
+    ...(spec.held ?? []).map((o) => `The ${o} is held in a hand`),
+    ...(spec.surreal ?? []).map(surrealLine),
+    ...(spec.background ? [`Behind ${who(spec) || "the subject"}: ${trim(spec.background)}`] : []),
+    ...(crowdLine(spec, false) ? [crowdLine(spec, false)!] : []),
+    ...(spec.emotion ? [`Expression: ${spec.emotion}`] : []),
+    ...(gaze ? [gaze] : []),
+    ...spec.subjects.map((s) => { const o = states.get(s.id); return o ? `${s.name}, ${o.start} at this instant: ${trim(inState(s.description, s.name, { start: o.start, reference: o.reference ?? "" }))}` : `${s.name}: ${trim(s.description)}`; }),
+    ...(spec.era ? [eraLine(spec.era)] : []),
+    ...(p ? [near ? `Background, out of focus: ${p.name}, ${firstSentence(p.description)}` : `The place: ${p.name}, ${trim(p.description)}${placeLifeText(p)}${spec.setDressing ? `. ${trim(spec.setDressing)}` : ""}`] : []),
+    ...(spec.light ? [`Light: ${trim(spec.light)}${spec.time && !spec.light.toLowerCase().includes(spec.time) ? `, ${spec.time}` : ""}`] : spec.time ? [`Time of day: ${spec.time}`] : []),
+    ...(spec.lightChange ? [`By now: ${trim(spec.lightChange)}`] : []),
+    ...(spec.negatives.includes("people") && !spec.people ? ["Nobody else is in the frame"] : []),
+    ...(spec.negatives.length ? [`No ${listOr(spec.negatives.map((n) => n.trim().replace(/^(a|an|the|any)\s+/i, "")))} in the frame`] : []),
+    LOOK_PRESETS[lookFor(spec)],
+    "No text, captions or watermarks",
+  ];
+  return lines.map(trim).filter(Boolean).join(". ") + ".";
+}
+
+/** The film-look preset for a shot: night -> sodium night, golden hour / sunset -> golden handheld, else daylight. */
+export function lookFor(spec: Pick<ResolvedSpec, "light" | "time">): LookPreset {
+  const t = `${spec.light ?? ""} ${spec.time ?? ""}`.toLowerCase();
+  if (/\bnight|midnight|neon|street ?lamp|moonlit\b/.test(t)) return "night-sodium";
+  if (/golden|sunset|sunrise|dusk|low sun|evening sun/.test(t)) return "golden-handheld";
+  return "35mm-daylight";
 }
 
 /** ~400 tokens: what klein's text encoder reliably reads (the realism lines used to fall off the end). */

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { applyScript, parseScript } from "./scriptMode";
 import { checkContinuity, ShotListSchema, type ShotList } from "./shotList";
 import { checkCalmWide, checkComposition, checkScreenFacing, resolveSpec, WAN_MOVE, CAMERA_PRESETS } from "./shotSpec";
-import { compileKeyframePrompt, compileNegative, compileVideoPrompt } from "./compilePrompt";
+import { compileGeminiKeyframePrompt, compileKeyframePrompt, compileNegative, compileVideoPrompt, lookFor } from "./compilePrompt";
 
 const root = join(__dirname, "../../..");
 /** Lantern (Part C fixture plan-good.json, hand-corrected) with the script applied as Script mode does. */
@@ -169,3 +169,22 @@ describe("planner style calm wide (off unless picked)", () => {
     expect(checkCalmWide(calm(["wide", "wide", "close", "wide"], ["orbit"])).join(" ")).toMatch(/locked off.*s1/);
   });
 });
+
+describe("parity P1: the Gemini keyframe prompt", () => {
+  const l = lantern();
+  const spec = resolveSpec(l, l.shots[0]!);
+  const g = compileGeminiKeyframePrompt(spec, { images: ["Image 1 is The Woman: keep this person's face, hair, build and clothes exactly"] });
+  it("images first, a film still, the script's words, the place, ONE look preset, no klein adjective pile", () => {
+    expect(g).toMatch(/^Image 1 is The Woman.*A still frame from a feature film\./);
+    expect(g).toContain(spec.scriptText!.split(".")[0]!.trim());
+    expect(g).toMatch(/Kodak Vision3/);
+    expect(g).not.toMatch(/no beauty filter|not an illustration or a render/);
+    expect(g.length).toBeLessThan(kfLen(spec));
+  });
+  it("look preset follows the light", () => {
+    expect(lookFor({ light: "street lamps at night", time: undefined } as never)).toBe("night-sodium");
+    expect(lookFor({ light: "low sun at sunset" } as never)).toBe("golden-handheld");
+    expect(lookFor({ light: "overcast" } as never)).toBe("35mm-daylight");
+  });
+});
+const kfLen = (spec: Parameters<typeof compileKeyframePrompt>[0]) => compileKeyframePrompt(spec, {}).length + 400;

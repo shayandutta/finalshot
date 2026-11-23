@@ -21,6 +21,7 @@ import { env } from "../env";
 import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
 import { premiumVideoRoute, veoFallsBack } from "./veoAdapter";
+import { geminiImageRoute } from "./geminiImageAdapter";
 
 const PARENT_WAIT_MS = 2_000;
 type Gate = Awaited<ReturnType<typeof gateKeyframe>>;
@@ -83,7 +84,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     stopped: () => modalBreaker(modalAppNameFromUrl(process.env.MODAL_WANCAM_URL ?? "") ?? "frameloop-wancam").isTripped,
   });
   const useCam = heroRoute.route !== "veo" && veoScope !== "all" && camRoute.route === "wancam";
-  let adapter = heroRoute.route === "veo" ? deps.veo! : useCam && camRoute.route === "wancam" ? deps.registry.get(camRoute.modelId) : wanAdapter;
+  // parity P1 (KEYFRAME_ENGINE=gemini + Vertex): portraits, plates and keyframes from Gemini's image model
+  const onGemini = geminiImageRoute(job, !!deps.gimage);
+  let adapter = onGemini ? deps.gimage! : heroRoute.route === "veo" ? deps.veo! : useCam && camRoute.route === "wancam" ? deps.registry.get(camRoute.modelId) : wanAdapter;
   let veoFallback = (job.request as { veoFallback?: { reason: string; at: string } } | null)?.veoFallback;
   if (heroRoute.route === "veo") log.info({ modelId: adapter.id, wan: job.node.modelId, scope: veoScope }, veoScope === "all" ? "clip: Veo route (PREMIUM_VIDEO=all)" : "hero close-up: premium route (Veo)");
   else if (useCam && camRoute.route === "wancam") log.info({ move: camRoute.move, pose: camRoute.code }, "clip routed to camera control (modal:wancam)");
@@ -132,7 +135,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const lastFrame = keyframe ? await lastFrameOf() : undefined;
     const parentImages = await Promise.all(usedRefs.map(async (p) => {
       const img = await deps.storage.get(p.outputKey!);
-      return keyframe && isPerson(p) && viewOf(p) !== "back" ? cropFace(img) : img;
+      return keyframe && isPerson(p) && viewOf(p) !== "back" && !onGemini ? cropFace(img) : img; // Gemini gets the whole portrait (clothes too)
     }));
     const extra = await Promise.all(assetKeys.map(async (k) => toPng(await deps.storage.get(k))));
     // order matters: the prompt's "Image N" lines follow it (identity photo first, style photo last)
@@ -143,7 +146,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const images = lastFrame ? [lastFrame.png, ...own] : anchorPng ? [anchorPng, ...own] : own;
     // a failed location image still gives its description (text only, no "Image N" line)
     const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
-    const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}) });
+    const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
     return useCam && camRoute.route === "wancam" ? { ...built, params: { ...built.params, wanCamMove: camRoute.move } } : built;
   };
@@ -368,7 +371,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   };
 
   let out: Generated;
-  if (gated && batchedOnModal(job.node.modelId)) {
+  if (gated && !onGemini && batchedOnModal(job.node.modelId)) {
     // Batched (Modal keyframes): generate every candidate first, let the GPU scale down, judge them,
     // then regenerate only the failures in one more batch. The job re-enters here after each wait.
     const b = await readBatch(prisma, job.id);

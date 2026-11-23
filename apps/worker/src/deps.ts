@@ -16,4 +16,6 @@ export interface Deps {
   transfer?: Transfer;
   /** Veo 3.1 Fast on Vertex (PREMIUM_VIDEO=all|hero or PREMIUM_HERO=1, + GEMINI_BACKEND=vertex), else unset; its scope says which clips */
   veo?: ProviderAdapter;
+  /** parity P1: Gemini image (KEYFRAME_ENGINE=gemini + GEMINI_BACKEND=vertex) for portraits, plates and keyframes, else unset (klein) */
+  gimage?: ProviderAdapter;
 }
