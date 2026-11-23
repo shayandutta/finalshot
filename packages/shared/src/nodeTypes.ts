@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ResolvedSpecSchema } from "./shotSpec";
-import { LifeSchema } from "./world";
+import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 
 /** The five node types and their params (SPEC §5.1). */
 export const NODE_TYPES = ["character_sheet", "location_ref", "shot_keyframe", "shot_video", "final_film"] as const;
@@ -32,6 +32,8 @@ export const ParamsSchemas = {
     interior: z.boolean().optional(), // false = open air (no rooms, windows or ceilings)
     light: z.string().max(300).optional(), // this place's own light, written by the planner
     crowd: z.boolean().optional(), // bystanders belong here (a busy market): not counted as cast
+    extras: ExtrasSchema.optional(), // F: the same background extras in every shot of this place
+    era: EraSchema.optional(), // F: the period (the place's own, else the film's)
     life: LifeSchema.optional(), // A2: the place's everyday life (plate + judge: background people are expected)
   }),
   shot_keyframe: z.object({

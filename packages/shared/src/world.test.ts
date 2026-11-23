@@ -91,3 +91,31 @@ describe("batch 2: the hero moves THROUGH the life (spec.crowd + action tracking
     expect(compileVideoPrompt(resolveSpec({ ...l, shots }, shots[0]!))).toContain("Background people walk past, some close to the lens in the foreground");
   });
 });
+
+describe("F: ensemble extras + era", () => {
+  const bus = { name: "The night bus", description: "The lower deck of a city bus.", interior: true, extras: ["an old man in a flat cap by the window", "a woman in a brown coat reading a paperback"] };
+  it("the same extras go into every shot at the place (keyframe + Wan + Veo); the era into every prompt", () => {
+    const l = plan(bus, { era: "1970s" });
+    const specs = l.shots.map((s) => resolveSpec(l, s));
+    for (const spec of specs) {
+      expect(spec.place?.extras).toEqual(bus.extras);
+      expect(spec.era).toBe("1970s");
+      const kf = compileKeyframePrompt(spec);
+      expect(kf).toContain("Background extras, the same people in every shot of this place, each in the same spot and clothes: an old man in a flat cap by the window; a woman in a brown coat reading a paperback; they are background, never the main people");
+      expect(kf).toContain("Period: 1970s: every garment, hairstyle, vehicle, sign, shopfront and prop belongs to that era");
+      for (const p of [compileVideoPrompt(spec), compileVeoPrompt(spec)]) {
+        expect(p).toContain("The same background extras stay in their places, each keeping to their small activity: an old man in a flat cap by the window; a woman in a brown coat reading a paperback.");
+        expect(p).toContain("Period: 1970s");
+      }
+    }
+  });
+  it("a location's own era wins over the film's; no era / no extras = nothing added", () => {
+    const l = plan({ ...bus, era: "1920s" }, { era: "1970s" });
+    expect(resolveSpec(l, l.shots[0]!).era).toBe("1920s");
+    const plain = plan({ name: "Ridge", description: "A rocky ridge." });
+    const spec = resolveSpec(plain, plain.shots[0]!);
+    expect(spec).not.toHaveProperty("era");
+    expect(spec.place).not.toHaveProperty("extras");
+    expect(compileKeyframePrompt(spec)).not.toMatch(/Period:|Background extras/);
+  });
+});

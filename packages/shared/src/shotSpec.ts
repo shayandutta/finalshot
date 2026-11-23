@@ -285,7 +285,8 @@ export const ResolvedSpecSchema = z.object({
   shotId: z.string(),
   style: z.enum(PLAN_STYLES),
   // A2: life = the place's everyday background life (placeLife), set only when the place has it
-  place: z.object({ id: z.string(), name: z.string(), description: z.string(), interior: z.boolean().optional(), crowd: z.boolean().optional(), life: LifeSchema.optional() }).nullable(),
+  place: z.object({ id: z.string(), name: z.string(), description: z.string(), interior: z.boolean().optional(), crowd: z.boolean().optional(), life: LifeSchema.optional(), extras: z.array(z.string()).optional() }).nullable(),
+  era: z.string().optional(), // F: the period (the place's own, else the film's), set only when planned
   time: z.string().optional(),
   light: z.string().optional(),
   lightChange: z.string().optional(),
@@ -544,7 +545,7 @@ export function splitStartAndChange(text: string): { start: string; later?: stri
 
 const TIME_OF_DAY = /\b(blue dusk|dawn|sunrise|morning|midday|noon|afternoon|golden hour|sunset|dusk|twilight|evening|night|midnight|blue hour)\b/i;
 
-type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats">> & Pick<ShotList, "shots">;
+type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era">> & Pick<ShotList, "shots">;
 
 /**
  * Every field of a shot's spec, set: the planner's value, else the script's words (Script mode: the script wins over
@@ -648,7 +649,8 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     v: 2,
     shotId: shot.id,
     style: list.style ?? "default",
-    place: loc ? { id: loc.id, name: loc.name, description: loc.description, ...(loc.interior !== undefined ? { interior: loc.interior } : {}), ...(loc.crowd ? { crowd: true } : {}), ...(() => { const life = placeLife(loc); return life ? { life } : {}; })() } : null,
+    place: loc ? { id: loc.id, name: loc.name, description: loc.description, ...(loc.interior !== undefined ? { interior: loc.interior } : {}), ...(loc.crowd ? { crowd: true } : {}), ...(() => { const life = placeLife(loc); return life ? { life } : {}; })(), ...(loc.extras?.length ? { extras: loc.extras } : {}) } : null,
+    ...((loc?.era ?? list.era) ? { era: (loc?.era ?? list.era)! } : {}),
     ...(time ? { time } : {}),
     ...(loc?.light ? { light: loc.light } : {}),
     ...(lightChange ? { lightChange } : {}),

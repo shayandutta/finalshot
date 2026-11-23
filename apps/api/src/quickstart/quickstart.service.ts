@@ -160,6 +160,9 @@ const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
   ...(l.crowd ? { crowd: true } : {}),
   // A2: the place's everyday life (default on for public places): the plate shows it, the judge expects it
   ...(() => { const life = placeLife(l); return life ? { life } : {}; })(),
+  // F: the place's ensemble extras and the period (the place's own, else the film's)
+  ...(l.extras?.length ? { extras: l.extras } : {}),
+  ...((l.era ?? list?.era) ? { era: (l.era ?? list?.era)! } : {}),
 });
 
 /** Follow-up: update a shot video's params and (live <-> ambient) its renderer; unchanged = same hash. */

@@ -147,3 +147,12 @@ describe("A2 (batch 2): the location plate shows the place's life", () => {
     expect(empty).toContain("The place is empty of people");
   });
 });
+
+describe("F (batch 2): the plate carries the extras and the era", () => {
+  it("extras + era on the location plate", () => {
+    const plate = buildPrompt({ type: "location_ref", params: { description: "Bus: the lower deck", interior: true, extras: ["an old man in a flat cap"], era: "1970s" }, seed: 1 }, []);
+    expect(plate).toContain("Background extras, the same people in every shot of this place");
+    expect(plate).toContain("Period: 1970s");
+    expect(plate).not.toContain("The place is empty of people");
+  });
+});

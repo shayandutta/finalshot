@@ -50,7 +50,7 @@ export interface KeyframeJudgeContext {
   attempt?: number;
   /** character_sheet parents (people, and the hero objects / products / vehicles the shot plans); image when generated */
   sheets: { params: { description?: string; kind?: string }; image?: Buffer }[];
-  location?: { params: { description?: string; name?: string; interior?: boolean; crowd?: boolean; light?: string; life?: Life }; image?: Buffer };
+  location?: { params: { description?: string; name?: string; interior?: boolean; crowd?: boolean; light?: string; life?: Life; extras?: string[] }; image?: Buffer };
   previous?: Buffer; // the shot just before, at the same place
   priorState?: string;
   model?: string;
@@ -73,7 +73,9 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
   const life = location?.params.life?.items?.length ? location.params.life : params.spec?.place?.life;
   // batch 2: background people that pass or react to the main person (spec.crowd) are planned too
   const reacts = params.spec?.crowd === "reacts";
-  const crowd = !!life || !!params.spec?.crowd || !!location?.params.crowd || (!!location && isPublicPlace(`${String(location.params.name ?? "")} ${text(location.params)}`) && !saysAlone(`${text(location.params)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
+  // F: the place's ensemble extras (a consistent background cast) are allowed and never the main people
+  const extras = location?.params.extras?.length ? location.params.extras : params.spec?.place?.extras;
+  const crowd = !!life || !!extras?.length || !!params.spec?.crowd || !!location?.params.crowd || (!!location && isPublicPlace(`${String(location.params.name ?? "")} ${text(location.params)}`) && !saysAlone(`${text(location.params)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
   const planText = [params.firstFrame, params.action, params.framingText].filter(Boolean).join(" ");
   const interior = location?.params.interior;
   // judge v14 (Phase 3 review): the hero objects the shot plans are counted like people (anywhere-door: two red doors)
@@ -114,6 +116,7 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     ...(crowd ? { crowd: true } : {}),
     ...(life ? { life: life.items.join(", ") } : {}),
     ...(reacts ? { reacts: true } : {}),
+    ...(extras?.length ? { extras } : {}),
     // close/medium shots of people: no wide-angle distortion or low-angle close face (Ridge at Dawn s3)
     ...(planned > 0 && ["close", "medium", "over_shoulder"].includes(String(params.camera)) ? { lens: true } : {}),
     // A3 notes: nobody looks into the camera unless the shot asks; props keep their state
@@ -312,7 +315,7 @@ async function gateReference(deps: Deps, args: { node: Node; image: Buffer; proj
 /** What a reference's judge call needs: its node type, params and image (and, for a place, the shots planned there). */
 export interface ReferenceJudgeContext {
   type: "character_sheet" | "location_ref";
-  params: { description?: string; kind?: string; view?: string; crowd?: boolean; life?: Life };
+  params: { description?: string; kind?: string; view?: string; crowd?: boolean; life?: Life; extras?: string[] };
   image: Buffer;
   /** location plates: the planned first frame (or action) of every shot at this place */
   shotsHere?: string[];
@@ -352,7 +355,7 @@ export function referenceJudgeInput(c: ReferenceJudgeContext): { input: JudgeInp
     ...(c.model ? { model: c.model } : {}),
     ...(c.projectId ? { projectId: c.projectId } : {}),
   };
-  const crowd = c.type === "location_ref" && (!!c.params.crowd || !!c.params.life?.items?.length);
+  const crowd = c.type === "location_ref" && (!!c.params.crowd || !!c.params.life?.items?.length || !!c.params.extras?.length);
   const reference = c.type === "location_ref" ? "place" as const : person ? "character" as const : animal ? "animal" as const : "object" as const;
   const gateOpts: KeyframeGateOpts = { reference, ...(sheet ? { animals: { planned: animal ? 1 : 0 }, creatureLabel: person ? "person" as const : "animal" as const } : {}) };
   return { input, planned, reference, crowd, gateOpts };

@@ -172,3 +172,14 @@ describe("batch 2: background people react to the hero", () => {
     expect(gateOpts.crowd).toBe(true);
   });
 });
+
+describe("F (batch 2): ensemble extras", () => {
+  it("a place's extras are allowed, listed for the judge, never main people", () => {
+    const bus = { params: { name: "Bus", description: "Bus: the lower deck", interior: true, extras: ["an old man in a flat cap"] } };
+    const { input, gateOpts } = keyframeJudgeInput({ image: img, params: { action: "she sits alone", camera: "medium", people: 1 }, sheets: [maeve], location: bus });
+    expect(input.extras).toEqual(["an old man in a flat cap"]);
+    expect(input.crowd).toBe(true);
+    expect(gateOpts.crowd).toBe(true);
+    expect(referenceJudgeInput({ type: "location_ref", params: { description: "Bus", extras: ["x"] }, image: img }).crowd).toBe(true);
+  });
+});

@@ -73,7 +73,7 @@ describe("judge v13: lens (wide-angle distortion / low-angle close face)", () =>
 describe("judge v14: gaze at the pupils, hero objects counted, ground on wide keyframes, sameLight", () => {
   it("bumps the version (it is part of the cache key)", async () => {
     const { CONTINUITY_PROMPT_VERSION } = await import("./continuity");
-    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v21");
+    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v22");
     // v15: gaze from the image, not the plan (Red Door sh7: a plan said "embracing the view", the face stared into the lens)
     expect(CONTINUITY_SYSTEM).toMatch(/from the IMAGE, never from the plan/);
     // general wording only: no example from a regression case (doors) in the prompt
@@ -163,5 +163,12 @@ describe("judge v21 (batch 2): reacting background people", () => {
     expect(p).toContain("BACKGROUND PEOPLE REACT as planned");
     expect(p).toContain("the gaze check is about the main people only");
     expect(continuityPrompt({ action: "a", characters: [], frames: 1 })).not.toContain("REACT");
+  });
+});
+
+describe("judge v22 (batch 2, F): background extras", () => {
+  it("are listed as planned and never counted as main people", async () => {
+    const { continuityPrompt } = await import("./continuity");
+    expect(continuityPrompt({ action: "a", characters: [], frames: 1, plannedPeople: 1, crowd: true, extras: ["an old man in a flat cap", "a woman reading"] })).toContain("BACKGROUND EXTRAS of this place (planned, allowed; never main people, never counted in peopleCount, never samePersonRepeated): an old man in a flat cap; a woman reading");
   });
 });

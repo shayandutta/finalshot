@@ -96,3 +96,24 @@ export function lifeBackground(life: Life | undefined, crowd?: boolean): { peopl
   const animals = /\b(?:bird|pigeon|gull|seagull|sparrow|crow|duck|dog|cat|horse)/.test(t);
   return { people: true, ...(animals ? { animals: true } : {}) };
 }
+
+/**
+ * F (batch 2): a place's ensemble extras: a consistent background cast ("an old man in a flat cap by the window", "a
+ * woman in a brown coat reading") carried into every shot there, so the same extras appear across shots.
+ */
+export const ExtrasSchema = z.array(z.string().min(1).max(160)).max(6);
+/** F: the period the film is set in ("1970s", "present day"): wardrobe, vehicles and props of that era. */
+export const EraSchema = z.string().min(1).max(60);
+
+/** F: the keyframe / plate line for the extras. */
+export function extrasLine(extras: string[]): string {
+  return `Background extras, the same people in every shot of this place, each in the same spot and clothes: ${extras.map(trim).join("; ")}; they are background, never the main people`;
+}
+/** F: the video line for the extras (they stay and keep their small activity). */
+export function extrasMotion(extras: string[]): string {
+  return `The same background extras stay in their places, each keeping to their small activity: ${extras.map(trim).join("; ")}`;
+}
+/** F: the period line (every prompt of the film). */
+export function eraLine(era: string): string {
+  return `Period: ${trim(era)}: every garment, hairstyle, vehicle, sign, shopfront and prop belongs to that era`;
+}
