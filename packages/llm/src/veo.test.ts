@@ -103,3 +103,26 @@ describe("VeoClient (fake Vertex)", () => {
     expect(vertexSpentUsd(f)).toBeCloseTo(0.48);
   });
 });
+
+describe("B5 hero tier (HERO_TIER, default fast)", () => {
+  it("full Veo 3.1 prices (Vertex pricing page, 2026-11-23): $0.20/s video only at 720p and 1080p; a 6 s hero per tier", async () => {
+    const { heroTier, heroTierModel, VEO_FULL_MODEL } = await import("./veo");
+    expect(veoCostUsd(VEO_FULL_MODEL, 6, "720p", false)).toBeCloseTo(1.2);
+    expect(veoCostUsd(VEO_FULL_MODEL, 6, "1080p", false)).toBeCloseTo(1.2);
+    expect(veoCostUsd(VEO_FULL_MODEL, 6, "1080p", true)).toBeCloseTo(2.4);
+    expect([heroTier({}), heroTier({ HERO_TIER: "full" }), heroTier({ HERO_TIER: "FULL1080" }), heroTier({ HERO_TIER: "4k" })]).toEqual(["fast", "full", "full1080", "fast"]);
+    const base = { model: "veo-3.1-fast-generate-001", resolution: "720p" as const };
+    expect(heroTierModel("fast", base)).toEqual(base);
+    expect(heroTierModel("full1080", base)).toEqual({ model: VEO_FULL_MODEL, resolution: "1080p" });
+  });
+  it("a tiered submit uses the full model + resolution, checks the cap at the tier's price, and charges it", async () => {
+    const { api, sent } = fakeApi([done()]);
+    const { b, lines } = budget();
+    const c = new VeoClient({ api, budget: b });
+    const name = await c.submit({ image: png, prompt: "x", durationSec: 6, aspectRatio: "16:9", tier: "full1080" });
+    expect(sent[0]).toMatchObject({ model: "veo-3.1-generate-001", config: { resolution: "1080p" } });
+    expect(await c.poll(name, 6, "full1080")).toMatchObject({ state: "succeeded", costUsd: 1.2 });
+    expect(lines).toEqual([{ item: "veo veo-3.1-generate-001 6s 1080p (op1)", costUsd: 1.2 }]);
+    await expect(new VeoClient({ api, budget: budget(29, 30).b }).submit({ image: png, prompt: "x", durationSec: 6, aspectRatio: "16:9", tier: "full" })).rejects.toBeInstanceOf(VertexPausedError);
+  });
+});

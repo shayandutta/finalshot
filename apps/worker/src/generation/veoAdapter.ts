@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { NetworkDownError, PermanentError, TransientError, type GenInput, type ProviderAdapter, type ProviderStatus } from "@frameloop/providers";
-import { appendVeoSpend, createVeoApi, ledgerPath, premiumVideoMode, VEO_MODEL_ID, VeoClient, VeoError, veoAspect, veoDurationSec, veoVertexFromEnv, vertexCap, vertexSpentUsd } from "@frameloop/llm";
+import { appendVeoSpend, createVeoApi, heroTier, ledgerPath, type HeroTier, premiumVideoMode, VEO_MODEL_ID, VeoClient, VeoError, veoAspect, veoDurationSec, veoVertexFromEnv, vertexCap, vertexSpentUsd } from "@frameloop/llm";
 import { CANCELLED_BY_USER, compileNegative, compileVeoPrompt, withRetakeNote, type ResolvedSpec } from "@frameloop/shared";
 
 /**
@@ -16,7 +16,12 @@ export class VeoAdapter implements ProviderAdapter {
   readonly capabilities = { kind: "video" as const, imageRefs: 1, maxDurationSec: 8, audio: false, pollMs: [20_000, 10_000] };
 
   /** which clips this adapter makes: "hero" = the hero close-up only (Part 6), "all" = every shot video (A1) */
-  constructor(private readonly client: VeoClient, private readonly outDir = join(tmpdir(), "frameloop-veo"), readonly scope: "all" | "hero" = "hero") {}
+  constructor(private readonly client: VeoClient, private readonly outDir = join(tmpdir(), "frameloop-veo"), readonly scope: "all" | "hero" = "hero", readonly heroTier: HeroTier = "fast") {}
+
+  /** B5: the hero close-up uses HERO_TIER (fast | full | full1080); every other Veo clip stays on the client's own (Fast). */
+  tierFor(input: GenInput): HeroTier {
+    return (input.params as { spec?: { hero?: boolean } }).spec?.hero ? this.heroTier : "fast";
+  }
 
   /** What Veo gets for this shot: its own prompt from the spec (else the Wan prompt), the duration, the aspect. */
   plan(input: GenInput) {
@@ -26,15 +31,16 @@ export class VeoAdapter implements ProviderAdapter {
     const negative = spec ? compileNegative(spec) : "";
     const durationSec = veoDurationSec(input.durationSec);
     const aspect = veoAspect(input.width, input.height);
-    return { prompt, negative, durationSec, ...aspect };
+    return { prompt, negative, durationSec, tier: this.tierFor(input), ...aspect };
   }
 
   estimateCost(): number { return 0; } // credits: priced like any clip; the $ is estimateUsd
-  estimateUsd(input: GenInput): number { return this.client.estimateUsd(veoDurationSec(input.durationSec)); }
+  estimateUsd(input: GenInput): number { return this.client.estimateUsd(veoDurationSec(input.durationSec), this.tierFor(input)); }
 
   describeRequest(input: GenInput): Record<string, unknown> {
     const p = this.plan(input);
-    return { premiumHero: { provider: "vertex", veoModel: this.client.model, durationSec: p.durationSec, aspectRatio: p.aspectRatio, resolution: this.client.resolution, generateAudio: this.client.generateAudio, veoPrompt: p.prompt, ...(p.negative ? { negativePrompt: p.negative } : {}), ...(p.note ? { crop: p.note } : {}), estimateUsd: this.estimateUsd(input) } };
+    const t = this.client.tierModel(p.tier);
+    return { premiumHero: { provider: "vertex", veoModel: t.model, ...(p.tier !== "fast" ? { heroTier: p.tier } : {}), durationSec: p.durationSec, aspectRatio: p.aspectRatio, resolution: t.resolution, generateAudio: this.client.generateAudio, veoPrompt: p.prompt, ...(p.negative ? { negativePrompt: p.negative } : {}), ...(p.note ? { crop: p.note } : {}), estimateUsd: this.estimateUsd(input) } };
   }
 
   async submit(input: GenInput): Promise<{ providerJobId: string }> {
@@ -42,26 +48,28 @@ export class VeoAdapter implements ProviderAdapter {
     if (!image) throw new PermanentError("Veo hero clip: no keyframe image");
     const p = this.plan(input);
     try {
-      const name = await this.client.submit({ image, prompt: p.prompt, ...(p.negative ? { negativePrompt: p.negative } : {}), durationSec: p.durationSec, aspectRatio: p.aspectRatio, seed: input.seed });
-      return { providerJobId: `veo:${p.durationSec}:${name}` };
+      const name = await this.client.submit({ image, prompt: p.prompt, ...(p.negative ? { negativePrompt: p.negative } : {}), durationSec: p.durationSec, aspectRatio: p.aspectRatio, seed: input.seed, ...(p.tier !== "fast" ? { tier: p.tier } : {}) });
+      // the tier rides in the job id (like the seconds) so a poll after a restart charges the right price
+      return { providerJobId: p.tier !== "fast" ? `veo:${p.durationSec}:${p.tier}:${name}` : `veo:${p.durationSec}:${name}` };
     } catch (err) {
       throw providerError(err);
     }
   }
 
   async getStatus(providerJobId: string): Promise<ProviderStatus> {
-    const m = /^veo:(\d+):(.+)$/.exec(providerJobId);
+    const m = /^veo:(\d+):(?:(full1080|full):)?(.+)$/.exec(providerJobId);
     if (!m) throw new PermanentError(`not a Veo job id: ${providerJobId}`);
+    const name = m[3]!;
     let r;
     try {
-      r = await this.client.poll(m[2]!, Number(m[1]));
+      r = await this.client.poll(name, Number(m[1]), (m[2] as HeroTier | undefined) ?? "fast");
     } catch (err) {
       throw providerError(err);
     }
     if (r.state === "running") return { state: "running" };
     if (r.state === "failed") return { state: "failed", error: r.error };
     mkdirSync(this.outDir, { recursive: true });
-    const file = join(this.outDir, `${m[2]!.split("/").pop()}.mp4`);
+    const file = join(this.outDir, `${name.split("/").pop()}.mp4`);
     writeFileSync(file, r.video);
     return { state: "succeeded", outputUrl: pathToFileURL(file).href, costUsd: r.costUsd };
   }
@@ -95,7 +103,7 @@ export function veoAdapterFromEnv(env: Record<string, string | undefined> = proc
     generateAudio: env.VEO_AUDIO === "1",
     redact: [v.apiKey ?? ""],
   });
-  return new VeoAdapter(client, undefined, mode === "all" ? "all" : "hero");
+  return new VeoAdapter(client, undefined, mode === "all" ? "all" : "hero", heroTier(env));
 }
 
 /**

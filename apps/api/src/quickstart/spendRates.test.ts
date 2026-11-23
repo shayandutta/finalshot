@@ -53,4 +53,12 @@ describe("film estimate from real ledger averages (Shayan 2026-11-23)", () => {
     expect(filmUsdFromRates(p, r, veo, new Set(["s1"]))).toBeCloseTo(filmUsdFromRates(p, r, veo) + 6 * 0.08 + r.judgeCallUsd, 6);
     expect(filmUsdFromRates(p, r, undefined, new Set())).toBeCloseTo(filmUsdFromRates(p, r), 6);
   });
+  it("B5 hero tier: the hero close-up is priced at the tier's $/s, the rest at Fast", () => {
+    const r = computeRates([], { images: [], clips: [] });
+    const p = { shots: [{ id: "s1", durationSec: 5 }, { id: "s2", durationSec: 3 }], characters: [], locations: [{}], subjects: [] } as never;
+    const dur = (s: number) => [4, 6, 8].find((d) => d >= s) ?? 8;
+    const fast = filmUsdFromRates(p, r, { shots: "all", usdPerSec: 0.08, durationSec: dur });
+    expect(filmUsdFromRates(p, r, { shots: "all", usdPerSec: 0.08, durationSec: dur, hero: { ids: new Set(["s1"]), usdPerSec: 0.2 } })).toBeCloseTo(fast + 6 * (0.2 - 0.08), 6);
+  });
 });
+

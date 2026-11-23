@@ -119,3 +119,29 @@ describe("hero routing", () => {
     expect(veoAdapterFromEnv({ PREMIUM_HERO: "1", GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/nonexistent" })?.id).toBe("vertex:veo-3.1-fast");
   });
 });
+
+describe("B5 hero tier", () => {
+  it("the hero close-up goes to the tier's model; the tier rides in the job id; a non-hero clip stays on Fast", async () => {
+    const sent: Parameters<VeoApi["generateVideos"]>[0][] = [];
+    const lines: { item: string; costUsd: number }[] = [];
+    const polls: VeoOperation[] = [{ done: true, response: { generatedVideos: [{ video: { videoBytes: Buffer.from("mp4").toString("base64") } }] } }];
+    const api: VeoApi = { generateVideos: async (p) => { sent.push(p); return { name: "projects/p/operations/h1" }; }, getVideosOperation: async () => polls.shift()! };
+    const client = new VeoClient({ api, budget: { capUsd: 30, spentUsd: () => 0, onSpend: (l) => lines.push(l) } });
+    const adapter = new VeoAdapter(client, mkdtempSync(join(tmpdir(), "veo-tier-")), "all", "full1080");
+    expect(adapter.estimateUsd(input())).toBeCloseTo(1.2);
+    expect(adapter.describeRequest(input()).premiumHero).toMatchObject({ veoModel: "veo-3.1-generate-001", heroTier: "full1080", resolution: "1080p", estimateUsd: 1.2 });
+    const { providerJobId } = await adapter.submit(input());
+    expect(providerJobId).toBe("veo:6:full1080:projects/p/operations/h1");
+    expect(sent[0]).toMatchObject({ model: "veo-3.1-generate-001", config: { resolution: "1080p" } });
+    expect(await adapter.getStatus(providerJobId)).toMatchObject({ state: "succeeded", costUsd: 1.2 });
+    expect(lines[0]!.item).toBe("veo veo-3.1-generate-001 6s 1080p (h1)");
+    const notHero = input({ params: { spec: { ...spec, hero: false } } });
+    expect(adapter.estimateUsd(notHero)).toBeCloseTo(0.48);
+    expect((await adapter.submit(notHero)).providerJobId).toBe("veo:6:projects/p/operations/h1");
+  });
+  it("HERO_TIER is read from the env (default fast)", () => {
+    const env = { GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/nonexistent", PREMIUM_VIDEO: "hero" };
+    expect(veoAdapterFromEnv(env)?.heroTier).toBe("fast");
+    expect(veoAdapterFromEnv({ ...env, HERO_TIER: "full" })?.heroTier).toBe("full");
+  });
+});
