@@ -4,7 +4,7 @@ import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, devel
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
-  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, checkEmptyPublicPlaces, checkSurreal, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
+  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, checkEmptyPublicPlaces, checkSurreal, checkPlaceFingerprints, pastPlaceNotes, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
   parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat } from "@frameloop/shared";
 import { conceptsOn, developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 import { randomInt, randomUUID } from "node:crypto";
@@ -328,6 +328,16 @@ export class QuickstartChatService implements OnModuleDestroy {
 
   // ---------- planning ----------
 
+  /** G (batch 2): notes on the places of the owner's last ~10 films (name + key specifics), newest first. */
+  private async recentPlaces(projectId: string): Promise<string[]> {
+    try {
+      const owner = await this.prisma.db.project.findUnique({ where: { id: projectId }, select: { userId: true } });
+      if (!owner) return [];
+      const sessions = await this.prisma.db.quickstartSession.findMany({ where: { project: { userId: owner.userId }, projectId: { not: projectId } }, orderBy: { updatedAt: "desc" }, take: 20, select: { plan: true } });
+      return pastPlaceNotes(sessions.map((x) => x.plan).filter(Boolean).slice(0, 10), 10);
+    } catch { return []; } // a hint only: planning never fails for it
+  }
+
   private async plan(sessionId: string, text: string, attachmentIds: string[]) {
     const s = await this.prisma.db.quickstartSession.findUniqueOrThrow({ where: { id: sessionId } });
     const projectId = s.projectId;
@@ -439,6 +449,8 @@ export class QuickstartChatService implements OnModuleDestroy {
         const script = (await plannerLlm.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement, brief), projectId, check: (v) => checkScript(v.scenes, s.durationSec) })).value.scenes;
         return { value: { story, script }, note: `${concept ? `concept "${concept.title}" · ` : ""}${story ? `"${story.title}" · ` : inputKind === "idea" ? "full story: no story step · " : ""}${script.length} scene${script.length > 1 ? "s" : ""}` };
       });
+      // G: anti-repeat across films: the places of the owner's last films (new plans only)
+      const avoidPlaces = previous ? [] : await this.recentPlaces(projectId);
       const { value: planned, repairs } = await step("plan", async () => {
         // the planner's own schema: without the fields code fills in (story, script, references), so it is
         // smaller for structured outputs; free-form camera words are normalised before validation
@@ -447,13 +459,13 @@ export class QuickstartChatService implements OnModuleDestroy {
           purpose: "shotlist",
           planMode: scenes.length ? "script" : "idea",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ ...(style ? { style } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
+          prompt: agentPlanPrompt({ ...(style ? { style } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
           check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return [...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
             // Script mode: code copies the script's own words onto each shot (applyScript), so the story checks (beats,
             // "change") and the copy-the-user's-words checks don't apply; checkScriptFidelity guards the script instead
-            ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...checkEmptyPublicPlaces(full, text), ...checkSurreal(full, concept), ...scriptCheck(scenes, full)]; },
+            ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...checkEmptyPublicPlaces(full, text), ...checkSurreal(full, concept), ...checkPlaceFingerprints(full), ...scriptCheck(scenes, full)]; },
           maxRepairs: 4,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)

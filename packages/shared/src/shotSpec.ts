@@ -263,6 +263,9 @@ export const ShotSpecSchema = z.object({
   intensity: z.enum(INTENSITIES).optional(),
   // batch 2: what the place's background people do (none / passes / reacts to the main person); off unless planned
   crowd: z.enum(CROWD_MODES).optional(),
+  // G (batch 2): what is behind the subject in this shot ("the bakery's striped awning and the tram stop"); consecutive
+  // shots at one place vary it or the camera height (checkComposition)
+  background: z.string().max(200).optional(),
   // E (batch 2): declared surreal elements (the concept's world rule / the script asks for the impossible)
   surreal: SurrealListSchema.optional(),
   // Part 3: how this shot hands over to the next one (default "cut")
@@ -306,6 +309,7 @@ export const ResolvedSpecSchema = z.object({
   move2: z.enum(CAMERA_PRESETS).optional(), // Part 8 compound move (set only when the plan has one)
   intensity: z.enum(INTENSITIES), // C7: compiled into the Wan and Veo prompts (INTENSITY_WORDS)
   crowd: z.enum(["passes", "reacts"]).optional(), // batch 2: the background people pass / react (set only when planned)
+  background: z.string().optional(), // G: what is behind the subject (set only when planned)
   surreal: z.array(SurrealSchema).optional(), // E: declared surreal elements (set only when planned)
   moveText: z.string().optional(), // the user's own camera words: they win over the preset wording
   framingText: z.string().optional(),
@@ -672,6 +676,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     intensity: pick("intensity", undefined, s.intensity, intensityOf(shot.action)),
     ...(s.crowd && s.crowd !== "none" ? { crowd: s.crowd } : {}),
     ...(s.surreal?.length ? { surreal: s.surreal } : {}),
+    ...(s.background ? { background: pick("background", undefined, s.background, s.background) } : {}),
     ...(s.move2 ? { move2: s.move2 } : {}),
     ...(shot.cameraMoveText ? { moveText: shot.cameraMoveText } : {}),
     ...(shot.framingText ? { framingText: shot.framingText } : {}),
@@ -726,6 +731,12 @@ export function checkComposition(list: PlanLike): string[] {
     if (samePlace && (pa.characterIds.length || pa.subjectIds.length) && !(b.sources.pose === "user")) {
       const ka = poseKey(a.actionStart, pa.spec?.pose), kb = poseKey(b.actionStart, pb.spec?.pose);
       if (ka && ka === kb) errors.push(`shots ${a.shotId} and ${b.shotId} follow each other in the same place with the same pose (${kb}); vary ${b.shotId}'s pose: change its "spec.actionStart" (another body position or gesture) or set "spec.pose"`);
+    }
+    // G (batch 2): inside one place, the next shot moves the camera: another height, or another side (what is behind the
+    // subject changes): the same size, height and background twice in a row is the same picture of the place
+    if (samePlace && (pa.characterIds.length || pa.subjectIds.length) && a.size === b.size && a.cameraHeight === b.cameraHeight && !locked(b, "cameraHeight") && !locked(b, "background")
+      && (a.background ?? "").trim().toLowerCase() === (b.background ?? "").trim().toLowerCase()) {
+      errors.push(`shots ${a.shotId} and ${b.shotId} follow each other in the same place with the same size, camera height (${b.cameraHeight}) and background${b.background ? ` (${b.background})` : ""}; move the camera for ${b.shotId}: change "spec.cameraHeight", or shoot from another side and write what is now behind the subject in "spec.background" (another part of the place)`);
     }
     if (!(a.size === b.size && a.third === b.third && a.facing === b.facing)) continue;
     if (["size", "third", "facing"].some((f) => locked(b, f))) continue;

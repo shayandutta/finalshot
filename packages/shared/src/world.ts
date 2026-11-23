@@ -143,3 +143,69 @@ export function surrealMotion(s: Surreal): string {
 }
 /** E: the judge's description of a declared element ("a humpback whale: floats slowly in the sky above her (huge)"). */
 export const surrealText = (s: Surreal) => `${trim(s.element)}: ${trim(s.behaviour)}${s.scale ? ` (${trim(s.scale)})` : ""}`;
+
+/**
+ * G (batch 2, Shayan 2026-11-23): place fingerprints. Short generic descriptions ("a wet cobblestone street") pull the
+ * image model to its default street, so places look the same across films. A location's description must carry
+ * concrete specifics: the city or region, the architecture and its era, 2-3 details, weather and time.
+ */
+const SPECIFIC_WORDS = [
+  // architecture, era, materials
+  "victorian", "edwardian", "georgian", "art deco", "art nouveau", "brutalist", "baroque", "gothic", "modernist", "soviet", "colonial", "medieval", "ottoman", "tudor", "mid-century", "tenement", "terraced", "townhouse", "row house", "high-rise", "tower block", "pagoda", "minaret", "dome", "arcade", "colonnade", "portico",
+  "brick", "red-brick", "sandstone", "limestone", "granite", "marble", "concrete", "timber", "half-timbered", "stucco", "plaster", "terracotta", "azulejo", "tiles", "tiled", "cobbles", "cobbled", "cobblestone", "flagstones", "basalt", "slate", "corrugated", "wrought iron", "cast iron", "glass", "steel",
+  // street details
+  "tram tracks", "tramlines", "laundry", "washing lines", "neon", "sign", "signs", "signage", "awning", "awnings", "shutters", "balcony", "balconies", "graffiti", "mural", "lamp post", "lampposts", "street lamps", "kiosk", "bollards", "bench", "fountain", "statue", "bridge", "canal", "steps", "stairway", "railings", "fire escape", "billboard", "shopfront", "shopfronts", "market stalls", "lanterns", "bunting", "overhead wires", "power lines", "scooters", "rickshaws", "trams", "taxis", "pharmacy", "bakery", "noodle", "café", "cafe", "newsstand", "phone box", "post box", "bus stop", "zebra crossing", "manhole", "puddles", "gutter", "chimney", "rooftops", "water tower", "satellite dishes", "air conditioners", "window boxes", "geraniums",
+  // vegetation, terrain
+  "plane trees", "palms", "palm", "bougainvillea", "ivy", "vines", "cypress", "pines", "birch", "oak", "cherry", "moss", "lichen", "heather", "gorse", "dunes", "shale", "scree", "basalt", "fjord", "cliffs", "estuary", "mangrove", "paddy", "terraces", "vineyard", "olive",
+  // weather, time, colour
+  "rain", "wet", "drizzle", "steam", "fog", "mist", "haze", "snow", "frost", "heat", "dust", "overcast", "sunlit", "dawn", "dusk", "sunset", "sunrise", "noon", "midday", "night", "blue hour", "golden hour", "afternoon", "morning", "evening",
+  "ochre", "pastel", "whitewashed", "mustard", "teal", "turquoise", "crimson", "rust", "sage", "pink", "yellow", "blue", "green", "red", "white", "grey", "gray", "black", "golden",
+  // language of the signs
+  "kanji", "hangul", "cyrillic", "arabic", "devanagari", "portuguese", "italian", "french", "spanish", "german", "greek", "hindi", "japanese", "korean", "chinese", "thai", "turkish", "polish", "dutch",
+];
+const SPECIFIC_RE = new RegExp(`\\b(?:${[...new Set(SPECIFIC_WORDS)].sort((a, b) => b.length - a.length).map((w) => w.replace(/[-]/g, "[- ]")).join("|")})\\b`, "gi");
+const NOT_NAMES = new Set(["The", "A", "An", "Its", "It", "In", "On", "At", "With", "Under", "Over", "And", "Behind", "Beside", "Along", "Across", "Near", "From", "This", "That", "Each", "Every", "One", "Two", "Three", "Light", "Dawn", "Dusk", "Night", "Old", "New", "Steep", "Narrow", "Wide", "Small", "Large", "Busy", "Quiet", "Empty", "Wet", "Dry", "Late", "Early", "Morning", "Evening", "Street", "Market", "City", "Town", "Lane", "Road", "Square", "Park"]);
+
+/** G: the concrete specifics a place's text names (a place name, materials, details, vegetation, weather, colours). Pure. */
+export function placeSpecifics(text: string): string[] {
+  const hits: { at: number; v: string }[] = [];
+  for (const m of text.matchAll(SPECIFIC_RE)) hits.push({ at: m.index ?? 0, v: m[0].toLowerCase().replace(/-/g, " ") });
+  // a proper name (a city, district or region: "Lisbon", "Alfama", "the Ruhr"); common sentence starters are not names
+  for (const m of text.matchAll(/\b([A-Z][a-zà-ÿ]{2,}(?:[- ][A-Z][a-zà-ÿ]+)*)\b/g)) if (!NOT_NAMES.has(m[1]!) && !SPECIFIC_WORDS.includes(m[1]!.toLowerCase())) hits.push({ at: m.index ?? 0, v: m[1]! });
+  return [...new Set(hits.sort((a, b) => a.at - b.at).map((h) => h.v))];
+}
+/** G: how many specifics a location must name. */
+export const MIN_PLACE_SPECIFICS = 3;
+/** G: planner repair: a location described too generically (fewer than MIN_PLACE_SPECIFICS concrete specifics). Pure. */
+export function checkPlaceFingerprints(list: { locations: { id: string; name: string; description: string }[] }, min = MIN_PLACE_SPECIFICS): string[] {
+  const out: string[] = [];
+  for (const l of list.locations) {
+    const got = placeSpecifics(`${l.name}. ${l.description}`);
+    if (got.length < min) out.push(`location ${l.id} ("${l.name}") is described too generically (${got.length ? `only: ${got.join(", ")}` : "no concrete specifics"}): give it a fingerprint in its "description": the city or region, the architecture and its era, 2-3 specific details (tram tracks, laundry lines, a neon pharmacy sign, the stone colour, the language of the signs, the trees), the weather and the time`);
+  }
+  return out;
+}
+
+/**
+ * G: anti-repeat across films: short notes of the places in the owner's recent films (name + key specifics), for the
+ * planner ("make new places visibly different from these"). Newest first, deduped, at most `max` notes. Pure.
+ */
+export function pastPlaceNotes(plans: unknown[], max = 10): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const p of plans) {
+    const locs = (p as { locations?: { name?: unknown; description?: unknown }[] } | null)?.locations;
+    if (!Array.isArray(locs)) continue;
+    for (const l of locs) {
+      const name = typeof l?.name === "string" ? l.name.trim() : "";
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const specifics = placeSpecifics(`${name}. ${typeof l.description === "string" ? l.description : ""}`).filter((x) => x.toLowerCase() !== key).slice(0, 5);
+      out.push(specifics.length ? `${name}: ${specifics.join(", ")}` : name);
+      if (out.length >= max) return out;
+    }
+  }
+  return out;
+}

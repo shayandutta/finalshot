@@ -152,6 +152,8 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     ...(spec.transitionIn === "match_cut" && spec.handover ? [`Match cut: the same pose, outline and position in the frame as the previous shot's last instant (${trim(spec.handover)}), here in this new place`] : []),
     ...(spec.transitionIn === "push_through" && spec.handover ? [`The frame opens very close on the same kind of thing the previous shot pushed into (${trim(spec.handover)}), the scene beyond it`] : []),
     ...scripted,
+    // G: what is behind the subject in this shot (another side of the place than the shot before)
+    ...(spec.background ? [`Behind ${who(spec) || "the subject"}: ${trim(spec.background)}`] : []),
     ...(crowdLine(spec, false) ? [crowdLine(spec, false)!] : []),
     ...(spec.emotion ? [`Expression: ${spec.emotion}, clearly visible on the face`] : []),
     ...(spec.mood && spec.mood !== spec.emotion ? [`Mood: ${spec.mood}`] : []),

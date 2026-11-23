@@ -147,3 +147,37 @@ describe("E: the surreal layer", () => {
     expect(clipProblems(reply, { ...clipPlanFor(sheets, 1, 5), surreal: 1 }).soft).toEqual([]);
   });
 });
+
+describe("G: place fingerprints, anti-repeat, variety inside one place", () => {
+  it("a generic place fails the fingerprint check; a specific one passes", async () => {
+    const { checkPlaceFingerprints, placeSpecifics } = await import("./world");
+    expect(checkPlaceFingerprints({ locations: [{ id: "l1", name: "Street", description: "A city street." }] })[0]).toMatch(/location l1 \("Street"\) is described too generically \(no concrete specifics\)/);
+    expect(checkPlaceFingerprints({ locations: [{ id: "l1", name: "Street", description: "A wet cobblestone street." }] })[0]).toMatch(/only: wet, cobblestone/);
+    const alfama = { id: "l2", name: "Alfama lane", description: "A steep lane in Lisbon's Alfama, ochre and blue azulejo facades, tram tracks curving past laundry lines between iron balconies, light drizzle." };
+    expect(checkPlaceFingerprints({ locations: [alfama] })).toEqual([]);
+    expect(placeSpecifics(alfama.description)).toEqual(expect.arrayContaining(["Lisbon", "Alfama", "ochre", "azulejo", "tram tracks", "drizzle"]));
+  });
+  it("notes of the owner's recent films' places: newest first, deduped, capped; junk plans skipped", async () => {
+    const { pastPlaceNotes } = await import("./world");
+    const plans = [
+      { locations: [{ name: "Alfama lane", description: "Lisbon, ochre azulejo facades, tram tracks, drizzle." }, { name: "Ridge", description: "A ridge." }] },
+      null, { title: "no locations" },
+      { locations: [{ name: "alfama lane", description: "again" }, { name: "Night market", description: "Taipei, neon signs, steam, lanterns." }] },
+    ];
+    expect(pastPlaceNotes(plans)).toEqual(["Alfama lane: Alfama, Lisbon, ochre, azulejo, tram tracks", "Ridge", "Night market: night, Taipei, neon, signs, steam"]);
+    expect(pastPlaceNotes(plans, 2)).toHaveLength(2);
+  });
+  it("inside one place: the same size, camera height and background twice in a row is flagged; a new background or height passes", async () => {
+    const { checkComposition } = await import("./shotSpec");
+    const mk = (specs: Record<string, unknown>[]) => { const l = plan({ name: "Lane", description: "A lane." }); return { ...l, shots: l.shots.map((s, i) => ({ ...s, camera: "medium" as const, spec: { size: "medium", third: i ? "right" : "left", ...specs[i] } })) } as typeof l; };
+    const same = checkComposition(mk([{}, {}]));
+    expect(same.some((e) => /same size, camera height \(eye\) and background; move the camera for s2/.test(e))).toBe(true);
+    expect(checkComposition(mk([{ background: "the bakery awning" }, { background: "the river wall" }])).filter((e) => /camera height/.test(e))).toEqual([]);
+    expect(checkComposition(mk([{}, { cameraHeight: "high" }])).filter((e) => /camera height/.test(e))).toEqual([]);
+  });
+  it("the background compiles into the keyframe", () => {
+    const l = plan({ name: "Lane", description: "A lane." });
+    const shots = l.shots.map((s) => ({ ...s, spec: { background: "the bakery's striped awning and the tram stop" } }));
+    expect(compileKeyframePrompt(resolveSpec({ ...l, shots }, shots[0]!))).toContain("Behind Mira: the bakery's striped awning and the tram stop");
+  });
+});
