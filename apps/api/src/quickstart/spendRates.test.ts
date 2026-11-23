@@ -36,4 +36,12 @@ describe("film estimate from real ledger averages (Shayan 2026-11-23)", () => {
     expect(r.basis).toEqual({ guard: "ledger", judge: "ledger", plan: "ledger", keyframe: "jobs", clipCold: "jobs", clipWarm: "jobs" });
     expect(r.samples).toMatchObject({ judge: 2, plan: 2, clipCold: 2, clipWarm: 2 });
   });
+  it("A1 Veo: Veo shots are priced as Veo seconds x Veo price (4/6/8 s clips); no Wan cold start when all are on Veo", () => {
+    const r = computeRates([], { images: [], clips: [] });
+    const p = { shots: [{ id: "s1", durationSec: 5 }, { id: "s2", durationSec: 3 }, { id: "s3", durationSec: 7 }], characters: [], locations: [{}], subjects: [] } as never;
+    const dur = (s: number) => [4, 6, 8].find((d) => d >= s) ?? 8;
+    const base = filmUsdFromRates(p, r) - (r.clipColdUsd + 2 * r.clipWarmUsd);
+    expect(filmUsdFromRates(p, r, { shots: "all", usdPerSec: 0.08, durationSec: dur })).toBeCloseTo(base + (6 + 4 + 8) * 0.08, 4);
+    expect(filmUsdFromRates(p, r, { shots: new Set(["s1"]), usdPerSec: 0.08, durationSec: dur })).toBeCloseTo(base + 6 * 0.08 + r.clipColdUsd + r.clipWarmUsd, 4);
+  });
 });

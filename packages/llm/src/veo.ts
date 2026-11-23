@@ -72,8 +72,21 @@ export function veoVertexFromEnv(env: Record<string, string | undefined> = proce
   return v ? { ...v, location: env.VEO_LOCATION || "us-central1" } : undefined;
 }
 
-/** PREMIUM_HERO=1 and the Vertex backend: the hero close-up goes to Veo. */
-export const premiumHeroOn = (env: Record<string, string | undefined> = process.env) => env.PREMIUM_HERO === "1" && (env.GEMINI_BACKEND ?? "").trim().toLowerCase() === "vertex";
+/**
+ * Which clips go to Veo (Quality jump A1): PREMIUM_VIDEO=all (every shot video), hero (the film's ONE hero close-up,
+ * Part 6) or off (default). PREMIUM_HERO=1 still works as an alias for hero (PREMIUM_VIDEO wins when set). Needs the
+ * Vertex backend; otherwise off.
+ */
+export type PremiumVideoMode = "all" | "hero" | "off";
+export function premiumVideoMode(env: Record<string, string | undefined> = process.env): PremiumVideoMode {
+  if ((env.GEMINI_BACKEND ?? "").trim().toLowerCase() !== "vertex") return "off";
+  const v = (env.PREMIUM_VIDEO ?? "").trim().toLowerCase();
+  if (v === "all" || v === "hero") return v;
+  if (v === "off") return "off";
+  return env.PREMIUM_HERO === "1" ? "hero" : "off";
+}
+/** Veo is on (hero or all) on the Vertex backend. */
+export const premiumHeroOn = (env: Record<string, string | undefined> = process.env) => premiumVideoMode(env) !== "off";
 
 /** Veo could not make the clip. kind "failed" (the operation failed / was filtered / came back empty) and
  * "transient" (5xx, network) are what the worker falls back to Wan for; quota and pause wait instead. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ShotListSchema } from "./shotList";
-import { BIG_MOVES, CAMERA_LIBRARY, CAMERA_PRESETS, cameraSplit, checkCameraMoves, checkSocial, compoundProblem, generationCamera, premiumRoute, resolveSpec, WAN_CAM_MOVES, WAN_MOVE } from "./shotSpec";
-import { compileVideoPrompt } from "./compilePrompt";
+import { BIG_MOVES, CAMERA_LIBRARY, CAMERA_PRESETS, cameraSplit, checkCameraMoves, checkSocial, compoundProblem, generationCamera, premiumRoute, resolveSpec, INTENSITY_WORDS, intensityOf, VEO_MOVE, WAN_CAM_MOVES, WAN_MOVE } from "./shotSpec";
+import { compileVeoPrompt, compileVideoPrompt } from "./compilePrompt";
 
 /** Part 8 kinetic camera library (constructed fixtures, no LLM). */
 const plan = (specs: Record<string, unknown>[], extra: Record<string, unknown> = {}, sec = 5) => ShotListSchema.parse({
@@ -90,5 +90,42 @@ describe("Part 8: social session settings", () => {
     expect(withFormat({ aspect: "16:9", durationSec: 30, style: "social" })).toMatchObject({ aspect: "9:16", durationSec: 30 });
     expect(withFormat({ aspect: "16:9", durationSec: 60, style: "calm_wide" })).toMatchObject({ aspect: "16:9", durationSec: 60 });
     expect(SessionCreateBody.parse({ text: "a ferry", style: "social" }).style).toBe("social");
+  });
+});
+
+describe("A1: Veo camera phrases", () => {
+  it("every preset has a Veo phrase; POST moves are generated with their base move's phrase; the user's words win", () => {
+    for (const p of CAMERA_PRESETS) expect(VEO_MOVE[p].length).toBeGreaterThan(10);
+    const l = plan([{ move: "push_in" }, { move: "crash_zoom_in" }, { move: "orbit" }, { move: "dolly_zoom" }]);
+    const veo = l.shots.map((s) => compileVeoPrompt(resolveSpec(l, s)));
+    expect(veo[0]).toContain(`Camera: ${VEO_MOVE.push_in}.`);
+    expect(veo[1]).toContain(`Camera: ${VEO_MOVE.static}.`);
+    expect(veo[2]).toContain(`Camera: ${VEO_MOVE.orbit}.`);
+    expect(veo[3]).toContain(`Camera: ${VEO_MOVE.push_in}.`);
+  });
+});
+
+
+describe("C7: action intensity", () => {
+  it("is derived from the action words: fast verbs, a slow adverb wins, brisk verbs, else calm", () => {
+    expect(intensityOf("She sprints down the stairs and leaps onto the bus.")).toBe("fast");
+    expect(intensityOf("The skater drops in and carves the bowl.")).toBe("fast");
+    expect(intensityOf("He walks to the kiosk.")).toBe("brisk");
+    expect(intensityOf("The fan spins slowly.")).toBe("calm");
+    expect(intensityOf("She waits at the stop, breathing.")).toBe("calm");
+    expect(intensityOf("Crash zoom in on her face.")).toBe("calm");
+  });
+  it("compiles into the Wan and Veo prompts; an edit on the card wins", () => {
+    const l = plan([{}, { intensity: "calm", userFields: ["intensity"] }]);
+    const shots = l.shots.map((s) => ({ ...s, action: "She sprints across the plaza." }));
+    const fast = resolveSpec({ ...l, shots }, shots[0]!);
+    expect(fast.intensity).toBe("fast");
+    expect(compileVideoPrompt(fast)).toContain(`${INTENSITY_WORDS.fast}.`);
+    expect(compileVideoPrompt(fast)).toContain("motion blur on fast-moving parts");
+    expect(compileVeoPrompt(fast)).toContain(`${INTENSITY_WORDS.fast}.`);
+    const edited = resolveSpec({ ...l, shots }, shots[1]!);
+    expect(edited.intensity).toBe("calm");
+    expect(edited.sources.intensity).toBe("user");
+    expect(compileVeoPrompt(edited)).toContain("Slow, gentle");
   });
 });

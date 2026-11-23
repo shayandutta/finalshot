@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { VeoClient, VertexPausedError, VeoQuotaError, type VeoApi, type VeoOperation } from "@frameloop/llm";
 import { NetworkDownError, PermanentError, TransientError, type GenInput } from "@frameloop/providers";
 import { applyScript, CANCELLED_BY_USER, parseScript, resolveSpec, ShotListSchema } from "@frameloop/shared";
-import { heroVideoRoute, VeoAdapter, veoAdapterFromEnv, veoFallsBack } from "./veoAdapter";
+import { premiumVideoRoute, VeoAdapter, veoAdapterFromEnv, veoFallsBack } from "./veoAdapter";
 
 /** Part 6 premium hero. Fakes only: no Vertex call is ever made here. */
 const root = join(__dirname, "../../../..");
@@ -73,17 +73,17 @@ describe("VeoAdapter", () => {
 describe("hero routing", () => {
   const node = (over: Record<string, unknown> = {}, params: Record<string, unknown> = { spec }) => ({ type: "shot_video", modelId: "modal:wan22", params, ...over });
   it("only the hero close-up's Wan clip goes to Veo, only when the adapter exists", () => {
-    expect(heroVideoRoute({ node: node() }, true)).toEqual({ route: "veo" });
-    expect(heroVideoRoute({ node: node() }, false).route).toBe("wan");
-    expect(heroVideoRoute({ node: node({}, { spec: { ...spec, hero: false } }) }, true)).toEqual({ route: "wan" });
-    expect(heroVideoRoute({ node: node({ type: "shot_keyframe" }) }, true)).toEqual({ route: "wan" });
-    expect(heroVideoRoute({ node: node({ modelId: "still:ffmpeg" }) }, true).route).toBe("wan");
-    expect(heroVideoRoute({ node: node({}, { spec, bridge: { from: "s1", to: "s2" } }) }, true).route).toBe("wan");
+    expect(premiumVideoRoute({ node: node() }, "hero")).toEqual({ route: "veo" });
+    expect(premiumVideoRoute({ node: node() }, undefined).route).toBe("wan");
+    expect(premiumVideoRoute({ node: node({}, { spec: { ...spec, hero: false } }) }, "hero")).toEqual({ route: "wan" });
+    expect(premiumVideoRoute({ node: node({ type: "shot_keyframe" }) }, "hero")).toEqual({ route: "wan" });
+    expect(premiumVideoRoute({ node: node({ modelId: "still:ffmpeg" }) }, "hero").route).toBe("wan");
+    expect(premiumVideoRoute({ node: node({}, { spec, bridge: { from: "s1", to: "s2" } }) }, "hero").route).toBe("wan");
   });
   it("re-entry: a submitted Veo job keeps polling Veo; a job that fell back stays on Wan", () => {
-    expect(heroVideoRoute({ node: node(), providerJobId: "veo:6:op" }, true)).toEqual({ route: "veo" });
-    expect(heroVideoRoute({ node: node(), request: { veoFallback: { reason: "x" } } }, true).route).toBe("wan");
-    expect(heroVideoRoute({ node: node(), providerJobId: "fc-123" }, true).route).toBe("wan");
+    expect(premiumVideoRoute({ node: node(), providerJobId: "veo:6:op" }, "hero")).toEqual({ route: "veo" });
+    expect(premiumVideoRoute({ node: node(), request: { veoFallback: { reason: "x" } } }, "hero").route).toBe("wan");
+    expect(premiumVideoRoute({ node: node(), providerJobId: "fc-123" }, "hero").route).toBe("wan");
   });
   it("falls back to Wan once for a failure; never for a pause, quota, network drop or cancel", () => {
     expect(veoFallsBack(new PermanentError("filtered by Veo's safety check"))).toBe(true);
@@ -92,6 +92,26 @@ describe("hero routing", () => {
     expect(veoFallsBack(new VeoQuotaError("x"))).toBe(false);
     expect(veoFallsBack(new NetworkDownError("down", "ENOTFOUND"))).toBe(false);
     expect(veoFallsBack(new PermanentError(CANCELLED_BY_USER))).toBe(false);
+  });
+  it("PREMIUM_VIDEO=all: every Wan shot video goes to Veo (hero or not); bridges, keyframes and re-entry rules unchanged", () => {
+    expect(premiumVideoRoute({ node: node({}, { spec: { ...spec, hero: false } }) }, "all")).toEqual({ route: "veo" });
+    expect(premiumVideoRoute({ node: node({}, {}) }, "all")).toEqual({ route: "veo" });
+    expect(premiumVideoRoute({ node: node({ type: "shot_keyframe" }) }, "all").route).toBe("wan");
+    expect(premiumVideoRoute({ node: node({}, { spec, bridge: { from: "s1", to: "s2" } }) }, "all").route).toBe("wan");
+    expect(premiumVideoRoute({ node: node(), request: { veoFallback: { reason: "x" } } }, "all").route).toBe("wan");
+    expect(premiumVideoRoute({ node: node(), providerJobId: "fc-123" }, "all").route).toBe("wan");
+  });
+  it("adapter scope: PREMIUM_VIDEO=all|hero, PREMIUM_HERO=1 = hero, PREMIUM_VIDEO wins, off by default", () => {
+    const v = { GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/nonexistent" };
+    expect(veoAdapterFromEnv({ ...v, PREMIUM_VIDEO: "all" })?.scope).toBe("all");
+    expect(veoAdapterFromEnv({ ...v, PREMIUM_VIDEO: "hero" })?.scope).toBe("hero");
+    expect(veoAdapterFromEnv({ ...v, PREMIUM_HERO: "1" })?.scope).toBe("hero");
+    expect(veoAdapterFromEnv({ ...v, PREMIUM_HERO: "1", PREMIUM_VIDEO: "off" })).toBeUndefined();
+    expect(veoAdapterFromEnv({ ...v, PREMIUM_VIDEO: "all", GEMINI_BACKEND: "studio" })).toBeUndefined();
+  });
+  it("Veo clip lengths 4/6/8 s cover the plan: 3.5 -> 4, 5 -> 6, 7 -> 8, 10 -> 8", () => {
+    const { adapter } = fake([]);
+    expect([3.5, 5, 7, 10].map((d) => adapter.plan(input({ durationSec: d })).durationSec)).toEqual([4, 6, 8, 8]);
   });
   it("the adapter exists only with PREMIUM_HERO=1 on the Vertex backend", () => {
     expect(veoAdapterFromEnv({ GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p" })).toBeUndefined();

@@ -29,6 +29,9 @@ export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
 export const PLAN_STYLES = ["default", "calm_wide", "social"] as const;
 export type PlanStyle = (typeof PLAN_STYLES)[number];
+/** C7: how fast the action moves (derived from the action words, editable on the card). */
+export const INTENSITIES = ["calm", "brisk", "fast"] as const;
+export type Intensity = (typeof INTENSITIES)[number];
 /** Part 2: where the horizon sits in the frame (composition varies it across a motif). */
 export const HORIZONS = ["low", "middle", "high"] as const;
 export type Horizon = (typeof HORIZONS)[number];
@@ -98,6 +101,34 @@ export const CAMERA_LIBRARY: Record<CameraPreset, CameraPresetInfo> = {
 };
 /** The mapping table: preset -> Wan-friendly wording (plain, physical, one move, positive phrasing). */
 export const WAN_MOVE = Object.fromEntries(CAMERA_PRESETS.map((p) => [p, CAMERA_LIBRARY[p].wan])) as Record<CameraPreset, string>;
+/**
+ * A1: the camera phrase Veo gets for each generation move (Veo follows cinematography terms; no pose files). A POST move
+ * is still made by the editor: the clip is generated with its base move's phrase (cameraSplit), as on Wan. Veo makes the
+ * PREMIUM moves (orbit, FPV, bullet time) itself.
+ */
+export const VEO_MOVE: Record<CameraPreset, string> = {
+  static: "Locked-off static shot on a tripod; the frame does not move",
+  push_in: "Slow, steady dolly push-in toward the subject",
+  pull_out: "Slow, steady dolly pull-back, revealing more of the place",
+  pan_left: "Smooth slow pan to the left",
+  pan_right: "Smooth slow pan to the right",
+  tilt_up: "Smooth slow tilt up",
+  tilt_down: "Smooth slow tilt down",
+  tracking: "Smooth tracking shot moving alongside the subject at the same pace",
+  orbit: "Smooth arc shot: the camera orbits around the subject",
+  handheld: "Handheld camera with a slight natural sway",
+  crane_up: "Crane shot rising smoothly upward",
+  drone: "Aerial drone shot flying slowly and steadily",
+  crane_down: "Crane shot descending smoothly",
+  fpv: "FPV drone shot flying fast and low through the scene, banking smoothly",
+  crash_zoom_in: "Locked-off static shot on a tripod; the frame does not move",
+  crash_zoom_out: "Locked-off static shot on a tripod; the frame does not move",
+  dolly_zoom: "Slow, steady dolly push-in toward the subject",
+  whip_pan: "Locked-off static shot on a tripod; the frame does not move",
+  hyperlapse: "Hyperlapse: the camera glides steadily forward while clouds, light and people move fast",
+  head_tracking: "Close follow shot tracking the subject's head, keeping the face steady in frame",
+  bullet_time: "Bullet-time shot: the moment almost freezes while the camera arcs slowly around the subject",
+};
 /** The big moves (restraint: at most one per 10 s of film). */
 export const BIG_MOVES = CAMERA_PRESETS.filter((p) => CAMERA_LIBRARY[p].big);
 export const isBigMove = (p: CameraPreset | undefined) => !!p && !!CAMERA_LIBRARY[p].big;
@@ -211,6 +242,8 @@ export const ShotSpecSchema = z.object({
   cutSec: z.number().min(FLASH_SEC).max(5).multipleOf(FLASH_SEC).optional(),
   speed: z.number().min(0.25).max(4).optional(),
   silence: z.boolean().optional(),
+  // C7: how fast the action moves (calm / brisk / fast); default from the action words (intensityOf)
+  intensity: z.enum(INTENSITIES).optional(),
   // Part 3: how this shot hands over to the next one (default "cut")
   transitionOut: z.enum(TRANSITIONS).optional(),
   wipe: z.enum(WIPE_STYLES).optional(), // object_wipe only: which template sweeps across
@@ -248,6 +281,7 @@ export const ResolvedSpecSchema = z.object({
   headroom: z.enum(HEADROOMS),
   move: z.enum(CAMERA_PRESETS),
   move2: z.enum(CAMERA_PRESETS).optional(), // Part 8 compound move (set only when the plan has one)
+  intensity: z.enum(INTENSITIES), // C7: compiled into the Wan and Veo prompts (INTENSITY_WORDS)
   moveText: z.string().optional(), // the user's own camera words: they win over the preset wording
   framingText: z.string().optional(),
   actionStart: z.string(),
@@ -326,6 +360,75 @@ export function facingIn(text: string): SpecFacing | undefined {
 }
 
 const HEIGHT_FOR: Record<string, (typeof CAMERA_HEIGHTS)[number]> = { eye_level: "eye", low: "knee", high: "high", overhead: "overhead" };
+
+/**
+ * D9: the camera words a script names, mapped to the Part 8 presets (first one named wins per side). Each pattern is
+ * the cinematographer's phrase ("Crash zoom in.", "Dolly zoom.", "Tilt up", "Push in", "handheld", "orbit", "FPV").
+ */
+const SCRIPT_MOVES: [RegExp, CameraPreset][] = [
+  [/\bcrash[- ]?zoom(?:s|ing)?\s+(?:out|back)\b/i, "crash_zoom_out"],
+  [/\bcrash[- ]?zoom(?:s|ing)?\b(?!\s+(?:out|back)\b)/i, "crash_zoom_in"],
+  [/\bdolly[- ]?zoom\b|\bvertigo (?:shot|effect|zoom)\b|\bzolly\b/i, "dolly_zoom"],
+  [/\bwhip[- ]?pan(?:s|ning)?\b/i, "whip_pan"],
+  [/\bhand[- ]?held\b|\bshaky[- ]?cam\b/i, "handheld"],
+  [/\bhyper[- ]?lapse\b|\btime[- ]?lapse\b/i, "hyperlapse"],
+  [/\bbullet[- ]?time\b/i, "bullet_time"],
+  [/\bfpv\b|\bfirst[- ]person drone\b/i, "fpv"],
+  [/\bhead[- ]tracking\b/i, "head_tracking"],
+  [/\borbit(?:s|ing)?\b|\barc(?:s|ing)? (?:shot|around)\b|\b360[- ]degree (?:move|shot|orbit)\b/i, "orbit"],
+  [/\bpush(?:es|ing)?[- ]in\b|\bdolly(?:ing)?[- ]in\b|(?<!crash[- ]?)\bzoom(?:s|ing)? in\b|\bslow push\b/i, "push_in"],
+  [/\bpull(?:s|ing)?[- ](?:out|back)\b|\bdolly(?:ing)?[- ](?:out|back)\b|(?<!crash[- ]?)\bzoom(?:s|ing)? out\b/i, "pull_out"],
+  [/\bpan(?:s|ning)?\s+(?:to (?:the )?)?left\b/i, "pan_left"],
+  [/\bpan(?:s|ning)?\s+(?:to (?:the )?)?right\b/i, "pan_right"],
+  [/\btilt(?:s|ing)?\s+up(?:wards?)?\b/i, "tilt_up"],
+  [/\btilt(?:s|ing)?\s+down(?:wards?)?\b/i, "tilt_down"],
+  [/\bcrane(?:s|ing)?\s+(?:shot\s+)?(?:up|rises|rising)\b|\bjib(?:s)? up\b|\bpedestal up\b/i, "crane_up"],
+  [/\bcrane(?:s|ing)?\s+(?:shot\s+)?(?:down|descends|descending|lowers)\b|\bjib(?:s)? down\b|\bpedestal down\b/i, "crane_down"],
+  [/\bdrone shot\b|\baerial (?:shot|view)\b/i, "drone"],
+  [/\btracking shot\b|\btracks? (?:alongside|with)\b/i, "tracking"],
+  [/\bstatic (?:shot|camera|frame)\b|\blocked[- ]off\b/i, "static"],
+];
+/** D9: "speed ramp" / "slow motion" in a script = the edit's slow motion (spec.speed 0.5); "fast motion" = 2. */
+const SLOW = /\bspeed[- ]?ramp(?:s|ing)?\b(?!\s+(?:up|to (?:fast|double|normal)))|\bslow[- ]?(?:motion|mo)\b/i;
+const FAST = /\bspeed[- ]?ramp(?:s|ing)?\s+(?:up|to (?:fast|double))\b|\bfast[- ]motion\b/i;
+
+/**
+ * D9: the camera move(s) a script's own words name: one generation move (move) and one editor (POST) move (move2), as
+ * a compound move when compoundProblem allows; a POST move alone is the move. speed from "speed ramp" / "slow motion".
+ * Pure; nothing named = {}.
+ */
+export function scriptedMove(text: string): { move?: CameraPreset; move2?: CameraPreset; speed?: number } {
+  const hits = SCRIPT_MOVES.map(([re, p]) => ({ p, at: re.exec(text)?.index ?? -1 })).filter((h) => h.at >= 0).sort((a, b) => a.at - b.at);
+  const gen = hits.find((h) => CAMERA_LIBRARY[h.p].engine !== "POST")?.p;
+  const post = hits.find((h) => CAMERA_LIBRARY[h.p].engine === "POST")?.p;
+  const speed = FAST.test(text) ? 2 : SLOW.test(text) ? 0.5 : undefined;
+  const sp = speed !== undefined ? { speed } : {};
+  if (gen && post && gen !== "static" && !compoundProblem(gen, post)) return { move: gen, move2: post, ...sp };
+  // static + an editor move = the editor move alone (a crash zoom is cut from a locked-off clip); two big = the first
+  const first = post && (gen === "static" || !gen) ? post : gen ?? post;
+  return { ...(first ? { move: first } : {}), ...sp };
+}
+
+/** C7: action words that mean fast, energetic motion (a camera term like "crash zoom" is not action). */
+const FAST_ACTION = /\b(run(?:s|ning)?|sprint(?:s|ing)?|dash(?:es|ing)?|rac(?:es|ing)|leap(?:s|ing|t)?|jump(?:s|ing)?|div(?:es|ing)|dives?|plunge(?:s|ing)?|drop(?:s|ping)? in|spin(?:s|ning)?|flip(?:s|ping)?|kick(?:s|ing)?|punch(?:es|ing)?|throw(?:s|ing)?|hurl(?:s|ing)?|explod(?:es|ing)|burst(?:s|ing)?|chas(?:es|ing)|skat(?:es|ing)|skateboard(?:s|ing)?|surf(?:s|ing)?|swerv(?:es|ing)|slam(?:s|ming)?|charg(?:es|ing)|rush(?:es|ing)?|whirl(?:s|ing)?|dart(?:s|ing)?|bolt(?:s|ing)?|lung(?:es|ing)|grind(?:s|ing)?|ollie|kickflip|tumbl(?:es|ing)|speed(?:s|ing)|zoom(?:s|ing) past|fast|quickly|rapidly|explosive(?:ly)?|frantic(?:ally)?)\b/i;
+/** C7: purposeful, everyday-quick action. */
+const BRISK_ACTION = /\b(walk(?:s|ing)?|strid(?:es|ing)|hurr(?:ies|ying|y)|climb(?:s|ing)?|step(?:s|ping)?|march(?:es|ing)?|cycl(?:es|ing)|rid(?:es|ing)|danc(?:es|ing)|wav(?:es|ing)|push(?:es|ing)?|pull(?:s|ing)?|grab(?:s|bing)?|swing(?:s|ing)?|jog(?:s|ging)?|paddl(?:es|ing)|hik(?:es|ing)|play(?:s|ing)?|carr(?:ies|ying)|chop(?:s|ping)?|stir(?:s|ring)?|typing|briskly|busy|bustl(?:es|ing))\b/i;
+/** C7: a slow adverb overrides the verb ("spins slowly"). */
+const CALM_ADVERB = /\b(slow(?:ly)?|gently|calmly|softly|lazily|peacefully|leisurely)\b/i;
+/** C7: the action's intensity from its words: a slow adverb, then fast verbs, then brisk verbs; else calm. Pure. */
+export function intensityOf(action: string): Intensity {
+  const a = action.replace(/\b(?:crash[- ]?zoom|whip[- ]?pan|speed[- ]?ramp|slow[- ]?(?:motion|mo))\w*/gi, "");
+  if (CALM_ADVERB.test(a)) return "calm";
+  if (FAST_ACTION.test(a)) return "fast";
+  if (BRISK_ACTION.test(a)) return "brisk";
+  return "calm";
+}
+/** C7: the movement line the Wan and Veo prompts end with, per intensity. */
+export const INTENSITY_WORDS: Record<Intensity, string> = {
+  calm: "Slow, gentle, natural movement, realistic physics",
+  brisk: "Brisk, purposeful, natural movement at an everyday pace, realistic physics",
+  fast: "Fast, energetic movement, motion blur on fast-moving parts, realistic physics",
+};
 
 /** An older plan's cameraMove (+ its screen direction) as a preset. */
 export function presetFor(move: string | undefined, direction?: string | null): CameraPreset {
@@ -535,6 +638,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     facing,
     headroom: pick("headroom", undefined, s.headroom, size === "close" || size === "extreme_close" ? "tight" : isWideSize(size) && size !== "medium_wide" ? "generous" : "normal"),
     move: pick("move", undefined, s.move, presetFor(shot.cameraMove, shot.direction)),
+    intensity: pick("intensity", undefined, s.intensity, intensityOf(shot.action)),
     ...(s.move2 ? { move2: s.move2 } : {}),
     ...(shot.cameraMoveText ? { moveText: shot.cameraMoveText } : {}),
     ...(shot.framingText ? { framingText: shot.framingText } : {}),
@@ -713,7 +817,8 @@ export function checkTransitions(list: PlanLike): string[] {
 export function checkCameraMoves(list: PlanLike): string[] {
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
   const errors: string[] = [];
-  const user = (s: Shot, f: string) => !!s.spec?.userFields?.includes(f);
+  // the edit lock: a move the user set on the card, or (D9) the move the script's own words name
+  const user = (s: Shot, f: string) => !!s.spec?.userFields?.includes(f) || (!!s.scriptText && (scriptedMove(s.scriptText) as Record<string, unknown>)[f] === (s.spec as Record<string, unknown> | undefined)?.[f]);
   for (const s of shots) {
     const a = s.spec?.move, b = s.spec?.move2;
     if (!b) continue;

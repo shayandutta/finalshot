@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { NetworkDownError, PermanentError, TransientError, type GenInput, type ProviderAdapter, type ProviderStatus } from "@frameloop/providers";
-import { appendVeoSpend, createVeoApi, ledgerPath, premiumHeroOn, VEO_MODEL_ID, VeoClient, VeoError, veoAspect, veoDurationSec, veoVertexFromEnv, vertexCap, vertexSpentUsd } from "@frameloop/llm";
+import { appendVeoSpend, createVeoApi, ledgerPath, premiumVideoMode, VEO_MODEL_ID, VeoClient, VeoError, veoAspect, veoDurationSec, veoVertexFromEnv, vertexCap, vertexSpentUsd } from "@frameloop/llm";
 import { CANCELLED_BY_USER, compileNegative, compileVeoPrompt, withRetakeNote, type ResolvedSpec } from "@frameloop/shared";
 
 /**
@@ -15,7 +15,8 @@ export class VeoAdapter implements ProviderAdapter {
   readonly id = VEO_MODEL_ID;
   readonly capabilities = { kind: "video" as const, imageRefs: 1, maxDurationSec: 8, audio: false, pollMs: [20_000, 10_000] };
 
-  constructor(private readonly client: VeoClient, private readonly outDir = join(tmpdir(), "frameloop-veo")) {}
+  /** which clips this adapter makes: "hero" = the hero close-up only (Part 6), "all" = every shot video (A1) */
+  constructor(private readonly client: VeoClient, private readonly outDir = join(tmpdir(), "frameloop-veo"), readonly scope: "all" | "hero" = "hero") {}
 
   /** What Veo gets for this shot: its own prompt from the spec (else the Wan prompt), the duration, the aspect. */
   plan(input: GenInput) {
@@ -77,9 +78,13 @@ function providerError(err: unknown): unknown {
 }
 export class VeoTransientError extends TransientError {}
 
-/** The worker's Veo adapter when PREMIUM_HERO=1 on the Vertex backend (else undefined: everything stays on Wan). */
+/**
+ * The worker's Veo adapter when PREMIUM_VIDEO=all|hero (or PREMIUM_HERO=1 = hero) on the Vertex backend (else
+ * undefined: everything stays on Wan).
+ */
 export function veoAdapterFromEnv(env: Record<string, string | undefined> = process.env): VeoAdapter | undefined {
-  const v = premiumHeroOn(env) ? veoVertexFromEnv(env) : undefined;
+  const mode = premiumVideoMode(env);
+  const v = mode !== "off" ? veoVertexFromEnv(env) : undefined;
   if (!v) return undefined;
   const ledger = () => ledgerPath();
   const client = new VeoClient({
@@ -90,23 +95,24 @@ export function veoAdapterFromEnv(env: Record<string, string | undefined> = proc
     generateAudio: env.VEO_AUDIO === "1",
     redact: [v.apiKey ?? ""],
   });
-  return new VeoAdapter(client);
+  return new VeoAdapter(client, undefined, mode === "all" ? "all" : "hero");
 }
 
 /**
- * Which engine makes this shot video. Veo only for the film's ONE hero close-up (the resolved spec's hero flag,
- * Part 2), only when the worker has a Veo adapter (PREMIUM_HERO=1 + Vertex), only in place of a Wan/Modal clip, never
- * for a morph bridge. A job that already fell back to Wan stays on Wan; a job that already submitted to Veo polls Veo.
+ * Which engine makes this shot video. `scope` is the worker's Veo adapter scope (undefined = no adapter):
+ * "hero" = only the film's ONE hero close-up (the resolved spec's hero flag, Part 2); "all" = every shot video (A1).
+ * Only in place of a Wan/Modal clip, never for a morph bridge (Wan first-last-frame). A job that already fell back to
+ * Wan stays on Wan; a job that already submitted to Veo polls Veo. CLIP_RETAKE and "Retake clip" use the same route.
  */
-export function heroVideoRoute(job: { node: { type: string; modelId: string; params: unknown }; providerJobId?: string | null; request?: unknown }, veoReady: boolean): { route: "veo" } | { route: "wan"; reason?: string } {
+export function premiumVideoRoute(job: { node: { type: string; modelId: string; params: unknown }; providerJobId?: string | null; request?: unknown }, scope: "all" | "hero" | undefined): { route: "veo" } | { route: "wan"; reason?: string } {
   if (job.node.type !== "shot_video") return { route: "wan" };
   const params = job.node.params as { spec?: { hero?: boolean }; bridge?: unknown };
-  if (!params.spec?.hero) return { route: "wan" };
+  if (scope !== "all" && !params.spec?.hero) return { route: "wan" };
   if (job.providerJobId?.startsWith("veo:")) return { route: "veo" };
   const req = job.request as { veoFallback?: unknown } | null | undefined;
   if (req?.veoFallback) return { route: "wan", reason: "Veo failed earlier on this shot: Wan" };
   if (job.providerJobId) return { route: "wan", reason: "a Wan job is already running for this shot" };
-  if (!veoReady) return { route: "wan", reason: "premium hero off (PREMIUM_HERO=1 and GEMINI_BACKEND=vertex needed)" };
+  if (!scope) return { route: "wan", reason: "Veo off (PREMIUM_VIDEO=all|hero and GEMINI_BACKEND=vertex needed)" };
   if (params.bridge) return { route: "wan", reason: "a morph bridge is never a Veo clip" };
   if (!job.node.modelId.startsWith("modal:")) return { route: "wan", reason: `the shot's engine (${job.node.modelId}) is not Wan` };
   return { route: "veo" };

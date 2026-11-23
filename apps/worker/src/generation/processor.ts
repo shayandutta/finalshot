@@ -19,7 +19,7 @@ import { projectHashes, transferKeys } from "@frameloop/db";
 import { env } from "../env";
 import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
-import { heroVideoRoute, veoFallsBack } from "./veoAdapter";
+import { premiumVideoRoute, veoFallsBack } from "./veoAdapter";
 
 const PARENT_WAIT_MS = 2_000;
 type Gate = Awaited<ReturnType<typeof gateKeyframe>>;
@@ -70,19 +70,21 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     return;
   }
 
-  // Part 6 premium hero first: the film's ONE hero close-up goes to Veo 3.1 Fast (PREMIUM_HERO=1 + Vertex); after one Veo
-  // failure it falls back to Wan. Otherwise 4b in films: a WAN_CAM move with a pose file goes to the camera-control model
-  // (WAN_CAM_ENABLED=1); else today's Wan. Chosen once per job, so CLIP_RETAKE and "Retake clip" route the same.
+  // Veo first (A1 / Part 6): PREMIUM_VIDEO=all -> every shot video on Veo 3.1 Fast, =hero (or PREMIUM_HERO=1) -> the
+  // film's ONE hero close-up; after one non-quota Veo failure the shot falls back to Wan once (recorded). Otherwise 4b in
+  // films: a WAN_CAM move with a pose file goes to the camera-control model (WAN_CAM_ENABLED=1; never with
+  // PREMIUM_VIDEO=all); else today's Wan. Chosen once per job, so CLIP_RETAKE and "Retake clip" route the same.
   const wanAdapter = deps.registry.get(job.node.modelId);
-  const heroRoute = heroVideoRoute(job, !!deps.veo);
+  const veoScope = deps.veo ? ((deps.veo as { scope?: "all" | "hero" }).scope ?? "hero") : undefined;
+  const heroRoute = premiumVideoRoute(job, veoScope);
   const camRoute = wanCamRoute(job.node, process.env, {
     has: (id) => deps.registry.has(id),
     stopped: () => modalBreaker(modalAppNameFromUrl(process.env.MODAL_WANCAM_URL ?? "") ?? "frameloop-wancam").isTripped,
   });
-  const useCam = heroRoute.route !== "veo" && camRoute.route === "wancam";
+  const useCam = heroRoute.route !== "veo" && veoScope !== "all" && camRoute.route === "wancam";
   let adapter = heroRoute.route === "veo" ? deps.veo! : useCam && camRoute.route === "wancam" ? deps.registry.get(camRoute.modelId) : wanAdapter;
   let veoFallback = (job.request as { veoFallback?: { reason: string; at: string } } | null)?.veoFallback;
-  if (heroRoute.route === "veo") log.info({ modelId: adapter.id, wan: job.node.modelId }, "hero close-up: premium route (Veo)");
+  if (heroRoute.route === "veo") log.info({ modelId: adapter.id, wan: job.node.modelId, scope: veoScope }, veoScope === "all" ? "clip: Veo route (PREMIUM_VIDEO=all)" : "hero close-up: premium route (Veo)");
   else if (useCam && camRoute.route === "wancam") log.info({ move: camRoute.move, pose: camRoute.code }, "clip routed to camera control (modal:wancam)");
   if (adapter.capabilities.batch) {
     // Kaggle video: inputs are ready; the Kaggle batcher picks this job up in its next run
@@ -167,9 +169,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const reason = String((err as Error)?.message ?? err).slice(0, 300);
     veoFallback = { reason, at: new Date().toISOString() };
     adapter = wanAdapter;
-    log.warn({ reason, wan: job.node.modelId }, "Veo failed on the hero close-up: falling back to Wan once");
+    log.warn({ reason, wan: job.node.modelId }, "Veo failed on this clip: falling back to Wan once");
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: null } });
-    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Premium hero clip failed (${reason.slice(0, 120)}) · making it on Wan instead` });
+    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Veo clip failed (${reason.slice(0, 120)}) · making it on Wan instead` });
   };
   const onVeo = () => !!deps.veo && adapter === deps.veo;
   const generate = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {

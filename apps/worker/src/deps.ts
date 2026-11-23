@@ -14,6 +14,6 @@ export interface Deps {
   logger: Logger;
   /** R2 transfer storage for Kaggle (optional): early start + clip-by-clip import */
   transfer?: Transfer;
-  /** Part 6 premium hero: Veo 3.1 Fast on Vertex for the hero close-up (PREMIUM_HERO=1 + GEMINI_BACKEND=vertex), else unset */
+  /** Veo 3.1 Fast on Vertex (PREMIUM_VIDEO=all|hero or PREMIUM_HERO=1, + GEMINI_BACKEND=vertex), else unset; its scope says which clips */
   veo?: ProviderAdapter;
 }
