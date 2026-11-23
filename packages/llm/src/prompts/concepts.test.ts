@@ -10,7 +10,7 @@ const c: Concept = { title: "T", logline: "A keeper ages the coast with every sw
 
 describe("Part 1 concept prompts", () => {
   it("are versioned and forbid copying a reference film's concept", () => {
-    expect(CONCEPTS_PROMPT_VERSION).toBe("concepts-v1");
+    expect(CONCEPTS_PROMPT_VERSION).toBe("concepts-v2");
     expect(CONCEPTS_SYSTEM).toMatch(/never copy, retell or name the concept of any existing film/);
     expect(CONCEPT_JUDGE_SYSTEM).toMatch(/Copying a known film's concept scores 1/);
     for (const d of CONCEPT_DEVICES) expect(CONCEPTS_SYSTEM).toContain(d);

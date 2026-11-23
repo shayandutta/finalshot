@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
+import { characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -158,6 +158,11 @@ const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
   ...(l.interior !== undefined ? { interior: l.interior } : {}),
   ...(l.light ? { light: l.light } : {}),
   ...(l.crowd ? { crowd: true } : {}),
+  // A2: the place's everyday life (default on for public places): the plate shows it, the judge expects it
+  ...(() => { const life = placeLife(l); return life ? { life } : {}; })(),
+  // F: the place's ensemble extras and the period (the place's own, else the film's)
+  ...(l.extras?.length ? { extras: l.extras } : {}),
+  ...((l.era ?? list?.era) ? { era: (l.era ?? list?.era)! } : {}),
 });
 
 /** Follow-up: update a shot video's params and (live <-> ambient) its renderer; unchanged = same hash. */

@@ -14,7 +14,11 @@ import type { ShotVerdict } from "./continuity";
 export const CLIP_SUBJECT_KINDS = ["person", "animal"] as const;
 export type ClipSubjectKind = (typeof CLIP_SUBJECT_KINDS)[number];
 export interface ClipSubject { name: string; kind: ClipSubjectKind; count: number }
-export interface ClipPlan { subjects: ClipSubject[]; frames: number }
+/**
+ * A2 (batch 2): background = the place's everyday life moves through the clip (people walk past, birds take off):
+ * people (or animals) in the background come and go, so their per-frame count is not a body defect.
+ */
+export interface ClipPlan { subjects: ClipSubject[]; frames: number; background?: { people?: boolean; animals?: boolean }; surreal?: number }
 
 const answer = z.object({ answer: z.enum(["yes", "no"]), reason: z.string().min(1).max(200) });
 export const ClipReplySchema = z.object({
@@ -80,11 +84,14 @@ export function clipProblems(reply: ClipReply, plan: ClipPlan): { hard: string[]
   for (const kind of ["person", "animal"] as const) {
     const counts = series[kind];
     if (!counts.length) continue;
+    // A2: passers-by (or birds) of a place with life come and go; the keyframe gate counted the main people
+    if (kind === "person" ? plan.background?.people : plan.background?.animals) continue;
     const max = Math.max(...counts), min = Math.min(...counts);
     const what = kind === "person" ? "people" : "animals";
     if (min !== max) hard.push(`${what} per frame ${counts.join(",")}: a body appears, vanishes, splits or merges mid-clip (${planned[kind]} planned)`);
     // the same wrong count in EVERY frame came with the keyframe (its gate's job): a retake from it would not fix it
-    else if (max > planned[kind]) soft.push(`${max} ${what} in every frame, ${planned[kind]} planned`);
+    // E: a declared surreal element may be a creature (a whale in the sky): it is planned, not an extra animal
+    else if (max > planned[kind] + (kind === "animal" ? plan.surreal ?? 0 : 0)) soft.push(`${max} ${what} in every frame, ${planned[kind]} planned`);
     else if (max < planned[kind]) soft.push(`${max} ${what} in the clip, ${planned[kind]} planned`);
   }
   // species per frame vs the first frame, animal by animal (same count only: a count change is reported above)
@@ -136,7 +143,7 @@ export function subjectName(description: string, fallback: string): string {
  * count (people without a reference, text only, are added as one row). Objects, products and vehicles are left to
  * the keyframe judge.
  */
-export function clipPlanFor(sheets: { description?: string; kind?: string }[], plannedPeople: number | undefined, frames: number): ClipPlan {
+export function clipPlanFor(sheets: { description?: string; kind?: string }[], plannedPeople: number | undefined, frames: number, background?: ClipPlan["background"]): ClipPlan {
   const subjects: ClipSubject[] = [];
   sheets.forEach((s, i) => {
     const kind = s.kind ?? "person";
@@ -145,7 +152,7 @@ export function clipPlanFor(sheets: { description?: string; kind?: string }[], p
   });
   const people = subjects.filter((s) => s.kind === "person").length;
   if (typeof plannedPeople === "number" && plannedPeople > people) subjects.push({ name: "other planned people", kind: "person", count: plannedPeople - people });
-  return { subjects, frames };
+  return { subjects, frames, ...(background?.people || background?.animals ? { background } : {}) };
 }
 
 /**

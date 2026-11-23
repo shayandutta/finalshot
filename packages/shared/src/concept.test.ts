@@ -53,3 +53,15 @@ describe("Part 1 concepts", () => {
     expect(ShotListSchema.parse({ ...plan, concept: c }).concept?.device).toBe("acceleration");
   });
 });
+
+describe("E (batch 2): the concept's surreal elements", () => {
+  const whale = { element: "a humpback whale", behaviour: "floats over the rooftops", scale: "huge" };
+  it("reach the planner brief and must be declared by a shot (checkSurreal)", async () => {
+    const { checkSurreal, conceptBrief } = await import("./concept");
+    const c = { title: "T", logline: "A long enough logline.", worldRule: "whales swim in the air", device: "loop" as const, motif: "circles", anchorObject: "a kite", transitionLanguage: "match cuts on the kite", sound: "a hum", payoff: "the kite flies off", surreal: [whale] };
+    expect(conceptBrief(c)).toContain('Surreal elements (declare each in "spec.surreal" of every shot that shows it, with its behaviour and scale): a humpback whale, floats over the rooftops, huge');
+    expect(checkSurreal({ shots: [{ id: "s1" }] }, c)[0]).toMatch(/no shot declares them/);
+    expect(checkSurreal({ shots: [{ id: "s1", spec: { surreal: [whale] } }] }, c)).toEqual([]);
+    expect(checkSurreal({ shots: [{ id: "s1" }] }, { ...c, surreal: undefined })).toEqual([]);
+  });
+});

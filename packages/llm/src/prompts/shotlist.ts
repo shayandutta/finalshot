@@ -13,7 +13,7 @@ import type { ScriptScene } from "@frameloop/shared";
  * "describe in visualizable terms" rules are adapted from ViMax (HKUDS/ViMax, MIT licence; see
  * THIRD_PARTY_NOTICES.md).
  */
-export const SHOTLIST_PROMPT_VERSION = "shotlist-v24"; // v24 (D8): never invent "empty"/"deserted" public places; v23 (Part 8): the kinetic camera library (21 move presets incl. crane_down, crash zooms, dolly zoom, whip pan, hyperlapse, head tracking, fpv, bullet time), "move2" compound moves (a camera move + an edit move), camera restraint (one big move per 10 s, on the emotional peak; fpv/orbit/bullet time hero only), "overlays" and the social style (9:16, 2 s hook, <= 35 s); v22 (Shayan 2026-11-23): appearance.wardrobeState + spec.wardrobeState (hood/glasses/sleeves/coat states carry over), spec.pose (no pose repeated in a row at one place), a held prop is held in a hand; v21 = Part 1 + Parts 2+3 merged. Parts 2+3: rhythm (cutSec acceleration down to 0.5 s flash bursts, speed ramps, a silence beat), the same framing = a motif with a varied layout (horizon, third, leading lines), "small" (<= 20% of the frame height), firstFrame = the START state only, hero props keep colour + count, interiors dressed (setDressing), the hero close-up 85 mm, transitionOut (match cut / push-through / whip pan / object wipe / morph), user-edited fields kept; v19 (Part B): Shot Spec v2 ("spec" per shot: size, third, facing, headroom, camera height, lens, move preset, time, action end, eye line, mood, negatives; composition varies across consecutive shots; one screen direction per place; optional anchors, per-place lightChange, the calm-wide style); v18 (Part C): Script mode parses, never rewrites (a "scene" number per shot, one shot per scene + one per scripted cut, the script's places/order/views/sizes kept, up to 8 locations); v17: one location per place, every shot with people has its location; v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds | Part 1: the chosen <CONCEPT> block (Idea mode: constraints; Script mode: an optional layer that never changes the script); v19 (Part B): Shot Spec v2 ("spec" per shot: size, third, facing, headroom, camera height, lens, move preset, time, action end, eye line, mood, negatives; composition varies across consecutive shots; one screen direction per place; optional anchors, per-place lightChange, the calm-wide style); v18 (Part C): Script mode parses, never rewrites (a "scene" number per shot, one shot per scene + one per scripted cut, the script's places/order/views/sizes kept, up to 8 locations); v17: one location per place, every shot with people has its location; v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
+export const SHOTLIST_PROMPT_VERSION = "shotlist-v29"; // v29 (batch 2, G): place fingerprints (city/region, architecture + era, 2-3 specific details, weather + time), <PLACES_USED_BEFORE> made visibly different, spec.background + camera height vary inside one place; v28 (batch 2, E): "spec.surreal" [{element, behaviour, scale}] when the concept or the text calls for impossible elements; v27 (batch 2, F): "extras" per location (a consistent background cast) and "era" (the film's period, a location may differ); v26 (batch 2): spec.crowd (none|passes|reacts) + the track_behind / track_beside / track_front presets: a hero moving through a public place = crowd "reacts" + a tracking move + intensity "fast"; v25 (batch 2, A2): "life" per location (the everyday life of a public place: items + density); v24 (D8): never invent "empty"/"deserted" public places; v23 (Part 8): the kinetic camera library (21 move presets incl. crane_down, crash zooms, dolly zoom, whip pan, hyperlapse, head tracking, fpv, bullet time), "move2" compound moves (a camera move + an edit move), camera restraint (one big move per 10 s, on the emotional peak; fpv/orbit/bullet time hero only), "overlays" and the social style (9:16, 2 s hook, <= 35 s); v22 (Shayan 2026-11-23): appearance.wardrobeState + spec.wardrobeState (hood/glasses/sleeves/coat states carry over), spec.pose (no pose repeated in a row at one place), a held prop is held in a hand; v21 = Part 1 + Parts 2+3 merged. Parts 2+3: rhythm (cutSec acceleration down to 0.5 s flash bursts, speed ramps, a silence beat), the same framing = a motif with a varied layout (horizon, third, leading lines), "small" (<= 20% of the frame height), firstFrame = the START state only, hero props keep colour + count, interiors dressed (setDressing), the hero close-up 85 mm, transitionOut (match cut / push-through / whip pan / object wipe / morph), user-edited fields kept; v19 (Part B): Shot Spec v2 ("spec" per shot: size, third, facing, headroom, camera height, lens, move preset, time, action end, eye line, mood, negatives; composition varies across consecutive shots; one screen direction per place; optional anchors, per-place lightChange, the calm-wide style); v18 (Part C): Script mode parses, never rewrites (a "scene" number per shot, one shot per scene + one per scripted cut, the script's places/order/views/sizes kept, up to 8 locations); v17: one location per place, every shot with people has its location; v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds | Part 1: the chosen <CONCEPT> block (Idea mode: constraints; Script mode: an optional layer that never changes the script); v19 (Part B): Shot Spec v2 ("spec" per shot: size, third, facing, headroom, camera height, lens, move preset, time, action end, eye line, mood, negatives; composition varies across consecutive shots; one screen direction per place; optional anchors, per-place lightChange, the calm-wide style); v18 (Part C): Script mode parses, never rewrites (a "scene" number per shot, one shot per scene + one per scripted cut, the script's places/order/views/sizes kept, up to 8 locations); v17: one location per place, every shot with people has its location; v16: close/medium people three-quarter or profile with a named eye line (no front angle unless talking to camera); v15: pair lock (a rider "carries" on the animal, both in every wide/medium shot), no human-animal touching; v14: PHASE 4 continuity (continues / timePasses / direction, cut on action, screen direction kept); v13: face close-ups three-quarter with an eye line on the scene; v12: light lock (no light events in shots), direction verbs say which way, a climb pays off at the top; v11: flow (a new action, place or size+angle), props carry through, footwear fits the scene, action verbs kept, public places get passers-by; v10: A2.5 beat sheet, change per shot, end states, line of action, coverage; v9: framing/emotion locks, scene light, shot variety, crowds
 
 export const SHOTLIST_SYSTEM = `You are a film pre-production assistant.
 You break a short script into a shot list for an AI video tool.
@@ -126,6 +126,11 @@ Rules:
   "ambient" is only for a shot with no people where a nearly still image is enough (an empty
   landscape, a candle, a building).
 - Every location has "interior" (true for a room, building or vehicle; false for open air) and
+  "description": a FINGERPRINT of this exact place, never a generic one ("a wet cobblestone street" is generic):
+  the city or region, the architecture and its era, 2 or 3 specific details that make it this place and no other
+  (tram tracks, laundry lines between balconies, a neon pharmacy sign, the colour of the stone, the language of the
+  signs, the trees), and the weather; at least three concrete specifics. A natural place names its region, terrain,
+  rock or plant life and weather the same way.
   "light": one sentence for this place's light: the time of day and the light colour (warm gold, cool
   blue, grey overcast) and the light sources that are really there. It is written once and used for
   every shot in that place, so the light never changes between them. An outdoor place mentions only
@@ -136,6 +141,19 @@ Rules:
   (street, plaza, square, market, station, platform, bus, train, café, park, beach) is NEVER "empty",
   "deserted", "abandoned" or "with nobody around" unless the user's text says so; describe it with its
   normal everyday life (people passing, traffic, open shops).
+  "life" (optional, a location with people around it): the place's real-world everyday life,
+  {"items": [a short list, at most 8: "pedestrians walking past", "a cyclist", "cars and a bus passing",
+  "cars parked along the kerb", "pigeons", "lit shop windows", "market stalls"], "density": "quiet" | "lively" |
+  "busy"}. Code gives every public place a default life; write "life" to make it fit this place and moment (a
+  rainy night street: "people under umbrellas", "taxis with wet headlights"). "items": [] only when the user's text
+  says the place is empty. The background life never takes the focus: the planned characters stay the main people.
+  "extras" (optional, a place the film stays in for several shots, e.g. a bus, a café, a waiting room): its ensemble
+  background cast, 1 to 6 short, specific descriptions ("an old man in a flat cap by the window", "a woman in a brown
+  coat reading a paperback"). The same extras are in every shot at that place, in the same spots and clothes. They are
+  never characters and never do the story's action.
+- "era" (optional, top level): the film's period when the idea or script sets one ("1970s", "1920s Paris", "present
+  day"): every outfit, vehicle, sign and prop fits it, and the characters' appearance is written for it. A location may
+  have its own "era" only when the film jumps in time.
 - Describe what is there, never what is absent: image and video models ignore "no" and "without".
 - Do not choose seconds. Give each shot a "weight" (1 = short, 2 = normal, 3 = long); the
   lengths are worked out for you. Plan exactly the number of shots you are asked for.
@@ -173,9 +191,20 @@ Rules:
   24 to 100 (wide 24-35, medium 50, close 85).
   "move": static, push_in, pull_out, pan_left, pan_right, tilt_up, tilt_down, crane_up, crane_down, tracking,
   head_tracking, drone, orbit, handheld, crash_zoom_in, crash_zoom_out, dolly_zoom, whip_pan, hyperlapse, fpv or
-  bullet_time (one move; match "cameraMove"). "move2" (optional, rare): a compound move = one camera move plus one edit
+  bullet_time, track_behind, track_beside or track_front (one move; match "cameraMove"). "move2" (optional, rare): a compound move = one camera move plus one edit
   move (crash_zoom_in, crash_zoom_out, dolly_zoom, handheld, whip_pan, hyperlapse), e.g. "move": "push_in" + "move2":
   "crash_zoom_in" (the push ends on a crash zoom). Never two big moves in one shot.
+- Moving THROUGH a lively place (an action-movie shot): when the hero walks fast, runs or rides through a street,
+  market, station or crowd, set "spec.crowd": "reacts" (the background people react as the hero passes: heads turn,
+  someone steps aside, a cyclist swerves, a car brakes), a tracking move ("track_behind" = follow from close behind,
+  "track_beside" = alongside, "track_front" = leading in front, the camera moving backward) and "spec.intensity": "fast"
+  (or "brisk" for a fast walk). "spec.crowd": "passes" = people simply walk past, some close to the lens; "none" or left
+  out = the place's everyday life only. The hero stays the main person, never lost in the crowd.
+- Surreal elements: when the <CONCEPT>'s surreal elements, its world rule, or the user's text call for something
+  impossible (a whale floating over the city, a door standing alone in a field, a giant moon over the street), every
+  shot that shows it declares it in "spec.surreal": [{"element": "a humpback whale", "behaviour": "floats slowly in the
+  sky above her", "scale": "huge, 30 times her height"}] (at most 3 per shot), and its firstFrame places it in the
+  frame. Everything else stays real and grounded. A grounded film has no "spec.surreal".
 - Camera restraint: most shots move calmly (static, push_in, pull_out, a slow pan, tilt or crane). A BIG move
   (crash_zoom_in, crash_zoom_out, dolly_zoom, fpv, bullet_time) is rare: at most ONE per 10 seconds of film and at
   least 10 seconds apart, and it lands on the film's emotional peak (the payoff, the reveal, the turn), never on
@@ -183,6 +212,9 @@ Rules:
   "actionEnd": the state at the shot's last instant (as "endState"). "eyeLine": what the person looks at, named.
   "mood": two or three words. "negatives": things that must not appear in this shot (a second copy of the subject, text on signs),
   [] when none. "time" and "lightChange" only when the user's text sets them.
+- Inside one place, every next shot moves the camera: another camera height ("spec.cameraHeight") or another side of
+  the place, with what is now behind the subject in "spec.background" ("the bakery's striped awning and the tram
+  stop", then "the river wall and the bridge"). Two shots in a row never show the same background at the same height.
 - Composition varies: two shots that follow each other never share the same size + third + facing (move the
   subject to another third, change the size, or turn them). Screen direction is kept within a place: a subject
   facing screen-right keeps facing right in every shot there, unless turning round is that shot's action.
@@ -243,7 +275,7 @@ export function shotlistPrompt(script: string): string {
 }
 
 /** Quickstart chat: plan (or re-plan) with the user's settings, reference notes and the previous plan. */
-export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string; scriptScenes?: ScriptScene[]; style?: "calm_wide" | "social" | "default"; concept?: string }): string {
+export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string; scriptScenes?: ScriptScene[]; style?: "calm_wide" | "social" | "default"; concept?: string; avoidPlaces?: string[] }): string {
   const count = input.shots ? (input.shots.min === input.shots.max ? `exactly ${input.shots.min}` : `${input.shots.min} to ${input.shots.max}`) : "1 to 20";
   // tagged blocks keep the user's instructions apart from the idea (ViMax <USER_REQUIREMENT> style)
   const parts = [
@@ -255,6 +287,8 @@ export function agentPlanPrompt(input: { text: string; durationSec: number; aspe
     ...(input.references.length ? ["<REFERENCES>", ...input.references.map((r) => `- ${r}`), "</REFERENCES>"] : []),
     // Part 1: the concept the user picked (conceptBrief); the motif's anchor object goes in the opening and final shot,
     // cuts follow its transition language
+    // G: anti-repeat across films: the places of the owner's recent films (new films only)
+    ...(input.avoidPlaces?.length && !input.previousPlan ? ["<PLACES_USED_BEFORE>", ...input.avoidPlaces.map((p) => `- ${p}`), "Make new places visibly different from these (another city or region, architecture, colours and details), unless the user's text asks for one of them.", "</PLACES_USED_BEFORE>"] : []),
     ...(input.concept ? ["<CONCEPT>", input.concept, "Plan the shots so the world rule is visible, the anchor object is in the first and the last shot, and the cuts follow the transition language.", "</CONCEPT>"] : []),
   ];
   if (input.previousPlan) {

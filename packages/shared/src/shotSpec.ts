@@ -2,6 +2,7 @@ import { heldObjects, mergeStates, poseKey, wardrobeStatesIn } from "./shotState
 import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
 import { eyeLineFor } from "./realism";
+import { LifeSchema, placeLife, SurrealListSchema, SurrealSchema } from "./world";
 import type { Shot, ShotList } from "./shotList";
 
 /**
@@ -25,10 +26,19 @@ export const CAMERA_HEIGHTS = ["ground", "knee", "waist", "eye", "high", "overhe
  * for older plans. CAMERA_LIBRARY says which ENGINE makes each move.
  */
 export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan_right", "tilt_up", "tilt_down", "tracking", "orbit", "handheld", "crane_up", "drone",
-  "crane_down", "fpv", "crash_zoom_in", "crash_zoom_out", "dolly_zoom", "whip_pan", "hyperlapse", "head_tracking", "bullet_time"] as const;
+  "crane_down", "fpv", "crash_zoom_in", "crash_zoom_out", "dolly_zoom", "whip_pan", "hyperlapse", "head_tracking", "bullet_time",
+  // batch 2 (Shayan 2026-11-23): action-movie tracking through a lively place: follow from behind, beside, or leading in front
+  "track_behind", "track_beside", "track_front"] as const;
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
 export const PLAN_STYLES = ["default", "calm_wide", "social"] as const;
 export type PlanStyle = (typeof PLAN_STYLES)[number];
+/**
+ * Batch 2 (A2, Shayan 2026-11-23): what the place's background people do in this shot: none (as planned), passes (they
+ * walk past, some close to the lens: foreground parallax), reacts (they react to the main person moving through them:
+ * heads turn, someone steps aside, a cyclist swerves, a car brakes). Set only when the plan says so.
+ */
+export const CROWD_MODES = ["none", "passes", "reacts"] as const;
+export type CrowdMode = (typeof CROWD_MODES)[number];
 /** C7: how fast the action moves (derived from the action words, editable on the card). */
 export const INTENSITIES = ["calm", "brisk", "fast"] as const;
 export type Intensity = (typeof INTENSITIES)[number];
@@ -98,6 +108,10 @@ export const CAMERA_LIBRARY: Record<CameraPreset, CameraPresetInfo> = {
   hyperlapse: { name: "Hyperlapse", engine: "POST", wan: "Time-lapse: the camera glides slowly and steadily forward while clouds, light and people move fast", base: "hyperlapse" },
   head_tracking: { name: "Head tracking", engine: "WAN_CAM", wan: "The camera follows the subject's head closely, keeping the face steady in the frame as they move", wanCam: null },
   bullet_time: { name: "Bullet time", engine: "PREMIUM", big: true, wan: "Bullet time: the moment almost freezes while the camera arcs slowly around the subject" },
+  // batch 2: action tracking through a lively place; Veo makes them (PREMIUM_VIDEO=all, VEO_MOVE), Wan gets these words
+  track_behind: { name: "Track from behind", engine: "PREMIUM", wan: "The camera follows close behind the subject, keeping pace with them, handheld energy, people passing close to the lens" },
+  track_beside: { name: "Track beside", engine: "PREMIUM", wan: "The camera tracks beside the subject at their speed, handheld energy, people passing close to the lens" },
+  track_front: { name: "Track leading", engine: "PREMIUM", wan: "The camera moves backward in front of the subject, leading them at their speed, handheld energy, people passing close to the lens" },
 };
 /** The mapping table: preset -> Wan-friendly wording (plain, physical, one move, positive phrasing). */
 export const WAN_MOVE = Object.fromEntries(CAMERA_PRESETS.map((p) => [p, CAMERA_LIBRARY[p].wan])) as Record<CameraPreset, string>;
@@ -128,6 +142,9 @@ export const VEO_MOVE: Record<CameraPreset, string> = {
   hyperlapse: "Hyperlapse: the camera glides steadily forward while clouds, light and people move fast",
   head_tracking: "Close follow shot tracking the subject's head, keeping the face steady in frame",
   bullet_time: "Bullet-time shot: the moment almost freezes while the camera arcs slowly around the subject",
+  track_behind: "Tracking shot: the camera tracks with the subject from close behind, keeping pace with them (running speed when they run), handheld energy, foreground people passing close to the lens",
+  track_beside: "Tracking shot: the camera tracks with the subject from beside them, keeping pace with them (running speed when they run), handheld energy, foreground people passing close to the lens",
+  track_front: "Leading tracking shot: the camera moves backward in front of the subject, keeping pace with them (running speed when they run), handheld energy, foreground people passing close to the lens",
 };
 /** The big moves (restraint: at most one per 10 s of film). */
 export const BIG_MOVES = CAMERA_PRESETS.filter((p) => CAMERA_LIBRARY[p].big);
@@ -244,6 +261,13 @@ export const ShotSpecSchema = z.object({
   silence: z.boolean().optional(),
   // C7: how fast the action moves (calm / brisk / fast); default from the action words (intensityOf)
   intensity: z.enum(INTENSITIES).optional(),
+  // batch 2: what the place's background people do (none / passes / reacts to the main person); off unless planned
+  crowd: z.enum(CROWD_MODES).optional(),
+  // G (batch 2): what is behind the subject in this shot ("the bakery's striped awning and the tram stop"); consecutive
+  // shots at one place vary it or the camera height (checkComposition)
+  background: z.string().max(200).optional(),
+  // E (batch 2): declared surreal elements (the concept's world rule / the script asks for the impossible)
+  surreal: SurrealListSchema.optional(),
   // Part 3: how this shot hands over to the next one (default "cut")
   transitionOut: z.enum(TRANSITIONS).optional(),
   wipe: z.enum(WIPE_STYLES).optional(), // object_wipe only: which template sweeps across
@@ -265,7 +289,9 @@ export const ResolvedSpecSchema = z.object({
   v: z.literal(2),
   shotId: z.string(),
   style: z.enum(PLAN_STYLES),
-  place: z.object({ id: z.string(), name: z.string(), description: z.string(), interior: z.boolean().optional(), crowd: z.boolean().optional() }).nullable(),
+  // A2: life = the place's everyday background life (placeLife), set only when the place has it
+  place: z.object({ id: z.string(), name: z.string(), description: z.string(), interior: z.boolean().optional(), crowd: z.boolean().optional(), life: LifeSchema.optional(), extras: z.array(z.string()).optional() }).nullable(),
+  era: z.string().optional(), // F: the period (the place's own, else the film's), set only when planned
   time: z.string().optional(),
   light: z.string().optional(),
   lightChange: z.string().optional(),
@@ -282,6 +308,9 @@ export const ResolvedSpecSchema = z.object({
   move: z.enum(CAMERA_PRESETS),
   move2: z.enum(CAMERA_PRESETS).optional(), // Part 8 compound move (set only when the plan has one)
   intensity: z.enum(INTENSITIES), // C7: compiled into the Wan and Veo prompts (INTENSITY_WORDS)
+  crowd: z.enum(["passes", "reacts"]).optional(), // batch 2: the background people pass / react (set only when planned)
+  background: z.string().optional(), // G: what is behind the subject (set only when planned)
+  surreal: z.array(SurrealSchema).optional(), // E: declared surreal elements (set only when planned)
   moveText: z.string().optional(), // the user's own camera words: they win over the preset wording
   framingText: z.string().optional(),
   actionStart: z.string(),
@@ -375,6 +404,10 @@ const SCRIPT_MOVES: [RegExp, CameraPreset][] = [
   [/\bbullet[- ]?time\b/i, "bullet_time"],
   [/\bfpv\b|\bfirst[- ]person drone\b/i, "fpv"],
   [/\bhead[- ]tracking\b/i, "head_tracking"],
+  // batch 2: action tracking (before the plain tracking shot)
+  [/\b(?:follow(?:s|ing)?|track(?:s|ing)?)\s+(?:(?:him|her|them|the \w+)\s+)?(?:closely\s+)?from (?:close )?behind\b|\bchase[- ]cam\b/i, "track_behind"],
+  [/\b(?:camera )?(?:lead(?:s|ing)?|backs? away) in front of\b|\bleading (?:tracking )?shot\b/i, "track_front"],
+  [/\b(?:track(?:s|ing)?|run(?:s|ning)?) (?:right )?beside (?:him|her|them)\b|\bside[- ]on tracking\b/i, "track_beside"],
   [/\borbit(?:s|ing)?\b|\barc(?:s|ing)? (?:shot|around)\b|\b360[- ]degree (?:move|shot|orbit)\b/i, "orbit"],
   [/\bpush(?:es|ing)?[- ]in\b|\bdolly(?:ing)?[- ]in\b|(?<!crash[- ]?)\bzoom(?:s|ing)? in\b|\bslow push\b/i, "push_in"],
   [/\bpull(?:s|ing)?[- ](?:out|back)\b|\bdolly(?:ing)?[- ](?:out|back)\b|(?<!crash[- ]?)\bzoom(?:s|ing)? out\b/i, "pull_out"],
@@ -519,7 +552,7 @@ export function splitStartAndChange(text: string): { start: string; later?: stri
 
 const TIME_OF_DAY = /\b(blue dusk|dawn|sunrise|morning|midday|noon|afternoon|golden hour|sunset|dusk|twilight|evening|night|midnight|blue hour)\b/i;
 
-type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats">> & Pick<ShotList, "shots">;
+type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era">> & Pick<ShotList, "shots">;
 
 /**
  * Every field of a shot's spec, set: the planner's value, else the script's words (Script mode: the script wins over
@@ -589,7 +622,8 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     .filter((a) => (!a.characterId || shot.characterIds.includes(a.characterId)) && (!a.subjectId || shot.subjectIds.includes(a.subjectId)))
     .map((a) => a.text);
   // derived negatives: an empty place stays empty (Desert Sunset sh6: the keyframe added a camel)
-  const negatives = [...(s.negatives ?? []), ...(people === 0 && subjects.length === 0 ? ["people", "animals"] : [])];
+  // E: a declared surreal element may be a creature (a whale in the sky): an empty place then keeps only "people" out
+  const negatives = [...(s.negatives ?? []), ...(people === 0 && subjects.length === 0 ? (s.surreal?.length ? ["people"] : ["people", "animals"]) : [])];
   const size0 = size;
   // Part 2 item 4: the keyframe shows the START; the script's later words (the change) go to the video only
   const split = script ? splitStartAndChange(script) : undefined;
@@ -623,7 +657,8 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     v: 2,
     shotId: shot.id,
     style: list.style ?? "default",
-    place: loc ? { id: loc.id, name: loc.name, description: loc.description, ...(loc.interior !== undefined ? { interior: loc.interior } : {}), ...(loc.crowd ? { crowd: true } : {}) } : null,
+    place: loc ? { id: loc.id, name: loc.name, description: loc.description, ...(loc.interior !== undefined ? { interior: loc.interior } : {}), ...(loc.crowd ? { crowd: true } : {}), ...(() => { const life = placeLife(loc); return life ? { life } : {}; })(), ...(loc.extras?.length ? { extras: loc.extras } : {}) } : null,
+    ...((loc?.era ?? list.era) ? { era: (loc?.era ?? list.era)! } : {}),
     ...(time ? { time } : {}),
     ...(loc?.light ? { light: loc.light } : {}),
     ...(lightChange ? { lightChange } : {}),
@@ -639,6 +674,9 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     headroom: pick("headroom", undefined, s.headroom, size === "close" || size === "extreme_close" ? "tight" : isWideSize(size) && size !== "medium_wide" ? "generous" : "normal"),
     move: pick("move", undefined, s.move, presetFor(shot.cameraMove, shot.direction)),
     intensity: pick("intensity", undefined, s.intensity, intensityOf(shot.action)),
+    ...(s.crowd && s.crowd !== "none" ? { crowd: s.crowd } : {}),
+    ...(s.surreal?.length ? { surreal: s.surreal } : {}),
+    ...(s.background ? { background: pick("background", undefined, s.background, s.background) } : {}),
     ...(s.move2 ? { move2: s.move2 } : {}),
     ...(shot.cameraMoveText ? { moveText: shot.cameraMoveText } : {}),
     ...(shot.framingText ? { framingText: shot.framingText } : {}),
@@ -693,6 +731,12 @@ export function checkComposition(list: PlanLike): string[] {
     if (samePlace && (pa.characterIds.length || pa.subjectIds.length) && !(b.sources.pose === "user")) {
       const ka = poseKey(a.actionStart, pa.spec?.pose), kb = poseKey(b.actionStart, pb.spec?.pose);
       if (ka && ka === kb) errors.push(`shots ${a.shotId} and ${b.shotId} follow each other in the same place with the same pose (${kb}); vary ${b.shotId}'s pose: change its "spec.actionStart" (another body position or gesture) or set "spec.pose"`);
+    }
+    // G (batch 2): inside one place, the next shot moves the camera: another height, or another side (what is behind the
+    // subject changes): the same size, height and background twice in a row is the same picture of the place
+    if (samePlace && (pa.characterIds.length || pa.subjectIds.length) && a.size === b.size && a.cameraHeight === b.cameraHeight && !locked(b, "cameraHeight") && !locked(b, "background")
+      && (a.background ?? "").trim().toLowerCase() === (b.background ?? "").trim().toLowerCase()) {
+      errors.push(`shots ${a.shotId} and ${b.shotId} follow each other in the same place with the same size, camera height (${b.cameraHeight}) and background${b.background ? ` (${b.background})` : ""}; move the camera for ${b.shotId}: change "spec.cameraHeight", or shoot from another side and write what is now behind the subject in "spec.background" (another part of the place)`);
     }
     if (!(a.size === b.size && a.third === b.third && a.facing === b.facing)) continue;
     if (["size", "third", "facing"].some((f) => locked(b, f))) continue;

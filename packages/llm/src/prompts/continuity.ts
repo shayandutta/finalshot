@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v19"; // v19 (Shayan 2026-11-23): handHold (a held prop is visibly gripped by a hand), wardrobeState (hood up/down, glasses on/off, sleeves, coat open/closed); v18 (Part 2): subjectHeightPct (small in the frame <= 20%), startState (the keyframe shows the action's START), hero objects' colour, production equipment in frame (hard), interiors dressed (an empty/derelict room fails placeTruth unless planned); v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v23"; // v23 (batch 2, E): declared SURREAL ELEMENTS are allowed (never an unplanned animal or a placeTruth "no"), answer "surreal" (present + physically lit: shadow, scene light, haze); an undeclared impossible element is placeTruth "no"; v22 (batch 2, F): BACKGROUND EXTRAS of a place (a consistent background cast) are allowed and never the main people; v21 (batch 2): background people that react to the main person (turn heads, step aside) are planned, gaze is judged on the main people; v20 (batch 2, A2): a place with everyday life: background people and vehicles are expected, only the main people are counted, a copy of a main person still fails; v19 (Shayan 2026-11-23): handHold (a held prop is visibly gripped by a hand), wardrobeState (hood up/down, glasses on/off, sleeves, coat open/closed); v18 (Part 2): subjectHeightPct (small in the frame <= 20%), startState (the keyframe shows the action's START), hero objects' colour, production equipment in frame (hard), interiors dressed (an empty/derelict room fails placeTruth unless planned); v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -22,6 +22,9 @@ PEOPLE. people = the number of human figures in the busiest shot frame. Count ev
 figure, even if several are copies of the same person. samePersonRepeated = true if one person
 appears more than once in the same frame (for example front, side and back views of the same man
 standing side by side, as on a character sheet). The references never count.
+When the plan says the place has everyday life in the background (passers-by, commuters, shoppers, traffic),
+those background people and vehicles are expected and correct: they are not copies and never the main people.
+samePersonRepeated is about a MAIN person (the planned characters) appearing more than once.
 
 OBJECTS. When HERO OBJECTS TO COUNT are listed, the shot plans exactly ONE of each. Give one entry per item:
 {"item": "<its name only>", "count": N, "reason": "..."}, N = how many separate copies of that object the shot
@@ -99,7 +102,14 @@ Only when the plan below asks for them (otherwise leave them out):
 COMPOSITION (only when asked: "composition"): {"subject": "left"|"centre"|"right"|"none" (the main subject's third),
 "facing": "left"|"right"|"camera"|"away"|"none" (which way it faces in the frame), "size": "wide"|"medium"|"close",
 "height": "low"|"eye"|"high" (the camera height)}. Describe what the image shows, not the plan.
-- placeTruth: is the frame set in THIS SHOT'S PLACE as described under THIS SHOT'S PLACE? A different kind of
+- surreal: for each element under SURREAL ELEMENTS (declared by the plan, so they are CORRECT even when impossible),
+  is it in the frame AND physically part of the scene: it casts a shadow where the light says it should, it is lit by
+  the scene's own light from the same direction (a rim of light from the sun), it is softened by haze with its distance,
+  with photoreal texture? Missing, pasted-on, unlit, without a shadow or drawn-looking is "no". Name in the reason
+  where its shadow and its light are.
+- placeTruth: is the frame set in THIS SHOT'S PLACE as described under THIS SHOT'S PLACE? A declared SURREAL ELEMENT
+  never makes placeTruth "no"; an impossible element the plan does NOT declare (a giant animal in the sky, a floating
+  building, an object at an impossible scale) is "no". A different kind of
   place (water where the place is rock or a cliff, a garden where it is the front of a building, a forest where it
   is open ground) is "no", even when it looks like another shot of the film.
 - lightTruth: does the light match THIS SHOT'S PLANNED TIME AND LIGHT? Daylight or a bright sky for a dusk, blue
@@ -200,6 +210,14 @@ export interface ContinuityPromptInput {
   objects?: string[];
   /** bystanders belong in the place: count only the planned main people */
   crowd?: boolean;
+  /** A2: the place's everyday life (what moves in its background): background people and vehicles are expected */
+  life?: string;
+  /** batch 2: the background people react to the main person moving through them (allowed) */
+  reacts?: boolean;
+  /** E: declared surreal elements ("element: behaviour (scale)"): allowed; answer "surreal" (present + physically lit) */
+  surreal?: string[];
+  /** F: the place's ensemble extras (a consistent background cast): allowed, never main people */
+  extras?: string[];
   /** v16: how many animals the plan has in this frame (answer "animals": every animal seen) */
   animalsPlanned?: number;
   /** v16: people/animals planned once each whose heads, bodies and legs are counted ("Name: description") */
@@ -237,7 +255,10 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
   for (let i = 0; i < count; i++) lines.push(`Image ${n++}: shot frame ${i + 1} (${at[i]}).`);
   const plan = [
     ...(input.shotPlan ? [`THE PLANNED FIRST FRAME (source of truth for size, angle, placement, facing and pose): ${input.shotPlan}`] : []),
-    ...(input.plannedPeople !== undefined ? [input.crowd ? `PLANNED NUMBER OF MAIN PEOPLE: ${input.plannedPeople}. Bystanders in the background belong to this place: peopleCount counts only the main people.` : `PLANNED NUMBER OF PEOPLE: ${input.plannedPeople}`] : []),
+    ...(input.plannedPeople !== undefined ? [input.crowd ? `PLANNED NUMBER OF MAIN PEOPLE: ${input.plannedPeople}. ${input.life ? `This place has everyday life in the background (${input.life}): background people and vehicles are expected.` : "Bystanders in the background belong to this place:"} peopleCount counts only the main people (the planned characters), never the background people. A second copy of a main person (the same face, hair and outfit) is still samePersonRepeated.` : `PLANNED NUMBER OF PEOPLE: ${input.plannedPeople}`] : []),
+    ...(input.surreal?.length ? [`SURREAL ELEMENTS (declared by the plan: they are correct and never an unplanned animal, object or place; answer "surreal"): ${input.surreal.join("; ")}`] : []),
+    ...(input.extras?.length ? [`BACKGROUND EXTRAS of this place (planned, allowed; never main people, never counted in peopleCount, never samePersonRepeated): ${input.extras.join("; ")}`] : []),
+    ...(input.reacts ? ["BACKGROUND PEOPLE REACT as planned: the main person moves through the place's people and traffic, and background people react (turn their heads toward the main person, step aside, a cyclist swerves, a car brakes). That is correct: they are never main people, never count in peopleCount, and the gaze check is about the main people only."] : []),
     ...(input.emotion ? [`PLANNED EMOTION (answer "emotion"): ${input.emotion}`] : []),
     ...(input.surface ? [`PLACE AND SURFACE (answer "surface"): ${input.surface}`] : []),
     ...(input.place ? [`THE SETTING, ONE PLACE AND ONE TERRAIN (answer "onePlace"): ${input.place}`] : []),

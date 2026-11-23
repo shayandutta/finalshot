@@ -3,6 +3,7 @@ import { asksForCameraLook } from "./continuity";
 import { isPublicPlace, saysAlone, verbInText } from "./words";
 import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
 import { ConceptSchema } from "./concept";
+import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
@@ -58,6 +59,13 @@ const Location = Entity.extend({
   light: z.string().max(300).optional(),
   // bystanders belong in this place (a busy market, a crowded street): they don't count as cast
   crowd: z.boolean().optional(),
+  // A2 (batch 2): the place's real-world life (pedestrians, cyclists, traffic, birds, lit shop windows...) + density;
+  // default on for public places (placeLife) unless the place says empty; items [] = the user asked for it empty
+  life: LifeSchema.optional(),
+  // F (batch 2): a consistent background cast for this place (the same extras in every shot here) and its own period
+  // when it differs from the film's (era)
+  extras: ExtrasSchema.optional(),
+  era: EraSchema.optional(),
   // 180° rule: the line between the people here and the side the camera stays on
   lineOfAction: z.string().max(300).optional(),
   // Part B, per-place natural light (off unless set): how the light moves across this place's shots ("the dusk
@@ -187,6 +195,8 @@ export const ShotListSchema = z.object({
   subjects: z.array(Subject).max(4).default([]),
   // Idea mode plans 1 to 3; Script mode one per place the user's script names (Part C: Lantern has 5)
   locations: z.array(Location).min(1).max(MAX_LOCATIONS),
+  // F (batch 2): the film's period ("1970s", "present day"): wardrobe, vehicles and props of that era in every prompt
+  era: EraSchema.optional(),
   locks: z.array(LockSchema).max(12).default([]), // R1: the user's explicit instructions, verbatim
   beats: z.array(BeatSchema).max(5).default([]), // A2.5: planned first; every shot maps to one
   // the screenwriter stage's output (set by code, never by the shot-list LLM): shown on the plan card + ledger

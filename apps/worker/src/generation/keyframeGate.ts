@@ -1,6 +1,6 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -50,7 +50,7 @@ export interface KeyframeJudgeContext {
   attempt?: number;
   /** character_sheet parents (people, and the hero objects / products / vehicles the shot plans); image when generated */
   sheets: { params: { description?: string; kind?: string }; image?: Buffer }[];
-  location?: { params: { description?: string; name?: string; interior?: boolean; crowd?: boolean; light?: string }; image?: Buffer };
+  location?: { params: { description?: string; name?: string; interior?: boolean; crowd?: boolean; light?: string; life?: Life; extras?: string[] }; image?: Buffer };
   previous?: Buffer; // the shot just before, at the same place
   priorState?: string;
   model?: string;
@@ -69,7 +69,13 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
   const planned = typeof params.people === "number" ? params.people : characters.length;
   // supervisor review item 3: the people count means the main characters; passers-by are allowed in a
   // public place (a street, a market, a bus) unless the shot or place says alone / empty
-  const crowd = !!location?.params.crowd || (!!location && isPublicPlace(`${String(location.params.name ?? "")} ${text(location.params)}`) && !saysAlone(`${text(location.params)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
+  // A2 (batch 2): a place with everyday life (its plate and prompt show passers-by and traffic) always expects them
+  const life = location?.params.life?.items?.length ? location.params.life : params.spec?.place?.life;
+  // batch 2: background people that pass or react to the main person (spec.crowd) are planned too
+  const reacts = params.spec?.crowd === "reacts";
+  // F: the place's ensemble extras (a consistent background cast) are allowed and never the main people
+  const extras = location?.params.extras?.length ? location.params.extras : params.spec?.place?.extras;
+  const crowd = !!life || !!extras?.length || !!params.spec?.crowd || !!location?.params.crowd || (!!location && isPublicPlace(`${String(location.params.name ?? "")} ${text(location.params)}`) && !saysAlone(`${text(location.params)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
   const planText = [params.firstFrame, params.action, params.framingText].filter(Boolean).join(" ");
   const interior = location?.params.interior;
   // judge v14 (Phase 3 review): the hero objects the shot plans are counted like people (anywhere-door: two red doors)
@@ -79,7 +85,9 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
   // SEPARATE call that never sees the plan (countBodies): given the plan, the judge counted what the plan said.
   // One-shot subjects are text only (kind unknown): each may be an animal, so they widen the allowance.
   const animals = c.sheets.filter((s) => s.params.kind === "animal").map((s) => text(s.params)).filter(Boolean);
-  const allowance = (params.others ?? []).length;
+  // E: a declared surreal element may be a creature (a whale in the sky): it widens the allowance; an undeclared one fails
+  const surreal = (params.spec?.surreal ?? []).map(surrealText);
+  const allowance = (params.others ?? []).length + surreal.length;
   // Part 2 (judge v18): small in the frame (<= 20%), the START state, no production equipment, a dressed interior
   const spec = params.spec;
   const startState = spec ? startStateText(spec) : undefined;
@@ -108,6 +116,10 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     ...(c.previous ? { previousShot: c.previous } : {}),
     ...(params.emotion ? { emotion: params.emotion } : {}),
     ...(crowd ? { crowd: true } : {}),
+    ...(life ? { life: life.items.join(", ") } : {}),
+    ...(reacts ? { reacts: true } : {}),
+    ...(extras?.length ? { extras } : {}),
+    ...(surreal.length ? { surreal } : {}),
     // close/medium shots of people: no wide-angle distortion or low-angle close face (Ridge at Dawn s3)
     ...(planned > 0 && ["close", "medium", "over_shoulder"].includes(String(params.camera)) ? { lens: true } : {}),
     // A3 notes: nobody looks into the camera unless the shot asks; props keep their state
@@ -306,7 +318,7 @@ async function gateReference(deps: Deps, args: { node: Node; image: Buffer; proj
 /** What a reference's judge call needs: its node type, params and image (and, for a place, the shots planned there). */
 export interface ReferenceJudgeContext {
   type: "character_sheet" | "location_ref";
-  params: { description?: string; kind?: string; view?: string; crowd?: boolean };
+  params: { description?: string; kind?: string; view?: string; crowd?: boolean; life?: Life; extras?: string[] };
   image: Buffer;
   /** location plates: the planned first frame (or action) of every shot at this place */
   shotsHere?: string[];
@@ -335,7 +347,7 @@ export function referenceJudgeInput(c: ReferenceJudgeContext): { input: JudgeInp
       ? `Reference photo of one person, full body, ${view === "side" ? "in profile" : view === "back" ? "seen from behind" : "facing the camera"}, plain backdrop: ${description}`
       : animal ? `Reference photo of one animal alone, standing, its whole body in side profile, plain backdrop, no people: ${description}`
       : kind ? `Reference photo of the ${kind} alone on a plain backdrop, no people: ${description}`
-      : c.params.crowd ? `Reference photo of a place where bystanders belong: ${description}`
+      : c.params.crowd || c.params.life?.items?.length ? `Reference photo of a place where bystanders belong${c.params.life?.items?.length ? ` (its everyday life: ${c.params.life.items.join(", ")})` : ""}: ${description}`
       : `Reference photo of an empty place, no people: ${description}`,
     ...(surface ? { surface } : {}),
     // supervisor review: a plate is ONE coherent place and terrain (Ridge's had a slope over a paved foreground)
@@ -346,7 +358,7 @@ export function referenceJudgeInput(c: ReferenceJudgeContext): { input: JudgeInp
     ...(c.model ? { model: c.model } : {}),
     ...(c.projectId ? { projectId: c.projectId } : {}),
   };
-  const crowd = c.type === "location_ref" && !!c.params.crowd;
+  const crowd = c.type === "location_ref" && (!!c.params.crowd || !!c.params.life?.items?.length || !!c.params.extras?.length);
   const reference = c.type === "location_ref" ? "place" as const : person ? "character" as const : animal ? "animal" as const : "object" as const;
   const gateOpts: KeyframeGateOpts = { reference, ...(sheet ? { animals: { planned: animal ? 1 : 0 }, creatureLabel: person ? "person" as const : "animal" as const } : {}) };
   return { input, planned, reference, crowd, gateOpts };
@@ -372,7 +384,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 export const LITE_JUDGES = new Set(["gemini-3.5-flash-lite"]);
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
-export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState) doesn't match the plan|^accessory missing|^prop missing/.test(p);
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal) doesn't match the plan|^accessory missing|^prop missing/.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition, subjectHeightPct } = v;

@@ -18,9 +18,9 @@ export const CHECKS = ["photograph", "peopleCount", "cameraSize", "pose", "actio
 export type CheckName = (typeof CHECKS)[number];
 export type Answer = "yes" | "no" | "n/a";
 /** Asked only when the plan gives what to compare against (n/a otherwise); a "no" means regenerate. */
-export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight", "onePlace", "lens", "backdrop", "placeTruth", "lightTruth", "startState", "equipment", "handHold", "wardrobeState"] as const;
+export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight", "onePlace", "lens", "backdrop", "placeTruth", "lightTruth", "startState", "equipment", "handHold", "wardrobeState", "surreal"] as const;
 /** Shayan 2026-11-23: soft on the first try (regenerate), hard after a retry (never picked). Prop colour works the same way. */
-export const SOFT_THEN_HARD: readonly ExtraCheckName[] = ["handHold", "wardrobeState"];
+export const SOFT_THEN_HARD: readonly ExtraCheckName[] = ["handHold", "wardrobeState", "surreal"];
 
 /** Does the shot itself ask for a look into the camera? Otherwise nobody looks into the lens (A3 notes, 2026-11-21). */
 export function asksForCameraLook(text: string): boolean {

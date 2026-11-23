@@ -136,3 +136,23 @@ describe("Shot Spec v2: prompts compiled from params.spec", () => {
     expect(old.endsWith(" slower.")).toBe(true);
   });
 });
+
+describe("A2 (batch 2): the location plate shows the place's life", () => {
+  it("a plate with life names it; a plate without life stays an empty place", () => {
+    const life = { items: ["pedestrians walking past", "cars passing"], density: "busy" as const };
+    const plate = buildPrompt({ type: "location_ref", params: { description: "High Street: a wet city street", interior: false, life }, seed: 1 }, []);
+    expect(plate).toContain("busy open-air place outdoors");
+    expect(plate).toContain("Real-world life in the background (busy, full of everyday life): pedestrians walking past, cars passing");
+    const empty = buildPrompt({ type: "location_ref", params: { description: "Ridge: a rocky ridge", interior: false }, seed: 1 }, []);
+    expect(empty).toContain("The place is empty of people");
+  });
+});
+
+describe("F (batch 2): the plate carries the extras and the era", () => {
+  it("extras + era on the location plate", () => {
+    const plate = buildPrompt({ type: "location_ref", params: { description: "Bus: the lower deck", interior: true, extras: ["an old man in a flat cap"], era: "1970s" }, seed: 1 }, []);
+    expect(plate).toContain("Background extras, the same people in every shot of this place");
+    expect(plate).toContain("Period: 1970s");
+    expect(plate).not.toContain("The place is empty of people");
+  });
+});

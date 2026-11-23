@@ -133,3 +133,73 @@ describe("judge v16 (Desert Sunset item 1): references are counted before any ke
     expect(referenceGateProblems(two({ animals: 0, objects: [{ item: "Lamp", count: 0, reason: "none" }] }), o)).toEqual(["object missing: Lamp not in the reference (none)"]);
   });
 });
+
+describe("A2 (batch 2): a place with everyday life", () => {
+  const street = { params: { name: "High Street", description: "High Street: a wet city street with shops", interior: false, life: { items: ["pedestrians walking past", "cars passing"], density: "lively" as const } }, image: img };
+  it("background people are expected: crowd + the life text go to the judge, even when the shot says alone", () => {
+    const { input, gateOpts } = keyframeJudgeInput({ image: img, params: { action: "she walks alone to the corner", camera: "wide", people: 1 }, sheets: [maeve], location: street });
+    expect(input.crowd).toBe(true);
+    expect(input.life).toBe("pedestrians walking past, cars passing");
+    expect(gateOpts.crowd).toBe(true);
+    expect(input.equipment).toBe(true); // production equipment still fails
+  });
+  it("only the main people count; a copy of a main person still fails", () => {
+    const { gateOpts } = keyframeJudgeInput({ image: img, params: { action: "a", camera: "wide", people: 1 }, sheets: [maeve], location: street });
+    const v = (over: Partial<ShotVerdict>): ShotVerdict => ({ score: "green", sameFace: 10, outfitMatches: true, settingConsistent: true, reason: "ok", medium: "photograph", criteria: {} as ShotVerdict["criteria"], people: 7, samePersonRepeated: false, checks: { peopleCount: { answer: "yes", reason: "one main person" } } as ShotVerdict["checks"], ...over });
+    expect(keyframeGateProblems(v({}), 1, gateOpts)).toEqual([]);
+    expect(keyframeGateProblems(v({ samePersonRepeated: true }), 1, gateOpts)[0]).toMatch(/the same person appears/);
+    expect(keyframeGateProblems(v({ checks: { peopleCount: { answer: "yes", reason: "x" }, equipment: { answer: "no", reason: "a light stand" } } as ShotVerdict["checks"] }), 1, gateOpts)).toContain("equipment doesn't match the plan: a light stand");
+  });
+  it("a plate with life is judged as a place where bystanders belong", () => {
+    const r = referenceJudgeInput({ type: "location_ref", params: { description: "High Street", life: { items: ["pedestrians walking past"], density: "lively" } }, image: img });
+    expect(r.crowd).toBe(true);
+    expect(r.input.action).toBe("Reference photo of a place where bystanders belong (its everyday life: pedestrians walking past): High Street");
+  });
+  it("a place with no life keeps the strict count", () => {
+    const ridge = { params: { description: "A rocky ridge", interior: false } };
+    const { input } = keyframeJudgeInput({ image: img, params: { action: "a", camera: "wide", people: 1 }, sheets: [maeve], location: ridge });
+    expect(input.crowd).toBeUndefined();
+    expect(input.life).toBeUndefined();
+  });
+});
+
+describe("batch 2: background people react to the hero", () => {
+  it("spec.crowd 'reacts' makes reacting background people allowed (crowd + reacts in the judge input)", () => {
+    const spec = { crowd: "reacts", wardrobe: [], actionStart: "she runs", negatives: [] } as unknown as NonNullable<Parameters<typeof keyframeJudgeInput>[0]["params"]["spec"]>;
+    const { input, gateOpts } = keyframeJudgeInput({ image: img, params: { action: "she runs through the market", camera: "wide", people: 1, spec }, sheets: [maeve] });
+    expect(input.reacts).toBe(true);
+    expect(input.crowd).toBe(true);
+    expect(gateOpts.crowd).toBe(true);
+  });
+});
+
+describe("F (batch 2): ensemble extras", () => {
+  it("a place's extras are allowed, listed for the judge, never main people", () => {
+    const bus = { params: { name: "Bus", description: "Bus: the lower deck", interior: true, extras: ["an old man in a flat cap"] } };
+    const { input, gateOpts } = keyframeJudgeInput({ image: img, params: { action: "she sits alone", camera: "medium", people: 1 }, sheets: [maeve], location: bus });
+    expect(input.extras).toEqual(["an old man in a flat cap"]);
+    expect(input.crowd).toBe(true);
+    expect(gateOpts.crowd).toBe(true);
+    expect(referenceJudgeInput({ type: "location_ref", params: { description: "Bus", extras: ["x"] }, image: img }).crowd).toBe(true);
+  });
+});
+
+describe("E (batch 2): declared surreal elements", () => {
+  const spec = { wardrobe: [], actionStart: "she looks up", negatives: [], surreal: [{ element: "a humpback whale", behaviour: "floats in the sky above her", scale: "huge" }] } as unknown as NonNullable<Parameters<typeof keyframeJudgeInput>[0]["params"]["spec"]>;
+  it("are listed for the judge and widen the animal allowance; an undeclared one is not", () => {
+    const { input, gateOpts } = keyframeJudgeInput({ image: img, params: { action: "she looks up", camera: "wide", people: 1, spec }, sheets: [maeve], location: field });
+    expect(input.surreal).toEqual(["a humpback whale: floats in the sky above her (huge)"]);
+    expect(gateOpts.animals).toEqual({ planned: 0, allowance: 1 });
+    expect(keyframeJudgeInput({ image: img, params: { action: "a", camera: "wide", people: 1 }, sheets: [maeve], location: field }).gateOpts.animals).toEqual({ planned: 0, allowance: 0 });
+  });
+  it("'surreal' is soft on the first try, hard after a retry; an undeclared animal still fails hard", () => {
+    const v = (checks: Record<string, unknown>, animals = 0): ShotVerdict => ({ score: "green", sameFace: 10, outfitMatches: true, settingConsistent: true, reason: "ok", medium: "photograph", criteria: {} as ShotVerdict["criteria"], people: 1, samePersonRepeated: false, animals, checks: { peopleCount: { answer: "yes", reason: "1" }, ...checks } as ShotVerdict["checks"] });
+    const first = keyframeGateProblems(v({ surreal: { answer: "no", reason: "no shadow under the whale" } }), 1, { animals: { planned: 0, allowance: 1 } });
+    expect(first).toEqual(["surreal doesn't match the plan: no shadow under the whale"]);
+    expect(isSoftProblem(first[0]!)).toBe(true);
+    const again = keyframeGateProblems(v({ surreal: { answer: "no", reason: "pasted on" } }), 1, { animals: { planned: 0, allowance: 1 }, attempt: 2 });
+    expect(isSoftProblem(again[0]!)).toBe(false);
+    expect(keyframeGateProblems(v({}, 1), 1, { animals: { planned: 0, allowance: 1 } })).toEqual([]);
+    expect(keyframeGateProblems(v({}, 1), 1, { animals: { planned: 0, allowance: 0 } })[0]).toMatch(/animal not planned/);
+  });
+});

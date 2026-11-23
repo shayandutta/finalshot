@@ -6,7 +6,7 @@ import { CONCEPT_COUNT, CONCEPT_DEVICES, deviceText, type Concept } from "@frame
  * them for surprise, clarity, emotional turn and feasibility on our engine. Original concepts only: never a
  * reference film's. Changing the text? Bump CONCEPTS_PROMPT_VERSION.
  */
-export const CONCEPTS_PROMPT_VERSION = "concepts-v1";
+export const CONCEPTS_PROMPT_VERSION = "concepts-v2"; // v2 (batch 2, E): "surreal" = the impossible elements the world rule shows
 
 /** What our engine films well (the judge's feasibility score and the concept writer's limits). */
 export const ENGINE_LIMITS = "Our engine makes live-action, photographic shorts from clips of at most 5 seconds each. It is best at calm wide shots with the people or subjects small in the frame, and each film has exactly one close-up (the emotional hero shot). No spoken dialogue, no text on screen, no crowds doing complex choreography, no fast fights, fictional people only.";
@@ -28,6 +28,9 @@ JSON only: {"concepts": [<concept>, <concept>, <concept>]}. Each concept:
 - "transitionLanguage": how the cuts happen THROUGH the world rule (a match cut on the anchor object, a push-through, an object wipe...), so the editing itself shows the rule.
 - "sound": the sound idea: a pulse, a ticking, a silence beat, and where it lands.
 - "payoff": the ending, which reframes the opening image (we see the first shot differently after the last).
+- "surreal" (optional): when the world rule shows something impossible on screen, list each impossible element:
+  [{"element": "a humpback whale", "behaviour": "floats slowly in the sky over the rooftops", "scale": "huge, 30 times a person's height"}],
+  at most 3. It is filmed as if real (real light, shadows, haze). Leave it out for a grounded concept.
 
 [Guidelines]
 - Keep the user's core idea and every explicit instruction in it (people, places, actions, mood); the concept adds the rule, the device and the shape, it does not replace the idea.

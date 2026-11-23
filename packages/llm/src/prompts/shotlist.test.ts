@@ -6,7 +6,8 @@ import { agentPlanPrompt, SHOTLIST_PROMPT_VERSION, SHOTLIST_SYSTEM } from "./sho
 
 describe("planner prompt v14: PHASE 4 continuity rules", () => {
   it("is versioned and states the continuity fields and rules", () => {
-    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v24");
+    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v29");
+    expect(SHOTLIST_SYSTEM).toMatch(/"life" \(optional/);
     expect(SHOTLIST_SYSTEM).toMatch(/Never invent emptiness/);
     expect(SHOTLIST_SYSTEM).toMatch(/three-quarter view or profile/);
     // v15 (Desert Sunset items 5-6): pair lock + no human-animal touching, general wording (no case animals)
@@ -60,5 +61,15 @@ describe("planner prompt v23: Part 8 kinetic camera + social", () => {
     const p = agentPlanPrompt({ text: "a ferry crossing", durationSec: 30, aspect: "9:16", references: [], style: "social" });
     expect(p).toMatch(/<STYLE>\nSocial \(vertical 9:16, at most 35 seconds/);
     expect(p).toMatch(/HOOK the viewer in the first 2 seconds/);
+  });
+});
+
+describe("planner v29 (batch 2, G): place fingerprints + places used before", () => {
+  it("asks for a fingerprint and passes the owner's recent places on new plans only", () => {
+    expect(SHOTLIST_SYSTEM).toMatch(/a FINGERPRINT of this exact place/);
+    expect(SHOTLIST_SYSTEM).toMatch(/"spec.background"/);
+    const p = agentPlanPrompt({ text: "a chase", durationSec: 20, aspect: "16:9", references: [], avoidPlaces: ["Alfama lane: Lisbon, tram tracks"] });
+    expect(p).toContain("<PLACES_USED_BEFORE>\n- Alfama lane: Lisbon, tram tracks\nMake new places visibly different from these");
+    expect(agentPlanPrompt({ text: "x", durationSec: 20, aspect: "16:9", references: [], avoidPlaces: ["a"], previousPlan: { shots: [] } })).not.toContain("PLACES_USED_BEFORE");
   });
 });
