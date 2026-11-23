@@ -36,3 +36,6 @@ vendor-study/
 # private gallery videos and their analysis (competitor galleries: never committed); the idea texts are ours and committed
 evals/golden/gallery/*
 !evals/golden/gallery/ideas.json
+
+# Part 5 CC0 ambience beds (added by hand, docs/SOUND.md); large audio never committed
+assets/ambience/

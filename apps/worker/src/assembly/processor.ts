@@ -1,5 +1,8 @@
 import { outputKey } from "@frameloop/db";
-import { PermanentError } from "@frameloop/providers";
+import { ModalAudioAdapter, NetworkDownError, PermanentError, type MusicComposer, type MusicResult } from "@frameloop/providers";
+import { ledgerPath } from "@frameloop/llm";
+import { appendFile, mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
@@ -11,6 +14,8 @@ import { assembleFilm } from "./assemble";
 import { formatEdl, type Edl, type EdlOptions } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
+import { ambienceKeyFor, type AmbienceKey } from "./ambience";
+import { audioEnabled, composeAndSnap, soundMix, type SoundPlan, type SoundRecord } from "./sound";
 import { clipTiming, edlSegments, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv, rawFilmKey, shotLook, withLooks } from "./finish";
 
 const WAIT_MS = 3_000;
@@ -28,7 +33,7 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   if (!job || job.status === "succeeded" || job.status === "failed") return;
   const log = deps.logger.child({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId });
 
-  const filmParams = job.node.params as { shotOrder?: string[]; onlyOrdered?: boolean; finish?: boolean; editorPass?: boolean };
+  const filmParams = job.node.params as { shotOrder?: string[]; onlyOrdered?: boolean; finish?: boolean; editorPass?: boolean; audio?: boolean };
   const inputsAll = (await prisma.edge.findMany({ where: { toNodeId: job.nodeId }, include: { from: true } })).map((e) => e.from);
   // Part 3 morph bridges are optional inputs: a failed one (Wan FLF NOT deployed) never blocks the film, the edit cuts hard
   const { bridges: bridgeNodes, shots: shotInputs } = splitBridges(inputsAll);
@@ -66,19 +71,55 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   const finishOn = finishEnabled(process.env, filmParams.finish);
   // editor pass (docs/EDITOR_PASS.md): off by default (EDITOR_PASS=1 or params.editorPass); off -> the plain stitch
   let edit: { film: Buffer; edl: Edl } | { skipped: string } | null = null;
+  const sound = audioEnabled(process.env, filmParams.audio) ? { plan: await soundPlanFor(deps, job.projectId), record: { applied: false } as SoundRecord, music: undefined as MusicResult | undefined } : null;
   if (editorPassEnabled(process.env, filmParams.editorPass)) {
     const made = await Promise.all(bridgeNodes.filter((b) => b.status === "succeeded" && b.outputKey).map(async (b) => ({ from: (b.params as { bridge: { from: string } }).bridge.from, clip: await deps.storage.get(b.outputKey!) })));
     const shotsIn = withBridges(await editShots(deps, job.projectId, ordered, clips, probes.map((p) => p.audio)), made);
     // the A7 finisher grades with the same v2 LUT: grade once only. Part 2: the plan's cold open and end card
-    edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn.shots, { size, grade: !finishOn, structure: shotsIn.structure }).catch((err: Error) => ({ skipped: `editor pass failed: ${err.message.slice(0, 300)}` }));
+    // Part 5 (AUDIO_ENABLED): the music bed is made on the EDL before the cut, so the cuts can snap to its beats
+    const beforeCut = sound ? async (e: Edl, limits: Parameters<typeof composeAndSnap>[1]) => {
+      const r = await composeAndSnap(e, limits, { composer: composerFromEnv(process.env), plan: sound.plan, logger: log });
+      sound.music = r.music;
+      sound.record.music = r.record;
+      sound.record.snapped = r.snapped;
+      return r.edl;
+    } : undefined;
+    edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn.shots, { size, grade: !finishOn, structure: shotsIn.structure, ...(beforeCut ? { beforeCut } : {}) }).catch((err: Error) => {
+      if (err instanceof NetworkDownError) throw err; // the music call never reached Modal: pause, redo the film later
+      return { skipped: `editor pass failed: ${err.message.slice(0, 300)}` };
+    });
     if ("cardTextSkipped" in edit && edit.cardTextSkipped) log.warn({ reason: edit.cardTextSkipped }, "end card without its line");
     const overlaySkipped = (edit as { overlaySkipped?: string[] }).overlaySkipped;
     if (overlaySkipped?.length) log.warn({ reasons: overlaySkipped }, "text overlays not drawn");
     if ("skipped" in edit) log.warn({ reason: edit.skipped }, "editor pass skipped; plain stitch");
     else log.info({ edl: formatEdl(edit.edl) }, "film cut from the EDL");
   }
-  const film = edit && "film" in edit ? edit.film : await assembleFilm(clips, size, probes.map((p) => p.audio));
+  let film = edit && "film" in edit ? edit.film : await assembleFilm(clips, size, probes.map((p) => p.audio));
   log.info({ shots: ordered.length, bytes: film.length }, "film assembled");
+  if (sound) {
+    // Part 5: music bed + ambience per place (J-cuts) + ducks + -14 LUFS, on the cut film; a failure keeps the film's own sound
+    if (sound.music) {
+      await appendSpend({ app: "frameloop-audio", item: `music bed ${job.id}`, jobUsd: sound.music.usd, source: "job-reported (frameloop-audio /result usd_total); guard meter: GET /usage" }).catch((err: Error) => log.warn({ err: err.message }, "spend ledger line not written"));
+      const musicKey = outputKey(job.projectId, job.nodeId, job.id, "mp4").replace(/\.mp4$/, "") + ".music.flac";
+      await deps.storage.put(musicKey, sound.music.bytes, "audio/flac");
+    }
+    if (edit && "edl" in edit) {
+      const keyOf = ambienceKeys(sound.plan);
+      try {
+        const m = await soundMix(film, edit.edl, { music: sound.music, plan: sound.plan, keyOf, env: process.env });
+        film = m.film;
+        Object.assign(sound.record, { applied: true, lufs: m.lufs, truePeak: m.truePeak, ambience: m.ambience });
+        log.info({ lufs: m.lufs, truePeak: m.truePeak, music: !!sound.music, cues: m.ambience.length }, "sound mixed");
+      } catch (err) {
+        sound.record.reason = `sound mix failed: ${(err as Error).message.slice(0, 300)}`;
+        log.warn({ reason: sound.record.reason }, "film keeps its own sound");
+      }
+    } else sound.record.reason = "no editor cut (EDITOR_PASS off or the editor pass was skipped): the sound mix needs the EDL";
+    const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
+    const next = { ...request, sound: sound.record };
+    await prisma.job.update({ where: { id: job.id }, data: { request: next as object } });
+    job.request = next as unknown as typeof job.request;
+  }
   if (edit) {
     const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, ...("edl" in edit ? { edl: edit.edl } : { edlSkipped: edit.skipped }) } as object } });
@@ -227,4 +268,32 @@ export function splitBridges<N extends { params: unknown }>(inputs: N[]): { shot
 export function withBridges<T extends { shots: EditShot[] } | { skipped: string }>(edit: T, bridges: { from: string; clip: Buffer }[]): T {
   if ("skipped" in edit || !bridges.length) return edit;
   return { ...edit, shots: edit.shots.map((s) => { const b = bridges.find((x) => x.from === s.id); return b ? { ...s, bridgeAfter: b.clip } : s; }) };
+}
+
+/** Part 5: the composer from env (Modal), or null when the endpoint isn't configured. */
+export function composerFromEnv(env: NodeJS.ProcessEnv): MusicComposer | null {
+  if (!env.MODAL_AUDIO_URL || !env.MODAL_PROXY_KEY || !env.MODAL_PROXY_SECRET) return null;
+  return new ModalAudioAdapter({ url: env.MODAL_AUDIO_URL, proxyKey: env.MODAL_PROXY_KEY, proxySecret: env.MODAL_PROXY_SECRET });
+}
+
+/** Part 5: what the sound step reads from the latest plan (concept, shot moods and places). */
+async function soundPlanFor(deps: Pick<Deps, "prisma">, projectId: string): Promise<SoundPlan | null> {
+  const session = await deps.prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
+  return (session?.plan ?? null) as SoundPlan | null;
+}
+
+/** Part 5: each plan shot's ambience bed, from its place's words (a shot with no place = room tone). Pure. */
+export function ambienceKeys(plan: SoundPlan | null): (shotId: string) => AmbienceKey | null {
+  const locs = new Map((plan?.locations ?? []).map((l) => [l.id, l]));
+  return (shotId) => {
+    const shot = plan?.shots?.find((s) => s.id === shotId);
+    return ambienceKeyFor(shot?.locationId ? locs.get(shot.locationId) : null);
+  };
+}
+
+/** One spend ledger line (CLAUDE.md): out/spend/ledger.jsonl at the repo root. */
+async function appendSpend(e: { app: string; item: string; guardUsd?: number | null; jobUsd?: number | null; source: string }): Promise<void> {
+  const file = ledgerPath();
+  await mkdir(dirname(file), { recursive: true });
+  await appendFile(file, JSON.stringify({ time: new Date().toISOString(), app: e.app, item: e.item, guardUsd: e.guardUsd ?? null, jobUsd: e.jobUsd ?? null, source: e.source }) + "\n");
 }
