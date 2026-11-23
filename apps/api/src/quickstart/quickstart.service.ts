@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
+import { anchorLockedPairs, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -201,6 +201,21 @@ async function syncContinuityEdges(tx: Tx, projectId: string, shots: ShotList["s
   for (const w of want) if (!existing.some((e) => e.fromNodeId === w.from.id && e.toNodeId === w.to.id)) await connectIn(tx, projectId, w.from, w.to);
 }
 
+/**
+ * Portal film (world_swap): the shot after a world swap gets the edge previous shot_keyframe -> its shot_keyframe, so
+ * its keyframe is made after that one and EDITS it (the anchor object + person stay exactly in place; worker
+ * generation/anchorLock.ts). Plan-derived, never a param: only that shot's keyframe (and what follows from it) gets a
+ * new hash. Stale edges go first, so a reordered plan can never form a cycle.
+ */
+async function syncAnchorEdges(tx: Tx, projectId: string, shots: ShotList["shots"], keyframes: { id: string; type: string }[]) {
+  const at = new Map(shots.map((s, i) => [s.id, i]));
+  const want = anchorLockedPairs(shots).map((p) => ({ from: keyframes[at.get(p.from)!]!, to: keyframes[at.get(p.to)!]! }));
+  const existing = await tx.edge.findMany({ where: { projectId, from: { type: "shot_keyframe" }, to: { type: "shot_keyframe" } } });
+  const stale = existing.filter((e) => !want.some((w) => w.from.id === e.fromNodeId && w.to.id === e.toNodeId));
+  if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale.map((e) => e.id) } } });
+  for (const w of want) if (!existing.some((e) => e.fromNodeId === w.from.id && e.toNodeId === w.to.id)) await connectIn(tx, projectId, w.from, w.to);
+}
+
 async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
   const nodes = await tx.node.findMany({ where: { projectId }, orderBy: { createdAt: "asc" } });
   const edges = await tx.edge.findMany({ where: { projectId } });
@@ -283,6 +298,7 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     keyframes.push(kf);
   }
   await syncContinuityEdges(tx, projectId, shots, keyframes, videos, continuityLastFrameOn(process.env));
+  await syncAnchorEdges(tx, projectId, shots, keyframes);
   // shots the new plan dropped
   await remove(pairs.filter((p) => !claimed.has(p.video.id)).flatMap((p) => [p.video.id, ...(p.keyframe ? [p.keyframe.id] : [])]));
 

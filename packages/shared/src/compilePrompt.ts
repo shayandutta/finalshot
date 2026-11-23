@@ -66,6 +66,21 @@ export function worldSwapLine(spec: ResolvedSpec): string | undefined {
   return `World swap: ${anchored(spec)} stay exactly as at the previous shot's last instant${spec.handover ? ` (${trim(spec.handover)})` : ""}: the same position in the frame, the same size, pose and clothes, the light falling on them from the same direction; only the world around them is new: this place, its light and its life`;
 }
 
+/**
+ * Portal film: the "Image N" line for the anchor-locked keyframe (the shot after a world swap is made by EDITING the
+ * previous shot's keyframe, sent as Image N): what stays exactly as it is, and the new world that replaces the rest. Pure.
+ */
+export function anchorEditLine(n: number, spec: ResolvedSpec): string {
+  const p = spec.place;
+  const world = [
+    p ? `${p.name}: ${trim(p.description)}${placeLifeText(p)}` : "",
+    spec.light ? `the light: ${trim(spec.light)}` : "",
+    spec.lightChange ? `by now: ${trim(spec.lightChange)}` : "",
+    ...(spec.surreal ?? []).map((x) => trim(surrealLine(x))),
+  ].map(trim).filter(Boolean).join("; ");
+  return `Image ${n} is the previous shot's frame: keep ${anchored(spec)} exactly as in Image ${n} — same position, size, pose, clothes, light direction on them — and replace everything else with: ${world || "this shot's place"}`;
+}
+
 /** Portal film: the video line on either side of a world swap (the camera locked off, the anchor holding still). Pure. */
 export function worldSwapMotion(spec: ResolvedSpec): string[] {
   return [

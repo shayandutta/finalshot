@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v24"; // v24 (batch 3, B3 identity lock): IDENTITY LOCK: each main person vs ALL their character reference images (front + profile): face shape, hair, apparent age, build, wardrobe -> "identityDrift" none / slight / different (different = hard: redo / retake); v23 (batch 2, E): declared SURREAL ELEMENTS are allowed (never an unplanned animal or a placeTruth "no"), answer "surreal" (present + physically lit: shadow, scene light, haze); an undeclared impossible element is placeTruth "no"; v22 (batch 2, F): BACKGROUND EXTRAS of a place (a consistent background cast) are allowed and never the main people; v21 (batch 2): background people that react to the main person (turn heads, step aside) are planned, gaze is judged on the main people; v20 (batch 2, A2): a place with everyday life: background people and vehicles are expected, only the main people are counted, a copy of a main person still fails; v19 (Shayan 2026-11-23): handHold (a held prop is visibly gripped by a hand), wardrobeState (hood up/down, glasses on/off, sleeves, coat open/closed); v18 (Part 2): subjectHeightPct (small in the frame <= 20%), startState (the keyframe shows the action's START), hero objects' colour, production equipment in frame (hard), interiors dressed (an empty/derelict room fails placeTruth unless planned); v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v25"; // v25 (portal film, 2026-11-23): ANCHOR LOCK: after a world swap the anchor object and the person keep the ANCHOR SHOT's position in the frame, size, pose and clothes; only the world around them changes -> "anchorLock" (soft first try, hard after); v24 (batch 3, B3 identity lock): IDENTITY LOCK: each main person vs ALL their character reference images (front + profile): face shape, hair, apparent age, build, wardrobe -> "identityDrift" none / slight / different (different = hard: redo / retake); v23 (batch 2, E): declared SURREAL ELEMENTS are allowed (never an unplanned animal or a placeTruth "no"), answer "surreal" (present + physically lit: shadow, scene light, haze); an undeclared impossible element is placeTruth "no"; v22 (batch 2, F): BACKGROUND EXTRAS of a place (a consistent background cast) are allowed and never the main people; v21 (batch 2): background people that react to the main person (turn heads, step aside) are planned, gaze is judged on the main people; v20 (batch 2, A2): a place with everyday life: background people and vehicles are expected, only the main people are counted, a copy of a main person still fails; v19 (Shayan 2026-11-23): handHold (a held prop is visibly gripped by a hand), wardrobeState (hood up/down, glasses on/off, sleeves, coat open/closed); v18 (Part 2): subjectHeightPct (small in the frame <= 20%), startState (the keyframe shows the action's START), hero objects' colour, production equipment in frame (hard), interiors dressed (an empty/derelict room fails placeTruth unless planned); v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -141,6 +141,11 @@ COMPOSITION (only when asked: "composition"): {"subject": "left"|"centre"|"right
 - wardrobeState: does each person show the WARDROBE STATE listed under WARDROBE STATE (hood up or down, glasses on
   or off, sleeves rolled or down, coat open or closed)? A hood down when it should be up, glasses missing when they
   should be on, a closed coat that should be open, is "no". A part of the body out of frame is "yes".
+- anchorLock: compare with the ANCHOR SHOT image (the shot before, in another world). Do the things listed under ANCHOR
+  LOCK keep EXACTLY the same position in the frame, the same size, the same pose and the same clothes as in the ANCHOR
+  SHOT? Only the world around them (the place, its light, its life) is meant to change. An anchor moved to another part
+  of the frame, clearly bigger or smaller, turned another way (unless ANCHOR LOCK says they turned), an object of another
+  colour or shape, or a person in another pose or other clothes is "no". Name in the reason what moved.
 - backdrop: is the background PLAIN (an empty studio backdrop, perhaps with a simple floor) with nothing else in
   the frame: no other person, animal, object or scenery? A second subject or a busy scene is "no".
 interior: true if the frames show an indoor space (a room, even with a window to the outside).
@@ -247,6 +252,10 @@ export interface ContinuityPromptInput {
   heldObjects?: string[];
   /** v19: each person's wardrobe state ("Mira: hood up, glasses on"): answer "wardrobeState" */
   wardrobeState?: string[];
+  /** v25 (portal film): the anchor shot's image is attached (the shot before a world swap) */
+  anchorShot?: boolean;
+  /** v25: what keeps the anchor shot's position, size, pose and clothes: answer "anchorLock" */
+  anchorLock?: string;
 }
 
 /** Explains which attached image is which. Images are sent in this exact order. */
@@ -261,6 +270,7 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
   if (input.location) lines.push(`Image ${n++}: location reference. ${input.location.description}`);
   for (let i = 0; i < (input.otherShots ?? 0); i++) lines.push(`Image ${n++}: a frame from ANOTHER shot of the same film (same character, same day, same clothes).`);
   if (input.previousShot) lines.push(`Image ${n++}: the PREVIOUS SHOT (for the framing, samePerson and sameLight checks only).`);
+  if (input.anchorShot) lines.push(`Image ${n++}: the ANCHOR SHOT (the shot before, in another world; for the anchorLock check only).`);
   const count = input.frames ?? 4;
   const at = count === 4 ? ["start", "one third in", "two thirds in", "end"] : count === 1 ? ["the keyframe, a still image"] : Array.from({ length: count }, (_, i) => `frame ${i + 1}`);
   for (let i = 0; i < count; i++) lines.push(`Image ${n++}: shot frame ${i + 1} (${at[i]}).`);
@@ -292,6 +302,7 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.equipment ? ["Answer \"equipment\" (no film production equipment in the frame)."] : []),
     ...(input.heldObjects?.length ? [`HELD OBJECTS (answer "handHold": a hand visibly holds each): ${input.heldObjects.join("; ")}`] : []),
     ...(input.wardrobeState?.length ? [`WARDROBE STATE (answer "wardrobeState"): ${input.wardrobeState.join("; ")}`] : []),
+    ...(input.anchorLock ? [`ANCHOR LOCK (answer "anchorLock" against the ANCHOR SHOT image): ${input.anchorLock}`] : []),
     ...(input.identityLock?.length ? [`IDENTITY LOCK (answer "identityDrift", one entry each, against their character reference images): ${input.identityLock.join("; ")}`] : []),
   ];
   return [`The shot: ${input.action}`, "The film's look: photographic, live action.", ...plan, "", ...lines, "", "Return one verdict for the whole shot."].join("\n");

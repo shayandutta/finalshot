@@ -734,6 +734,15 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
 }
 
 /**
+ * Portal film: the keyframe pairs (plan ids, film order) where the next shot's keyframe is an EDIT of this shot's
+ * keyframe: every anchor-locked transitionOut (world_swap) with a next shot. Pure.
+ */
+export function anchorLockedPairs(shots: Pick<Shot, "id" | "order" | "spec">[]): { from: string; to: string }[] {
+  const o = [...shots].sort((a, b) => a.order - b.order);
+  return o.flatMap((s, i) => (isAnchorLocked(s.spec?.transitionOut) && o[i + 1] ? [{ from: s.id, to: o[i + 1]!.id }] : []));
+}
+
+/**
  * Portal film: what stays exactly in place across a world swap from shot a to shot b: the hero props both shots show
  * (the door) first, then the people both shots show. Pure.
  */

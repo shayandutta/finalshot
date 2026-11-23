@@ -1,11 +1,12 @@
 import type { GenInput } from "@frameloop/providers";
-import { asksForCameraLook, compileKeyframePrompt, compileVideoPrompt, eraLine, extrasLine, eyeLineFor, lifeLine, motionPrompt, realisticPrompt, withRetakeNote, type Camera, type Life, type NodeType, type ResolvedSpec } from "@frameloop/shared";
+import { anchorEditLine, asksForCameraLook, compileKeyframePrompt, compileVideoPrompt, eraLine, extrasLine, eyeLineFor, lifeLine, motionPrompt, realisticPrompt, withRetakeNote, type Camera, type Life, type NodeType, type ResolvedSpec } from "@frameloop/shared";
 
 /**
  * Graph-derived context for a keyframe (never params: params are hashed). lastFrame: the first input image is
- * the previous shot's trimmed last frame (PHASE 4, CONTINUITY_LAST_FRAME=1; generation/lastFrame.ts).
+ * the previous shot's trimmed last frame (PHASE 4, CONTINUITY_LAST_FRAME=1; generation/lastFrame.ts). anchor: the first
+ * input image is the previous shot's keyframe, which this keyframe EDITS (portal film: the shot after a world swap).
  */
-export type PromptContext = { priorState?: string; lastFrame?: boolean };
+export type PromptContext = { priorState?: string; lastFrame?: boolean; anchor?: boolean };
 
 /** The prompt line for the previous shot's last frame (ViMax "Image N" addressing, as the other reference lines). */
 export const lastFrameLine = (n: number) => `Image ${n} is the last frame of the previous shot: continue from this exact moment, same place, same light, same person`;
@@ -98,6 +99,9 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       let n = 1;
       // the previous shot's last frame goes first, so an adapter's reference cap (4) never drops it
       if (ctx.lastFrame) images.push(lastFrameLine(n++));
+      // portal film: the anchor-locked keyframe is an edit of the previous shot's keyframe (Image 1)
+      const anchorSpec = (node.params as { spec?: ResolvedSpec }).spec;
+      if (ctx.anchor && !ctx.lastFrame) images.push(anchorSpec ? anchorEditLine(n++, anchorSpec) : `Image ${n++} is the previous shot's frame: keep its main subjects exactly as they are and replace everything else with the place described below`);
       // a text-only reference (an object in another state than its reference shows) gets no "Image N" line
       for (const x of parents.filter((q) => q.type === "character_sheet" && !(q as { textOnly?: boolean }).textOnly)) {
         const kind = String(p(x).kind ?? "person");
