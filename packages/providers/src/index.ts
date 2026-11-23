@@ -16,6 +16,7 @@ export { ModalImageAdapter, MODAL_IMAGE_MODEL_ID, MODAL_L4_USD_PER_SEC, MODAL_KL
 export { ModalVideoAdapter, modalCall, modalCancel, MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_H100_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalOptions, type ModalVideoModel } from "./modal/modalVideo";
 export { ModalAppStoppedError, ModalBreaker, MODAL_FAILED_CALLS_TO_STOP, cliStopApp, modalAppNameFromUrl, modalBreaker, resetModalBreaker, type StopApp } from "./modal/breaker";
 export { ModalFinishAdapter, MODAL_FINISH_USD_PER_SEC, type FilmFinisher, type FilmSegment, type FinishOptions, type FinishResult, type PlaceLook } from "./modal/modalFinish";
+export { ModalWanCamAdapter, MODAL_WANCAM_MODEL_ID, WANCAM_GEN_SEC_PER_CLIP_SEC, WANCAM_MOVES, WANCAM_OVERHEAD_SEC, wanCamMoveOf, wanCamSize, type WanCamOptions, type WanCamSize } from "./modal/modalWanCam";
 export { ModalAudioAdapter, MODAL_AUDIO_USD_PER_SEC, type MusicComposer, type MusicRequest, type MusicResult, type MusicStatus } from "./modal/modalAudio";
 export { CloudflareVideoAdapter, CF_VIDEO, type CfVideoModel, type CfVideoOptions } from "./cloudflare/cfVideo";
 export * from "./media/videoAnalysis";
