@@ -41,6 +41,8 @@ export interface ProviderAdapter {
    * adapters with first-last-frame support implement it (Wan FLF: stub, NOT deployed; Veo FLF: Part 6).
    */
   submitFirstLastFrame?(input: FirstLastFrameInput): Promise<{ providerJobId: string }>;
+  /** What a first-last-frame bridge request sends (for the job record; the frames themselves are not described). */
+  describeFirstLastFrame?(input: FirstLastFrameInput): Record<string, unknown>;
 }
 
 /** Part 3 morph bridge request: the two frames to join (GenInput.refImages is unused). */

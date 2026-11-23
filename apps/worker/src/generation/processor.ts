@@ -153,7 +153,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const referenceAssetKeys = [...assetKeys, ...uploadedParents];
     const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
     const lf = lastFrameMemo ? await lastFrameMemo : undefined;
-    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...adapter.describeRequest?.(input), ...extra };
+    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...(bridge && adapter.describeFirstLastFrame ? { bridge: { ...bridge, ...adapter.describeFirstLastFrame({ ...input, first: Buffer.alloc(0), last: Buffer.alloc(0) }) } } : adapter.describeRequest?.(input)), ...extra };
     // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
     // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log
     const spec = (input.params as { spec?: ResolvedSpec } | undefined)?.spec;
@@ -189,7 +189,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       return generateOn(input, extra);
     }
   };
-  const bridge = job.node.type === "shot_video" ? (job.node.params as { bridge?: { from: string; to: string } }).bridge : undefined;
+  const bridge = job.node.type === "shot_video" ? (job.node.params as { bridge?: { from: string; to: string; kind?: string } }).bridge : undefined;
   const submitBridge = async (input: Awaited<ReturnType<typeof buildInput>>) => {
     if (!adapter.submitFirstLastFrame) throw new PermanentError(`morph bridge ${bridge!.from} -> ${bridge!.to}: ${adapter.id} has no first-last-frame (the edit cuts hard instead)`);
     const fromVideo = allParents.find((p) => p.type === "shot_video" && p.outputKey);
@@ -462,7 +462,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const reentry = job.request as { clipRetake?: unknown; bestOfTake?: unknown } | null;
   const clipPath = job.node.type === "shot_video" && adapter.capabilities.kind === "video" && job.node.modelId !== STILL_MODEL_ID && !reentry?.clipRetake && !reentry?.bestOfTake;
   if (clipPath && !bridge && bestOfShot(process.env, (job.node.params as { spec?: ResolvedSpec }).spec)) out = await bestOfClips(out);
-  else if (clipPath && clipRetakeOn(process.env)) out = await clipRetake(out);
+  else if (clipPath && !bridge && clipRetakeOn(process.env)) out = await clipRetake(out); // a bridge has no plan to check against
   }
 
   const { status, bytes } = out;

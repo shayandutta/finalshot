@@ -68,3 +68,16 @@ describe("portal film: graph rules", () => {
     expect(checkEdgeTypes("shot_keyframe", "shot_keyframe", ["shot_keyframe"])).toMatch(/at most 1/);
   });
 });
+
+describe("portal film: bridges (item 3)", () => {
+  it("a world swap asks for a 3 s bridge (2-4 s), a morph 1.5 s; the engine: Veo with PREMIUM_VIDEO=all, else Wan FLF with MORPH_BRIDGES=1, else none", async () => {
+    const { bridgeEngine, morphBridges } = await import("./shotSpec");
+    expect(morphBridges(portal({ transitionOut: "world_swap" }))).toEqual([{ from: "sh1", to: "sh2", sec: 3, kind: "world_swap" }]);
+    expect([bridgeEngine({}), bridgeEngine({ MORPH_BRIDGES: "1" }), bridgeEngine({ PREMIUM_VIDEO: "all" }), bridgeEngine({ PREMIUM_VIDEO: "hero", MORPH_BRIDGES: "1" })]).toEqual([undefined, "wan", "veo", "wan"]);
+  });
+  it("the world swap bridge prompt: the world transforms around the still door and Mira into B's world", async () => {
+    const { bridgePrompt } = await import("./shotSpec");
+    const l = portal({ transitionOut: "world_swap" });
+    expect(bridgePrompt(l, "sh1", "sh2", "world_swap")).toBe("The world around the blue door and Mira transforms smoothly into Snow Forest: A snowy pine forest at dusk. The blue door and Mira stay still, exactly where they are in the frame. The camera does not move. One continuous shot, no cut. Live-action footage, realistic light.");
+  });
+});

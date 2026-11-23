@@ -62,3 +62,25 @@ describe("film estimate from real ledger averages (Shayan 2026-11-23)", () => {
   });
 });
 
+
+describe("portal film item 3: bridge clips in the estimate", () => {
+  it("a Veo bridge adds its Veo $, a Wan FLF bridge one warm clip; the env decides (same as the graph)", async () => {
+    const { bridgeEstimate } = await import("./estimate");
+    const { ShotListSchema } = await import("@frameloop/shared");
+    const looks = { face: "f", hair: "h", build: "b", outfit: "o", footwear: "w" };
+    const p = ShotListSchema.parse({
+      title: "Doors", characters: [{ id: "c1", name: "Mira", description: "A woman.", appearance: looks }], subjects: [],
+      locations: [{ id: "l1", name: "Salt Flat", description: "A salt flat." }, { id: "l2", name: "Snow Forest", description: "A snowy forest." }],
+      shots: [
+        { id: "sh1", order: 1, characterIds: ["c1"], locationId: "l1", camera: "wide", firstFrame: "Mira stands.", action: "She stands.", spec: { transitionOut: "world_swap", move: "static" } },
+        { id: "sh2", order: 2, characterIds: ["c1"], locationId: "l2", camera: "wide", firstFrame: "Mira in snow.", action: "Snow falls." },
+      ],
+    });
+    expect(bridgeEstimate(p, {})).toBeUndefined();
+    expect(bridgeEstimate(p, { MORPH_BRIDGES: "1" })).toEqual({ veoUsd: 0, wanClips: 1 });
+    expect(bridgeEstimate(p, { PREMIUM_VIDEO: "all" })!.veoUsd).toBeCloseTo(0.32, 6); // 3 s -> a 4 s Veo 3.1 Fast clip x $0.08/s
+    const r = computeRates([], { images: [], clips: [] });
+    expect(filmUsdFromRates(plan(2), r, undefined, undefined, { veoUsd: 0.32, wanClips: 0 }) - filmUsdFromRates(plan(2), r)).toBeCloseTo(0.32, 6);
+    expect(filmUsdFromRates(plan(2), r, undefined, undefined, { veoUsd: 0, wanClips: 1 }) - filmUsdFromRates(plan(2), r)).toBeCloseTo(r.clipWarmUsd, 6);
+  });
+});

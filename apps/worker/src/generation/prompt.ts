@@ -156,6 +156,8 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       // Part B: a v2 plan's Wan prompt is compiled from the spec; the node's motionPrompt (editable) is its action
       {
         // "Retake clip": the user's optional note for this take goes at the end of the Wan prompt
+        // a bridge clip (morph / world swap) has its own first + last frame prompt (shotSpec.bridgePrompt)
+        if (params.bridge && params.bridgePrompt) return String(params.bridgePrompt);
         const spec = (node.params as { spec?: ResolvedSpec }).spec;
         if (spec) return withRetakeNote(compileVideoPrompt(spec, { action: String(params.motionPrompt ?? "") || undefined }), params.retakeNote);
       }

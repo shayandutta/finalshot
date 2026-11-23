@@ -87,12 +87,15 @@ export function computeRates(lines: LedgerLine[], jobs: { images: number[]; clip
  */
 export interface VeoEstimate { shots: "all" | ReadonlySet<string>; usdPerSec: number; durationSec: (shotSec: number) => number; /** B5: the hero close-up on HERO_TIER full/full1080 */ hero?: { ids: ReadonlySet<string>; usdPerSec: number } }
 
+/** Portal film item 3: the bridge clips of an estimate ($ on Veo, count on Wan). */
+export interface BridgeEstimate { veoUsd: number; wanClips: number }
+
 /**
  * Pure: a film's $ from the rates: the plan, every reference and keyframe image, one cold clip + warm ones, the judge.
  * With `veo`, the Veo shots are priced as Veo seconds x Veo price instead of Wan clips (the Wan cold start is paid only
  * when at least one clip stays on Wan).
  */
-export function filmUsdFromRates(plan: Pick<ShotList, "shots" | "characters" | "locations"> & { subjects?: unknown[] }, r: SpendRates, veo?: VeoEstimate, extraTakes?: ReadonlySet<string>): number {
+export function filmUsdFromRates(plan: Pick<ShotList, "shots" | "characters" | "locations"> & { subjects?: unknown[] }, r: SpendRates, veo?: VeoEstimate, extraTakes?: ReadonlySet<string>, bridges?: BridgeEstimate): number {
   const shots = plan.shots.length;
   if (!shots) return 0;
   const refs = plan.characters.length + plan.locations.length + (plan.subjects?.length ?? 0);
@@ -104,7 +107,9 @@ export function filmUsdFromRates(plan: Pick<ShotList, "shots" | "characters" | "
   const onVeo = all.filter(isVeo);
   const wan = all.length - onVeo.length;
   const veoUsd = onVeo.reduce((a, s) => a + veo!.durationSec(s.durationSec) * (veo!.hero?.ids.has(s.id ?? "") ? veo!.hero.usdPerSec : veo!.usdPerSec), 0);
-  const clips = (wan ? r.clipColdUsd + (wan - 1) * r.clipWarmUsd : 0) + veoUsd;
+  // portal film item 3: bridge clips (Veo first + last frame: its 4 s x the Veo price; Wan FLF: a warm clip each)
+  const bridgeUsd = (bridges?.veoUsd ?? 0) + (bridges?.wanClips ?? 0) * (wan ? r.clipWarmUsd : r.clipColdUsd);
+  const clips = (wan ? r.clipColdUsd + (wan - 1) * r.clipWarmUsd : 0) + veoUsd + bridgeUsd;
   const judge = (shots * JUDGE_CALLS_PER_SHOT + twice.length + refs) * r.judgeCallUsd;
   return round4(r.planUsd + images + clips + judge);
 }

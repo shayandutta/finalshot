@@ -1,4 +1,4 @@
-import { CAMERA_LIBRARY, HYPERLAPSE_SPEED, isAnchorLocked, isPostCamera, type CameraPreset, type Transition as SharedTransition } from "@frameloop/shared";
+import { bridgeMaxSec, CAMERA_LIBRARY, HYPERLAPSE_SPEED, isAnchorLocked, isBridged, isPostCamera, type CameraPreset, type Transition as SharedTransition } from "@frameloop/shared";
 import { cameraTiming, seedOf, type EntryCamera } from "./camera";
 
 /**
@@ -300,13 +300,13 @@ export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: P
     const outSec = round(inSec + sec, 4); // may run past the clip end: the cut holds its last frame (<= 0.5 s)
     const into = transitionInto(shots, i);
     // a morph bridge sits between the shots: it starts on this shot's first frame, so the cut into it is hard
-    const bridged = i > 0 && shots[i - 1]!.transitionOut === "morph" && opts.bridges?.has(shots[i - 1]!.id);
+    const bridged = i > 0 && isBridged(shots[i - 1]!.transitionOut) && opts.bridges?.has(shots[i - 1]!.id);
     const first = entries.length === 0;
     const cutIn: CutIn = first ? "fade_in" : i === 0 ? "hard" : bridged ? "hard" : into.cut;
     const cutInSec = cutIn === "fade_in" ? FADE_IN_SEC : OVERLAP_CUTS.includes(cutIn) ? L.dissolveFrames[i]! / FILM_FPS : undefined;
     const why = [w.reason, i === L.heroIndex ? "hero shot" : "", cutIn === "dissolve" ? "time passes: dissolve" : cutIn === "whip_pan" ? "whip pan" : cutIn === "object_wipe" ? `object wipe (${shots[i - 1]!.wipe ?? "page"})` : "",
       s.cutSec !== undefined ? `planned cut ${s.cutSec} s` : "", speed ? `speed x${speed}` : "", s.silence ? "silence beat" : "",
-      i > 0 && shots[i - 1]!.transitionOut === "morph" && !bridged ? "morph bridge not made (Wan first-last-frame NOT deployed): hard cut" : ""].filter(Boolean).join("; ");
+      i > 0 && isBridged(shots[i - 1]!.transitionOut) && !bridged ? `${shots[i - 1]!.transitionOut === "world_swap" ? "world swap" : "morph"} bridge not made (bridges off or failed): hard cut` : ""].filter(Boolean).join("; ");
     // Part 8: the editor's camera move (one per shot), timed on the shot's on-screen length
     const post = s.camera?.find(isPostCamera);
     const camera = post ? cameraTiming(post, L.frames[i]! / FILM_FPS, post === "handheld" ? seedOf(s.id) : undefined) : undefined;
@@ -314,10 +314,12 @@ export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: P
     entries.push({ shotId: s.id, ...(cold > 0 || opts.bridges?.size ? { clip: i } : {}), inSec, outSec, cutIn, ...(cutInSec ? { cutInSec } : {}), reason: [why, post ? `camera: ${post} (editor)` : ""].filter(Boolean).join("; "), score: round(w.score, 3),
       ...(speed ? { speed } : {}), ...(s.silence ? { silence: true } : {}), ...(cutIn === "object_wipe" ? { wipe: shots[i - 1]!.wipe ?? "page" } : {}),
       ...(camera ? { camera } : {}), ...(overlay ? { overlay: { text: overlay.text } } : {}) });
-    const bridge = s.transitionOut === "morph" && shots[i + 1] ? opts.bridges?.get(s.id) : undefined;
+    const bridge = isBridged(s.transitionOut) && shots[i + 1] ? opts.bridges?.get(s.id) : undefined;
     if (bridge) {
-      entries.push({ shotId: `${s.id}>${shots[i + 1]!.id}`, clip: bridge.clip, kind: "bridge", inSec: 0, outSec: round(Math.min(2, bridge.sec), 4), cutIn: "hard", reason: `morph bridge ${s.id} -> ${shots[i + 1]!.id} (generated from the last frame to the next first frame)` });
-      extraSec += Math.min(2, bridge.sec);
+      // a world swap's bridge runs up to 4 s (the world transforms around the still anchor); a morph's up to 2 s
+      const max = bridgeMaxSec(s.transitionOut as "morph" | "world_swap");
+      entries.push({ shotId: `${s.id}>${shots[i + 1]!.id}`, clip: bridge.clip, kind: "bridge", inSec: 0, outSec: round(Math.min(max, bridge.sec), 4), cutIn: "hard", reason: `${s.transitionOut === "world_swap" ? "world swap" : "morph"} bridge ${s.id} -> ${shots[i + 1]!.id} (generated from the last frame to the next first frame)` });
+      extraSec += Math.min(max, bridge.sec);
     }
   }
   if (opts.endCard) {

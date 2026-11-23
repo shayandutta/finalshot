@@ -1,9 +1,9 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { heroTier, heroTierModel, premiumVideoMode, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
-import { bestOfShot, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { bestOfShot, bridgeEngine, morphBridges, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
-import { filmUsdFromRates, spendRates, type VeoEstimate } from "./spendRates";
+import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
 type Db = Prisma.TransactionClient;
 export type VideoFamily = "kaggle" | "fal" | "modal" | "other";
@@ -99,10 +99,26 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
     const twice = bestOfShots(plan);
     const wanShots = plan.shots.filter((s) => !(veo && (veo.shots === "all" || veo.shots.has(s.id))));
     const wanPlan = { ...plan, shots: [...wanShots, ...wanShots.filter((s) => twice.has(s.id))] };
-    return { usd: Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, await spendRates(db), veo, twice)), free: false, ...eta };
+    const bridges = bridgeEstimate(plan);
+    return { usd: Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, await spendRates(db), veo, twice, bridges)), free: false, ...eta };
   }
   const paid = family === "fal";
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
+}
+
+/**
+ * Portal film item 3: the bridge clips the worker will make (same env as the API's graph: bridgeEngine), priced on Veo
+ * (Veo seconds, 4 s, x the Vertex price; first + last frame is billed like any Veo clip: NOT MEASURED on an invoice) or
+ * counted as Wan FLF clips. Undefined when bridges are off.
+ */
+export function bridgeEstimate(plan: ShotList, env: Record<string, string | undefined> = process.env): BridgeEstimate | undefined {
+  const engine = bridgeEngine(env);
+  const list = engine ? morphBridges(plan) : [];
+  if (!list.length) return undefined;
+  if (engine === "wan") return { veoUsd: 0, wanClips: list.length };
+  const base = { model: env.VEO_MODEL || VEO_DEFAULT_MODEL, resolution: env.VEO_RESOLUTION === "1080p" ? "1080p" as const : "720p" as const };
+  const usdPerSec = veoCostUsd(base.model, 1, base.resolution, env.VEO_AUDIO === "1");
+  return { veoUsd: list.reduce((a, b) => a + veoDurationSec(b.sec) * usdPerSec, 0), wanClips: 0 };
 }
 
 /** B4: the shots BEST_OF=2 makes twice (the resolved spec's hero flag or a Part 8 big move), same env as the worker. */

@@ -977,10 +977,50 @@ export function checkSocial(list: PlanLike & Partial<Pick<ShotList, "coldOpen" |
 
 /** Part 3 morph: a generated bridge is 1-2 s long. */
 export const MORPH_BRIDGE_SEC = 1.5;
+/** Portal film: a world swap's bridge is 2-4 s (the world transforms around the still anchor). */
+export const WORLD_SWAP_BRIDGE_SEC = 3;
+export const WORLD_SWAP_BRIDGE_MAX_SEC = 4;
+/** The transitions made with a generated bridge clip (A's last frame -> B's first frame). */
+export const BRIDGED_TRANSITIONS = ["morph", "world_swap"] as const;
+export type BridgeKind = (typeof BRIDGED_TRANSITIONS)[number];
+export const isBridged = (t: string | undefined): t is BridgeKind => !!t && (BRIDGED_TRANSITIONS as readonly string[]).includes(t);
+/** The longest a bridge stays on screen (the editor trims a longer clip: Veo makes 4 s). */
+export const bridgeMaxSec = (kind: BridgeKind | undefined) => (kind === "world_swap" ? WORLD_SWAP_BRIDGE_MAX_SEC : 2);
 /** Part 3 morph bridges are made only with MORPH_BRIDGES=1 (off: Wan first-last-frame is NOT deployed; the edit cuts hard). */
 export const morphBridgesOn = (env: Record<string, string | undefined>) => env.MORPH_BRIDGES === "1";
-/** The bridges a plan asks for: every shot with transitionOut "morph" and a next shot (plan ids, in film order). Pure. */
-export function morphBridges(list: Pick<ShotList, "shots">): { from: string; to: string; sec: number }[] {
+/**
+ * Which engine makes the bridges (portal film item 3): PREMIUM_VIDEO=all -> Veo 3.1 first + last frame (the worker
+ * falls back to Wan FLF once on a Veo failure); else MORPH_BRIDGES=1 -> Wan first-last-frame; else none (the edit
+ * cuts hard: a world swap on the beat). Pure.
+ */
+export function bridgeEngine(env: Record<string, string | undefined>): "veo" | "wan" | undefined {
+  if (env.PREMIUM_VIDEO === "all") return "veo";
+  return morphBridgesOn(env) ? "wan" : undefined;
+}
+/** The bridges a plan asks for: every morph / world swap with a next shot (plan ids, in film order). Pure. */
+export function morphBridges(list: Pick<ShotList, "shots">): { from: string; to: string; sec: number; kind: BridgeKind }[] {
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
-  return shots.flatMap((s, i) => (s.spec?.transitionOut === "morph" && shots[i + 1] ? [{ from: s.id, to: shots[i + 1]!.id, sec: MORPH_BRIDGE_SEC }] : []));
+  return shots.flatMap((s, i) => {
+    const t = s.spec?.transitionOut;
+    return isBridged(t) && shots[i + 1] ? [{ from: s.id, to: shots[i + 1]!.id, sec: t === "world_swap" ? WORLD_SWAP_BRIDGE_SEC : MORPH_BRIDGE_SEC, kind: t }] : [];
+  });
+}
+
+/**
+ * The bridge clip's prompt (first + last frame). A world swap: the world around the still anchor transforms into the
+ * next shot's world; a morph: one continuous transformation. Pure.
+ */
+export function bridgePrompt(list: PlanLike, from: string, to: string, kind: BridgeKind): string {
+  const a = list.shots.find((s) => s.id === from), b = list.shots.find((s) => s.id === to);
+  if (!a || !b) return "A smooth, continuous transformation from the first frame into the last frame";
+  const rb = resolveSpec(list, b);
+  const world = rb.place ? `${rb.place.name}: ${rb.place.description.trim().replace(/[.\s]+$/, "")}` : "the next place";
+  if (kind === "world_swap") {
+    const keep = anchorKeepOf(list, a, b);
+    const who = keep.length < 2 ? (keep[0] ?? "the subject") : `${keep.slice(0, -1).join(", ")} and ${keep[keep.length - 1]}`;
+    return [`The world around ${who} transforms smoothly into ${world}${rb.light ? `, ${rb.light.trim().replace(/[.\s]+$/, "")}` : ""}`,
+      `${who.replace(/^./, (c) => c.toUpperCase())} stay still, exactly where they are in the frame`,
+      "The camera does not move. One continuous shot, no cut. Live-action footage, realistic light"].join(". ") + ".";
+  }
+  return `A smooth, continuous transformation from the first frame into the last frame, into ${world}. One continuous shot, no cut. Live-action footage, realistic light.`;
 }

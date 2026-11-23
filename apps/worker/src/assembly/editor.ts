@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { isBridged } from "@frameloop/shared";
 import { FILM } from "./assemble";
 import { AUDIO_XFADE_SEC, buildEdl, entryFrames, FILM_FPS, OVERLAP_CUTS, type Edl, type EdlOptions, type ShotPlan, type WipeStyle } from "./edl";
 import { BRAND, brandFontFile, rasterizeWordmark } from "./endCard";
@@ -287,7 +288,7 @@ export async function editFilm(shots: EditShot[], opts: { size?: { width: number
   const bridgeClips: Buffer[] = [];
   const bridges = new Map<string, { clip: number; sec: number }>();
   for (const [i, s] of shots.entries()) {
-    if (s.transitionOut !== "morph" || !s.bridgeAfter || !shots[i + 1]) continue;
+    if (!isBridged(s.transitionOut) || !s.bridgeAfter || !shots[i + 1]) continue;
     bridges.set(s.id, { clip: shots.length + bridgeClips.length, sec: await probeDuration(s.bridgeAfter) });
     bridgeClips.push(s.bridgeAfter);
   }

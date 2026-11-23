@@ -57,7 +57,10 @@ export const ParamsSchemas = {
     motionPrompt: z.string().min(1).max(2000),
     // Part 3 morph: this clip is a generated bridge from shot `from`'s last frame to shot `to`'s first frame (plan ids);
     // its parents are `from`'s shot_video and `to`'s shot_keyframe. Made only when MORPH_BRIDGES=1 (Wan FLF NOT deployed)
-    bridge: z.object({ from: z.string().min(1).max(40), to: z.string().min(1).max(40) }).optional(),
+    // portal film: kind world_swap = the world transforms around the still anchor (2-4 s; Veo first + last frame with
+    // PREMIUM_VIDEO=all, else Wan FLF); bridgePrompt = its prompt (shotSpec.bridgePrompt)
+    bridge: z.object({ from: z.string().min(1).max(40), to: z.string().min(1).max(40), kind: z.enum(["morph", "world_swap"]).optional() }).optional(),
+    bridgePrompt: z.string().max(2000).optional(),
     durationSec: z.number().int().min(1).max(10),
     motion: z.enum(["live", "ambient"]).optional(), // a plan note only: every shot is a video clip (the still is the GPU fallback)
     cameraMove: z.enum(CAMERA_MOVES).optional(),
@@ -97,7 +100,8 @@ export const INPUT_RULES: Record<NodeType, { from: NodeType; min: number; max: n
     // portal film: the shot after a world swap EDITS the previous shot's keyframe (anchor lock), so it waits for it
     { from: "shot_keyframe", min: 0, max: 1 },
   ],
-  shot_video: [{ from: "shot_keyframe", min: 1, max: 1 }],
+  // a bridge clip (params.bridge) also takes the previous shot's video (its last frame is the bridge's first)
+  shot_video: [{ from: "shot_keyframe", min: 1, max: 1 }, { from: "shot_video", min: 0, max: 1 }],
   final_film: [{ from: "shot_video", min: 1, max: Infinity }],
 };
 
