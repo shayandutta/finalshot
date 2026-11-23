@@ -4,6 +4,7 @@ export * from "./redact";
 export * from "./factory";
 export { GeminiTransport, retryDelayMs, vertexFromEnv } from "./gemini";
 export * from "./vertexSpend";
+export * from "./veo";
 export { FixtureTransport } from "./fixture";
 export * from "./prompts/shotlist";
 export * from "./prompts/continuity";

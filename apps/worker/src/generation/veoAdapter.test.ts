@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { VeoClient, VertexPausedError, VeoQuotaError, type VeoApi, type VeoOperation } from "@frameloop/llm";
+import { NetworkDownError, PermanentError, TransientError, type GenInput } from "@frameloop/providers";
+import { applyScript, CANCELLED_BY_USER, parseScript, resolveSpec, ShotListSchema } from "@frameloop/shared";
+import { heroVideoRoute, VeoAdapter, veoAdapterFromEnv, veoFallsBack } from "./veoAdapter";
+
+/** Part 6 premium hero. Fakes only: no Vertex call is ever made here. */
+const root = join(__dirname, "../../../..");
+const plan = ShotListSchema.parse(JSON.parse(readFileSync(join(root, "evals/judge/regressions/lantern/plan-good.json"), "utf8")));
+const list = applyScript(plan, parseScript(readFileSync(join(root, "evals/judge/regressions/lantern/script.txt"), "utf8")));
+const spec = { ...resolveSpec(list, list.shots[0]!), hero: true };
+
+function fake(polls: (VeoOperation | Error)[], submit: VeoOperation | Error = { name: "projects/p/locations/us-central1/publishers/google/models/veo-3.1-fast-generate-001/operations/abc" }) {
+  const sent: Parameters<VeoApi["generateVideos"]>[0][] = [];
+  const lines: { item: string; costUsd: number }[] = [];
+  const api: VeoApi = {
+    generateVideos: async (p) => { sent.push(p); if (submit instanceof Error) throw submit; return submit; },
+    getVideosOperation: async () => { const n = polls.shift()!; if (n instanceof Error) throw n; return n; },
+  };
+  const client = new VeoClient({ api, budget: { capUsd: 30, spentUsd: () => lines.reduce((a, l) => a + l.costUsd, 0), onSpend: (l) => lines.push(l) } });
+  return { adapter: new VeoAdapter(client, mkdtempSync(join(tmpdir(), "veo-out-"))), sent, lines };
+}
+const input = (over: Partial<GenInput> = {}): GenInput => ({ nodeType: "shot_video", prompt: "WAN PROMPT", seed: 7, width: 1280, height: 720, durationSec: 5, refImages: [Buffer.from("keyframe")], params: { spec, motionPrompt: "She lifts the lantern." }, ...over });
+
+describe("VeoAdapter", () => {
+  it("image-to-video: the keyframe, the Veo prompt from the spec (camera + action + light), 5 s -> 6 s, 16:9, the negatives", async () => {
+    const { adapter, sent } = fake([]);
+    const { providerJobId } = await adapter.submit(input());
+    expect(providerJobId).toBe("veo:6:projects/p/locations/us-central1/publishers/google/models/veo-3.1-fast-generate-001/operations/abc");
+    const s = sent[0]!;
+    expect(s.image.imageBytes).toBe(Buffer.from("keyframe").toString("base64"));
+    expect(s.prompt).toMatch(/^Cinematic live-action shot that starts exactly on the given image/);
+    expect(s.prompt).toContain("Camera: ");
+    expect(s.prompt).toContain("Action: She lifts the lantern.");
+    expect(s.prompt).not.toContain("WAN PROMPT");
+    expect(s.config).toMatchObject({ durationSeconds: 6, aspectRatio: "16:9", generateAudio: false, resolution: "720p", seed: 7 });
+  });
+  it("a 4:3 film is rendered 16:9 and the request says the editor centre-crops; a retake note reaches Veo", () => {
+    const { adapter } = fake([]);
+    const r = adapter.describeRequest(input({ width: 960, height: 720, params: { spec, retakeNote: "slower" } })).premiumHero as Record<string, unknown>;
+    expect(r).toMatchObject({ provider: "vertex", aspectRatio: "16:9", durationSec: 6, generateAudio: false, estimateUsd: 0.48 });
+    expect(String(r.crop)).toMatch(/no 4:3.*centre-crops/);
+    expect(String(r.veoPrompt)).toMatch(/slower\.$/);
+  });
+  it("without a spec (an old plan) the Wan prompt goes to Veo as it is", () => {
+    expect(fake([]).adapter.plan(input({ params: {} })).prompt).toBe("WAN PROMPT");
+  });
+  it("poll: running, then the clip as a file:// URL with its cost; one ledger line", async () => {
+    const { adapter, lines } = fake([{ done: false }, { done: true, response: { generatedVideos: [{ video: { videoBytes: Buffer.from("mp4").toString("base64") } }] } }]);
+    const id = "veo:6:projects/p/operations/abc";
+    expect(await adapter.getStatus(id)).toEqual({ state: "running" });
+    const st = await adapter.getStatus(id);
+    expect(st).toMatchObject({ state: "succeeded", costUsd: 0.48 });
+    const file = fileURLToPath(st.outputUrl!);
+    expect(existsSync(file) && readFileSync(file, "utf8")).toBe("mp4");
+    expect(lines).toEqual([{ item: "veo veo-3.1-fast-generate-001 6s 720p (abc)", costUsd: 0.48 }]);
+  });
+  it("errors: refusal -> PermanentError, 5xx -> TransientError, DNS -> NetworkDownError, 429 / billing pass through", async () => {
+    const err = (status: number, m: string) => Object.assign(new Error(m), { status });
+    const sub = (e: Error) => fake([], e).adapter.submit(input());
+    await expect(sub(err(400, "invalid argument"))).rejects.toBeInstanceOf(PermanentError);
+    await expect(sub(err(500, "internal"))).rejects.toBeInstanceOf(TransientError);
+    await expect(sub(Object.assign(new TypeError("fetch failed"), { cause: { code: "EAI_AGAIN" } }))).rejects.toBeInstanceOf(NetworkDownError);
+    await expect(sub(err(429, "RESOURCE_EXHAUSTED"))).rejects.toBeInstanceOf(VeoQuotaError);
+    await expect(sub(err(403, "billing account disabled"))).rejects.toBeInstanceOf(VertexPausedError);
+  });
+});
+
+describe("hero routing", () => {
+  const node = (over: Record<string, unknown> = {}, params: Record<string, unknown> = { spec }) => ({ type: "shot_video", modelId: "modal:wan22", params, ...over });
+  it("only the hero close-up's Wan clip goes to Veo, only when the adapter exists", () => {
+    expect(heroVideoRoute({ node: node() }, true)).toEqual({ route: "veo" });
+    expect(heroVideoRoute({ node: node() }, false).route).toBe("wan");
+    expect(heroVideoRoute({ node: node({}, { spec: { ...spec, hero: false } }) }, true)).toEqual({ route: "wan" });
+    expect(heroVideoRoute({ node: node({ type: "shot_keyframe" }) }, true)).toEqual({ route: "wan" });
+    expect(heroVideoRoute({ node: node({ modelId: "still:ffmpeg" }) }, true).route).toBe("wan");
+    expect(heroVideoRoute({ node: node({}, { spec, bridge: { from: "s1", to: "s2" } }) }, true).route).toBe("wan");
+  });
+  it("re-entry: a submitted Veo job keeps polling Veo; a job that fell back stays on Wan", () => {
+    expect(heroVideoRoute({ node: node(), providerJobId: "veo:6:op" }, true)).toEqual({ route: "veo" });
+    expect(heroVideoRoute({ node: node(), request: { veoFallback: { reason: "x" } } }, true).route).toBe("wan");
+    expect(heroVideoRoute({ node: node(), providerJobId: "fc-123" }, true).route).toBe("wan");
+  });
+  it("falls back to Wan once for a failure; never for a pause, quota, network drop or cancel", () => {
+    expect(veoFallsBack(new PermanentError("filtered by Veo's safety check"))).toBe(true);
+    expect(veoFallsBack(new TransientError("Veo 500"))).toBe(true);
+    expect(veoFallsBack(new VertexPausedError("cap", "x"))).toBe(false);
+    expect(veoFallsBack(new VeoQuotaError("x"))).toBe(false);
+    expect(veoFallsBack(new NetworkDownError("down", "ENOTFOUND"))).toBe(false);
+    expect(veoFallsBack(new PermanentError(CANCELLED_BY_USER))).toBe(false);
+  });
+  it("the adapter exists only with PREMIUM_HERO=1 on the Vertex backend", () => {
+    expect(veoAdapterFromEnv({ GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p" })).toBeUndefined();
+    expect(veoAdapterFromEnv({ PREMIUM_HERO: "1" })).toBeUndefined();
+    expect(veoAdapterFromEnv({ PREMIUM_HERO: "1", GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/nonexistent" })?.id).toBe("vertex:veo-3.1-fast");
+  });
+});

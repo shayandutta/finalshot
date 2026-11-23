@@ -50,3 +50,12 @@ export function appendVertexSpend(file: string, s: { purpose: string; model: str
     guardUsd: null, jobUsd: Math.round(s.costUsd * 1e6) / 1e6, source: "tokens from the Vertex reply x VERTEX_PRICES (packages/llm/src/vertexSpend.ts)",
   }) + "\n");
 }
+
+/** A Veo clip (Part 6 premium hero): one "vertex" ledger line, counted in the same VERTEX_MAX_USD cap. */
+export function appendVeoSpend(file: string, s: { item: string; costUsd: number }): void {
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, JSON.stringify({
+    time: new Date().toISOString(), app: "vertex", item: s.item, guardUsd: null, jobUsd: Math.round(s.costUsd * 1e6) / 1e6,
+    source: "seconds requested x VEO_PRICES (packages/llm/src/veo.ts; cloud.google.com/vertex-ai/generative-ai/pricing, read 2026-11-23)",
+  }) + "\n");
+}

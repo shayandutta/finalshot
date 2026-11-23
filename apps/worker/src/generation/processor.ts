@@ -19,6 +19,7 @@ import { projectHashes, transferKeys } from "@frameloop/db";
 import { env } from "../env";
 import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
+import { heroVideoRoute, veoFallsBack } from "./veoAdapter";
 
 const PARENT_WAIT_MS = 2_000;
 type Gate = Awaited<ReturnType<typeof gateKeyframe>>;
@@ -69,14 +70,20 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     return;
   }
 
-  // 4b in films: a WAN_CAM move with a pose file goes to the camera-control model (WAN_CAM_ENABLED=1); else today's Wan.
-  // Chosen once per job, so the clip check's CLIP_RETAKE and a user "Retake clip" (a new job on this node) route the same.
+  // Part 6 premium hero first: the film's ONE hero close-up goes to Veo 3.1 Fast (PREMIUM_HERO=1 + Vertex); after one Veo
+  // failure it falls back to Wan. Otherwise 4b in films: a WAN_CAM move with a pose file goes to the camera-control model
+  // (WAN_CAM_ENABLED=1); else today's Wan. Chosen once per job, so CLIP_RETAKE and "Retake clip" route the same.
+  const wanAdapter = deps.registry.get(job.node.modelId);
+  const heroRoute = heroVideoRoute(job, !!deps.veo);
   const camRoute = wanCamRoute(job.node, process.env, {
     has: (id) => deps.registry.has(id),
     stopped: () => modalBreaker(modalAppNameFromUrl(process.env.MODAL_WANCAM_URL ?? "") ?? "frameloop-wancam").isTripped,
   });
-  const adapter = deps.registry.get(camRoute.route === "wancam" ? camRoute.modelId : job.node.modelId);
-  if (camRoute.route === "wancam") log.info({ move: camRoute.move, pose: camRoute.code }, "clip routed to camera control (modal:wancam)");
+  const useCam = heroRoute.route !== "veo" && camRoute.route === "wancam";
+  let adapter = heroRoute.route === "veo" ? deps.veo! : useCam && camRoute.route === "wancam" ? deps.registry.get(camRoute.modelId) : wanAdapter;
+  let veoFallback = (job.request as { veoFallback?: { reason: string; at: string } } | null)?.veoFallback;
+  if (heroRoute.route === "veo") log.info({ modelId: adapter.id, wan: job.node.modelId }, "hero close-up: premium route (Veo)");
+  else if (useCam && camRoute.route === "wancam") log.info({ move: camRoute.move, pose: camRoute.code }, "clip routed to camera control (modal:wancam)");
   if (adapter.capabilities.batch) {
     // Kaggle video: inputs are ready; the Kaggle batcher picks this job up in its next run
     await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "queued", message: "waiting for the next Kaggle run" });
@@ -131,15 +138,15 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
     const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(lastFrame ? { lastFrame: true } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
-    return camRoute.route === "wancam" ? { ...built, params: { ...built.params, wanCamMove: camRoute.move } } : built;
+    return useCam && camRoute.route === "wancam" ? { ...built, params: { ...built.params, wanCamMove: camRoute.move } } : built;
   };
 
   /** submit (with the exact request stored) -> poll -> download. */
-  const generate = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {
+  const generateOn = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {
     const referenceAssetKeys = [...assetKeys, ...uploadedParents];
     const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
     const lf = lastFrameMemo ? await lastFrameMemo : undefined;
-    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...adapter.describeRequest?.(input), ...extra };
+    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...adapter.describeRequest?.(input), ...extra };
     // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
     // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log
     const spec = (input.params as { spec?: ResolvedSpec } | undefined)?.spec;
@@ -154,6 +161,26 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });
     log.info({ providerJobId: id, adapter: adapter.id }, "submitted to provider");
     return fetchFinished(id);
+  };
+  /** Veo failed (not a pause, quota wait, network drop or cancel): the shot goes to Wan ONCE, and the job says why. */
+  const fallBackToWan = async (err: unknown) => {
+    const reason = String((err as Error)?.message ?? err).slice(0, 300);
+    veoFallback = { reason, at: new Date().toISOString() };
+    adapter = wanAdapter;
+    log.warn({ reason, wan: job.node.modelId }, "Veo failed on the hero close-up: falling back to Wan once");
+    await prisma.job.update({ where: { id: job.id }, data: { providerJobId: null } });
+    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Premium hero clip failed (${reason.slice(0, 120)}) · making it on Wan instead` });
+  };
+  const onVeo = () => !!deps.veo && adapter === deps.veo;
+  const generate = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {
+    if (!onVeo()) return generateOn(input, extra);
+    try {
+      return await generateOn(input, extra);
+    } catch (err) {
+      if (!veoFallsBack(err)) throw err;
+      await fallBackToWan(err);
+      return generateOn(input, extra);
+    }
   };
   const bridge = job.node.type === "shot_video" ? (job.node.params as { bridge?: { from: string; to: string } }).bridge : undefined;
   const submitBridge = async (input: Awaited<ReturnType<typeof buildInput>>) => {
@@ -342,7 +369,14 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     }
   } else {
   // On a retry the provider job may already exist: poll it again instead of paying twice.
-  out = job.providerJobId ? await fetchFinished(job.providerJobId) : await generate(await buildInput());
+  // (a Veo job polled after a restart falls back to Wan like a fresh one)
+  out = job.providerJobId
+    ? await fetchFinished(job.providerJobId).catch(async (err: unknown) => {
+      if (!onVeo() || !veoFallsBack(err)) throw err;
+      await fallBackToWan(err);
+      return generateOn(await buildInput());
+    })
+    : await generate(await buildInput());
 
   // HOTFIX keyframe gate: no keyframe goes to video unless it is a photograph with exactly the
   // planned people (no copies of one person) and not red. Fails -> regenerate once with another
@@ -409,6 +443,14 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
     // the judge is out of quota (not the image/video model): pause until the earliest reset, no provider switch
     if (err instanceof JudgeQuotaError) {
       await waitForQuota(deps, bull, message, token, err.retryAfterMs ? new Date(Date.now() + err.retryAfterMs) : undefined);
+      throw new DelayedError();
+    }
+    // Veo (premium hero): Vertex paused (VERTEX_MAX_USD cap or a billing error) or Veo's request quota: the shot waits
+    // (never a Kaggle / Cloudflare / still hand-over; Shayan resumes a paused Vertex)
+    const name = (err as Error)?.name;
+    if (name === "VertexPausedError" || name === "VeoQuotaError") {
+      const ms = (err as { retryAfterMs?: number }).retryAfterMs ?? 30 * 60_000;
+      await waitForQuota(deps, bull, message, token, new Date(Date.now() + ms));
       throw new DelayedError();
     }
     if (err instanceof ProviderQuotaError) {
