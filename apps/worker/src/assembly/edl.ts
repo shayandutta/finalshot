@@ -189,8 +189,16 @@ export function lastSourceFrame(outSec: number, fps: number): number {
  * One shot's cut window: the best window (§2) of `sec` inside the clip, or (cutOnAction) the window ending at the
  * motion peak near the tail. The window is whole source frames; the cut keeps exactly `sec` of it.
  */
-export function shotWindow(m: ClipMeasure, sec: number, opts: { cutOnAction?: boolean } = {}): { inSec: number; outSec: number; score: number; reason: string } {
+export function shotWindow(m: ClipMeasure, sec: number, opts: { cutOnAction?: boolean; fromStart?: boolean; atEnd?: boolean } = {}): { inSec: number; outSec: number; score: number; reason: string } {
   const clipEnd = m.ssim.length / m.fps;
+  // portal film: the shot after a world swap / turn reveal starts on its first frame (the anchor-locked keyframe);
+  // a world swap ends on its clip's last frame (the bridge starts there, or the anchor jumps)
+  if (opts.fromStart || opts.atEnd) {
+    const inSec = opts.fromStart ? 0 : Math.max(0, clipEnd - sec);
+    const f0 = Math.round(inSec * m.fps), frames = Math.max(1, Math.round(Math.min(sec, clipEnd - inSec) * m.fps));
+    const s = scoreWindow(m, Math.min(f0, Math.max(0, m.ssim.length - frames)), Math.min(frames, m.ssim.length));
+    return { inSec: round(inSec, 4), outSec: round(Math.min(inSec + sec, clipEnd), 4), score: s.score, reason: opts.fromStart ? "anchor lock: starts on its first frame (the anchor-locked keyframe)" : "world swap: ends on the clip's last frame (the anchor holds still into the next world)" };
+  }
   const w = bestWindow(m, sec);
   const plain = { inSec: round(w.inSec, 4), outSec: round(Math.min(w.inSec + sec, clipEnd), 4), score: w.score, reason: w.reason };
   if (!opts.cutOnAction) return plain;
@@ -295,7 +303,9 @@ export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: P
     const speed = s.speed && s.speed !== 1 ? s.speed : undefined;
     const sec = (L.frames[i]! / FILM_FPS) * (speed ?? 1); // source seconds for the on-screen length
     // the next shot picks up this one's action: end this one on its motion peak (cut on action)
-    const w = shotWindow(s.measure, sec, { cutOnAction: shots[i + 1]?.continues === true });
+    // the next shot picks up this one's action, or this one turns around into a turn reveal: cut on the motion peak
+    const anchoredIn = i > 0 && isAnchorLocked(shots[i - 1]!.transitionOut);
+    const w = shotWindow(s.measure, sec, { cutOnAction: shots[i + 1]?.continues === true || (s.transitionOut === "turn_reveal" && !!shots[i + 1]), fromStart: anchoredIn, atEnd: s.transitionOut === "world_swap" && !!shots[i + 1] && !anchoredIn });
     const { inSec } = w;
     const outSec = round(inSec + sec, 4); // may run past the clip end: the cut holds its last frame (<= 0.5 s)
     const into = transitionInto(shots, i);

@@ -81,3 +81,27 @@ describe("portal film: bridges (item 3)", () => {
     expect(bridgePrompt(l, "sh1", "sh2", "world_swap")).toBe("The world around the blue door and Mira transforms smoothly into Snow Forest: A snowy pine forest at dusk. The blue door and Mira stay still, exactly where they are in the frame. The camera does not move. One continuous shot, no cut. Live-action footage, realistic light.");
   });
 });
+
+describe("portal film: turn_reveal (item 4)", () => {
+  const turn = { transitionOut: "turn_reveal", actionEnd: "Mira turns around to face the lens side", facing: "away" };
+  it("B copies A's framing with the person TURNED (away -> three-quarter), the door unchanged; no bridge", async () => {
+    const { morphBridges } = await import("./shotSpec");
+    const l = portal({ ...turn, action: "She turns around." });
+    const a = resolveSpec(l, l.shots[0]!), b = resolveSpec(l, l.shots[1]!);
+    expect([a.facing, b.facing, b.size, b.third]).toEqual(["away", "three_quarter", a.size, a.third]);
+    expect(b).toMatchObject({ transitionIn: "turn_reveal", anchorFrom: "sh1", anchorKeep: ["the blue door", "Mira"], handover: "Mira turns around to face the lens side" });
+    expect(morphBridges(l)).toEqual([]);
+    expect(compileKeyframePrompt(b)).toContain("Turn reveal: Mira has just turned around (Mira turns around to face the lens side), now in three-quarter view, at the same position in the frame and the same size, in the same clothes; the blue door stay exactly as at the previous shot's last instant");
+    expect(compileVideoPrompt(a)).toContain("The camera does not move; Mira turns around in place, without stepping away");
+  });
+  it("checks: A must end with the person turning around, the same person in both", () => {
+    expect(checkTransitions(portal(turn))).toEqual([]);
+    expect(checkTransitions(portal({ transitionOut: "turn_reveal" }))).toEqual([expect.stringMatching(/ends with the person turning around/)]);
+    expect(checkTransitions(portal(turn, {}, { bChars: [] }))).toEqual([expect.stringMatching(/same person turns around in both/)]);
+  });
+  it("the anchor edit line keeps the door exactly and turns the woman", async () => {
+    const { anchorEditLine } = await import("./compilePrompt");
+    const l = portal(turn);
+    expect(anchorEditLine(1, resolveSpec(l, l.shots[1]!))).toMatch(/^Image 1 is the previous shot's frame: keep the blue door exactly as in Image 1 — same position, size, light direction on it — keep Mira at the same position and size in the same clothes, now turned around, in three-quarter view — and replace everything else with: Snow Forest/);
+  });
+});

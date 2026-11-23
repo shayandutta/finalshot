@@ -144,9 +144,15 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
 }
 
 /** Portal film: what the anchorLock check compares with the anchor shot. Pure. */
-export function anchorLockText(spec: Pick<ResolvedSpec, "anchorKeep">): string {
-  const keep = spec.anchorKeep?.length ? spec.anchorKeep.join("; ") : "the main subjects";
-  return `${keep}: the same position in the frame, size, pose and clothes as in the ANCHOR SHOT; only the world around them is new`;
+export function anchorLockText(spec: Pick<ResolvedSpec, "anchorKeep" | "transitionIn" | "wardrobe" | "facing">): string {
+  const keep = spec.anchorKeep?.length ? spec.anchorKeep : ["the main subjects"];
+  if (spec.transitionIn === "turn_reveal") {
+    // a turn reveal: the person has TURNED AROUND (pose differs on purpose); position, size and clothes still hold
+    const people = new Set(spec.wardrobe.map((w) => w.name));
+    const props = keep.filter((k) => !people.has(k)), who = keep.filter((k) => people.has(k));
+    return [props.length ? `${props.join("; ")}: the same position in the frame and size as in the ANCHOR SHOT` : "", who.length ? `${who.join("; ")}: the same position in the frame, size and clothes as in the ANCHOR SHOT, but THEY TURNED AROUND (now ${spec.facing.replace("_", "-")})` : ""].filter(Boolean).join(" | ") + "; only the world around them is new";
+  }
+  return `${keep.join("; ")}: the same position in the frame, size, pose and clothes as in the ANCHOR SHOT; only the world around them is new`;
 }
 
 /**

@@ -59,4 +59,9 @@ describe("portal film: anchor-locked keyframe", () => {
     expect(isSoftProblem(first[0]!)).toBe(true);
     expect(isSoftProblem(second[0]!)).toBe(false);
   });
+  it("turn reveal: the judge expects the person TURNED, the door unchanged", () => {
+    const t = ShotListSchema.parse({ ...plan, shots: [{ ...plan.shots[0]!, action: "She turns around.", spec: { ...plan.shots[0]!.spec, transitionOut: "turn_reveal", facing: "away" } }, plan.shots[1]!] });
+    const tb = resolveSpec(t, t.shots[1]!);
+    expect(anchorLockText(tb)).toBe("the blue door: the same position in the frame and size as in the ANCHOR SHOT | Mira: the same position in the frame, size and clothes as in the ANCHOR SHOT, but THEY TURNED AROUND (now three-quarter); only the world around them is new");
+  });
 });

@@ -143,6 +143,23 @@ describe("editor pass: cut on action (§2, PHASE 4), synthetic motion", () => {
     expect(cutOnAction(none, { start: 0, frames: 64 })).toBeNull();
     expect(shotWindow(none, 4, { cutOnAction: true }).reason).toMatch(/cut on action: no window near the tail passes, kept the default end$/);
   });
+  it("portal film: a turn reveal cuts ON the turn (motion peak); the next shot starts on its first frame; a world swap ends on its last", () => {
+    const shots = [
+      { id: "s1", plannedSec: 4, clipSec: 81 / 16, measure: peaked(69), transitionOut: "turn_reveal" as const },
+      { id: "s2", plannedSec: 4, clipSec: 81 / 16, measure: peaked(10), transitionOut: "world_swap" as const },
+      { id: "s3", plannedSec: 4, clipSec: 81 / 16, measure: clip(), transitionOut: "world_swap" as const },
+      { id: "s4", plannedSec: 5, clipSec: 81 / 16, measure: clip(), payoff: true },
+    ];
+    const e = buildEdl(shots).entries;
+    expect(e[0]!.reason).toMatch(/cut on action at 4\.38 s/);
+    expect([e[1]!.inSec, e[1]!.cutIn]).toEqual([0, "hard"]);
+    expect(e[1]!.reason).toMatch(/anchor lock: starts on its first frame/);
+    expect(e[3]!.inSec).toBe(0); // after s3's world swap
+    // s3 follows an anchor lock (starts at 0), so it is not forced to its end; a lone world swap ends on the last frame
+    const lone = buildEdl([{ ...shots[2]!, id: "a" }, { ...shots[3]!, id: "b" }]).entries;
+    expect(lone[0]!.outSec).toBeCloseTo(81 / 16, 3);
+    expect(lone[0]!.reason).toMatch(/world swap: ends on the clip's last frame/);
+  });
   it("buildEdl cuts shot N on action only when shot N+1 continues it, and logs the reason", () => {
     const shots = [
       { id: "s1", plannedSec: 4, clipSec: 81 / 16, measure: peaked(69) },

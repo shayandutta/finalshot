@@ -52,6 +52,12 @@ export function compositionLine(spec: ResolvedSpec): string {
   return `Composition: ${SIZE_WORDS[spec.size]}, ${ANGLE_WORDS[spec.angle]}, the camera at ${HEIGHT_WORDS[spec.cameraHeight]}${placement}`.replace(/;\s*$/, "") + (layout ? `; ${layout}` : "");
 }
 
+/** Portal film: the keep list split into the props (stay exactly) and the people (a turn reveal turns them). */
+function splitKeep(spec: ResolvedSpec): { props: string[]; people: string[] } {
+  const names = new Set(spec.wardrobe.map((w) => w.name));
+  const keep = spec.anchorKeep ?? [];
+  return { props: keep.filter((k) => !names.has(k)), people: keep.filter((k) => names.has(k)) };
+}
 /** "the door and Mira" (and-joined). */
 const listAnd = (xs: string[]) => { const t = xs.map(trim).filter(Boolean); return t.length < 2 ? (t[0] ?? "") : `${t.slice(0, -1).join(", ")} and ${t[t.length - 1]}`; };
 /** Portal film: what holds still across a world swap (the next shot's keep list, else this shot's props + people). */
@@ -63,6 +69,10 @@ const anchored = (spec: ResolvedSpec) => listAnd(spec.anchorKeep?.length ? spec.
  */
 export function worldSwapLine(spec: ResolvedSpec): string | undefined {
   if (!spec.anchorFrom) return undefined;
+  if (spec.transitionIn === "turn_reveal") {
+    const { props, people } = splitKeep(spec);
+    return `Turn reveal: ${listAnd(people) || "the person"} has just turned around${spec.handover ? ` (${trim(spec.handover)})` : ""}, now ${FACING_WORDS[spec.facing]}, at the same position in the frame and the same size, in the same clothes${props.length ? `; ${listAnd(props)} stay exactly as at the previous shot's last instant` : ""}; the world around them has changed: this place, its light and its life`;
+  }
   return `World swap: ${anchored(spec)} stay exactly as at the previous shot's last instant${spec.handover ? ` (${trim(spec.handover)})` : ""}: the same position in the frame, the same size, pose and clothes, the light falling on them from the same direction; only the world around them is new: this place, its light and its life`;
 }
 
@@ -78,6 +88,11 @@ export function anchorEditLine(n: number, spec: ResolvedSpec): string {
     spec.lightChange ? `by now: ${trim(spec.lightChange)}` : "",
     ...(spec.surreal ?? []).map((x) => trim(surrealLine(x))),
   ].map(trim).filter(Boolean).join("; ");
+  if (spec.transitionIn === "turn_reveal") {
+    const { props, people } = splitKeep(spec);
+    const who = listAnd(people) || "the person";
+    return `Image ${n} is the previous shot's frame: ${props.length ? `keep ${listAnd(props)} exactly as in Image ${n} — same position, size, light direction on it — ` : ""}keep ${who} at the same position and size in the same clothes, now turned around, ${FACING_WORDS[spec.facing]} — and replace everything else with: ${world || "this shot's place"}`;
+  }
   return `Image ${n} is the previous shot's frame: keep ${anchored(spec)} exactly as in Image ${n} — same position, size, pose, clothes, light direction on them — and replace everything else with: ${world || "this shot's place"}`;
 }
 
@@ -85,6 +100,7 @@ export function anchorEditLine(n: number, spec: ResolvedSpec): string {
 export function worldSwapMotion(spec: ResolvedSpec): string[] {
   return [
     ...(spec.transitionOut === "world_swap" ? [`The camera does not move; at the end ${anchored(spec)} hold still exactly where they are in the frame`] : []),
+    ...(spec.transitionOut === "turn_reveal" ? [`The camera does not move; ${who(spec) || "the person"} turns around in place, without stepping away`] : []),
     ...(spec.anchorFrom ? [`${anchored(spec)} start exactly where they are in the first frame`.replace(/^./, (c) => c.toUpperCase())] : []),
   ];
 }

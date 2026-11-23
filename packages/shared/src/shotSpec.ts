@@ -53,12 +53,18 @@ export type Horizon = (typeof HORIZONS)[number];
  * bridge from this shot's last frame to the next shot's first frame (Wan first-last-frame; NOT deployed yet).
  * Portal film (Shayan 2026-11-23): world_swap = the anchor object (a door) and the character stay exactly where they
  * are in the frame while only the world around them changes (place, light, life, surreal): the next shot copies this
- * shot's framing and pose, and its keyframe is an EDIT of this shot's keyframe (anchor-locked).
+ * shot's framing and pose, and its keyframe is an EDIT of this shot's keyframe (anchor-locked). turn_reveal = this shot
+ * ends with the character turning around; the next shot starts on the turn completed, in the changed world (the same
+ * anchor-locked keyframe edit, the person now turned); the editor cuts ON the turn (match on action, no bridge).
  */
-export const TRANSITIONS = ["cut", "match_cut", "push_through", "whip_pan", "object_wipe", "morph", "world_swap"] as const;
+export const TRANSITIONS = ["cut", "match_cut", "push_through", "whip_pan", "object_wipe", "morph", "world_swap", "turn_reveal"] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 /** Portal film: the transitions whose next shot keeps this shot's anchor object + character exactly in place. */
-export const ANCHOR_LOCKED_TRANSITIONS: readonly Transition[] = ["world_swap"];
+export const ANCHOR_LOCKED_TRANSITIONS: readonly Transition[] = ["world_swap", "turn_reveal"];
+/** Portal film turn reveal: where a person faces after turning around. */
+export const TURNED_FACING: Record<SpecFacing, SpecFacing> = { away: "three_quarter", toward: "away", three_quarter: "away", left: "right", right: "left" };
+/** Words that say a person turns around (a turn reveal's last action). */
+export const TURN_AROUND = /\b(?:turns?|turning|turned|spins?|spinning|spun|whirls?|whirling|wheels?)\s+(?:a)?round\b|\blooks? back over (?:her|his|their) shoulder\b|\bturns? to face\b/i;
 export const isAnchorLocked = (t: string | undefined): boolean => !!t && (ANCHOR_LOCKED_TRANSITIONS as readonly string[]).includes(t);
 export const WIPE_STYLES = ["page", "curtain", "shape"] as const;
 export type WipeStyle = (typeof WIPE_STYLES)[number];
@@ -619,7 +625,9 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
   const size = fromA("size", pick("size", script ? sizeIn(script) : undefined, s.size, sizeIn(shot.framingText ?? "") ?? CAMERA_TO_SIZE[shot.camera] ?? "medium"), anchorA?.size);
   const derivedFacing: SpecFacing = shot.facing === "camera" ? "toward" : shot.facing === "away" ? "away"
     : facingIn(shot.firstFrame) ?? (shot.direction === "ltr" ? "right" : shot.direction === "rtl" ? "left" : "three_quarter");
-  let facing = fromA("facing", pick("facing", script ? facingIn(script) : undefined, s.facing, derivedFacing), anchorA?.facing);
+  // a turn reveal: the person has turned around (the props stay exactly as they are)
+  const turned = anchorA && prevShot?.spec?.transitionOut === "turn_reveal";
+  let facing = fromA("facing", pick("facing", script ? facingIn(script) : undefined, s.facing, derivedFacing), anchorA ? (turned && people > 0 ? TURNED_FACING[anchorA.facing] : anchorA.facing) : undefined);
   // the eye-line rule (moved here from the keyframe prompt, Ridge at Dawn s3): a person in a medium or close shot
   // turns three-quarter or profile unless the shot asks for a look into the lens
   if (people > 0 && isNear(size) && facing === "toward" && !cameraLook && !anchorA) { facing = "three_quarter"; src.facing = "derived"; }
@@ -672,7 +680,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
   const transitionIn = prev?.spec?.transitionOut && prev.spec.transitionOut !== "cut" ? prev.spec.transitionOut : undefined;
   // a world swap hands over the previous shot's last pose (its end, else its first instant: the pose holds still)
   const handover = (transitionIn === "match_cut" || transitionIn === "push_through") ? (prev!.spec?.actionEnd ?? prev!.endState)
-    : anchorA ? (prev!.spec?.actionEnd ?? prev!.endState ?? anchorA.actionStart) : undefined;
+    : anchorA ? (prev!.spec?.actionEnd ?? prev!.endState ?? (turned ? `${anchorA.wardrobe.map((w) => w.name).join(" and ") || "the person"} turned around` : anchorA.actionStart)) : undefined;
   const anchorKeep = anchorA && prev ? anchorKeepOf(list, prev, shot) : undefined;
 
   return {
@@ -907,6 +915,8 @@ function anchorLockProblems(list: PlanLike, a: Shot, b: Shot, t: Transition): st
   const errors: string[] = [];
   const keep = anchorKeepOf(list, a, b);
   if (!keep.length) errors.push(`shot ${a.id} ${t === "world_swap" ? "world-swaps" : "turns"} into ${b.id} but they share no anchor: the anchor object (a hero prop in "subjects") and/or the person stay in both shots: put the same subjectIds / characterIds on ${b.id}`);
+  if (t === "turn_reveal" && !TURN_AROUND.test(`${a.spec?.actionEnd ?? ""} ${a.endState ?? ""} ${a.action} ${a.scriptText ?? ""}`)) errors.push(`shot ${a.id} turn-reveals into ${b.id}: it ends with the person turning around: write it in ${a.id}'s "action" and "spec.actionEnd" ("she turns around")`);
+  if (t === "turn_reveal" && !a.characterIds.some((c) => b.characterIds.includes(c))) errors.push(`shot ${a.id} turn-reveals into ${b.id}: the same person turns around in both: put ${a.id}'s characterIds on ${b.id}`);
   const otherWorld = (!!a.locationId && !!b.locationId && a.locationId !== b.locationId) || !!b.spec?.lightChange || !!b.spec?.surreal?.length;
   if (!otherWorld) errors.push(`shot ${a.id} ${t === "world_swap" ? "world-swaps" : "turns"} into ${b.id} in the same world: only the world around the anchor changes, so give ${b.id} another location (or a "spec.lightChange" / "spec.surreal")`);
   const ra = resolveSpec(list, a);
