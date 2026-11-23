@@ -18,8 +18,8 @@ const REAL = "Real exposure as a camera records it: natural colours, not HDR, hi
 const PRODUCT_PROMPT = "Product photograph of a fictional drink can on a plain light grey background, front view, soft studio light. A 330 ml slim aluminium can, matte sage-green body, a cream-coloured band around the middle with the word NORTHFIELD in bold black capitals, and below it in smaller black capitals COLD BREW OAT LATTE. A small black mountain line icon above the word. Clean, sharp, true colours. No other text.";
 
 // ---------- A: social ad, 9:16 ----------
-type Lv = Record<string, string>;
-const A_BASE: Lv = {
+export type Lv = Record<string, string>;
+export const A_BASE: Lv = {
   polish: "Shot on a phone, vertical, like a real person's social video frame: slightly imperfect framing, phone-lens look",
   light: "soft daylight from a kitchen window to one side",
   grade: "neutral, slightly muted natural colours",
@@ -41,7 +41,7 @@ const A_VARY: Record<string, string[]> = {
 };
 
 // ---------- B: brand hero, 16:9 ----------
-const B_BASE: Lv = {
+export const B_BASE: Lv = {
   scene: "Wide cinematic frame: the same woman sits on the tailgate of an old car parked at the edge of a quiet lake at dawn, holding the can, looking out over the water; mist on the water",
   light: "low golden sun just above the hills, warm side light",
   grade: "muted film colour, soft contrast, fine film grain",
@@ -71,10 +71,10 @@ interface Item { id: string; useCase: "A" | "B" | "C"; param: string; level: str
 const PERSON_REF = "Image 1 is the woman: keep her face, hair and build exactly; her clothes may change to fit the scene.";
 const PRODUCT_REF = (n: number) => `Image ${n} is the NORTHFIELD can: keep its shape, sage-green colour, cream band and printed label text exactly.`;
 
-function aPrompt(v: Lv): string {
+export function aPrompt(v: Lv): string {
   return [PERSON_REF, PRODUCT_REF(2), `${v.polish}. A woman in her late twenties, ${v.gaze}, ${v.product}.`, `Framing: ${v.framing}.`, `Setting: ${v.setting}.`, `Light: ${v.light}.`, `Colour: ${v.grade}.`, `Texture: ${v.texture}.`, REAL].join(" ");
 }
-function bPrompt(v: Lv): string {
+export function bPrompt(v: Lv): string {
   return [PERSON_REF, PRODUCT_REF(2), `${v.scene}.`, `Lens: ${v.lens}.`, `Light: ${v.light}.`, `Colour: ${v.grade}.`, REAL].join(" ");
 }
 function cPrompt(v: Lv): string {
@@ -98,7 +98,7 @@ export function studyItems(): Item[] {
 }
 
 /** Deterministic shuffle (seeded) so the blind codes are stable across re-runs. */
-function shuffled<T>(xs: T[], seed: number): T[] {
+export function shuffled<T>(xs: T[], seed: number): T[] {
   const a = [...xs];
   let s = seed;
   for (let i = a.length - 1; i > 0; i--) {
