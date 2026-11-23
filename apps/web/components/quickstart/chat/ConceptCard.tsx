@@ -39,7 +39,7 @@ export function ConceptCard({ msg, live, onUse, onRegenerate, onSkip }: {
             <article key={i} className={`flex flex-col rounded-[12px] border bg-ink px-4 pb-4 pt-4 ${chosen ? "border-bone" : pick && !decided ? "border-line-strong" : "border-line"} ${dim ? "opacity-55" : ""}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full border border-line-strong px-2.5 py-0.5 text-[12px] text-bone/80">{DEVICE_LABEL[c.device] ?? c.device}</span>
-                {pick && <span className="inline-flex items-center gap-1 text-[12px] text-smoke"><Sparkles size={12} aria-hidden /> Judge&apos;s pick</span>}
+                {pick && offer.scores.length > 0 && <span className="inline-flex items-center gap-1 text-[12px] text-smoke"><Sparkles size={12} aria-hidden /> Judge&apos;s pick</span>}
                 {chosen && <span className="inline-flex items-center gap-1 text-[12px] text-ok"><Check size={12} aria-hidden /> Chosen</span>}
               </div>
               <h3 className="mt-3 font-serif text-[24px] leading-[1.15]">{c.title}</h3>
@@ -67,7 +67,7 @@ export function ConceptCard({ msg, live, onUse, onRegenerate, onSkip }: {
                   </ul>
                   <p className="mt-2 text-[12px] leading-[1.5] text-smoke">{s.note}</p>
                 </div>
-              ) : <p className="mt-4 border-t border-line pt-3 text-[12px] text-smoke">Not scored (the judge did not answer)</p>}
+              ) : <p className="mt-4 border-t border-line pt-3 text-[12px] text-smoke" title="The judge did not answer">not scored</p>}
               {live && !decided && (
                 <button disabled={!!busy} onClick={run(`use-${i}`, () => onUse(i))}
                   className={`mt-4 h-10 rounded-[6px] px-4 text-[14px] font-medium disabled:opacity-50 ${pick ? "bg-bone text-kohl hover:bg-white" : "border border-line-strong text-bone hover:bg-ink-2"}`}>

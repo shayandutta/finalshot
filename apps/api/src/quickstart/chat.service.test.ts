@@ -25,7 +25,7 @@ const GRANT_KEY = `test-grant-chat-${Date.now()}`;
 const projects: string[] = [];
 
 async function planned() {
-  const s = await chat.create(user, { text: "A keeper and a stranger relight an old lighthouse.", aspect: "16:9", durationSec: 20, attachmentIds: [] });
+  const s = await chat.create(user, { text: "A keeper and a stranger relight an old lighthouse.", aspect: "16:9", durationSec: 20, attachmentIds: [], concepts: false });
   projects.push(s.projectId);
   for (let i = 0; i < 100; i++) {
     const now = await chat.get(user, s.id);
@@ -138,7 +138,7 @@ describe("Quickstart session (Q2)", () => {
 
   it("a full-story idea skips the story step but its shot list still follows the A2.5 rules", async () => {
     const story = Array.from({ length: 90 }, (_, i) => (i % 9 === 0 ? "Mara climbs to the lighthouse in the storm." : "word")).join(" ");
-    const s = await chat.create(user, { text: story, aspect: "16:9", durationSec: 20, attachmentIds: [] });
+    const s = await chat.create(user, { text: story, aspect: "16:9", durationSec: 20, attachmentIds: [], concepts: false });
     projects.push(s.projectId);
     let now = s;
     for (let i = 0; i < 100 && now.status === "planning"; i++) { await new Promise((r) => setTimeout(r, 50)); now = await chat.get(user, s.id); }
@@ -180,7 +180,7 @@ describe("Quickstart session (Q2)", () => {
   });
 
   it("PHASE 4: the repair loop rejects a 'continues' shot in another place; CONTINUITY_LAST_FRAME=1 adds only that shot's video -> keyframe edge", async () => {
-    const s = await chat.create(user, { text: "A keeper and a stranger relight an old lighthouse. [fixture:continuity]", aspect: "16:9", durationSec: 20, attachmentIds: [] });
+    const s = await chat.create(user, { text: "A keeper and a stranger relight an old lighthouse. [fixture:continuity]", aspect: "16:9", durationSec: 20, attachmentIds: [], concepts: false });
     projects.push(s.projectId);
     let now = s;
     for (let i = 0; i < 100 && now.status === "planning"; i++) { await new Promise((r) => setTimeout(r, 50)); now = await chat.get(user, s.id); }
@@ -229,7 +229,7 @@ describe("Quickstart session (Q2)", () => {
     const asset = await prisma.userAsset.create({ data: { userId: user, storageKey: "x", mimeType: "image/png", sizeBytes: 1, status: "ready", hasFace: true } });
     await expect(chat.create(user, { text: "a walk on the beach", aspect: "16:9", durationSec: 10, attachmentIds: [asset.id] })).rejects.toMatchObject({ status: 422 });
     await prisma.userAsset.update({ where: { id: asset.id }, data: { consentAt: new Date() } });
-    const ok = await chat.create(user, { text: "a walk on the beach", aspect: "16:9", durationSec: 10, attachmentIds: [asset.id] });
+    const ok = await chat.create(user, { text: "a walk on the beach", aspect: "16:9", durationSec: 10, attachmentIds: [asset.id], concepts: false });
     projects.push(ok.projectId);
     await prisma.userAsset.delete({ where: { id: asset.id } });
   });

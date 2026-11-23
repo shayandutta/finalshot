@@ -6,7 +6,7 @@ import {
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
   durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
   parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept } from "@frameloop/shared";
-import { developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
+import { conceptsOn, developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
@@ -68,7 +68,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" ? { style: "calm_wide" as const } : {}), ...(body.concepts ? { concepts: true as const } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" ? { style: "calm_wide" as const } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -680,3 +680,4 @@ export function copyReferenceVideo(list: ShotList, a: ReferenceVideoAnalysis, ro
   });
   return { ...list, shots: list.shots.map((s) => next.find((x) => x.id === s.id)!) };
 }
+

@@ -2,6 +2,8 @@ import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
+import { filmUsdFromRates, spendRates } from "./spendRates";
+
 type Db = Prisma.TransactionClient;
 export type VideoFamily = "kaggle" | "fal" | "modal" | "other";
 
@@ -87,7 +89,8 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
   const live = plan.shots.length; // every shot is a video clip (ambient included)
   const family = mode === "mock" ? "other" : familyOf(videoModelId);
   const eta = await etaMinutes(db, family, live);
-  if (family === "modal") return { usd: modalUsd(plan, videoModelId.slice("modal:".length) as ModalVideoModel), free: false, ...eta };
+  // Modal: averages of what films really cost (ledger + job records, cached), never below the container-seconds floor
+  if (family === "modal") return { usd: Math.max(modalUsd(plan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, await spendRates(db))), free: false, ...eta };
   const paid = family === "fal";
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
 }

@@ -94,3 +94,20 @@ describe("GeminiTransport: 5xx / overloaded: at most 2 retries", () => {
     expect(fail.slept).toEqual([]);
   });
 });
+
+describe("GeminiTransport: judge calls think minimally, the planner keeps its thinking (Shayan 2026-11-23)", () => {
+  const run = async (purpose: string, model?: string) => {
+    const f = fake([]);
+    const t = new GeminiTransport({ apiKey: "k", textModel: "gemini-3.5-flash", visionModel: "gemini-3.5-flash", generateContent: f.generateContent, sleep: async () => undefined });
+    await t.complete({ purpose, system: "s", prompt: "p", attempt: 0, model });
+    return (f.calls[0] as unknown as { config: { thinkingConfig?: unknown } }).config.thinkingConfig;
+  };
+  it("continuity / face_check / reference requests carry the minimal thinking config", async () => {
+    for (const p of ["continuity", "face_check", "reference"]) expect(await run(p)).toEqual({ thinkingLevel: "MINIMAL" });
+    expect(await run("continuity", "gemini-2.5-flash")).toEqual({ thinkingBudget: 0 });
+    expect(await run("continuity", "gemini-2.5-pro")).toEqual({ thinkingBudget: 128 });
+  });
+  it("planner requests carry none (model default thinking)", async () => {
+    for (const p of ["shotlist", "story", "script", "concepts", "concept_judge", "fixplan", "refselect"]) expect(await run(p)).toBeUndefined();
+  });
+});

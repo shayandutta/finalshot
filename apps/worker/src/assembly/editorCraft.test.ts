@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { buildEdl, entryFrames, type ClipMeasure, type Edl } from "./edl";
-import { cutFilm, editFilm, hasDrawtext } from "./editor";
+import { cutFilm, editFilm } from "./editor";
 import { rasterizeWordmark } from "./endCard";
 
 /** Parts 2 + 3 editor pieces on tiny generated clips (ffmpeg lavfi, 320x180, 16 fps like Wan). $0, no model, no LLM. */
@@ -101,8 +101,8 @@ describe("Part 2 + 3 cutting with ffmpeg (tiny lavfi clips)", () => {
     const want = entryFrames(edl).total;
     expect(want).toBe(12 + 48 + 48 + 48 + 12 + 48 - 7 - 12 - 12);
     expect(await frameCount(film)).toBe(want);
-    // the end card: brand black with the logo; with no drawtext in this ffmpeg the line is skipped and said so
-    expect(skipped === undefined).toBe(await hasDrawtext());
+    // the end card: brand black with the logo AND its line (rasterised in TS from the brand font: no drawtext needed)
+    expect(skipped).toBeUndefined();
     const card = await frameStats(film, want - 20);
     expect(card.luma).toBeGreaterThan(2); // the logo is drawn
     expect(card.luma).toBeLessThan(60); // on black

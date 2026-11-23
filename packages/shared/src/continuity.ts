@@ -18,7 +18,9 @@ export const CHECKS = ["photograph", "peopleCount", "cameraSize", "pose", "actio
 export type CheckName = (typeof CHECKS)[number];
 export type Answer = "yes" | "no" | "n/a";
 /** Asked only when the plan gives what to compare against (n/a otherwise); a "no" means regenerate. */
-export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight", "onePlace", "lens", "backdrop", "placeTruth", "lightTruth", "startState", "equipment"] as const;
+export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight", "onePlace", "lens", "backdrop", "placeTruth", "lightTruth", "startState", "equipment", "handHold", "wardrobeState"] as const;
+/** Shayan 2026-11-23: soft on the first try (regenerate), hard after a retry (never picked). Prop colour works the same way. */
+export const SOFT_THEN_HARD: readonly ExtraCheckName[] = ["handHold", "wardrobeState"];
 
 /** Does the shot itself ask for a look into the camera? Otherwise nobody looks into the lens (A3 notes, 2026-11-21). */
 export function asksForCameraLook(text: string): boolean {
@@ -299,7 +301,9 @@ export function keyframeGateProblems(v: ShotVerdict, plannedPeople: number, opts
   }
   for (const c of EXTRA_CHECKS) {
     const a = v.checks?.[c];
-    if (a?.answer === "no") problems.push(`${c} doesn't match the plan: ${a.reason}`);
+    if (a?.answer !== "no") continue;
+    // a held prop with no hand on it, a wardrobe state lost: soft on the first try, hard after the retry said it
+    problems.push(SOFT_THEN_HARD.includes(c) && (opts.attempt ?? 1) > 1 ? `${c} still wrong after a retry: ${a.reason}` : `${c} doesn't match the plan: ${a.reason}`);
   }
   for (const a of v.accessories ?? []) if (a.answer === "no") problems.push(`accessory missing: ${a.item}`);
   const scale = subjectScaleProblem(v.subjectHeightPct, opts.subjectMaxPct, opts.attempt);

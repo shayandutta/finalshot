@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v18"; // v18 (Part 2): subjectHeightPct (small in the frame <= 20%), startState (the keyframe shows the action's START), hero objects' colour, production equipment in frame (hard), interiors dressed (an empty/derelict room fails placeTruth unless planned); v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v19"; // v19 (Shayan 2026-11-23): handHold (a held prop is visibly gripped by a hand), wardrobeState (hood up/down, glasses on/off, sleeves, coat open/closed); v18 (Part 2): subjectHeightPct (small in the frame <= 20%), startState (the keyframe shows the action's START), hero objects' colour, production equipment in frame (hard), interiors dressed (an empty/derelict room fails placeTruth unless planned); v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -125,6 +125,12 @@ COMPOSITION (only when asked: "composition"): {"subject": "left"|"centre"|"right
 - equipment: is the frame free of FILM PRODUCTION EQUIPMENT? A tripod, light stand, softbox, umbrella reflector,
   boom microphone, camera rig, slate, cables or crew visible anywhere in the frame is "no" (a prop umbrella the plan
   names is not equipment).
+- handHold: for each object under HELD OBJECTS, does a HAND visibly hold it (fingers on its handle or body)? An object
+  floating in the air, resting on nothing, or "held" while both of the person's hands hang down or do something
+  else is "no". Name in the reason where each hand is.
+- wardrobeState: does each person show the WARDROBE STATE listed under WARDROBE STATE (hood up or down, glasses on
+  or off, sleeves rolled or down, coat open or closed)? A hood down when it should be up, glasses missing when they
+  should be on, a closed coat that should be open, is "no". A part of the body out of frame is "yes".
 - backdrop: is the background PLAIN (an empty studio backdrop, perhaps with a simple floor) with nothing else in
   the frame: no other person, animal, object or scenery? A second subject or a busy scene is "no".
 interior: true if the frames show an indoor space (a room, even with a window to the outside).
@@ -208,6 +214,10 @@ export interface ContinuityPromptInput {
   startState?: string;
   /** v18: shot keyframes: answer "equipment" (no tripod, light stand, softbox, boom mic, camera rig in frame) */
   equipment?: boolean;
+  /** v19: objects a person holds at this instant: answer "handHold" (a hand visibly holds each) */
+  heldObjects?: string[];
+  /** v19: each person's wardrobe state ("Mira: hood up, glasses on"): answer "wardrobeState" */
+  wardrobeState?: string[];
 }
 
 /** Explains which attached image is which. Images are sent in this exact order. */
@@ -248,6 +258,8 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.subjectScale ? ["The subject is planned SMALL in the frame: answer \"subjectHeightPct\"."] : []),
     ...(input.startState ? [`THE START STATE (answer "startState"): ${input.startState}`] : []),
     ...(input.equipment ? ["Answer \"equipment\" (no film production equipment in the frame)."] : []),
+    ...(input.heldObjects?.length ? [`HELD OBJECTS (answer "handHold": a hand visibly holds each): ${input.heldObjects.join("; ")}`] : []),
+    ...(input.wardrobeState?.length ? [`WARDROBE STATE (answer "wardrobeState"): ${input.wardrobeState.join("; ")}`] : []),
   ];
   return [`The shot: ${input.action}`, "The film's look: photographic, live action.", ...plan, "", ...lines, "", "Return one verdict for the whole shot."].join("\n");
 }

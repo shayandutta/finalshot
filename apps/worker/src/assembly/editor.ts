@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,7 +6,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { FILM } from "./assemble";
 import { AUDIO_XFADE_SEC, buildEdl, entryFrames, FILM_FPS, OVERLAP_CUTS, type Edl, type EdlOptions, type ShotPlan, type WipeStyle } from "./edl";
-import { BRAND, brandFontFile, drawtextEscape, rasterizeWordmark } from "./endCard";
+import { BRAND, brandFontFile, rasterizeWordmark } from "./endCard";
+import { loadFont, rasterizeLine, type Font } from "./textRaster";
 import { gradeLut, lutToCube, matchLut, MATCH_STRENGTH_MAX, type LabStats } from "./look";
 import { measureClip, windowLabStats } from "./measure";
 
@@ -150,12 +152,24 @@ export async function cutFilm(clips: Buffer[], edl: Edl, opts: CutOptions = {}):
 export const WIPE_XFADE: Record<WipeStyle, string> = { page: "smoothleft", curtain: "horzopen", shape: "circleopen" };
 
 let drawtextMemo: Promise<boolean> | undefined;
-/** Whether this ffmpeg has drawtext (libfreetype): the end card's line of text needs it. */
+/** Whether this ffmpeg has drawtext (libfreetype). The end card no longer needs it (the line is rasterised in TS). */
 export const hasDrawtext = () => (drawtextMemo ??= run("ffmpeg", ["-hide_banner", "-filters"]).then(({ stdout }) => /\sdrawtext\s/.test(stdout), () => false));
+
+const fontMemo = new Map<string, Font[]>();
+/** The brand font (Instrument Serif latin) + its latin-ext sibling for accents, loaded once. */
+function brandFonts(file: string): Font[] {
+  let f = fontMemo.get(file);
+  if (!f) {
+    f = [file, file.replace("-latin-", "-latin-ext-")].filter((x, i, a) => a.indexOf(x) === i && existsSync(x)).map(loadFont);
+    fontMemo.set(file, f);
+  }
+  return f;
+}
 
 /**
  * The end card's video: a brand-black frame, the wordmark (a third of the width, centred, slightly above the middle)
- * and the line in the brand font below it (only when ffmpeg has drawtext and the font is found; else report() says why).
+ * and the line in the brand font below it. The line is rasterised in TypeScript from the brand font (textRaster.ts,
+ * no drawtext, no new dependency) and overlaid like the logo; without the font file report() says why.
  */
 async function endCardFilter(x: { dir: string; W: number; H: number; frames: number; text?: string; label: string; inputs: string[]; filters: string[]; next: () => number; report?: (skipped?: string) => void }): Promise<void> {
   const logo = rasterizeWordmark(Math.max(2, Math.round(x.W / 3 / 2) * 2));
@@ -167,12 +181,33 @@ async function endCardFilter(x: { dir: string; W: number; H: number; frames: num
   const lg = x.next();
   x.inputs.push("-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${logo.width}x${logo.height}`, "-i", raw);
   const font = x.text ? brandFontFile() : undefined;
-  const draw = x.text && font && (await hasDrawtext());
-  x.report?.(x.text && !draw ? (font ? "ffmpeg has no drawtext (libfreetype): the card shows the logo only" : "brand font not found (END_CARD_FONT): the card shows the logo only") : undefined);
-  const textFilter = draw ? `,drawtext=fontfile='${font!.replace(/[\\:']/g, "\\$&")}':text='${drawtextEscape(x.text!)}':fontcolor=0x${BRAND.text}:fontsize=${Math.round(x.H / 16)}:x=(w-text_w)/2:y=h*0.62` : "";
+  let line: ReturnType<typeof rasterizeLine> = null;
+  let why: string | undefined;
+  if (x.text && font) {
+    try {
+      line = rasterizeLine(x.text, brandFonts(font), Math.round(x.H / 16), x.W, BRAND_TEXT_RGB);
+    } catch (err) {
+      why = `brand font could not be read (${(err as Error).message.slice(0, 120)}): the card shows the logo only`;
+    }
+  } else if (x.text) why = "brand font not found (END_CARD_FONT): the card shows the logo only";
+  x.report?.(why);
   x.filters.push(`[${lg}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/${FILM_FPS}/TB[logo${x.label}]`);
-  x.filters.push(`[${bg}:v][logo${x.label}]overlay=x=(W-w)/2:y=H*0.42-h/2:shortest=1,setsar=1,format=yuv420p${textFilter},trim=end_frame=${x.frames},setpts=PTS-STARTPTS,settb=1/${FILM_FPS}[${x.label}]`);
+  const tail = `trim=end_frame=${x.frames},setpts=PTS-STARTPTS,settb=1/${FILM_FPS}[${x.label}]`;
+  if (!line) {
+    x.filters.push(`[${bg}:v][logo${x.label}]overlay=x=(W-w)/2:y=H*0.42-h/2:shortest=1,setsar=1,format=yuv420p,${tail}`);
+    return;
+  }
+  const txt = join(x.dir, `line-${x.label}.rgba`);
+  await writeFile(txt, line.rgba);
+  const tx = x.next();
+  x.inputs.push("-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${line.width}x${line.height}`, "-i", txt);
+  x.filters.push(`[${tx}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/${FILM_FPS}/TB[line${x.label}]`);
+  x.filters.push(`[${bg}:v][logo${x.label}]overlay=x=(W-w)/2:y=H*0.42-h/2:shortest=1[card${x.label}]`);
+  x.filters.push(`[card${x.label}][line${x.label}]overlay=x=(W-w)/2:y=H*0.62:shortest=1,setsar=1,format=yuv420p,${tail}`);
 }
+
+/** The card's text colour (bone), as RGB. */
+const BRAND_TEXT_RGB = [0xf2, 0xee, 0xe6] as const;
 
 export interface EditShot extends Omit<ShotPlan, "clipSec"> {
   clip: Buffer;

@@ -4,8 +4,9 @@ import { join, resolve } from "node:path";
 /**
  * Part 2 item 9: the end card (one line + the farsight logo, brand colours and font), rendered by ffmpeg in the editor.
  * The logo is the wordmark's own outlines (apps/web/components/brand/Wordmark.tsx, copied by hand: keep in sync),
- * rasterised here in plain TypeScript (no image library), so the card needs only ffmpeg. The line of text needs an
- * ffmpeg with drawtext (libfreetype); without it the card shows the logo only and says why (cardTextSkipped).
+ * rasterised here in plain TypeScript (no image library), so the card needs only ffmpeg. The line of text is rasterised
+ * the same way from the brand font file (textRaster.ts; no drawtext needed, Shayan 2026-11-23); without the font file
+ * the card shows the logo only and says why (cardTextSkipped).
  */
 export const END_CARD_SEC = 2.5;
 /** Brand colours (apps/web/app/globals.css): kohl page black, bone text, saffron-to-rose bindu gradient. */
