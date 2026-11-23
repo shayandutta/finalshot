@@ -215,7 +215,7 @@ def _ledger(item: str, guard_usd, job_usd, source: str):
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "a") as f:
         f.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "app": APP_NAME, "item": item,
-                            "guard_usd": guard_usd, "job_usd": job_usd, "source": source}) + "\n")
+                            "guardUsd": guard_usd, "jobUsd": job_usd, "source": source}) + "\n")
 
 
 @app.local_entrypoint()

@@ -235,7 +235,9 @@ async function probeDuration(clip: Buffer): Promise<number> {
  * colour, then cut (colour match toward the hero + one grade). $0: ffmpeg only, no model, no LLM.
  * Parts 2 + 3: the cold-open flash, the end card and morph bridges come in through `structure`.
  */
-export async function editFilm(shots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean; structure?: Pick<EdlOptions, "coldOpen" | "endCard"> } = {}): Promise<{ film: Buffer; edl: Edl; cardTextSkipped?: string }> {
+export async function editFilm(shots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean; structure?: Pick<EdlOptions, "coldOpen" | "endCard">;
+  /** Part 5: runs on the EDL before the cut (the music bed + beat snapping); gets each shot's planned length, clip length and planned cutSec */
+  beforeCut?: (edl: Edl, limits: Map<string, { plannedSec: number; clipSec: number; cutSec?: number }>) => Promise<Edl> } = {}): Promise<{ film: Buffer; edl: Edl; cardTextSkipped?: string }> {
   const measures = await Promise.all(shots.map((s) => measureClip(s.clip, s.keyframe, s.clipFlaggedDrift)));
   const grade = opts.grade ?? true, doMatch = opts.match ?? true;
   // bridge clips go after the shot clips (clip index = shots.length + k)
@@ -246,12 +248,13 @@ export async function editFilm(shots: EditShot[], opts: { size?: { width: number
     bridges.set(s.id, { clip: shots.length + bridgeClips.length, sec: await probeDuration(s.bridgeAfter) });
     bridgeClips.push(s.bridgeAfter);
   }
-  const edl = buildEdl(
+  let edl = buildEdl(
     shots.map((s, i) => ({ id: s.id, plannedSec: s.plannedSec, payoff: s.payoff, timePasses: s.timePasses, continues: s.continues, clipSec: measures[i]!.ssim.length / measures[i]!.fps, measure: measures[i]!,
       ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}), ...(s.speed !== undefined ? { speed: s.speed } : {}), ...(s.silence ? { silence: true } : {}), ...(s.transitionOut ? { transitionOut: s.transitionOut } : {}), ...(s.wipe ? { wipe: s.wipe } : {}) })),
     { grade: grade ? "a7-v2" : "none", match: doMatch ? MATCH_STRENGTH_MAX : 0 },
     { ...opts.structure, ...(bridges.size ? { bridges } : {}) },
   );
+  if (opts.beforeCut) edl = await opts.beforeCut(edl, new Map(shots.map((s, i) => [s.id, { plannedSec: s.plannedSec, clipSec: measures[i]!.ssim.length / measures[i]!.fps, ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}) }])));
   const heroIndex = shots.findIndex((s) => s.id === edl.look.heroShotId);
   const own = (i: number) => edl.entries.find((e) => e.shotId === shots[i]!.id && !e.kind)!;
   const stats = doMatch ? await Promise.all(shots.map((s, i) => windowLabStats(s.clip, own(i).inSec, Math.min(own(i).outSec, measures[i]!.ssim.length / measures[i]!.fps)))) : [];
