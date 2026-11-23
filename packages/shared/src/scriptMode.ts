@@ -1,4 +1,4 @@
-import { MAX_SHOTS, placeKinds, type Shot, type ShotList } from "./shotList";
+import { FACES_CAMERA, MAX_SHOTS, placeKinds, type Shot, type ShotList } from "./shotList";
 import { isAnchorLocked, scriptedMove, TURN_AROUND, type CameraPreset } from "./shotSpec";
 
 /**
@@ -234,6 +234,15 @@ export function partsFor(sc: ScriptScene, k: number): ScriptPart[] {
  * ("scriptText", the keyframe prompt's source), the views/sizes/angles the script names, and the scene's
  * scripted duration (split over its shots) when it has one. Shots without a scene are left as they are.
  */
+/**
+ * Script mode: the user's script decides framing and camera, so the planner's variety rules (composition, pose,
+ * background "follow each other in the same place") and the world-swap locked-camera rule never send a scripted plan
+ * back for repair (2026-11-23 THE DOOR: these contradicted the script and each other, the plan could not converge).
+ */
+export function scriptModeWaivers(errors: string[]): string[] {
+  return errors.filter((e) => !/follow each other in the same place|so the anchor stays in place/.test(e));
+}
+
 /** The planner sometimes drops "scene" on a repair: with one shot per scene, code fills it from the order (no repair round). */
 export function fillMissingScenes<T extends Pick<ShotList, "shots">>(list: T, scenes: ScriptScene[]): T {
   if (!scenes.length || list.shots.every((s) => s.scene)) return list;
@@ -246,6 +255,14 @@ export function fillMissingScenes<T extends Pick<ShotList, "shots">>(list: T, sc
 export function applyScript<T extends Pick<ShotList, "shots">>(list: T, scenes: ScriptScene[]): T {
   if (!scenes.length) return list;
   list = fillMissingScenes(list, scenes);
+  // a medium/close shot facing the lens that the script didn't set: three-quarter by code (no repair round)
+  list = { ...list, shots: list.shots.map((s) => {
+    const near = s.camera === "medium" || s.camera === "close";
+    const scripted = scenes.find((sc) => sc.index === s.scene)?.parts.some((p) => p.facing);
+    if (!near || scripted || !s.characterIds?.length || !(s.facing === "camera" || FACES_CAMERA.test(s.firstFrame ?? ""))) return s;
+    const g = new RegExp(FACES_CAMERA.source, "gi");
+    return { ...s, facing: "side" as Shot["facing"], firstFrame: (s.firstFrame ?? "").replace(g, "in three-quarter view") };
+  }) };
   const shots = ordered(list);
   const next = new Map<string, Shot>();
   for (const sc of scenes) {

@@ -816,7 +816,7 @@ export function checkAnimalContact(list: CastList): string[] {
 }
 
 
-const FACES_CAMERA = /\b(front(?:al)?(?:[- ]on)? (?:angle|view)|from the front|facing (?:the )?(?:camera|lens|viewer)|faces (?:the )?(?:camera|lens)|head-on|straight-on|frontal)\b/i;
+export const FACES_CAMERA = /\b(front(?:al)?(?:[- ]on)? (?:angle|view)|from the front|facing (?:the )?(?:camera|lens|viewer)|faces (?:the )?(?:camera|lens)|head-on|straight-on|frontal)\b/i;
 
 /**
  * Eye lines (Shayan 2026-11-22, prevention first): a person in a close or medium shot faces three-quarter or

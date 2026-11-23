@@ -5,7 +5,7 @@ import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
   durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, checkEmptyPublicPlaces, checkSurreal, checkPlaceFingerprints, pastPlaceNotes, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
-  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat } from "@frameloop/shared";
+  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptModeWaivers, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat } from "@frameloop/shared";
 import { conceptsOn, developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
@@ -451,6 +451,8 @@ export class QuickstartChatService implements OnModuleDestroy {
       });
       // G: anti-repeat across films: the places of the owner's last films (new plans only)
       const avoidPlaces = previous ? [] : await this.recentPlaces(projectId);
+      // Script mode: the script decides framing/camera; variety + world-swap camera rules never block a scripted plan
+      const waive = (e: string[]) => (scenes.length ? scriptModeWaivers(e) : e);
       const { value: planned, repairs } = await step("plan", async () => {
         // the planner's own schema: without the fields code fills in (story, script, references), so it is
         // smaller for structured outputs; free-form camera words are normalised before validation
@@ -462,10 +464,10 @@ export class QuickstartChatService implements OnModuleDestroy {
           prompt: agentPlanPrompt({ ...(style ? { style } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
-          check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return [...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
+          check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return waive([...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
             // Script mode: code copies the script's own words onto each shot (applyScript), so the story checks (beats,
             // "change") and the copy-the-user's-words checks don't apply; checkScriptFidelity guards the script instead
-            ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...checkEmptyPublicPlaces(full, text), ...checkSurreal(full, concept), ...checkPlaceFingerprints(full), ...scriptCheck(scenes, full)]; },
+            ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...checkEmptyPublicPlaces(full, text), ...checkSurreal(full, concept), ...checkPlaceFingerprints(full), ...scriptCheck(scenes, full)]); },
           maxRepairs: 4,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)
@@ -481,7 +483,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
-        const problems = [...checkShotList(planned, { story: !scenes.length, locks: !scenes.length }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...(scenes.length ? [] : planTextChecks(planned, text)), ...checkContinuity(planned), ...checkEyeLines(planned, text), ...scriptCheck(scenes, planned, { durations: true })];
+        const problems = waive([...checkShotList(planned, { story: !scenes.length, locks: !scenes.length }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...(scenes.length ? [] : planTextChecks(planned, text)), ...checkContinuity(planned), ...checkEyeLines(planned, text), ...scriptCheck(scenes, planned, { durations: true })]);
         if (problems.length) throw new Error(problems[0]);
         // no filler: a script shorter than the length picked keeps its own shots (holds run to the clip length)
         const total = planned.shots.reduce((t, x) => t + x.durationSec, 0);
