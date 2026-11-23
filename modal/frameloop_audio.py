@@ -64,7 +64,8 @@ image = (
         "open('/tmp/req.txt','w').write('\\n'.join(x for x in d if not re.match(r'(nano-vllm|vllm)\\b',x)))\" && cat /tmp/req.txt",
         "pip install --extra-index-url https://download.pytorch.org/whl/cu128 -r /tmp/req.txt && cd /opt/acestep && pip install --no-deps -e .",
     )
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1"})
+    # ACE-Step's requirements reinstall huggingface_hub without the hf_transfer extra: plain downloads (2026-11-23)
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "0"})
     .add_local_file(Path(__file__).parent / "audio_core.py", "/root/audio_core.py")
     .add_local_python_source("guard")  # the budget guard (modal/guard.py), in every container
 )
