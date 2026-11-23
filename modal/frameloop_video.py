@@ -57,7 +57,7 @@ KLEIN_REPO = "black-forest-labs/FLUX.2-klein-4B"  # Apache-2.0, the same model C
 # engine B (Shayan 2026-11-23, contact sheet row B): the undistilled base, Apache-2.0 ("This model is licensed under the
 # https://www.apache.org/licenses/LICENSE-2.0"; "Outputs can be used for commercial purposes"), ~2 MP, 50 steps, CFG 4
 KLEIN_BASE_REPO = "black-forest-labs/FLUX.2-klein-base-4B"
-KLEIN_BASE_STEPS, KLEIN_BASE_CFG = 50, 4.0
+KLEIN_BASE_STEPS, KLEIN_BASE_CFG = 50, 3.0  # 4.0 cooked colour/skin with long prompts (2026-11-23)
 # an L40S container second: GPU $0.000542 + 32 GiB + 4 cores (modal.com/pricing, 2026-11-21)
 KLEIN_BASE_USD_PER_SEC = 0.000542 + 32 * 0.00000222 + 4 * 0.0000131
 # an L4 container second: GPU $0.000222 + 24 GiB x $0.00000222 + 2 cores x $0.0000131 (modal.com/pricing, 2026-11-21)

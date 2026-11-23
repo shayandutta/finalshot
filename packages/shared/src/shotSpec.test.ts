@@ -67,7 +67,8 @@ describe("compiled prompts: Lantern s1", () => {
   const kf = compileKeyframePrompt(spec, { images: ["Image 1 is a face reference for identity only: The Woman's face and hair"] });
   const video = compileVideoPrompt(spec);
   it("the keyframe prompt: images, composition from the fields, the script verbatim, wardrobe lock, place, light, lens", () => {
-    expect(kf).toMatch(/^Candid 35mm film photograph\. Image 1 is a face reference/);
+    expect(kf).toMatch(/^A real candid 35mm film still, true muted colours.*\. Image 1 is a face reference/); // the film look first (2026-11-23)
+    expect(kf.length).toBeLessThanOrEqual(1900);
     expect(kf).toContain("Composition: a wide shot, eye level, the camera at eye height; The Woman in the centre of the frame, seen from behind, facing away from the camera, small in the frame: at most one fifth of the frame's height, with the place filling most of the picture; plenty of open space above");
     // Part 2 item 4: the keyframe gets the script up to the change; the change ("raises the lantern") is video only
     expect(kf).toContain(`The opening moment of the script for this shot, word for word: ${l.shots[0]!.scriptText!.replace(/ She slowly raises the lantern above her head\.$/, "").replace(/[.\s]+$/, "")}`);

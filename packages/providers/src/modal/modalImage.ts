@@ -56,7 +56,7 @@ export class ModalImageAdapter implements ProviderAdapter {
   describeRequest(input: GenInput) {
     const engine = keyframeEngine();
     const size = engineSize(engine, input.width, input.height);
-    return { model: engine, prompt: input.prompt, ...size, seed: input.seed, steps: engine === "kleinbase4b" ? 50 : 4, guidance: engine === "kleinbase4b" ? 4.0 : 1.0, refs: Math.min(input.refImages.length, 4) };
+    return { model: engine, prompt: input.prompt, ...size, seed: input.seed, steps: engine === "kleinbase4b" ? 50 : 4, guidance: engine === "kleinbase4b" ? 3.0 : 1.0, refs: Math.min(input.refImages.length, 4) };
   }
 
   async submit(input: GenInput): Promise<{ providerJobId: string }> {

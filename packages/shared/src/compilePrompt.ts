@@ -194,7 +194,7 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
   const scriptStart = spec.scriptText && spec.actionLater ? splitStartAndChange(spec.scriptText).start : spec.scriptText;
   const scripted = scriptStart ? [`${spec.actionLater ? "The opening moment of the script for this shot" : "The script for this shot"}, word for word: ${trim(scriptStart)}`, `The first instant of it: ${frame}`] : [frame];
   const states = new Map((spec.objectStates ?? []).map((o) => [o.id, o]));
-  const earlier = x.priorState ? [`Earlier in this scene: ${trim(x.priorState)}. Every object keeps the state it has by now: anything eaten, bitten, torn, opened, poured or moved stays that way`] : [];
+  const earlier = x.priorState ? [`Earlier in this scene: ${trim(x.priorState)}`] : [];
   const gaze = gazeLine(spec, false);
   const subject = [
     ...(x.images ?? []), ...earlier,
@@ -206,20 +206,20 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     ...(spec.transitionIn === "push_through" && spec.handover ? [`The frame opens very close on the same kind of thing the previous shot pushed into (${trim(spec.handover)}), the scene beyond it`] : []),
     ...(worldSwapLine(spec) ? [worldSwapLine(spec)!] : []),
     ...scripted,
+    ...spec.wardrobe.map((w) => `The person: ${trim(w.look)}. Wardrobe, exactly the same in every shot: ${trim(w.outfit)}${w.state ? `. Wardrobe state, as in the shots before: ${trim(w.state)}` : ""}`),
+    // a held prop is held: the hand visibly grips it (a floating umbrella over a man with both hands down passed, 2026-11-23)
+    ...(spec.held ?? []).map((o) => `The ${o} is held in a hand, the fingers visibly wrapped around it`),
+    // E: declared surreal elements, with physics wording (shadows, reflections, the scene's light, haze)
+    ...(spec.surreal ?? []).map(surrealLine),
     // G: what is behind the subject in this shot (another side of the place than the shot before)
     ...(spec.background ? [`Behind ${who(spec) || "the subject"}: ${trim(spec.background)}`] : []),
     ...(crowdLine(spec, false) ? [crowdLine(spec, false)!] : []),
     ...(spec.emotion ? [`Expression: ${spec.emotion}, clearly visible on the face`] : []),
     ...(spec.mood && spec.mood !== spec.emotion ? [`Mood: ${spec.mood}`] : []),
     ...(gaze ? [gaze] : []),
-    ...spec.wardrobe.map((w) => `The person: ${trim(w.look)}. Wardrobe, exactly the same in every shot: ${trim(w.outfit)}${w.state ? `. Wardrobe state, as in the shots before: ${trim(w.state)}` : ""}`),
-    // a held prop is held: the hand visibly grips it (a floating umbrella over a man with both hands down passed, 2026-11-23)
-    ...(spec.held ?? []).map((o) => `The ${o} is held in a hand, the fingers visibly wrapped around it`),
     // an object whose start state differs from its reference is described in words, in that state (its image is not sent)
     ...spec.subjects.map((s) => { const o = states.get(s.id); return o ? `In the frame: ${s.name}, ${o.start} at this instant: ${trim(inState(s.description, s.name, { start: o.start, reference: o.reference ?? "" }))}` : `In the frame: ${s.name}: ${trim(s.description)}`; }),
     ...(spec.hero ? [heroLine(spec)] : []),
-    // E: declared surreal elements, with physics wording (shadows, reflections, the scene's light, haze)
-    ...(spec.surreal ?? []).map(surrealLine),
     // F: the film's period
     ...(spec.era ? [eraLine(spec.era)] : []),
     ...spec.anchors.map((a) => `Continuity: ${trim(a)}, exactly as in every other shot`),
@@ -233,13 +233,31 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     spec.time && !(spec.light ?? "").toLowerCase().includes(spec.time) ? `Time of day: ${spec.time}` : "",
     spec.lightChange ? `By this shot: ${trim(spec.lightChange)}` : "",
   ].filter(Boolean).join(". ");
-  return realisticPrompt({
-    subject,
-    setting: p ? `Setting${p.interior === false ? ", outdoors in the open air" : ""}: ${p.name}: ${trim(p.description)}${placeLifeText(p)}${spec.setDressing ? `. Set dressing: ${trim(spec.setDressing)}` : ""}` : undefined,
-    light: light || undefined,
-    extra: [lensLine(spec.lensMm), ...REALISM_BLOCK],
-  });
+  // 2026-11-23 (close-up came out illustrated): klein reads ~512 text tokens, so the film look goes FIRST and the prompt
+  // keeps a ~1900-character budget; close-ups get a short background line (the place is out of focus anyway)
+  const near = spec.size === "close" || spec.size === "extreme_close";
+  const fullSetting = p ? `Setting${p.interior === false ? ", outdoors in the open air" : ""}: ${p.name}: ${trim(p.description)}${placeLifeText(p)}${spec.setDressing ? `. Set dressing: ${trim(spec.setDressing)}` : ""}` : undefined;
+  const shortSetting = p ? `Background, out of focus: ${p.name}, ${firstSentence(p.description)}` : undefined;
+  const build = (setting: string | undefined, extra: string[]) => realisticPrompt({ medium: LOOK_HEAD, subject, setting, light: light || undefined, extra });
+  const tries = [
+    build(near ? shortSetting : fullSetting, [lensLine(spec.lensMm), ...REALISM_BLOCK]),
+    build(near ? shortSetting : fullSetting, [lensLine(spec.lensMm), REALISM_BLOCK[0]!]),
+    build(shortSetting, [lensLine(spec.lensMm)]),
+  ];
+  const fit = tries.find((t) => t.length <= PROMPT_BUDGET);
+  if (fit) return fit;
+  // still too long: shorten the subject's tail (mood, crowd, era, continuity lines come last), never the light or the look
+  const last = tries[tries.length - 1]!;
+  const keep = Math.max(400, subject.length - (last.length - PROMPT_BUDGET) - 20);
+  return realisticPrompt({ medium: LOOK_HEAD, subject: cutAtSentence(subject, keep), setting: shortSetting, light: light || undefined, extra: [lensLine(spec.lensMm)] });
 }
+
+/** ~400 tokens: what klein's text encoder reliably reads (the realism lines used to fall off the end). */
+export const PROMPT_BUDGET = 1900;
+/** The film look, said first so it is never truncated. */
+export const LOOK_HEAD = "A real candid 35mm film still, true muted colours, natural skin texture with pores and fine lines, no retouching, no beauty filter, no glow, not an illustration or a render";
+function firstSentence(t: string): string { const m = trim(t).match(/^[^.]*\./); return trim(m ? m[0] : t).slice(0, 160); }
+function cutAtSentence(t: string, max: number): string { const cut = t.slice(0, max); const i = cut.lastIndexOf(". "); return i > max * 0.6 ? cut.slice(0, i + 1) : cut; }
 
 /** The Wan prompt, compiled from the spec: the camera move first, one clear motion, its end state, then the locks. */
 export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = {}): string {
