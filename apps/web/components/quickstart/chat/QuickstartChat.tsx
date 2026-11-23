@@ -156,7 +156,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, ...(planStyle === "calm_wide" ? { style: planStyle } : {}), ...(concepts ? { concepts: true } : {}), attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, ...(planStyle === "calm_wide" ? { style: planStyle } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));

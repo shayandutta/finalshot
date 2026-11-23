@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { FixtureTransport, LlmClient, type LlmRequest, type LlmTransport } from "@frameloop/llm";
 import type { ChatMessage } from "@frameloop/shared";
-import { developConcepts, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
+import { conceptsOn, developConcepts, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 
 const fixtures = join(__dirname, "../../../../fixtures/llm");
 
@@ -51,5 +51,15 @@ describe("Part 1 concept step (fixture LLM)", () => {
     expect(latestOffer(messages)?.id).toBe("c");
     expect(seenLoglines(messages.map((m) => m.offer))).toHaveLength(9);
     expect(seenLoglines([offer])[0]).toBe(`${offer.concepts[0]!.title}: ${offer.concepts[0]!.logline}`);
+  });
+});
+
+describe("concepts default (Shayan 2026-11-23)", () => {
+  it("on in Idea mode unless turned off; off in Script mode unless asked for", () => {
+    expect(conceptsOn({})).toBe(true);
+    expect(conceptsOn({ inputKind: "idea" })).toBe(true);
+    expect(conceptsOn({ inputKind: "idea", concepts: false })).toBe(false);
+    expect(conceptsOn({ inputKind: "script" })).toBe(false);
+    expect(conceptsOn({ inputKind: "script", concepts: true })).toBe(true);
   });
 });
