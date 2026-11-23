@@ -1,5 +1,5 @@
 import { filterTriggers, realisticPrompt } from "./realism";
-import { inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
+import { cameraSplit, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
 
 /**
  * Part B: the keyframe (FLUX) and Wan prompts COMPILED from a shot's resolved spec (shotSpec.ts), by code. Same spec
@@ -155,8 +155,9 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
 
 /** The Wan prompt, compiled from the spec: the camera move first, one clear motion, its end state, then the locks. */
 export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = {}): string {
-  // the user's own camera words win over the preset's wording (verbatim, R1)
-  const camera = spec.moveText?.trim() ? spec.moveText.trim() : WAN_MOVE[spec.move];
+  // the user's own camera words win over the preset's wording (verbatim, R1); Part 8: an editor (POST) move is not
+  // generated: the clip gets the generation move's words (a crash zoom is cut from a locked-off clip)
+  const camera = spec.moveText?.trim() ? spec.moveText.trim() : WAN_MOVE[cameraSplit(spec).generate];
   const subject = who(spec);
   const frame = `${SIZE_WORDS[spec.size].replace(/ \(.*\)$/, "")}, ${ANGLE_WORDS[spec.angle]}${subject ? `, ${subject} ${THIRD_WORDS[spec.third]}${spec.people || spec.subjects.length ? `, ${FACING_WORDS[spec.facing]}` : ""}` : ""}`;
   const gaze = gazeLine(spec, true);
