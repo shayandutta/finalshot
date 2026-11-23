@@ -16,3 +16,4 @@ export * from "./prompts/concepts";
 export * from "./refVideo";
 export * from "./claude";
 export * from "./quota";
+export * from "./embed";

@@ -31,3 +31,4 @@ export * from "./shotStates";
 export * from "./clipTakes";
 export * from "./world";
 export * from "./shotMemory";
+export * from "./recipeMemory";
