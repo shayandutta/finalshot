@@ -450,3 +450,45 @@ model GoldenGallery {
   status      String   @default("uploading") // uploading | ready
   createdAt   DateTime @default(now())
 }
+
+/// Memory M1 (docs/ENTERPRISE_PLAN.md §7): one row per finished keyframe / clip take: what was asked and how it turned
+/// out, with a good / bad / unknown label. Rebuilt idempotently by `pnpm memory:collect`; ratings survive rebuilds.
+model ShotMemory {
+  jobId      String   @id
+  nodeId     String
+  projectId  String
+  userId     String // tenant: memory is only ever retrieved inside the owner's scope (enterprise: never shared)
+  kind       String // keyframe | clip
+  planKey    String?
+  takenAt    DateTime
+  spec       Json
+  look       Json // ShotLook: the searchable craft fields
+  prompt     String
+  model      String
+  refCount   Int      @default(0)
+  judge      Json
+  isCurrent  Boolean
+  approved   Boolean?
+  superseded Boolean
+  complaint  String?
+  label      String // good | bad | unknown
+  strength   String // strong | weak | none
+  why        String
+  outputKey  String?
+  embedding  Json? // M2: vector (number[]) of the recipe text
+  embedModel String?
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId, kind, label])
+  @@index([nodeId])
+}
+
+/// A human rating of one take (1-5 "would I post this?"), kept apart so rebuilding ShotMemory never loses it.
+model ShotRating {
+  jobId     String   @id
+  rating    Int
+  note      String   @default("")
+  by        String // a role ("approver"), never a person's name
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
