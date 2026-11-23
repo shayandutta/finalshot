@@ -72,6 +72,8 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
     // the A7 finisher grades with the same v2 LUT: grade once only. Part 2: the plan's cold open and end card
     edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn.shots, { size, grade: !finishOn, structure: shotsIn.structure }).catch((err: Error) => ({ skipped: `editor pass failed: ${err.message.slice(0, 300)}` }));
     if ("cardTextSkipped" in edit && edit.cardTextSkipped) log.warn({ reason: edit.cardTextSkipped }, "end card without its line");
+    const overlaySkipped = (edit as { overlaySkipped?: string[] }).overlaySkipped;
+    if (overlaySkipped?.length) log.warn({ reasons: overlaySkipped }, "text overlays not drawn");
     if ("skipped" in edit) log.warn({ reason: edit.skipped }, "editor pass skipped; plain stitch");
     else log.info({ edl: formatEdl(edit.edl) }, "film cut from the EDL");
   }
@@ -138,10 +140,10 @@ export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }
  * whether time passes before it (plan field, step 4: read if present) and whether the clip check flagged
  * drift. Any shot without a keyframe -> { skipped } and the plain stitch.
  */
-export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<{ shots: EditShot[]; structure: Pick<EdlOptions, "coldOpen" | "endCard"> } | { skipped: string }> {
+export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<{ shots: EditShot[]; structure: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays"> } | { skipped: string }> {
   const { prisma, storage } = deps;
   const session = await prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
+  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard" | "overlays"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
   const out: EditShot[] = [];
   for (const [i, v] of ordered.entries()) {
     const kf = (await prisma.edge.findFirst({ where: { toNodeId: v.id, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
@@ -170,9 +172,12 @@ export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectI
 }
 
 /** Part 2 / Part 3: what the editor takes from a shot's spec (rhythm, speed, silence, transition). Pure. */
-export function editFields(spec: ShotSpecInput | undefined): Pick<EditShot, "cutSec" | "speed" | "silence" | "transitionOut" | "wipe"> {
+export function editFields(spec: ShotSpecInput | undefined): Pick<EditShot, "cutSec" | "speed" | "silence" | "transitionOut" | "wipe" | "camera"> {
   if (!spec) return {};
+  // Part 8: the shot's camera moves; the editor makes the POST ones (crash zoom, dolly zoom, handheld, whip pan, hyperlapse)
+  const camera = [spec.move, spec.move2].filter((m): m is NonNullable<typeof m> => !!m && m !== "static");
   return {
+    ...(camera.length ? { camera } : {}),
     ...(spec.cutSec !== undefined ? { cutSec: spec.cutSec } : {}),
     ...(spec.speed !== undefined && spec.speed !== 1 ? { speed: spec.speed } : {}),
     ...(spec.silence ? { silence: true } : {}),
@@ -182,8 +187,10 @@ export function editFields(spec: ShotSpecInput | undefined): Pick<EditShot, "cut
 }
 
 /** Part 2: the plan's cold open (only a shot that is in the film, never shot 1) and end card. Pure. */
-export function structureOf(plan: Pick<ShotList, "coldOpen" | "endCard"> | null | undefined, ids: string[]): Pick<EdlOptions, "coldOpen" | "endCard"> {
+export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" | "overlays">> | null | undefined, ids: string[]): Pick<EdlOptions, "coldOpen" | "endCard" | "overlays"> {
+  const overlays = (plan?.overlays ?? []).filter((o) => ids.includes(o.shotId));
   return {
+    ...(overlays.length ? { overlays } : {}),
     ...(plan?.coldOpen && ids.indexOf(plan.coldOpen.shotId) > 0 ? { coldOpen: { shotId: plan.coldOpen.shotId } } : {}),
     ...(plan?.endCard ? { endCard: { ...(plan.endCard.text ? { text: plan.endCard.text } : {}) } } : {}),
   };

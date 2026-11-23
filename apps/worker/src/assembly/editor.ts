@@ -10,6 +10,7 @@ import { BRAND, brandFontFile, rasterizeWordmark } from "./endCard";
 import { loadFont, rasterizeLine, type Font } from "./textRaster";
 import { gradeLut, lutToCube, matchLut, MATCH_STRENGTH_MAX, type LabStats } from "./look";
 import { measureClip, windowLabStats } from "./measure";
+import { cameraFilter, cameraSource } from "./camera";
 
 const run = promisify(execFile);
 
@@ -37,6 +38,8 @@ export interface CutOptions {
   grade?: boolean;
   /** told whether the end card's line could be drawn (undefined = drawn or no line) */
   cardText?: (skipped?: string) => void;
+  /** told when a text overlay could not be drawn (no brand font) */
+  overlayText?: (skipped: string) => void;
 }
 
 /**
@@ -92,9 +95,15 @@ export async function cutFilm(clips: Buffer[], edl: Edl, opts: CutOptions = {}):
       inputs.push("-i", f.file);
       // Part 2: a speed change (setpts) after the trim; the window is in source seconds
       const speed = e.speed && e.speed !== 1 ? `setpts=(PTS-STARTPTS)/${e.speed},` : "";
+      // Part 8: an editor camera move works on a larger frame (2x for a zoom, overscan for handheld), then lands on W x H
+      const src = cameraSource(e.camera, W, H);
+      const move = e.camera ? `${cameraFilter(e.camera, W, H, FILM_FPS)},setsar=1,format=yuv420p,setpts=PTS-STARTPTS,` : "";
+      const label = e.overlay ? `v${i}o` : `v${i}`;
       filters.push(
-        `[${v}:v]trim=start=${e.inSec.toFixed(4)}:end=${(e.outSec + 0.5).toFixed(4)},setpts=PTS-STARTPTS,${speed}deflicker=mode=pm:size=5,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=${FILM_FPS},${look}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${F},setpts=PTS-STARTPTS,settb=1/${FILM_FPS}[v${i}]`,
+        `[${v}:v]trim=start=${e.inSec.toFixed(4)}:end=${(e.outSec + 0.5).toFixed(4)},setpts=PTS-STARTPTS,${speed}deflicker=mode=pm:size=5,scale=${src.width}:${src.height}:force_original_aspect_ratio=increase,crop=${src.width}:${src.height},setsar=1,fps=${FILM_FPS},${look}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${F},setpts=PTS-STARTPTS,${move}settb=1/${FILM_FPS}[${label}]`,
       );
+      // Part 8 social: a text line over the entry (the end card's rasteriser, brand font, with a soft shadow)
+      if (e.overlay) await overlayFilter({ dir, W, H, frames: F, text: e.overlay.text, from: label, label: `v${i}`, inputs, filters, next: () => n++, ...(opts.overlayText ? { report: opts.overlayText } : {}) });
       // a silence beat or a speed change: no clip sound under it (Wan clips have none; music comes in Part 5)
       if (!e.silence && !speed && (opts.hasAudio?.[c] ?? (await probeAudio(f.file)))) {
         filters.push(`[${v}:a]atrim=start=${e.inSec.toFixed(4)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=end=${audioSec.toFixed(6)},asetpts=PTS-STARTPTS[a${i}]`);
@@ -206,6 +215,40 @@ async function endCardFilter(x: { dir: string; W: number; H: number; frames: num
   x.filters.push(`[card${x.label}][line${x.label}]overlay=x=(W-w)/2:y=H*0.62:shortest=1,setsar=1,format=yuv420p,${tail}`);
 }
 
+/** Part 8 overlay text: a sixteenth of the frame height on a 16:9 film, a twentieth of the width on a tall one. */
+const overlayPx = (W: number, H: number) => Math.round(Math.min(H / 16, W / 12));
+
+/**
+ * Part 8 social format: one text line over an entry, lower third, centred, in the brand font (bone) over a dark shadow
+ * a few pixels down-right. Without the brand font the entry passes through untouched and report() says why.
+ */
+async function overlayFilter(x: { dir: string; W: number; H: number; frames: number; text: string; from: string; label: string; inputs: string[]; filters: string[]; next: () => number; report?: (skipped: string) => void }): Promise<void> {
+  const font = brandFontFile();
+  let line: ReturnType<typeof rasterizeLine> = null, shadow: ReturnType<typeof rasterizeLine> = null;
+  if (font) {
+    try {
+      const px = overlayPx(x.W, x.H);
+      line = rasterizeLine(x.text, brandFonts(font), px, x.W, BRAND_TEXT_RGB);
+      shadow = rasterizeLine(x.text, brandFonts(font), px, x.W, [0, 0, 0]);
+    } catch (err) {
+      x.report?.(`overlay "${x.text}": brand font could not be read (${(err as Error).message.slice(0, 120)})`);
+    }
+  } else x.report?.(`overlay "${x.text}": brand font not found (END_CARD_FONT)`);
+  if (!line || !shadow) { x.filters.push(`[${x.from}]null[${x.label}]`); return; }
+  const off = Math.max(2, Math.round(x.H / 240));
+  const add = async (img: { width: number; height: number; rgba: Buffer }, name: string) => {
+    const f = join(x.dir, `${name}-${x.label}.rgba`);
+    await writeFile(f, img.rgba);
+    const k = x.next();
+    x.inputs.push("-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${img.width}x${img.height}`, "-i", f);
+    x.filters.push(`[${k}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/${FILM_FPS}/TB[${name}${x.label}]`);
+  };
+  await add(shadow, "shadow");
+  await add(line, "text");
+  x.filters.push(`[${x.from}][shadow${x.label}]overlay=x=(W-w)/2+${off}:y=H*0.74+${off}:shortest=1[sh${x.label}]`);
+  x.filters.push(`[sh${x.label}][text${x.label}]overlay=x=(W-w)/2:y=H*0.74:shortest=1,format=yuv420p,trim=end_frame=${x.frames},setpts=PTS-STARTPTS,settb=1/${FILM_FPS}[${x.label}]`);
+}
+
 /** The card's text colour (bone), as RGB. */
 const BRAND_TEXT_RGB = [0xf2, 0xee, 0xe6] as const;
 
@@ -235,7 +278,7 @@ async function probeDuration(clip: Buffer): Promise<number> {
  * colour, then cut (colour match toward the hero + one grade). $0: ffmpeg only, no model, no LLM.
  * Parts 2 + 3: the cold-open flash, the end card and morph bridges come in through `structure`.
  */
-export async function editFilm(shots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean; structure?: Pick<EdlOptions, "coldOpen" | "endCard"> } = {}): Promise<{ film: Buffer; edl: Edl; cardTextSkipped?: string }> {
+export async function editFilm(shots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean; structure?: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays"> } = {}): Promise<{ film: Buffer; edl: Edl; cardTextSkipped?: string; overlaySkipped?: string[] }> {
   const measures = await Promise.all(shots.map((s) => measureClip(s.clip, s.keyframe, s.clipFlaggedDrift)));
   const grade = opts.grade ?? true, doMatch = opts.match ?? true;
   // bridge clips go after the shot clips (clip index = shots.length + k)
@@ -248,7 +291,7 @@ export async function editFilm(shots: EditShot[], opts: { size?: { width: number
   }
   const edl = buildEdl(
     shots.map((s, i) => ({ id: s.id, plannedSec: s.plannedSec, payoff: s.payoff, timePasses: s.timePasses, continues: s.continues, clipSec: measures[i]!.ssim.length / measures[i]!.fps, measure: measures[i]!,
-      ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}), ...(s.speed !== undefined ? { speed: s.speed } : {}), ...(s.silence ? { silence: true } : {}), ...(s.transitionOut ? { transitionOut: s.transitionOut } : {}), ...(s.wipe ? { wipe: s.wipe } : {}) })),
+      ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}), ...(s.speed !== undefined ? { speed: s.speed } : {}), ...(s.silence ? { silence: true } : {}), ...(s.transitionOut ? { transitionOut: s.transitionOut } : {}), ...(s.wipe ? { wipe: s.wipe } : {}), ...(s.camera?.length ? { camera: s.camera } : {}) })),
     { grade: grade ? "a7-v2" : "none", match: doMatch ? MATCH_STRENGTH_MAX : 0 },
     { ...opts.structure, ...(bridges.size ? { bridges } : {}) },
   );
@@ -256,12 +299,14 @@ export async function editFilm(shots: EditShot[], opts: { size?: { width: number
   const own = (i: number) => edl.entries.find((e) => e.shotId === shots[i]!.id && !e.kind)!;
   const stats = doMatch ? await Promise.all(shots.map((s, i) => windowLabStats(s.clip, own(i).inSec, Math.min(own(i).outSec, measures[i]!.ssim.length / measures[i]!.fps)))) : [];
   let cardTextSkipped: string | undefined;
+  const overlaySkipped: string[] = [];
   const film = await cutFilm([...shots.map((s) => s.clip), ...bridgeClips], edl, {
     size: opts.size,
     hasAudio: [...shots.map((s) => s.hasAudio), ...bridgeClips.map(() => false)],
     grade,
     ...(doMatch ? { match: { stats, heroIndex } } : {}),
     cardText: (skipped) => { cardTextSkipped = skipped; },
+    overlayText: (skipped) => { overlaySkipped.push(skipped); },
   });
-  return { film, edl, ...(cardTextSkipped ? { cardTextSkipped } : {}) };
+  return { film, edl, ...(cardTextSkipped ? { cardTextSkipped } : {}), ...(overlaySkipped.length ? { overlaySkipped } : {}) };
 }
