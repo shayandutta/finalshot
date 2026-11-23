@@ -1,6 +1,6 @@
 "use client";
 import {
-  addLocation, appearanceText, usesSpec, CAMERA_HEIGHTS, CAMERA_PRESETS, CAMERAS, HEADROOMS, HORIZONS, resolveSpec, SHOT_SIZES, SPEC_FACINGS, THIRDS, TRANSITIONS, withUserEdit,
+  addLocation, appearanceText, usesSpec, CAMERA_HEIGHTS, CAMERA_LIBRARY, CAMERA_PRESETS, CAMERAS, HEADROOMS, HORIZONS, resolveSpec, SHOT_SIZES, SPEC_FACINGS, THIRDS, TRANSITIONS, withUserEdit,
   type NewLocation, type ShotList, type ShotSpecInput,
 } from "@frameloop/shared";
 import { ArrowDown, ArrowUp, ChevronDown, Lock, MapPinPlus, Trash2, Unlock } from "lucide-react";
@@ -63,7 +63,7 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
     } catch { /* the form keeps its text; the button is disabled until name + description are set */ }
   };
 
-  const enumSelect = (field: "size" | "cameraHeight" | "move" | "third" | "facing" | "headroom" | "horizon" | "transitionOut", values: readonly string[], aria: string) => (
+  const enumSelect = (field: "size" | "cameraHeight" | "move" | "move2" | "third" | "facing" | "headroom" | "horizon" | "transitionOut", values: readonly string[], aria: string) => (
     <select aria-label={aria} className={input} value={spec[field] ?? ""} disabled={fromScript(field)}
       onChange={(e) => setSpec(field, (e.target.value || undefined) as never)}>
       <option value="">auto{shown?.[field] !== undefined ? ` (${words(String(shown[field]))})` : ""}</option>
@@ -189,6 +189,8 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
                 onChange={(e) => setSpec("lensMm", e.target.value ? Math.round(Number(e.target.value)) : undefined)} />
             </label>
             <label className={`${label} col-span-2`}>Move {enumSelect("move", CAMERA_PRESETS, "Camera move")}</label>
+            {/* Part 8 compound move: a camera move plus one editor move (crash zoom, dolly zoom, handheld, whip pan, hyperlapse) */}
+            <label className={`${label} col-span-2`}>Edit move {enumSelect("move2", CAMERA_PRESETS.filter((p) => CAMERA_LIBRARY[p].engine === "POST"), "Second camera move (editor)")}</label>
             {shot.cameraMoveText && <p className="col-span-2 self-end text-xs text-text-muted">Your words win: “{shot.cameraMoveText}”</p>}
           </fieldset>
 

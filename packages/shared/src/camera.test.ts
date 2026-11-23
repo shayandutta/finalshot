@@ -79,3 +79,13 @@ describe("Part 8: social format", () => {
     expect(checkSocial(plan([{}, {}]))).toEqual([]);
   });
 });
+
+describe("Part 8: social session settings", () => {
+  it("the social style makes the film vertical and at most 35 s; other styles are untouched", async () => {
+    const { withFormat, SessionCreateBody } = await import("./agent");
+    expect(withFormat({ aspect: "16:9", durationSec: 60, style: "social" })).toEqual({ aspect: "9:16", durationSec: 35, style: "social" });
+    expect(withFormat({ aspect: "16:9", durationSec: 30, style: "social" })).toMatchObject({ aspect: "9:16", durationSec: 30 });
+    expect(withFormat({ aspect: "16:9", durationSec: 60, style: "calm_wide" })).toMatchObject({ aspect: "16:9", durationSec: 60 });
+    expect(SessionCreateBody.parse({ text: "a ferry", style: "social" }).style).toBe("social");
+  });
+});

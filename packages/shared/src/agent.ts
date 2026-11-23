@@ -32,6 +32,14 @@ export function imageSizeFor(aspect: string | null | undefined, nodeType?: strin
 
 /** A2.5: the composer offers 15 / 30 / 60 s (default 30); the session accepts any whole 4-60 s (golden ideas). */
 export const DURATIONS = [15, 30, 60] as const;
+/**
+ * Part 8 social format: the "social" style is a vertical film of at most 35 s (SOCIAL_MAX_SEC in shotSpec.ts). Code
+ * sets the aspect and caps the length when a session is created with it. Pure.
+ */
+export function withFormat<T extends { aspect: string; durationSec: number; style?: string }>(body: T): T {
+  if (body.style !== "social") return body;
+  return { ...body, aspect: "9:16", durationSec: Math.min(body.durationSec, 35) };
+}
 export const DEFAULT_DURATION = 30;
 export const MIN_FILM_SEC = 4;
 export const MAX_SESSION_SEC = 60;
@@ -70,7 +78,7 @@ export interface ChatMessage {
   inputKind?: "script"; // the first message is a full script (ViMax Script2Video), not an idea
   referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; // A2.5
   planner?: "claude"; // this session plans on Claude (the planner A/B); default = the server's planner
-  style?: "calm_wide"; // Part B: the planner style picked for this session (default = none)
+  style?: "calm_wide" | "social"; // Part B / Part 8: the planner style picked for this session (default = none)
   concepts?: true; // Part 1: the Creative Director stage runs first (3 concepts, the user picks one)
   offer?: ConceptOffer; // kind "concepts": the 3 concepts, their scores, the pre-selected one and the user's pick
   steps?: StepState[];
@@ -108,7 +116,8 @@ export const SessionCreateBody = z.object({
   planner: z.enum(["claude"]).optional(),
   // Part B planner style (supervisor, 2026-11-22; off unless picked): "calm_wide" = fewer, longer, mostly wide
   // locked-off shots with the subject small and exactly one close-up as the emotional hero shot
-  style: z.enum(["default", "calm_wide"]).optional(),
+  // Part 8: "social" = vertical 9:16, <= 35 s, a hook in the first 2 s, text overlays (withFormat)
+  style: z.enum(["default", "calm_wide", "social"]).optional(),
   // Part 1 Creative Director: 3 concepts first, the user picks one (the composer: on for Idea mode, an optional
   // layer for Script mode, off by default there); left out = off (API clients and golden runs plan straight away)
   concepts: z.boolean().optional(),
