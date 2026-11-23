@@ -1,4 +1,4 @@
-import { CAMERA_LIBRARY, HYPERLAPSE_SPEED, isPostCamera, type CameraPreset } from "@frameloop/shared";
+import { CAMERA_LIBRARY, HYPERLAPSE_SPEED, isAnchorLocked, isPostCamera, type CameraPreset, type Transition as SharedTransition } from "@frameloop/shared";
 import { cameraTiming, seedOf, type EntryCamera } from "./camera";
 
 /**
@@ -10,7 +10,7 @@ import { cameraTiming, seedOf, type EntryCamera } from "./camera";
 /** How an entry starts. whip_pan / object_wipe (Part 3) overlap the two shots like a dissolve. */
 export type CutIn = "hard" | "fade_in" | "dissolve" | "whip_pan" | "object_wipe";
 export type WipeStyle = "page" | "curtain" | "shape";
-export type Transition = "cut" | "match_cut" | "push_through" | "whip_pan" | "object_wipe" | "morph";
+export type Transition = SharedTransition; // Part 3 + the portal film's world_swap (packages/shared TRANSITIONS)
 export interface EdlEntry {
   shotId: string;
   inSec: number; outSec: number; // within the clip (source seconds), after handles
@@ -220,7 +220,8 @@ export function plainShotSec(plannedSec: number, clipSec: number, opts: { cutSec
 export function transitionInto(shots: Pick<ShotPlan, "timePasses" | "transitionOut">[], i: number): { cut: CutIn; frames: number } {
   if (i === 0) return { cut: "fade_in", frames: 0 };
   const out = shots[i - 1]!.transitionOut;
-  const cut: CutIn = out === "whip_pan" ? "whip_pan" : out === "object_wipe" ? "object_wipe" : shots[i]!.timePasses ? "dissolve" : "hard";
+  // a world swap without its bridge cuts hard (on the beat): the anchor stays put, only the world jumps
+  const cut: CutIn = out === "whip_pan" ? "whip_pan" : out === "object_wipe" ? "object_wipe" : isAnchorLocked(out) ? "hard" : shots[i]!.timePasses ? "dissolve" : "hard";
   return { cut, frames: cut === "hard" ? 0 : Math.round(OVERLAP_DEFAULT[cut]! * FILM_FPS) };
 }
 

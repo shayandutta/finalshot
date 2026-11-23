@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { ShotListSchema } from "./shotList";
+import { checkComposition, checkTransitions, resolveSpec } from "./shotSpec";
+import { compileKeyframePrompt, compileVideoPrompt } from "./compilePrompt";
+
+/**
+ * Portal film (Shayan 2026-11-23): a recurring door in different worlds; a world swap keeps the door and the woman
+ * exactly in place while only the world changes. Constructed fixture (fictional person, no real media).
+ */
+const looks = { face: "oval face, dark eyes", hair: "short black bob", build: "slim", outfit: "a long mustard coat", footwear: "brown boots" };
+export const portal = (a: Record<string, unknown> = {}, b: Record<string, unknown> = {}, opts: { bLoc?: string; bChars?: string[]; bSubjects?: string[] } = {}) => ShotListSchema.parse({
+  title: "Doors", characters: [{ id: "c1", name: "Mira", description: "A woman in her thirties.", appearance: looks }],
+  subjects: [{ id: "s1", name: "the blue door", description: "a freestanding weathered blue wooden door in its frame", kind: "object" }],
+  locations: [{ id: "l1", name: "Salt Flat", description: "A white salt flat under a pale sky." }, { id: "l2", name: "Snow Forest", description: "A snowy pine forest at dusk." }],
+  shots: [
+    { id: "sh1", order: 1, characterIds: ["c1"], subjectIds: ["s1"], locationId: "l1", camera: "wide", firstFrame: "Mira stands beside the blue door, one hand on its handle.", action: "She stands still.", spec: { size: "medium_wide", third: "left", facing: "right", move: "static", ...a } },
+    { id: "sh2", order: 2, characterIds: opts.bChars ?? ["c1"], subjectIds: opts.bSubjects ?? ["s1"], locationId: opts.bLoc ?? "l2", camera: "close", firstFrame: "Mira beside the blue door in the snow.", action: "Snow begins to fall around her.", spec: { size: "close", third: "right", facing: "left", ...b } },
+  ],
+});
+
+describe("portal film: world_swap", () => {
+  it("B copies A's framing (size, third, facing, height, lens, headroom, angle) and gets the anchor lock", () => {
+    const l = portal({ transitionOut: "world_swap", cameraHeight: "knee", lensMm: 35 });
+    const a = resolveSpec(l, l.shots[0]!), b = resolveSpec(l, l.shots[1]!);
+    expect({ size: b.size, third: b.third, facing: b.facing, cameraHeight: b.cameraHeight, lensMm: b.lensMm, headroom: b.headroom, angle: b.angle })
+      .toEqual({ size: a.size, third: a.third, facing: a.facing, cameraHeight: "knee", lensMm: 35, headroom: a.headroom, angle: a.angle });
+    expect(b).toMatchObject({ transitionIn: "world_swap", anchorFrom: "sh1", anchorKeep: ["the blue door", "Mira"], handover: "Mira stands beside the blue door, one hand on its handle." });
+    // only B's world is its own
+    expect(b.place?.name).toBe("Snow Forest");
+    expect(a.anchorFrom).toBeUndefined();
+  });
+  it("a field the user locked on B wins (and the check reports the broken lock)", () => {
+    const l = portal({ transitionOut: "world_swap" }, { userFields: ["size"] });
+    expect(resolveSpec(l, l.shots[1]!).size).toBe("close");
+    expect(checkTransitions(l)).toEqual([expect.stringMatching(/"spec.size" is locked to close/)]);
+  });
+  it("checks: a shared anchor, another world, A's camera locked off", () => {
+    expect(checkTransitions(portal({ transitionOut: "world_swap" }))).toEqual([]);
+    expect(checkTransitions(portal({ transitionOut: "world_swap" }, {}, { bChars: [], bSubjects: [] }))).toEqual([expect.stringMatching(/share no anchor/)]);
+    expect(checkTransitions(portal({ transitionOut: "world_swap" }, {}, { bLoc: "l1" }))).toEqual([expect.stringMatching(/in the same world/)]);
+    expect(checkTransitions(portal({ transitionOut: "world_swap" }, { lightChange: "night has fallen" }, { bLoc: "l1" }))).toEqual([]);
+    expect(checkTransitions(portal({ transitionOut: "world_swap", move: "push_in" }))).toEqual([expect.stringMatching(/locked off/)]);
+  });
+  it("the repeated layout is not a composition error after a world swap", () => {
+    const l = portal({ transitionOut: "world_swap" });
+    expect(checkComposition(l)).toEqual([]);
+  });
+  it("prompts: B's keyframe keeps the door and Mira in place; both clips hold the anchor still", () => {
+    const l = portal({ transitionOut: "world_swap" });
+    const a = resolveSpec(l, l.shots[0]!), b = resolveSpec(l, l.shots[1]!);
+    expect(compileKeyframePrompt(b)).toContain("World swap: the blue door and Mira stay exactly as at the previous shot's last instant");
+    expect(compileVideoPrompt(a)).toContain("The camera does not move; at the end the blue door and Mira hold still exactly where they are in the frame");
+    expect(compileVideoPrompt(b)).toContain("The blue door and Mira start exactly where they are in the first frame");
+  });
+  it("plans without a world swap are unchanged (no anchor fields)", () => {
+    const l = portal();
+    const b = resolveSpec(l, l.shots[1]!);
+    expect(b.anchorFrom).toBeUndefined();
+    expect(b.anchorKeep).toBeUndefined();
+    expect(b.size).toBe("close");
+  });
+});
