@@ -11,7 +11,7 @@ export const CLIP_FRAMES = [0, 0.25, 0.5, 0.75, 1];
 /** What a clip's judge call needs from the graph: its frames, its keyframe's plan, the references, other shots. */
 export interface ClipJudgeContext {
   frames: Buffer[];
-  keyframe: { params: { action?: string; firstFrame?: string; people?: number } };
+  keyframe: { params: { action?: string; firstFrame?: string; people?: number; spec?: { crowd?: string } } };
   /** the keyframe's character_sheet parents: people and subjects (animals, objects) */
   sheets: { params: { description?: string; kind?: string }; image: Buffer }[];
   location?: { params: { description?: string; crowd?: boolean; life?: Life }; image: Buffer };
@@ -40,7 +40,7 @@ export function clipJudgeInput(c: ClipJudgeContext): JudgeInput {
     ...(c.sheets.length && !asksForCameraLook(`${p.firstFrame ?? ""} ${p.action ?? ""}`) ? { gaze: "nobody looks into the camera" } : {}),
     // item 4: the bodies over time, per planned person and animal (the keyframe's references + its planned people)
     // A2: a place with everyday life: passers-by (and its birds) come and go through the clip
-    clip: { ...clipPlanFor(c.sheets.map((s) => s.params), typeof p.people === "number" ? p.people : undefined, c.frames.length, lifeBackground(c.location?.params.life?.items?.length ? c.location.params.life : undefined, c.location?.params.crowd)), fractions: c.fractions ?? CLIP_FRAMES },
+    clip: { ...clipPlanFor(c.sheets.map((s) => s.params), typeof p.people === "number" ? p.people : undefined, c.frames.length, lifeBackground(c.location?.params.life?.items?.length ? c.location.params.life : undefined, c.location?.params.crowd || !!p.spec?.crowd)), fractions: c.fractions ?? CLIP_FRAMES },
     ...(c.projectId ? { projectId: c.projectId } : {}),
     ...(c.model ? { model: c.model } : {}),
   };

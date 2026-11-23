@@ -68,3 +68,26 @@ describe("A2: real-world life per place", () => {
     expect(lifeBackground(undefined)).toBeUndefined();
   });
 });
+
+describe("batch 2: the hero moves THROUGH the life (spec.crowd + action tracking)", () => {
+  const street = { name: "High Street", description: "A wet city street with shops.", interior: false };
+  it("crowd 'reacts' compiles into the keyframe, Wan and Veo prompts; 'none' or unset adds nothing", () => {
+    const l = plan(street);
+    const shots = l.shots.map((s, i) => ({ ...s, action: "She sprints between the people.", spec: i === 0 ? { crowd: "reacts" as const, move: "track_behind" as const } : { crowd: "none" as const } }));
+    const r = resolveSpec({ ...l, shots }, shots[0]!);
+    expect(r.crowd).toBe("reacts");
+    expect(r.intensity).toBe("fast");
+    expect(compileKeyframePrompt(r)).toContain("Mira moving through the people and traffic of the place; the people nearest react: one turns their head, one steps aside");
+    for (const p of [compileVideoPrompt(r), compileVeoPrompt(r)]) expect(p).toContain("Mira weaves between the people and vehicles; the background people react as Mira passes: heads turn, someone steps aside, a cyclist swerves, a car brakes; people pass close to the lens in the foreground (foreground parallax).");
+    expect(compileVeoPrompt(r)).toContain("Camera: Tracking shot: the camera tracks with the subject from close behind, keeping pace with them (running speed when they run), handheld energy, foreground people passing close to the lens.");
+    expect(compileVideoPrompt(r)).toContain("Camera: The camera follows close behind the subject, keeping pace with them, handheld energy");
+    const none = resolveSpec({ ...l, shots }, shots[1]!);
+    expect(none).not.toHaveProperty("crowd");
+    expect(compileVideoPrompt(none)).not.toMatch(/weaves between/);
+  });
+  it("crowd 'passes': people walk past close to the lens", () => {
+    const l = plan(street);
+    const shots = l.shots.map((s) => ({ ...s, spec: { crowd: "passes" as const } }));
+    expect(compileVideoPrompt(resolveSpec({ ...l, shots }, shots[0]!))).toContain("Background people walk past, some close to the lens in the foreground");
+  });
+});

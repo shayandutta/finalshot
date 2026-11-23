@@ -29,6 +29,7 @@ export interface JudgeInput {
   gaze?: string; // planned gaze (nobody looks into the camera unless asked)
   priorState?: string; // what earlier shots at this place left behind
   crowd?: boolean; // bystanders belong in the place
+  reacts?: boolean; // batch 2: the background people react to the main person (turn heads, step aside): allowed
   life?: string; // A2: the place's everyday life ("pedestrians walking past, cars passing"): background people expected
   objects?: string[]; // hero objects the shot plans, one of each ("Red Door: ..."): the judge counts them
   animalsPlanned?: number; // v16: animals the plan has in this frame; the judge counts every animal it sees
@@ -90,6 +91,7 @@ function judgeParts(input: JudgeInput) {
     priorState: input.priorState,
     crowd: input.crowd,
     life: input.life,
+    reacts: input.reacts,
     objects: input.objects,
     animalsPlanned: input.animalsPlanned,
     creatures: input.creatures,

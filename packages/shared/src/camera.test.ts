@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ShotListSchema } from "./shotList";
-import { BIG_MOVES, CAMERA_LIBRARY, CAMERA_PRESETS, cameraSplit, checkCameraMoves, checkSocial, compoundProblem, generationCamera, premiumRoute, resolveSpec, INTENSITY_WORDS, intensityOf, VEO_MOVE, WAN_CAM_MOVES, WAN_MOVE } from "./shotSpec";
+import { BIG_MOVES, CAMERA_LIBRARY, CAMERA_PRESETS, cameraSplit, checkCameraMoves, checkSocial, compoundProblem, generationCamera, premiumRoute, resolveSpec, scriptedMove, INTENSITY_WORDS, intensityOf, VEO_MOVE, WAN_CAM_MOVES, WAN_MOVE } from "./shotSpec";
 import { compileVeoPrompt, compileVideoPrompt } from "./compilePrompt";
 
 /** Part 8 kinetic camera library (constructed fixtures, no LLM). */
@@ -127,5 +127,20 @@ describe("C7: action intensity", () => {
     expect(edited.intensity).toBe("calm");
     expect(edited.sources.intensity).toBe("user");
     expect(compileVeoPrompt(edited)).toContain("Slow, gentle");
+  });
+});
+
+describe("batch 2: action tracking presets", () => {
+  it("track_behind / track_beside / track_front: Veo-made (PREMIUM engine), Wan words as the fallback, read from script words", () => {
+    for (const p of ["track_behind", "track_beside", "track_front"] as const) {
+      expect(CAMERA_LIBRARY[p].engine).toBe("PREMIUM");
+      expect(WAN_MOVE[p]).toMatch(/handheld energy, people passing close to the lens/);
+      expect(VEO_MOVE[p]).toMatch(/running speed when they run\), handheld energy, foreground people passing close to the lens/);
+      expect(WAN_CAM_MOVES).not.toContain(p);
+    }
+    expect(scriptedMove("The camera follows her from behind as she runs.").move).toBe("track_behind");
+    expect(scriptedMove("The camera leads in front of him as he pushes through.").move).toBe("track_front");
+    expect(scriptedMove("Tracking beside her as she runs.").move).toBe("track_beside");
+    expect(scriptedMove("A tracking shot alongside her.").move).toBe("tracking");
   });
 });

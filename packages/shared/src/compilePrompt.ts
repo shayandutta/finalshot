@@ -112,6 +112,20 @@ export const REALISM_BLOCK = [
   "A 35mm film still: natural film grain, true colours, no colour filter, no glow, no painterly or CGI look",
 ];
 
+/**
+ * Batch 2: what the background people do around the main person (spec.crowd). passes = people walk past, some close to
+ * the lens (foreground parallax); reacts = the main person moves THROUGH them and they react (an action-movie shot).
+ */
+export function crowdLine(spec: Pick<ResolvedSpec, "crowd" | "wardrobe" | "subjects">, video: boolean): string | undefined {
+  if (!spec.crowd) return undefined;
+  const subject = who(spec as ResolvedSpec) || "the main person";
+  if (spec.crowd === "passes") return video ? "Background people walk past, some close to the lens in the foreground, soft and blurred, sliding across the frame (foreground parallax)"
+    : "A passer-by close to the lens in the foreground, soft and out of focus, other people walking past behind";
+  return video
+    ? `${subject} weaves between the people and vehicles; the background people react as ${subject} passes: heads turn, someone steps aside, a cyclist swerves, a car brakes; people pass close to the lens in the foreground (foreground parallax)`
+    : `${subject} moving through the people and traffic of the place; the people nearest react: one turns their head, one steps aside; a passer-by close to the lens in the foreground, soft and out of focus`;
+}
+
 /** A2: the place's life (or the older plans' crowd line) after its description. */
 function placeLifeText(p: NonNullable<ResolvedSpec["place"]>): string {
   if (p.life) return `. ${lifeLine(p.life)}`;
@@ -137,6 +151,7 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     ...(spec.transitionIn === "match_cut" && spec.handover ? [`Match cut: the same pose, outline and position in the frame as the previous shot's last instant (${trim(spec.handover)}), here in this new place`] : []),
     ...(spec.transitionIn === "push_through" && spec.handover ? [`The frame opens very close on the same kind of thing the previous shot pushed into (${trim(spec.handover)}), the scene beyond it`] : []),
     ...scripted,
+    ...(crowdLine(spec, false) ? [crowdLine(spec, false)!] : []),
     ...(spec.emotion ? [`Expression: ${spec.emotion}, clearly visible on the face`] : []),
     ...(spec.mood && spec.mood !== spec.emotion ? [`Mood: ${spec.mood}`] : []),
     ...(gaze ? [gaze] : []),
@@ -190,6 +205,7 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
     `${spec.people || spec.subjects.length ? "Around them" : "In the scene"}: ${environmentMotions(spec).join("; ")}`,
     // A2: the place's everyday life moves in the background (people walking past, cars passing)
     ...(spec.place?.life ? [lifeMotion(spec.place.life)] : []),
+    ...(crowdLine(spec, true) ? [crowdLine(spec, true)!] : []),
     ...(gaze ? [gaze] : []),
     ...spec.wardrobe.map((w) => `${w.name} wears exactly: ${trim(w.outfit)}${w.state ? `; ${trim(w.state)} throughout` : ""}`),
     ...(spec.held ?? []).map((o) => `The ${o} stays in the hand that holds it`),
@@ -231,6 +247,7 @@ export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}
     ...(spec.held ?? []).map((o) => `The ${o} stays in the hand that holds it`),
     // A2: the place's everyday life keeps moving behind the action
     ...(spec.place?.life ? [lifeMotion(spec.place.life)] : []),
+    ...(crowdLine(spec, true) ? [crowdLine(spec, true)!] : []),
     ...(spec.light ? [`Light: ${trim(spec.light)}`] : []),
     ...(spec.lightChange ? [`The light changes only gently: ${trim(spec.lightChange)}`] : []),
     ...(spec.mood ? [`Mood: ${trim(spec.mood)}`] : []),

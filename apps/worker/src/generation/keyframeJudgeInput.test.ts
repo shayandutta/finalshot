@@ -162,3 +162,13 @@ describe("A2 (batch 2): a place with everyday life", () => {
     expect(input.life).toBeUndefined();
   });
 });
+
+describe("batch 2: background people react to the hero", () => {
+  it("spec.crowd 'reacts' makes reacting background people allowed (crowd + reacts in the judge input)", () => {
+    const spec = { crowd: "reacts", wardrobe: [], actionStart: "she runs", negatives: [] } as unknown as NonNullable<Parameters<typeof keyframeJudgeInput>[0]["params"]["spec"]>;
+    const { input, gateOpts } = keyframeJudgeInput({ image: img, params: { action: "she runs through the market", camera: "wide", people: 1, spec }, sheets: [maeve] });
+    expect(input.reacts).toBe(true);
+    expect(input.crowd).toBe(true);
+    expect(gateOpts.crowd).toBe(true);
+  });
+});

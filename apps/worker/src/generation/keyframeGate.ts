@@ -71,7 +71,9 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
   // public place (a street, a market, a bus) unless the shot or place says alone / empty
   // A2 (batch 2): a place with everyday life (its plate and prompt show passers-by and traffic) always expects them
   const life = location?.params.life?.items?.length ? location.params.life : params.spec?.place?.life;
-  const crowd = !!life || !!location?.params.crowd || (!!location && isPublicPlace(`${String(location.params.name ?? "")} ${text(location.params)}`) && !saysAlone(`${text(location.params)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
+  // batch 2: background people that pass or react to the main person (spec.crowd) are planned too
+  const reacts = params.spec?.crowd === "reacts";
+  const crowd = !!life || !!params.spec?.crowd || !!location?.params.crowd || (!!location && isPublicPlace(`${String(location.params.name ?? "")} ${text(location.params)}`) && !saysAlone(`${text(location.params)} ${params.action ?? ""} ${params.firstFrame ?? ""}`));
   const planText = [params.firstFrame, params.action, params.framingText].filter(Boolean).join(" ");
   const interior = location?.params.interior;
   // judge v14 (Phase 3 review): the hero objects the shot plans are counted like people (anywhere-door: two red doors)
@@ -111,6 +113,7 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     ...(params.emotion ? { emotion: params.emotion } : {}),
     ...(crowd ? { crowd: true } : {}),
     ...(life ? { life: life.items.join(", ") } : {}),
+    ...(reacts ? { reacts: true } : {}),
     // close/medium shots of people: no wide-angle distortion or low-angle close face (Ridge at Dawn s3)
     ...(planned > 0 && ["close", "medium", "over_shoulder"].includes(String(params.camera)) ? { lens: true } : {}),
     // A3 notes: nobody looks into the camera unless the shot asks; props keep their state
