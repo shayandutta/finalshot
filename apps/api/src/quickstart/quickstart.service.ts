@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
+import { anchorLockedPairs, bridgeEngine, bridgePrompt, morphBridges, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -201,6 +201,51 @@ async function syncContinuityEdges(tx: Tx, projectId: string, shots: ShotList["s
   for (const w of want) if (!existing.some((e) => e.fromNodeId === w.from.id && e.toNodeId === w.to.id)) await connectIn(tx, projectId, w.from, w.to);
 }
 
+/**
+ * Portal film (world_swap): the shot after a world swap gets the edge previous shot_keyframe -> its shot_keyframe, so
+ * its keyframe is made after that one and EDITS it (the anchor object + person stay exactly in place; worker
+ * generation/anchorLock.ts). Plan-derived, never a param: only that shot's keyframe (and what follows from it) gets a
+ * new hash. Stale edges go first, so a reordered plan can never form a cycle.
+ */
+async function syncAnchorEdges(tx: Tx, projectId: string, shots: ShotList["shots"], keyframes: { id: string; type: string }[]) {
+  const at = new Map(shots.map((s, i) => [s.id, i]));
+  const want = anchorLockedPairs(shots).map((p) => ({ from: keyframes[at.get(p.from)!]!, to: keyframes[at.get(p.to)!]! }));
+  const existing = await tx.edge.findMany({ where: { projectId, from: { type: "shot_keyframe" }, to: { type: "shot_keyframe" } } });
+  const stale = existing.filter((e) => !want.some((w) => w.from.id === e.fromNodeId && w.to.id === e.toNodeId));
+  if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale.map((e) => e.id) } } });
+  for (const w of want) if (!existing.some((e) => e.fromNodeId === w.from.id && e.toNodeId === w.to.id)) await connectIn(tx, projectId, w.from, w.to);
+}
+
+/** A bridge clip node (params.bridge): a shot_video made from A's video + B's keyframe, never a shot of its own. */
+const isBridgeNode = (n: { params: unknown }) => !!(n.params as { bridge?: unknown } | null)?.bridge;
+
+/**
+ * Part 3 morph + portal film item 3: every morph / world swap gets a bridge clip node when bridges are on
+ * (bridgeEngine: PREMIUM_VIDEO=all -> Veo first + last frame, MORPH_BRIDGES=1 -> Wan FLF): a shot_video with
+ * params.bridge {from, to, kind}, its parents A's shot_video (last frame) + B's shot_keyframe (first frame), an optional
+ * input of the film (a failed bridge never blocks it: the edit cuts hard). planKey "<from>><to>". Bridges no longer
+ * planned (or bridges off) are removed.
+ */
+async function syncBridges(tx: Tx, projectId: string, list: ShotList, keyframes: Map<string, { id: string; type: string }>, videos: Map<string, { id: string; type: string }>, film: { id: string; type: string }, on: boolean) {
+  const want = on ? morphBridges(list) : [];
+  const existing = (await tx.node.findMany({ where: { projectId, type: "shot_video" } })).filter(isBridgeNode);
+  const keyOf = (b: { from: string; to: string }) => `${b.from}>${b.to}`;
+  await tx.node.deleteMany({ where: { id: { in: existing.filter((n) => !want.some((w) => keyOf(w) === n.planKey)).map((n) => n.id) } } });
+  for (const w of want) {
+    const from = videos.get(w.from), to = keyframes.get(w.to);
+    if (!from || !to) continue;
+    const params = { motionPrompt: bridgePrompt(list, w.from, w.to, w.kind), bridgePrompt: bridgePrompt(list, w.from, w.to, w.kind), bridge: { from: w.from, to: w.to, kind: w.kind }, durationSec: Math.max(1, Math.round(w.sec)) };
+    let node: { id: string; type: string } | undefined = existing.find((n) => n.planKey === keyOf(w));
+    if (node) await setParams(tx, node as NodeRow, params);
+    else node = await createNodeIn(tx, projectId, "shot_video", params, undefined, keyOf(w));
+    const into = await tx.edge.findMany({ where: { toNodeId: node.id } });
+    const stale = into.filter((e) => e.fromNodeId !== from.id && e.fromNodeId !== to.id);
+    if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale.map((e) => e.id) } } });
+    for (const p of [to, from]) if (!into.some((e) => e.fromNodeId === p.id)) await connectIn(tx, projectId, p, node);
+    if (!(await tx.edge.findFirst({ where: { fromNodeId: node.id, toNodeId: film.id } }))) await connectIn(tx, projectId, node, film);
+  }
+}
+
 async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
   const nodes = await tx.node.findMany({ where: { projectId }, orderBy: { createdAt: "asc" } });
   const edges = await tx.edge.findMany({ where: { projectId } });
@@ -243,7 +288,7 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
   // position among the shots that have no id match
   let film: { id: string; type: string } | undefined = of("final_film")[0];
   const order = ((film && (nodes.find((n) => n.id === film!.id)!.params as { shotOrder?: string[] }).shotOrder) ?? []).filter((id) => nodes.some((n) => n.id === id));
-  const videosInOrder = [...order.map((id) => nodes.find((n) => n.id === id)!), ...of("shot_video").filter((v) => !order.includes(v.id))];
+  const videosInOrder = [...order.map((id) => nodes.find((n) => n.id === id)!), ...of("shot_video").filter((v) => !order.includes(v.id) && !isBridgeNode(v))];
   const pairs = videosInOrder.map((video) => ({ video, keyframe: nodes.find((n) => n.type === "shot_keyframe" && edges.some((e) => e.fromNodeId === n.id && e.toNodeId === video.id)) }));
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
   const claimed = new Set<string>();
@@ -283,6 +328,7 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     keyframes.push(kf);
   }
   await syncContinuityEdges(tx, projectId, shots, keyframes, videos, continuityLastFrameOn(process.env));
+  await syncAnchorEdges(tx, projectId, shots, keyframes);
   // shots the new plan dropped
   await remove(pairs.filter((p) => !claimed.has(p.video.id)).flatMap((p) => [p.video.id, ...(p.keyframe ? [p.keyframe.id] : [])]));
 
@@ -290,5 +336,6 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
   else await setParams(tx, nodes.find((n) => n.id === film!.id)!, { shotOrder: videos.map((v) => v.id), onlyOrdered: false });
   const intoFilm = await tx.edge.findMany({ where: { toNodeId: film.id } });
   for (const v of videos) if (!intoFilm.some((e) => e.fromNodeId === v.id)) await connectIn(tx, projectId, v, film);
+  await syncBridges(tx, projectId, list, new Map(shots.map((s, i) => [s.id, keyframes[i]!])), new Map(shots.map((s, i) => [s.id, videos[i]!])), film, !!bridgeEngine(process.env));
   await tx.project.update({ where: { id: projectId }, data: { title: list.title } });
 }

@@ -44,6 +44,8 @@ export interface JudgeInput {
   heldObjects?: string[]; // v19: a hand visibly holds each (soft first try, hard after)
   wardrobeState?: string[]; // v19: "Name: hood up, glasses on" per person (soft first try, hard after)
   identityLock?: string[]; // v24 (B3): main people to compare with their character sheets (a different person = hard)
+  anchorShot?: Buffer; // v25 (portal film): the keyframe this one was edited from (the shot before a world swap)
+  anchorLock?: string; // v25: what keeps the anchor shot's position, size, pose and clothes (soft first try, hard after)
 }
 
 /**
@@ -71,7 +73,7 @@ export const JUDGE_FRAMES = [0.02, 0.33, 0.66, 0.98];
 /** The images of one judge request, in prompt order, and its prompt input. */
 function judgeParts(input: JudgeInput) {
   const others = (input.otherShots ?? []).slice(0, 2);
-  const images = [...input.sheets, ...(input.location ? [input.location] : []), ...others, ...(input.previousShot ? [input.previousShot] : []), ...input.frames];
+  const images = [...input.sheets, ...(input.location ? [input.location] : []), ...others, ...(input.previousShot ? [input.previousShot] : []), ...(input.anchorShot ? [input.anchorShot] : []), ...input.frames];
   const prompt = {
     characters: input.characters.map((description) => ({ description })),
     location: input.location ? { description: input.locationText ?? "" } : undefined,
@@ -107,6 +109,8 @@ function judgeParts(input: JudgeInput) {
     heldObjects: input.heldObjects,
     wardrobeState: input.wardrobeState,
     identityLock: input.identityLock,
+    anchorShot: !!input.anchorShot,
+    anchorLock: input.anchorLock,
   };
   return { images, prompt };
 }

@@ -15,6 +15,7 @@ import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candid
 import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
 import { previousShotLastFrame, type LastFrame } from "./lastFrame";
+import { anchorParent } from "./anchorLock";
 import { outputKey, projectHashes, transferKeys } from "@frameloop/db";
 import { env } from "../env";
 import { pauseForNetwork } from "../network";
@@ -100,7 +101,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
 
   // reference images: character references first, then location, then keyframe (adapters may cap the count)
   const rank = { character_sheet: 0, location_ref: 1, shot_keyframe: 2 } as Record<string, number>;
-  const refNodes = parents.filter((p) => p.outputKey?.endsWith(".png")).sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9));
+  // portal film: a keyframe's own shot_keyframe parent is the anchor it edits (Image 1), never a plain reference
+  const anchorNode = anchorParent(job.node.type, parents);
+  const refNodes = parents.filter((p) => p.outputKey?.endsWith(".png") && !(job.node.type === "shot_keyframe" && p.type === "shot_keyframe")).sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9));
   const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
   // stills at >= 1024px (imageSizeFor), clips at the film size (sizeFor)
   const size = adapter.capabilities.kind === "video" ? videoSizeFor(project?.aspect, job.node.modelId) : imageSizeFor(project?.aspect, job.node.type);
@@ -134,11 +137,13 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const extra = await Promise.all(assetKeys.map(async (k) => toPng(await deps.storage.get(k))));
     // order matters: the prompt's "Image N" lines follow it (identity photo first, style photo last)
     const own = np.referenceAssetKey ? [extra[0]!, ...parentImages, ...extra.slice(1)] : [...parentImages, ...extra];
-    // the previous shot's last frame goes first (Image 1), so an adapter's reference cap never drops it
-    const images = lastFrame ? [lastFrame.png, ...own] : own;
+    // the previous shot's last frame goes first (Image 1), so an adapter's reference cap never drops it; the same for
+    // the anchor keyframe this one edits (portal film)
+    const anchorPng = !lastFrame && anchorNode ? await deps.storage.get(anchorNode.outputKey!) : undefined;
+    const images = lastFrame ? [lastFrame.png, ...own] : anchorPng ? [anchorPng, ...own] : own;
     // a failed location image still gives its description (text only, no "Image N" line)
     const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
-    const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(lastFrame ? { lastFrame: true } : {}) });
+    const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
     return useCam && camRoute.route === "wancam" ? { ...built, params: { ...built.params, wanCamMove: camRoute.move } } : built;
   };
@@ -148,7 +153,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const referenceAssetKeys = [...assetKeys, ...uploadedParents];
     const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
     const lf = lastFrameMemo ? await lastFrameMemo : undefined;
-    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...adapter.describeRequest?.(input), ...extra };
+    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...(bridge && adapter.describeFirstLastFrame ? { bridge: { ...bridge, ...adapter.describeFirstLastFrame({ ...input, first: Buffer.alloc(0), last: Buffer.alloc(0) }) } } : adapter.describeRequest?.(input)), ...extra };
     // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
     // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log
     const spec = (input.params as { spec?: ResolvedSpec } | undefined)?.spec;
@@ -184,7 +189,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       return generateOn(input, extra);
     }
   };
-  const bridge = job.node.type === "shot_video" ? (job.node.params as { bridge?: { from: string; to: string } }).bridge : undefined;
+  const bridge = job.node.type === "shot_video" ? (job.node.params as { bridge?: { from: string; to: string; kind?: string } }).bridge : undefined;
   const submitBridge = async (input: Awaited<ReturnType<typeof buildInput>>) => {
     if (!adapter.submitFirstLastFrame) throw new PermanentError(`morph bridge ${bridge!.from} -> ${bridge!.to}: ${adapter.id} has no first-last-frame (the edit cuts hard instead)`);
     const fromVideo = allParents.find((p) => p.type === "shot_video" && p.outputKey);
@@ -457,7 +462,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const reentry = job.request as { clipRetake?: unknown; bestOfTake?: unknown } | null;
   const clipPath = job.node.type === "shot_video" && adapter.capabilities.kind === "video" && job.node.modelId !== STILL_MODEL_ID && !reentry?.clipRetake && !reentry?.bestOfTake;
   if (clipPath && !bridge && bestOfShot(process.env, (job.node.params as { spec?: ResolvedSpec }).spec)) out = await bestOfClips(out);
-  else if (clipPath && clipRetakeOn(process.env)) out = await clipRetake(out);
+  else if (clipPath && !bridge && clipRetakeOn(process.env)) out = await clipRetake(out); // a bridge has no plan to check against
   }
 
   const { status, bytes } = out;

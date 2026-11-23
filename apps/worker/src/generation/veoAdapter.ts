@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { NetworkDownError, PermanentError, TransientError, type GenInput, type ProviderAdapter, type ProviderStatus } from "@frameloop/providers";
+import { NetworkDownError, PermanentError, TransientError, type FirstLastFrameInput, type GenInput, type ProviderAdapter, type ProviderStatus } from "@frameloop/providers";
 import { appendVeoSpend, createVeoApi, heroTier, ledgerPath, type HeroTier, premiumVideoMode, VEO_MODEL_ID, VeoClient, VeoError, veoAspect, veoDurationSec, veoVertexFromEnv, vertexCap, vertexSpentUsd } from "@frameloop/llm";
 import { CANCELLED_BY_USER, compileNegative, compileVeoPrompt, withRetakeNote, type ResolvedSpec } from "@frameloop/shared";
 
@@ -56,13 +56,36 @@ export class VeoAdapter implements ProviderAdapter {
     }
   }
 
+  /**
+   * Portal film item 3: a bridge clip on Veo 3.1 first + last frame (PREMIUM_VIDEO=all): starts on A's last frame,
+   * ends on B's keyframe (config.lastFrame). Veo makes 4 s (its shortest); the editor keeps up to 4 s of a world swap,
+   * 2 s of a morph. The "flf" marker rides in the job id so the ledger line says it was a bridge.
+   */
+  async submitFirstLastFrame(input: FirstLastFrameInput): Promise<{ providerJobId: string }> {
+    const durationSec = veoDurationSec(input.durationSec);
+    const aspect = veoAspect(input.width, input.height);
+    try {
+      const name = await this.client.submit({ image: input.first, lastFrame: input.last, prompt: input.prompt, durationSec, aspectRatio: aspect.aspectRatio, seed: input.seed });
+      return { providerJobId: `veo:${durationSec}:flf:${name}` };
+    } catch (err) {
+      throw providerError(err);
+    }
+  }
+
+  /** What a bridge request sends (for the job record): first + last frame, the prompt, 4 s, its estimate. */
+  describeFirstLastFrame(input: FirstLastFrameInput): Record<string, unknown> {
+    const durationSec = veoDurationSec(input.durationSec);
+    const t = this.client.tierModel("fast");
+    return { premiumBridge: { provider: "vertex", veoModel: t.model, firstAndLastFrame: true, durationSec, aspectRatio: veoAspect(input.width, input.height).aspectRatio, resolution: t.resolution, veoPrompt: input.prompt, estimateUsd: this.client.estimateUsd(durationSec) } };
+  }
+
   async getStatus(providerJobId: string): Promise<ProviderStatus> {
-    const m = /^veo:(\d+):(?:(full1080|full):)?(.+)$/.exec(providerJobId);
+    const m = /^veo:(\d+):(?:(full1080|full):)?(?:(flf):)?(.+)$/.exec(providerJobId);
     if (!m) throw new PermanentError(`not a Veo job id: ${providerJobId}`);
-    const name = m[3]!;
+    const name = m[4]!;
     let r;
     try {
-      r = await this.client.poll(name, Number(m[1]), (m[2] as HeroTier | undefined) ?? "fast");
+      r = await this.client.poll(name, Number(m[1]), (m[2] as HeroTier | undefined) ?? "fast", m[3] ? "first+last frame bridge" : undefined);
     } catch (err) {
       throw providerError(err);
     }
@@ -109,19 +132,20 @@ export function veoAdapterFromEnv(env: Record<string, string | undefined> = proc
 /**
  * Which engine makes this shot video. `scope` is the worker's Veo adapter scope (undefined = no adapter):
  * "hero" = only the film's ONE hero close-up (the resolved spec's hero flag, Part 2); "all" = every shot video (A1).
- * Only in place of a Wan/Modal clip, never for a morph bridge (Wan first-last-frame). A job that already fell back to
+ * Only in place of a Wan/Modal clip; a bridge (morph / world swap) goes to Veo first + last frame with "all" only (else
+ * Wan first-last-frame). A job that already fell back to
  * Wan stays on Wan; a job that already submitted to Veo polls Veo. CLIP_RETAKE and "Retake clip" use the same route.
  */
 export function premiumVideoRoute(job: { node: { type: string; modelId: string; params: unknown }; providerJobId?: string | null; request?: unknown }, scope: "all" | "hero" | undefined): { route: "veo" } | { route: "wan"; reason?: string } {
   if (job.node.type !== "shot_video") return { route: "wan" };
   const params = job.node.params as { spec?: { hero?: boolean }; bridge?: unknown };
+  if (params.bridge && scope !== "all") return { route: "wan", reason: "a bridge goes to Veo only with PREMIUM_VIDEO=all: Wan first-last-frame" };
   if (scope !== "all" && !params.spec?.hero) return { route: "wan" };
   if (job.providerJobId?.startsWith("veo:")) return { route: "veo" };
   const req = job.request as { veoFallback?: unknown } | null | undefined;
   if (req?.veoFallback) return { route: "wan", reason: "Veo failed earlier on this shot: Wan" };
   if (job.providerJobId) return { route: "wan", reason: "a Wan job is already running for this shot" };
   if (!scope) return { route: "wan", reason: "Veo off (PREMIUM_VIDEO=all|hero and GEMINI_BACKEND=vertex needed)" };
-  if (params.bridge) return { route: "wan", reason: "a morph bridge is never a Veo clip" };
   if (!job.node.modelId.startsWith("modal:")) return { route: "wan", reason: `the shot's engine (${job.node.modelId}) is not Wan` };
   return { route: "veo" };
 }

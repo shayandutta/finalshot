@@ -52,6 +52,59 @@ export function compositionLine(spec: ResolvedSpec): string {
   return `Composition: ${SIZE_WORDS[spec.size]}, ${ANGLE_WORDS[spec.angle]}, the camera at ${HEIGHT_WORDS[spec.cameraHeight]}${placement}`.replace(/;\s*$/, "") + (layout ? `; ${layout}` : "");
 }
 
+/** Portal film: the keep list split into the props (stay exactly) and the people (a turn reveal turns them). */
+function splitKeep(spec: ResolvedSpec): { props: string[]; people: string[] } {
+  const names = new Set(spec.wardrobe.map((w) => w.name));
+  const keep = spec.anchorKeep ?? [];
+  return { props: keep.filter((k) => !names.has(k)), people: keep.filter((k) => names.has(k)) };
+}
+/** "the door and Mira" (and-joined). */
+const listAnd = (xs: string[]) => { const t = xs.map(trim).filter(Boolean); return t.length < 2 ? (t[0] ?? "") : `${t.slice(0, -1).join(", ")} and ${t[t.length - 1]}`; };
+/** Portal film: what holds still across a world swap (the next shot's keep list, else this shot's props + people). */
+const anchored = (spec: ResolvedSpec) => listAnd(spec.anchorKeep?.length ? spec.anchorKeep : [...spec.subjects.map((x) => x.name), ...spec.wardrobe.map((w) => w.name)]) || "the subject";
+
+/**
+ * Portal film (world_swap): the keyframe line of the shot after a world swap (its keyframe is made by editing the
+ * previous shot's keyframe; this line also stands alone when the edit has no image). Pure.
+ */
+export function worldSwapLine(spec: ResolvedSpec): string | undefined {
+  if (!spec.anchorFrom) return undefined;
+  if (spec.transitionIn === "turn_reveal") {
+    const { props, people } = splitKeep(spec);
+    return `Turn reveal: ${listAnd(people) || "the person"} has just turned around${spec.handover ? ` (${trim(spec.handover)})` : ""}, now ${FACING_WORDS[spec.facing]}, at the same position in the frame and the same size, in the same clothes${props.length ? `; ${listAnd(props)} stay exactly as at the previous shot's last instant` : ""}; the world around them has changed: this place, its light and its life`;
+  }
+  return `World swap: ${anchored(spec)} stay exactly as at the previous shot's last instant${spec.handover ? ` (${trim(spec.handover)})` : ""}: the same position in the frame, the same size, pose and clothes, the light falling on them from the same direction; only the world around them is new: this place, its light and its life`;
+}
+
+/**
+ * Portal film: the "Image N" line for the anchor-locked keyframe (the shot after a world swap is made by EDITING the
+ * previous shot's keyframe, sent as Image N): what stays exactly as it is, and the new world that replaces the rest. Pure.
+ */
+export function anchorEditLine(n: number, spec: ResolvedSpec): string {
+  const p = spec.place;
+  const world = [
+    p ? `${p.name}: ${trim(p.description)}${placeLifeText(p)}` : "",
+    spec.light ? `the light: ${trim(spec.light)}` : "",
+    spec.lightChange ? `by now: ${trim(spec.lightChange)}` : "",
+    ...(spec.surreal ?? []).map((x) => trim(surrealLine(x))),
+  ].map(trim).filter(Boolean).join("; ");
+  if (spec.transitionIn === "turn_reveal") {
+    const { props, people } = splitKeep(spec);
+    const who = listAnd(people) || "the person";
+    return `Image ${n} is the previous shot's frame: ${props.length ? `keep ${listAnd(props)} exactly as in Image ${n} — same position, size, light direction on it — ` : ""}keep ${who} at the same position and size in the same clothes, now turned around, ${FACING_WORDS[spec.facing]} — and replace everything else with: ${world || "this shot's place"}`;
+  }
+  return `Image ${n} is the previous shot's frame: keep ${anchored(spec)} exactly as in Image ${n} — same position, size, pose, clothes, light direction on them — and replace everything else with: ${world || "this shot's place"}`;
+}
+
+/** Portal film: the video line on either side of a world swap (the camera locked off, the anchor holding still). Pure. */
+export function worldSwapMotion(spec: ResolvedSpec): string[] {
+  return [
+    ...(spec.transitionOut === "world_swap" ? [`The camera does not move; at the end ${anchored(spec)} hold still exactly where they are in the frame`] : []),
+    ...(spec.transitionOut === "turn_reveal" ? [`The camera does not move; ${who(spec) || "the person"} turns around in place, without stepping away`] : []),
+    ...(spec.anchorFrom ? [`${anchored(spec)} start exactly where they are in the first frame`.replace(/^./, (c) => c.toUpperCase())] : []),
+  ];
+}
+
 /** Part 2 item 7: the hero close-up's look (85 mm, shallow depth of field, light motivated by a real source in the scene). */
 export function heroLine(spec: ResolvedSpec): string {
   const source = spec.light ? `the light motivated by the scene's own light (${trim(spec.light)})` : "the light motivated by a real source in the scene, falling softly across the face";
@@ -151,6 +204,7 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     // Part 3: a match cut starts in the previous shot's end pose and shape (another world); a push-through emerges
     ...(spec.transitionIn === "match_cut" && spec.handover ? [`Match cut: the same pose, outline and position in the frame as the previous shot's last instant (${trim(spec.handover)}), here in this new place`] : []),
     ...(spec.transitionIn === "push_through" && spec.handover ? [`The frame opens very close on the same kind of thing the previous shot pushed into (${trim(spec.handover)}), the scene beyond it`] : []),
+    ...(worldSwapLine(spec) ? [worldSwapLine(spec)!] : []),
     ...scripted,
     // G: what is behind the subject in this shot (another side of the place than the shot before)
     ...(spec.background ? [`Behind ${who(spec) || "the subject"}: ${trim(spec.background)}`] : []),
@@ -203,6 +257,7 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
   const parts = [
     `Camera: ${trim(camera)}`,
     ...through,
+    ...worldSwapMotion(spec),
     ...(spec.framingText ? [`Framing: ${spec.framingText}`] : []),
     frame.charAt(0).toUpperCase() + frame.slice(1),
     trim(x.action ?? spec.action),
@@ -251,6 +306,7 @@ export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}
   const parts = [
     "Cinematic live-action shot that starts exactly on the given image and keeps every face, hairstyle, outfit and object exactly as in it",
     `Camera: ${trim(camera)}`,
+    ...worldSwapMotion(spec),
     ...(action ? [`Action: ${action}`] : []),
     ...(spec.actionLater && !action.toLowerCase().includes(trim(spec.actionLater).toLowerCase()) ? [`Then: ${trim(spec.actionLater)}`] : []),
     ...(spec.actionEnd ? [`It ends with: ${trim(spec.actionEnd)}`] : []),

@@ -6,6 +6,7 @@ import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
 import { dominantHueShare } from "../media/hue";
 import { compositionSimilarity, DUPLICATE_COMPOSITION } from "../media/frames";
+import { anchorParent } from "./anchorLock";
 
 /**
  * Every judge model is out (flash, flash-lite, then the Claude judge's daily cap): the job PAUSES with
@@ -52,6 +53,8 @@ export interface KeyframeJudgeContext {
   sheets: { params: { description?: string; kind?: string }; image?: Buffer }[];
   location?: { params: { description?: string; name?: string; interior?: boolean; crowd?: boolean; light?: string; life?: Life; extras?: string[] }; image?: Buffer };
   previous?: Buffer; // the shot just before, at the same place
+  /** portal film: the keyframe this one was edited from (the shot before a world swap) */
+  anchor?: Buffer;
   priorState?: string;
   model?: string;
   projectId?: string;
@@ -114,6 +117,8 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     interior,
     accessories: params.accessories,
     ...(c.previous ? { previousShot: c.previous } : {}),
+    // portal film (judge v25): the anchor object + person keep the anchor shot's position, size, pose and clothes
+    ...(c.anchor && spec?.anchorFrom ? { anchorShot: c.anchor, anchorLock: anchorLockText(spec) } : {}),
     ...(params.emotion ? { emotion: params.emotion } : {}),
     ...(crowd ? { crowd: true } : {}),
     ...(life ? { life: life.items.join(", ") } : {}),
@@ -138,6 +143,18 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
   return { input, planned, crowd, ...(interior !== undefined ? { interior } : {}), gateOpts, count };
 }
 
+/** Portal film: what the anchorLock check compares with the anchor shot. Pure. */
+export function anchorLockText(spec: Pick<ResolvedSpec, "anchorKeep" | "transitionIn" | "wardrobe" | "facing">): string {
+  const keep = spec.anchorKeep?.length ? spec.anchorKeep : ["the main subjects"];
+  if (spec.transitionIn === "turn_reveal") {
+    // a turn reveal: the person has TURNED AROUND (pose differs on purpose); position, size and clothes still hold
+    const people = new Set(spec.wardrobe.map((w) => w.name));
+    const props = keep.filter((k) => !people.has(k)), who = keep.filter((k) => people.has(k));
+    return [props.length ? `${props.join("; ")}: the same position in the frame and size as in the ANCHOR SHOT` : "", who.length ? `${who.join("; ")}: the same position in the frame, size and clothes as in the ANCHOR SHOT, but THEY TURNED AROUND (now ${spec.facing.replace("_", "-")})` : ""].filter(Boolean).join(" | ") + "; only the world around them is new";
+  }
+  return `${keep.join("; ")}: the same position in the frame, size, pose and clothes as in the ANCHOR SHOT; only the world around them is new`;
+}
+
 /**
  * Part 2 item 4: the start state the keyframe must show, when the shot has a change (its script's later words, an end
  * state, or a hero object in a state other than its reference's). Pure.
@@ -157,6 +174,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   const sheets = args.parents.filter((p) => p.type === "character_sheet");
   const location = args.parents.find((p) => p.type === "location_ref");
   const get = (n: Node) => deps.storage.get(n.outputKey!);
+  const anchorNode = anchorParent(args.node.type, args.parents);
   const project = await deps.prisma.project.findUnique({ where: { id: args.projectId }, select: { judgeModel: true } });
   const { input, planned, gateOpts, count } = keyframeJudgeInput({
     image: args.image,
@@ -164,6 +182,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
     sheets: await Promise.all(sheets.map(async (n) => ({ params: n.params as KeyframeJudgeContext["sheets"][number]["params"], ...(n.outputKey ? { image: await get(n) } : {}) }))),
     ...(location ? { location: { params: location.params as NonNullable<KeyframeJudgeContext["location"]>["params"], ...(location.outputKey ? { image: await get(location) } : {}) } } : {}),
     previous: await previousShotImage(deps, args.node),
+    ...(anchorNode ? { anchor: await get(anchorNode) } : {}),
     priorState: await priorStateFor(deps, args.node),
     model: project?.judgeModel ?? undefined,
     projectId: args.projectId,
@@ -195,7 +214,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   const prevComp = await previousComposition(deps, args.node);
   if (sameComposition(verdict.composition, prevComp)) problems.push(`composition doesn't match the plan: it repeats the previous shot (subject ${prevComp!.subject} third, facing ${prevComp!.facing}, ${prevComp!.size}, ${prevComp!.height} camera): move the subject, change the size or the angle`);
   // R3 distinctness (programmatic): never the same picture as another shot of this film
-  const duplicateOf = await duplicateOfOther(deps, args.node, args.image);
+  const duplicateOf = await duplicateOfOther(deps, args.node, args.image, anchorNode?.id);
   if (duplicateOf) problems.push(`the same picture as another shot (composition ${duplicateOf.similarity.toFixed(2)}): change size, angle or placement`);
   const r = result(problems, planned, verdict, await hueWarnings(args.image));
   logJudged(deps, args, "keyframe", r);
@@ -281,8 +300,9 @@ async function previousShotImage(deps: Deps, node: Node): Promise<Buffer | undef
   return key ? deps.storage.get(key).catch(() => undefined) : undefined;
 }
 
-async function duplicateOfOther(deps: Deps, node: Node, image: Buffer): Promise<{ nodeId: string; similarity: number } | undefined> {
-  const others = await deps.prisma.node.findMany({ where: { projectId: node.projectId, type: "shot_keyframe", status: "succeeded", outputKey: { not: null }, id: { not: node.id } } });
+async function duplicateOfOther(deps: Deps, node: Node, image: Buffer, anchorId?: string): Promise<{ nodeId: string; similarity: number } | undefined> {
+  // portal film: the anchor keyframe this one was edited from shares its layout on purpose (anchorLock checks it)
+  const others = await deps.prisma.node.findMany({ where: { projectId: node.projectId, type: "shot_keyframe", status: "succeeded", outputKey: { not: null }, id: { notIn: [node.id, ...(anchorId ? [anchorId] : [])] } } });
   for (const o of others) {
     const similarity = await compositionSimilarity(image, await deps.storage.get(o.outputKey!)).catch(() => 0);
     if (similarity >= DUPLICATE_COMPOSITION) return { nodeId: o.id, similarity: Math.round(similarity * 1000) / 1000 };
@@ -386,7 +406,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 export const LITE_JUDGES = new Set(["gemini-3.5-flash-lite"]);
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
-export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal) doesn't match the plan|^accessory missing|^prop missing/.test(p);
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal|anchorLock) doesn't match the plan|^accessory missing|^prop missing/.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition, subjectHeightPct, identityDrift } = v;

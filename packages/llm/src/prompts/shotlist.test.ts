@@ -6,7 +6,7 @@ import { agentPlanPrompt, SHOTLIST_PROMPT_VERSION, SHOTLIST_SYSTEM } from "./sho
 
 describe("planner prompt v14: PHASE 4 continuity rules", () => {
   it("is versioned and states the continuity fields and rules", () => {
-    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v29");
+    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v30");
     expect(SHOTLIST_SYSTEM).toMatch(/"life" \(optional/);
     expect(SHOTLIST_SYSTEM).toMatch(/Never invent emptiness/);
     expect(SHOTLIST_SYSTEM).toMatch(/three-quarter view or profile/);
@@ -71,5 +71,13 @@ describe("planner v29 (batch 2, G): place fingerprints + places used before", ()
     const p = agentPlanPrompt({ text: "a chase", durationSec: 20, aspect: "16:9", references: [], avoidPlaces: ["Alfama lane: Lisbon, tram tracks"] });
     expect(p).toContain("<PLACES_USED_BEFORE>\n- Alfama lane: Lisbon, tram tracks\nMake new places visibly different from these");
     expect(agentPlanPrompt({ text: "x", durationSec: 20, aspect: "16:9", references: [], avoidPlaces: ["a"], previousPlan: { shots: [] } })).not.toContain("PLACES_USED_BEFORE");
+  });
+});
+
+describe("shotlist v30 (portal film)", () => {
+  it("explains world_swap / turn_reveal and keeps a recurring anchor object as one subject", () => {
+    expect(SHOTLIST_SYSTEM).toContain('"world_swap": the anchor object and the person stay EXACTLY where they are in the frame');
+    expect(SHOTLIST_SYSTEM).toContain('"turn_reveal": this shot ends with the person turning around');
+    expect(SHOTLIST_SYSTEM).toMatch(/A recurring anchor object that appears in different worlds .* is ONE\s+subject/);
   });
 });

@@ -97,7 +97,8 @@ describe("hero routing", () => {
     expect(premiumVideoRoute({ node: node({}, { spec: { ...spec, hero: false } }) }, "all")).toEqual({ route: "veo" });
     expect(premiumVideoRoute({ node: node({}, {}) }, "all")).toEqual({ route: "veo" });
     expect(premiumVideoRoute({ node: node({ type: "shot_keyframe" }) }, "all").route).toBe("wan");
-    expect(premiumVideoRoute({ node: node({}, { spec, bridge: { from: "s1", to: "s2" } }) }, "all").route).toBe("wan");
+    // portal film item 3: with "all" a bridge goes to Veo first + last frame (Wan FLF is the fallback)
+    expect(premiumVideoRoute({ node: node({}, { spec, bridge: { from: "s1", to: "s2" } }) }, "all").route).toBe("veo");
     expect(premiumVideoRoute({ node: node(), request: { veoFallback: { reason: "x" } } }, "all").route).toBe("wan");
     expect(premiumVideoRoute({ node: node(), providerJobId: "fc-123" }, "all").route).toBe("wan");
   });
@@ -143,5 +144,38 @@ describe("B5 hero tier", () => {
     const env = { GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/nonexistent", PREMIUM_VIDEO: "hero" };
     expect(veoAdapterFromEnv(env)?.heroTier).toBe("fast");
     expect(veoAdapterFromEnv({ ...env, HERO_TIER: "full" })?.heroTier).toBe("full");
+  });
+});
+
+describe("portal film item 3: Veo first + last frame bridges", () => {
+  const flf = { nodeType: "shot_video" as const, prompt: "The world around the blue door and Mira transforms smoothly into Snow Forest.", seed: 9, width: 1280, height: 720, durationSec: 3, refImages: [], params: { bridge: { from: "sh1", to: "sh2", kind: "world_swap" } }, first: Buffer.from("A last"), last: Buffer.from("B first") };
+  it("submits A's last frame as the image and B's keyframe as config.lastFrame, 3 s -> 4 s, the bridge prompt as it is", async () => {
+    const { adapter, sent } = fake([]);
+    const { providerJobId } = await adapter.submitFirstLastFrame(flf);
+    expect(providerJobId).toBe("veo:4:flf:projects/p/locations/us-central1/publishers/google/models/veo-3.1-fast-generate-001/operations/abc");
+    const s = sent[0]!;
+    expect(s.image.imageBytes).toBe(Buffer.from("A last").toString("base64"));
+    expect(s.config.lastFrame).toEqual({ imageBytes: Buffer.from("B first").toString("base64"), mimeType: "image/png" });
+    expect(s.prompt).toBe(flf.prompt);
+    expect(s.config).toMatchObject({ durationSeconds: 4, aspectRatio: "16:9" });
+    expect(adapter.describeFirstLastFrame(flf).premiumBridge).toMatchObject({ firstAndLastFrame: true, durationSec: 4, estimateUsd: 0.32 });
+  });
+  it("a plain clip never sends lastFrame", async () => {
+    const { adapter, sent } = fake([]);
+    await adapter.submit(input());
+    expect(sent[0]!.config.lastFrame).toBeUndefined();
+  });
+  it("poll of a bridge job: 4 s charged once, the ledger line says it was a first+last frame bridge", async () => {
+    const { adapter, lines } = fake([{ done: true, response: { generatedVideos: [{ video: { videoBytes: Buffer.from("mp4").toString("base64") } }] } }]);
+    const st = await adapter.getStatus("veo:4:flf:projects/p/operations/xyz");
+    expect(st).toMatchObject({ state: "succeeded", costUsd: 0.32 });
+    expect(lines).toEqual([{ item: "veo veo-3.1-fast-generate-001 4s 720p first+last frame bridge (xyz)", costUsd: 0.32 }]);
+  });
+  it("the cap refuses a bridge that would pass VERTEX_MAX_USD (before any submit)", async () => {
+    const sent: unknown[] = [];
+    const api: VeoApi = { generateVideos: async (p) => { sent.push(p); return { name: "op" }; }, getVideosOperation: async () => ({ done: false }) };
+    const client = new VeoClient({ api, budget: { capUsd: 0.3, spentUsd: () => 0, onSpend: () => {} } });
+    await expect(new VeoAdapter(client).submitFirstLastFrame(flf)).rejects.toBeInstanceOf(VertexPausedError);
+    expect(sent).toHaveLength(0);
   });
 });

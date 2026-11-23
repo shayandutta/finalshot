@@ -135,7 +135,12 @@ export interface VeoBudget {
   onSpend: (s: { item: string; costUsd: number }) => void;
 }
 
-export interface VeoSubmit { image: Buffer; mimeType?: string; prompt: string; negativePrompt?: string; durationSec: 4 | 6 | 8; aspectRatio: "16:9" | "9:16"; seed?: number; tier?: HeroTier }
+/**
+ * lastFrame (portal film item 3): Veo 3.1 first + last frame. @google/genai 2.32.0 GenerateVideosConfig.lastFrame
+ * (an Image: imageBytes + mimeType), "Image to use as the last frame of generated videos. Only supported for image to
+ * video use cases" (read in the installed genai.d.ts, 2026-11-23): the clip starts on `image` and ends on `lastFrame`.
+ */
+export interface VeoSubmit { image: Buffer; mimeType?: string; lastFrame?: Buffer; prompt: string; negativePrompt?: string; durationSec: 4 | 6 | 8; aspectRatio: "16:9" | "9:16"; seed?: number; tier?: HeroTier }
 export type VeoPoll = { state: "running" } | { state: "succeeded"; video: Buffer; costUsd: number } | { state: "failed"; error: string };
 
 /**
@@ -191,6 +196,7 @@ export class VeoClient {
           numberOfVideos: 1, durationSeconds: s.durationSec, aspectRatio: s.aspectRatio, resolution: t.resolution,
           generateAudio: this.generateAudio, personGeneration: "allow_adult", resizeMode: "PAD",
           ...(s.negativePrompt ? { negativePrompt: s.negativePrompt } : {}), ...(s.seed !== undefined ? { seed: s.seed % 4_294_967_295 } : {}),
+          ...(s.lastFrame ? { lastFrame: { imageBytes: s.lastFrame.toString("base64"), mimeType: s.mimeType ?? "image/png" } } : {}),
         },
       });
       if (!op.name) throw new VeoError("failed", "Veo returned no operation name");
@@ -201,7 +207,7 @@ export class VeoClient {
   }
 
   /** One status check. A finished clip is charged once (seconds x price) and written to the ledger. */
-  async poll(name: string, durationSec: number, tier: HeroTier = "fast"): Promise<VeoPoll> {
+  async poll(name: string, durationSec: number, tier: HeroTier = "fast", label?: string): Promise<VeoPoll> {
     const api = await this.client();
     let op: VeoOperation;
     try {
@@ -224,7 +230,7 @@ export class VeoClient {
     const t = this.tierModel(tier);
     if (!this.charged.has(name)) {
       this.charged.add(name);
-      this.opts.budget.onSpend({ item: `veo ${t.model} ${durationSec}s ${t.resolution}${this.generateAudio ? " +audio" : ""} (${name.split("/").pop()})`, costUsd });
+      this.opts.budget.onSpend({ item: `veo ${t.model} ${durationSec}s ${t.resolution}${this.generateAudio ? " +audio" : ""}${label ? ` ${label}` : ""} (${name.split("/").pop()})`, costUsd });
     }
     return { state: "succeeded", video: Buffer.from(v.videoBytes, "base64"), costUsd };
   }

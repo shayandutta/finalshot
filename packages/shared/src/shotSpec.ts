@@ -51,9 +51,21 @@ export type Horizon = (typeof HORIZONS)[number];
  * shot emerges from the same object; whip_pan = a fast pan + motion blur out of this shot into the next (editor
  * only); object_wipe = a page/curtain/shape sweeps across the frame (editor template); morph = a generated 1-2 s
  * bridge from this shot's last frame to the next shot's first frame (Wan first-last-frame; NOT deployed yet).
+ * Portal film (Shayan 2026-11-23): world_swap = the anchor object (a door) and the character stay exactly where they
+ * are in the frame while only the world around them changes (place, light, life, surreal): the next shot copies this
+ * shot's framing and pose, and its keyframe is an EDIT of this shot's keyframe (anchor-locked). turn_reveal = this shot
+ * ends with the character turning around; the next shot starts on the turn completed, in the changed world (the same
+ * anchor-locked keyframe edit, the person now turned); the editor cuts ON the turn (match on action, no bridge).
  */
-export const TRANSITIONS = ["cut", "match_cut", "push_through", "whip_pan", "object_wipe", "morph"] as const;
+export const TRANSITIONS = ["cut", "match_cut", "push_through", "whip_pan", "object_wipe", "morph", "world_swap", "turn_reveal"] as const;
 export type Transition = (typeof TRANSITIONS)[number];
+/** Portal film: the transitions whose next shot keeps this shot's anchor object + character exactly in place. */
+export const ANCHOR_LOCKED_TRANSITIONS: readonly Transition[] = ["world_swap", "turn_reveal"];
+/** Portal film turn reveal: where a person faces after turning around. */
+export const TURNED_FACING: Record<SpecFacing, SpecFacing> = { away: "three_quarter", toward: "away", three_quarter: "away", left: "right", right: "left" };
+/** Words that say a person turns around (a turn reveal's last action). */
+export const TURN_AROUND = /\b(?:turns?|turning|turned|spins?|spinning|spun|whirls?|whirling|wheels?)\s+(?:a)?round\b|\blooks? back over (?:her|his|their) shoulder\b|\bturns? to face\b/i;
+export const isAnchorLocked = (t: string | undefined): boolean => !!t && (ANCHOR_LOCKED_TRANSITIONS as readonly string[]).includes(t);
 export const WIPE_STYLES = ["page", "curtain", "shape"] as const;
 export type WipeStyle = (typeof WIPE_STYLES)[number];
 /** Part 2: "small in the frame" = the subject is at most this share of the frame's height. */
@@ -339,7 +351,11 @@ export const ResolvedSpecSchema = z.object({
   transitionOut: z.enum(TRANSITIONS).optional(), // omitted = cut
   wipe: z.enum(WIPE_STYLES).optional(),
   transitionIn: z.enum(TRANSITIONS).optional(), // the previous shot's transitionOut (push_through / match_cut shape this shot's start)
-  handover: z.string().optional(), // match_cut / push_through: the previous shot's last instant this shot's first instant copies
+  handover: z.string().optional(), // match_cut / push_through / world_swap: the previous shot's last instant this shot's first instant copies
+  // portal film (world_swap): this shot's keyframe is an edit of shot `anchorFrom`'s keyframe; `anchorKeep` = what stays
+  // exactly in place (the shared hero props first, then the shared people), everything else is this shot's world
+  anchorFrom: z.string().optional(),
+  anchorKeep: z.array(z.string()).optional(),
   // where each field came from: "user" (edited on the card: locked), "plan" (written by the planner), "script" (the
   // user's script), "derived" (code default)
   sources: z.record(z.string(), z.enum(["user", "plan", "script", "derived"])),
@@ -596,15 +612,26 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
   const people = shot.characterIds.length;
   const text = `${shot.firstFrame} ${shot.action} ${shot.framingText ?? ""}`;
   const cameraLook = asksForCameraLook(`${script} ${text}`);
+  // portal film: after a world_swap the framing (size, third, facing, camera height, lens, headroom, angle) is the
+  // previous shot's, so the anchor object and the character stay where they are; a field edited on the card still wins
+  const prevShot = ordered[ordered.findIndex((x) => x.id === shot.id) - 1];
+  const anchorA = prevShot && isAnchorLocked(prevShot.spec?.transitionOut) ? resolveSpec(list, prevShot) : undefined;
+  const fromA = <T>(field: string, value: T, a: T | undefined): T => {
+    if (!anchorA || a === undefined || user.has(field)) return value;
+    src[field] = "derived";
+    return a;
+  };
 
-  const size = pick("size", script ? sizeIn(script) : undefined, s.size, sizeIn(shot.framingText ?? "") ?? CAMERA_TO_SIZE[shot.camera] ?? "medium");
+  const size = fromA("size", pick("size", script ? sizeIn(script) : undefined, s.size, sizeIn(shot.framingText ?? "") ?? CAMERA_TO_SIZE[shot.camera] ?? "medium"), anchorA?.size);
   const derivedFacing: SpecFacing = shot.facing === "camera" ? "toward" : shot.facing === "away" ? "away"
     : facingIn(shot.firstFrame) ?? (shot.direction === "ltr" ? "right" : shot.direction === "rtl" ? "left" : "three_quarter");
-  let facing = pick("facing", script ? facingIn(script) : undefined, s.facing, derivedFacing);
+  // a turn reveal: the person has turned around (the props stay exactly as they are)
+  const turned = anchorA && prevShot?.spec?.transitionOut === "turn_reveal";
+  let facing = fromA("facing", pick("facing", script ? facingIn(script) : undefined, s.facing, derivedFacing), anchorA ? (turned && people > 0 ? TURNED_FACING[anchorA.facing] : anchorA.facing) : undefined);
   // the eye-line rule (moved here from the keyframe prompt, Ridge at Dawn s3): a person in a medium or close shot
   // turns three-quarter or profile unless the shot asks for a look into the lens
-  if (people > 0 && isNear(size) && facing === "toward" && !cameraLook) { facing = "three_quarter"; src.facing = "derived"; }
-  const third = pick("third", script ? thirdIn(script) : undefined, s.third, thirdIn(shot.firstFrame) ?? "centre");
+  if (people > 0 && isNear(size) && facing === "toward" && !cameraLook && !anchorA) { facing = "three_quarter"; src.facing = "derived"; }
+  const third = fromA("third", pick("third", script ? thirdIn(script) : undefined, s.third, thirdIn(shot.firstFrame) ?? "centre"), anchorA?.third);
   const eyeTarget = people > 0 && !cameraLook ? (eyeLineFor(shot.firstFrame, shot.action) ?? "the action in front of them") : undefined;
   const eyeLine = people > 0 && !cameraLook ? pick("eyeLine", undefined, s.eyeLine, eyeTarget) : undefined;
 
@@ -649,9 +676,12 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
   const setDressing = loc?.interior === true ? (s.setDressing ?? (emptyRoom ? undefined : "lived-in and fully furnished: practical lamps switched on and glowing, furniture in place, small everyday props on the surfaces")) : s.setDressing;
   if (setDressing) src.setDressing = s.setDressing ? (user.has("setDressing") ? "user" : "plan") : "derived";
   // Part 3: what the previous shot hands over (a push-through or match cut shapes this shot's first instant)
-  const prev = ordered[ordered.findIndex((x) => x.id === shot.id) - 1];
+  const prev = prevShot;
   const transitionIn = prev?.spec?.transitionOut && prev.spec.transitionOut !== "cut" ? prev.spec.transitionOut : undefined;
-  const handover = (transitionIn === "match_cut" || transitionIn === "push_through") ? (prev!.spec?.actionEnd ?? prev!.endState) : undefined;
+  // a world swap hands over the previous shot's last pose (its end, else its first instant: the pose holds still)
+  const handover = (transitionIn === "match_cut" || transitionIn === "push_through") ? (prev!.spec?.actionEnd ?? prev!.endState)
+    : anchorA ? (prev!.spec?.actionEnd ?? prev!.endState ?? (turned ? `${anchorA.wardrobe.map((w) => w.name).join(" and ") || "the person"} turned around` : anchorA.actionStart)) : undefined;
+  const anchorKeep = anchorA && prev ? anchorKeepOf(list, prev, shot) : undefined;
 
   return {
     v: 2,
@@ -666,12 +696,12 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     subjects: subjects.map((x) => ({ id: x.id, name: x.name, description: x.description })),
     anchors,
     size,
-    angle: shot.angle,
-    cameraHeight: pick("cameraHeight", undefined, s.cameraHeight, HEIGHT_FOR[shot.angle] ?? "eye"),
-    lensMm: pick("lensMm", undefined, s.lensMm, hero ? 85 : LENS_FOR[size]),
+    angle: anchorA ? anchorA.angle : shot.angle,
+    cameraHeight: fromA("cameraHeight", pick("cameraHeight", undefined, s.cameraHeight, HEIGHT_FOR[shot.angle] ?? "eye"), anchorA?.cameraHeight),
+    lensMm: fromA("lensMm", pick("lensMm", undefined, s.lensMm, hero ? 85 : LENS_FOR[size]), anchorA?.lensMm),
     third,
     facing,
-    headroom: pick("headroom", undefined, s.headroom, size === "close" || size === "extreme_close" ? "tight" : isWideSize(size) && size !== "medium_wide" ? "generous" : "normal"),
+    headroom: fromA("headroom", pick("headroom", undefined, s.headroom, size === "close" || size === "extreme_close" ? "tight" : isWideSize(size) && size !== "medium_wide" ? "generous" : "normal"), anchorA?.headroom),
     move: pick("move", undefined, s.move, presetFor(shot.cameraMove, shot.direction)),
     intensity: pick("intensity", undefined, s.intensity, intensityOf(shot.action)),
     ...(s.crowd && s.crowd !== "none" ? { crowd: s.crowd } : {}),
@@ -706,8 +736,28 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     ...(s.transitionOut === "object_wipe" ? { wipe: s.wipe ?? "page" } : {}),
     ...(transitionIn ? { transitionIn } : {}),
     ...(handover ? { handover } : {}),
+    ...(anchorA ? { anchorFrom: anchorA.shotId, anchorKeep: anchorKeep ?? [] } : {}),
     sources: src,
   };
+}
+
+/**
+ * Portal film: the keyframe pairs (plan ids, film order) where the next shot's keyframe is an EDIT of this shot's
+ * keyframe: every anchor-locked transitionOut (world_swap) with a next shot. Pure.
+ */
+export function anchorLockedPairs(shots: Pick<Shot, "id" | "order" | "spec">[]): { from: string; to: string }[] {
+  const o = [...shots].sort((a, b) => a.order - b.order);
+  return o.flatMap((s, i) => (isAnchorLocked(s.spec?.transitionOut) && o[i + 1] ? [{ from: s.id, to: o[i + 1]!.id }] : []));
+}
+
+/**
+ * Portal film: what stays exactly in place across a world swap from shot a to shot b: the hero props both shots show
+ * (the door) first, then the people both shots show. Pure.
+ */
+export function anchorKeepOf(list: PlanLike, a: Shot, b: Shot): string[] {
+  const subjects = (list.subjects ?? []).filter((x) => a.subjectIds.includes(x.id) && b.subjectIds.includes(x.id)).map((x) => x.name);
+  const people = (list.characters ?? []).filter((c) => a.characterIds.includes(c.id) && b.characterIds.includes(c.id)).map((c) => c.name);
+  return [...subjects, ...people];
 }
 
 /** A plan compiles its prompts from specs when it was planned as v2 (older plans keep their prompts and node hashes). */
@@ -725,6 +775,8 @@ export function checkComposition(list: PlanLike): string[] {
   const locked = (r: ResolvedSpec, f: string) => r.sources[f] === "user" || r.sources[f] === "script";
   for (let i = 1; i < shots.length; i++) {
     const pa = shots[i - 1]!, pb = shots[i]!;
+    // portal film: a world swap keeps the same picture on purpose (the anchor and the person stay in place)
+    if (isAnchorLocked(pa.spec?.transitionOut)) continue;
     const samePlace = !!pb.locationId && pa.locationId === pb.locationId;
     const a = resolveSpec(list, pa), b = resolveSpec(list, pb);
     // Shayan 2026-11-23: variety covers the subject's POSE too (a raised lantern twice in a row, same place)
@@ -744,7 +796,7 @@ export function checkComposition(list: PlanLike): string[] {
       errors.push(`shots ${a.shotId} and ${b.shotId} follow each other with the same composition (size ${b.size}, subject in the ${b.third} third, facing ${b.facing}); change ${b.shotId}'s "spec.size", "spec.third" or "spec.facing"`);
     } else if (!pb.locationId || !pa.locationId) {
       continue;
-    } else if (a.transitionOut !== "match_cut" && (a.horizon ?? "middle") === (b.horizon ?? "middle") && !locked(b, "horizon")) {
+    } else if (a.transitionOut !== "match_cut" && !isAnchorLocked(a.transitionOut) && (a.horizon ?? "middle") === (b.horizon ?? "middle") && !locked(b, "horizon")) {
       errors.push(`shots ${a.shotId} and ${b.shotId} repeat the same layout in a new place (size ${b.size}, ${b.third} third, facing ${b.facing}, horizon ${b.horizon ?? "middle"}); keep the motif but vary the layout: set ${b.shotId}'s "spec.horizon" (low / middle / high), move the subject to another third, or give it "spec.leadingLines"; or make ${a.shotId} a "match_cut" ("spec.transitionOut")`);
     }
   }
@@ -768,7 +820,8 @@ export function checkScreenFacing(list: PlanLike): string[] {
     // back-to-back shots moving opposite ways ("direction") are already reported by checkContinuity's direction check
     const prev = shots[shots.indexOf(shot) - 1];
     const reported = prev?.id === set.shotId && prev.locationId === shot.locationId && ((prev.direction === "ltr" && shot.direction === "rtl") || (prev.direction === "rtl" && shot.direction === "ltr"));
-    if (set.way !== r.facing && shot.change?.kind !== "action" && !reported) {
+    const swapped = isAnchorLocked(shots[shots.indexOf(shot) - 1]?.spec?.transitionOut); // portal film: framing copied from the shot before
+    if (set.way !== r.facing && shot.change?.kind !== "action" && !reported && !swapped) {
       errors.push(`shot ${shot.id} faces ${r.facing} but shot ${set.shotId} in the same place (${shot.locationId}) faces ${set.way}; keep one screen direction in a place (set ${shot.id} "spec.facing" to "${set.way}"), or make turning round the action of ${shot.id} (change.kind "action")`);
     }
   }
@@ -842,11 +895,35 @@ export function checkTransitions(list: PlanLike): string[] {
       const ra = resolveSpec(list, a), rb = resolveSpec(list, b);
       if (ra.third !== rb.third || ra.size !== rb.size) errors.push(`shot ${a.id} match-cuts to ${b.id}: ${b.id} starts in ${a.id}'s end pose and shape, at the same size and in the same third (set ${b.id} "spec.size": "${ra.size}" and "spec.third": "${ra.third}", and copy the pose into its firstFrame)`);
     }
+    if (isAnchorLocked(t)) errors.push(...anchorLockProblems(list, a, b, t));
     if (t === "push_through") {
       const ra = resolveSpec(list, a);
       if (ra.move !== "push_in" && !ra.moveText) errors.push(`shot ${a.id} pushes through into ${b.id}: its camera pushes in ("spec.move": "push_in")`);
       if (!end) errors.push(`shot ${a.id} pushes through into ${b.id}: name the object the camera pushes into in "spec.actionEnd" (it fills the frame)`);
     }
+  }
+  return errors;
+}
+
+/**
+ * Portal film checks (world_swap): the next shot keeps the anchor (a hero prop and/or a person both shots show) and is
+ * in another world (another place, or the same place with a planned light change or surreal elements); this shot's
+ * camera is locked off (a moving camera would carry the anchor away from where the next keyframe puts it); a framing
+ * field the user locked on the next shot to another value than this shot's breaks the lock.
+ */
+function anchorLockProblems(list: PlanLike, a: Shot, b: Shot, t: Transition): string[] {
+  const errors: string[] = [];
+  const keep = anchorKeepOf(list, a, b);
+  if (!keep.length) errors.push(`shot ${a.id} ${t === "world_swap" ? "world-swaps" : "turns"} into ${b.id} but they share no anchor: the anchor object (a hero prop in "subjects") and/or the person stay in both shots: put the same subjectIds / characterIds on ${b.id}`);
+  if (t === "turn_reveal" && !TURN_AROUND.test(`${a.spec?.actionEnd ?? ""} ${a.endState ?? ""} ${a.action} ${a.scriptText ?? ""}`)) errors.push(`shot ${a.id} turn-reveals into ${b.id}: it ends with the person turning around: write it in ${a.id}'s "action" and "spec.actionEnd" ("she turns around")`);
+  if (t === "turn_reveal" && !a.characterIds.some((c) => b.characterIds.includes(c))) errors.push(`shot ${a.id} turn-reveals into ${b.id}: the same person turns around in both: put ${a.id}'s characterIds on ${b.id}`);
+  const otherWorld = (!!a.locationId && !!b.locationId && a.locationId !== b.locationId) || !!b.spec?.lightChange || !!b.spec?.surreal?.length;
+  if (!otherWorld) errors.push(`shot ${a.id} ${t === "world_swap" ? "world-swaps" : "turns"} into ${b.id} in the same world: only the world around the anchor changes, so give ${b.id} another location (or a "spec.lightChange" / "spec.surreal")`);
+  const ra = resolveSpec(list, a);
+  if (ra.move !== "static" && !ra.moveText && !a.spec?.userFields?.includes("move")) errors.push(`shot ${a.id} ${t === "world_swap" ? "world-swaps" : "turns"} into ${b.id}: its camera is locked off so the anchor stays in place ("spec.move": "static")`);
+  const rb = resolveSpec(list, b);
+  for (const f of ["size", "third", "facing", "cameraHeight", "lensMm"] as const) {
+    if (rb.sources[f] === "user" && rb[f] !== ra[f] && !(f === "facing" && t !== "world_swap")) errors.push(`shot ${b.id} follows ${t === "world_swap" ? "a world swap" : "a turn reveal"} from ${a.id} but its "spec.${f}" is locked to ${rb[f]} (${a.id}: ${ra[f]}); the anchor stays in place only with ${a.id}'s framing: clear ${b.id}'s ${f} or use a plain cut`);
   }
   return errors;
 }
@@ -910,10 +987,50 @@ export function checkSocial(list: PlanLike & Partial<Pick<ShotList, "coldOpen" |
 
 /** Part 3 morph: a generated bridge is 1-2 s long. */
 export const MORPH_BRIDGE_SEC = 1.5;
+/** Portal film: a world swap's bridge is 2-4 s (the world transforms around the still anchor). */
+export const WORLD_SWAP_BRIDGE_SEC = 3;
+export const WORLD_SWAP_BRIDGE_MAX_SEC = 4;
+/** The transitions made with a generated bridge clip (A's last frame -> B's first frame). */
+export const BRIDGED_TRANSITIONS = ["morph", "world_swap"] as const;
+export type BridgeKind = (typeof BRIDGED_TRANSITIONS)[number];
+export const isBridged = (t: string | undefined): t is BridgeKind => !!t && (BRIDGED_TRANSITIONS as readonly string[]).includes(t);
+/** The longest a bridge stays on screen (the editor trims a longer clip: Veo makes 4 s). */
+export const bridgeMaxSec = (kind: BridgeKind | undefined) => (kind === "world_swap" ? WORLD_SWAP_BRIDGE_MAX_SEC : 2);
 /** Part 3 morph bridges are made only with MORPH_BRIDGES=1 (off: Wan first-last-frame is NOT deployed; the edit cuts hard). */
 export const morphBridgesOn = (env: Record<string, string | undefined>) => env.MORPH_BRIDGES === "1";
-/** The bridges a plan asks for: every shot with transitionOut "morph" and a next shot (plan ids, in film order). Pure. */
-export function morphBridges(list: Pick<ShotList, "shots">): { from: string; to: string; sec: number }[] {
+/**
+ * Which engine makes the bridges (portal film item 3): PREMIUM_VIDEO=all -> Veo 3.1 first + last frame (the worker
+ * falls back to Wan FLF once on a Veo failure); else MORPH_BRIDGES=1 -> Wan first-last-frame; else none (the edit
+ * cuts hard: a world swap on the beat). Pure.
+ */
+export function bridgeEngine(env: Record<string, string | undefined>): "veo" | "wan" | undefined {
+  if (env.PREMIUM_VIDEO === "all") return "veo";
+  return morphBridgesOn(env) ? "wan" : undefined;
+}
+/** The bridges a plan asks for: every morph / world swap with a next shot (plan ids, in film order). Pure. */
+export function morphBridges(list: Pick<ShotList, "shots">): { from: string; to: string; sec: number; kind: BridgeKind }[] {
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
-  return shots.flatMap((s, i) => (s.spec?.transitionOut === "morph" && shots[i + 1] ? [{ from: s.id, to: shots[i + 1]!.id, sec: MORPH_BRIDGE_SEC }] : []));
+  return shots.flatMap((s, i) => {
+    const t = s.spec?.transitionOut;
+    return isBridged(t) && shots[i + 1] ? [{ from: s.id, to: shots[i + 1]!.id, sec: t === "world_swap" ? WORLD_SWAP_BRIDGE_SEC : MORPH_BRIDGE_SEC, kind: t }] : [];
+  });
+}
+
+/**
+ * The bridge clip's prompt (first + last frame). A world swap: the world around the still anchor transforms into the
+ * next shot's world; a morph: one continuous transformation. Pure.
+ */
+export function bridgePrompt(list: PlanLike, from: string, to: string, kind: BridgeKind): string {
+  const a = list.shots.find((s) => s.id === from), b = list.shots.find((s) => s.id === to);
+  if (!a || !b) return "A smooth, continuous transformation from the first frame into the last frame";
+  const rb = resolveSpec(list, b);
+  const world = rb.place ? `${rb.place.name}: ${rb.place.description.trim().replace(/[.\s]+$/, "")}` : "the next place";
+  if (kind === "world_swap") {
+    const keep = anchorKeepOf(list, a, b);
+    const who = keep.length < 2 ? (keep[0] ?? "the subject") : `${keep.slice(0, -1).join(", ")} and ${keep[keep.length - 1]}`;
+    return [`The world around ${who} transforms smoothly into ${world}${rb.light ? `, ${rb.light.trim().replace(/[.\s]+$/, "")}` : ""}`,
+      `${who.replace(/^./, (c) => c.toUpperCase())} stay still, exactly where they are in the frame`,
+      "The camera does not move. One continuous shot, no cut. Live-action footage, realistic light"].join(". ") + ".";
+  }
+  return `A smooth, continuous transformation from the first frame into the last frame, into ${world}. One continuous shot, no cut. Live-action footage, realistic light.`;
 }

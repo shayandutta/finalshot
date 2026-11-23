@@ -68,7 +68,7 @@ describe("Part 2 structure + Part 3 transitions in the EDL", () => {
     const edl = buildEdl(shots());
     expect(edl.entries.map((e) => [e.cutIn, e.cutInSec])).toEqual([["fade_in", 0.5], ["whip_pan", 7 / 24], ["object_wipe", 0.5], ["hard", undefined]]);
     expect(edl.entries[2]!.wipe).toBe("curtain");
-    expect(edl.entries[3]!.reason).toMatch(/morph bridge not made \(Wan first-last-frame NOT deployed\)/);
+    expect(edl.entries[3]!.reason).toMatch(/morph bridge not made \(bridges off or failed\): hard cut/);
   });
   it("cold open (0.5 s of a later shot first), a morph bridge between its shots, and the end card", () => {
     const edl = buildEdl(shots(), {}, { coldOpen: { shotId: "s4" }, endCard: { text: "Every journey ends at home" }, bridges: new Map([["s3", { clip: 4, sec: 1.5 }]]) });
@@ -78,6 +78,26 @@ describe("Part 2 structure + Part 3 transitions in the EDL", () => {
     ]);
     expect(edl.entries.at(-1)!.card).toEqual({ text: "Every journey ends at home" });
     expect(edl.filmSec).toBeCloseTo(entryFrames(edl).total / 24, 6);
+  });
+});
+
+describe("portal film: world swap in the EDL", () => {
+  const shots = () => [
+    { id: "s1", plannedSec: 3, clipSec: 3.0625, measure: flat(3.0625), transitionOut: "world_swap" as const, timePasses: false },
+    { id: "s2", plannedSec: 3, clipSec: 3.0625, measure: flat(3.0625), payoff: true, timePasses: true },
+  ];
+  it("without its bridge: a hard cut on the beat (never a dissolve), said in the reason", () => {
+    const edl = buildEdl(shots());
+    expect(edl.entries[1]!.cutIn).toBe("hard");
+    expect(edl.entries[1]!.reason).toMatch(/world swap bridge not made/);
+  });
+  it("with its bridge: up to 4 s of the Veo clip between the shots (a morph keeps 2 s)", () => {
+    const edl = buildEdl(shots(), {}, { bridges: new Map([["s1", { clip: 2, sec: 4 }]]) });
+    const b = edl.entries.find((e) => e.kind === "bridge")!;
+    expect([b.shotId, b.outSec, b.cutIn]).toEqual(["s1>s2", 4, "hard"]);
+    expect(b.reason).toMatch(/^world swap bridge s1 -> s2/);
+    const m = buildEdl([{ ...shots()[0]!, transitionOut: "morph" as const }, shots()[1]!], {}, { bridges: new Map([["s1", { clip: 2, sec: 4 }]]) });
+    expect(m.entries.find((e) => e.kind === "bridge")!.outSec).toBe(2);
   });
 });
 
@@ -177,7 +197,7 @@ describe("Part 3 morph plumbing (no paid call: Wan FLF NOT deployed)", () => {
   it("the plan's morph shots give the bridge list; the flag is off by default", async () => {
     const { morphBridges, morphBridgesOn } = await import("@frameloop/shared");
     const shot = (id: string, order: number, t?: "morph") => ({ id, order, characterIds: [], subjectIds: [], locationId: null, firstFrame: "f", action: "a", camera: "wide" as const, angle: "eye_level" as const, facing: "side" as const, cameraMove: "static" as const, weight: 1, durationSec: 3, motion: "live" as const, ...(t ? { spec: { transitionOut: t } } : {}) });
-    expect(morphBridges({ shots: [shot("s1", 1, "morph"), shot("s2", 2), shot("s3", 3, "morph")] })).toEqual([{ from: "s1", to: "s2", sec: 1.5 }]);
+    expect(morphBridges({ shots: [shot("s1", 1, "morph"), shot("s2", 2), shot("s3", 3, "morph")] })).toEqual([{ from: "s1", to: "s2", sec: 1.5, kind: "morph" }]);
     expect([morphBridgesOn({}), morphBridgesOn({ MORPH_BRIDGES: "1" })]).toEqual([false, true]);
   });
 });

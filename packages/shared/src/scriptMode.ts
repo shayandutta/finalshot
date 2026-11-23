@@ -1,5 +1,5 @@
 import { MAX_SHOTS, placeKinds, type Shot, type ShotList } from "./shotList";
-import { scriptedMove, type CameraPreset } from "./shotSpec";
+import { isAnchorLocked, scriptedMove, TURN_AROUND, type CameraPreset } from "./shotSpec";
 
 /**
  * Part C (script fidelity, Shayan 2026-11-22): Script mode PARSES the user's script and never rewrites it.
@@ -21,7 +21,34 @@ type Angle = Shot["angle"];
  * What the script fixes for one shot: its verbatim text and the view, size and angle it names (if any); D9: the camera
  * move(s) it names (Part 8 presets) and a speed change ("speed ramp", "slow motion").
  */
-export interface ScriptPart { text: string; facing?: Facing; camera?: Camera; angle?: Angle; move?: CameraPreset; move2?: CameraPreset; speed?: number }
+export interface ScriptPart { text: string; facing?: Facing; camera?: Camera; angle?: Angle; move?: CameraPreset; move2?: CameraPreset; speed?: number; transition?: ScriptedTransition }
+
+/**
+ * Portal film (item 5): a scripted world swap / turn reveal. at "start" = the part OPENS on the change ("Suddenly, the
+ * background changes to ..."): the previous shot hands over with it; at "end" = this shot hands over to the next one.
+ */
+export interface ScriptedTransition { kind: "world_swap" | "turn_reveal"; at: "start" | "end" }
+/** "the background suddenly changes", "the world transforms around her", "everything around them changes" ... */
+const WORLD_CHANGE = new RegExp([
+  // the background / world / surroundings (around her) suddenly changes, transforms, becomes ...
+  String.raw`\b(?:the\s+)?(?:background|world|surroundings|setting)(?:\s+(?:around|behind)\s+(?:her|him|them|us|it))?\s+(?:suddenly\s+|slowly\s+|smoothly\s+|instantly\s+|gradually\s+|seamlessly\s+)?(?:changes?|changed|transforms?|transformed|shifts?|morphs?|melts?|dissolves?|becomes?|turns?\s+into)\b`,
+  // everything (around them) / the scene changes, transforms ...
+  String.raw`\b(?:everything(?:\s+(?:around|behind)\s+(?:her|him|them|us|it))?|the\s+scene)\s+(?:suddenly\s+|slowly\s+|smoothly\s+|instantly\s+|gradually\s+|seamlessly\s+)?(?:changes?|changed|transforms?|transformed|shifts?|morphs?|dissolves?)\b`,
+  // around her, the world changes
+  String.raw`\b(?:around|behind)\s+(?:her|him|them),?\s+the\s+(?:world|background|scene)\s+(?:suddenly\s+)?(?:changes?|transforms?|shifts?|morphs?)\b`,
+].join("|"), "i");
+/** The first sentence of a text (a "start" phrase sits there). */
+const firstSentence = (t: string) => (t.split(/(?<=[.!?])\s/)[0] ?? t);
+/**
+ * The portal-film transition a script part names. A turn around ("she turns around and ...") = this shot ends on the
+ * turn (turn_reveal at "end"); a world change in the part's first sentence = it opens on the change (world_swap at
+ * "start", the previous shot hands over); a world change later in the part = this shot hands over (at "end"). Pure.
+ */
+export function scriptedTransition(text: string): ScriptedTransition | undefined {
+  if (TURN_AROUND.test(text)) return { kind: "turn_reveal", at: "end" };
+  if (!WORLD_CHANGE.test(text)) return undefined;
+  return { kind: "world_swap", at: WORLD_CHANGE.test(firstSentence(text)) ? "start" : "end" };
+}
 
 export interface ScriptScene {
   index: number; // 1-based, the script's order
@@ -82,7 +109,8 @@ export function scriptedView(text: string): Omit<ScriptPart, "text"> {
     [/\boverhead\b|\btop[- ]down\b|\bbird'?s[- ]eye\b/i, "overhead"],
     [/\beye[- ]level\b/i, "eye_level"],
   ]);
-  return { ...(facing ? { facing } : {}), ...(camera ? { camera } : {}), ...(angle ? { angle } : {}), ...scriptedMove(text) };
+  const transition = scriptedTransition(text);
+  return { ...(facing ? { facing } : {}), ...(camera ? { camera } : {}), ...(angle ? { angle } : {}), ...scriptedMove(text), ...(transition ? { transition } : {}) };
 }
 
 function partsOf(text: string): ScriptPart[] {
@@ -153,11 +181,13 @@ export function checkScriptFidelity(scenes: ScriptScene[], list: Pick<ShotList, 
     const label = `scene ${sc.index}${sc.heading ? ` (${sc.heading})` : ""}`;
     if (!mine.length) { errors.push(`${label} has no shot: every scene of the script gets its own shot; never drop or merge a scene`); continue; }
     if (mine.length > sc.parts.length) errors.push(`${label} has ${mine.length} shots but the script gives it ${sc.parts.length === 1 ? "one moment" : `${sc.parts.length} moments`}: plan ${sc.parts.length} shot${sc.parts.length > 1 ? "s" : ""} for it, never a filler shot the script does not write`);
-    // place: each scene's place is its own location
+    // place: each scene's place is its own location (portal film: the shot after a world swap / turn reveal is in
+    // the NEW world the script names, so it may have another location)
     for (const s of mine) {
       const loc = list.locations.find((l) => l.id === s.locationId);
       if (!loc) { errors.push(`shot ${s.id} films ${label} but has no location: give it the location of "${sc.place || "this scene's place"}"`); continue; }
-      if (!locationFits(loc, sc.place)) errors.push(`shot ${s.id} films ${label} but its location ${loc.id} "${loc.name}" is not ${sc.place}: give that scene its own location for ${sc.place}`);
+      const swapped = isAnchorLocked(shots[shots.indexOf(s) - 1]?.spec?.transitionOut);
+      if (!swapped && !locationFits(loc, sc.place)) errors.push(`shot ${s.id} films ${label} but its location ${loc.id} "${loc.name}" is not ${sc.place}: give that scene its own location for ${sc.place}`);
     }
     // the user's own views and sizes: a scripted choice is never overridden
     partsFor(sc, mine.length).forEach((p, k) => {
@@ -229,7 +259,36 @@ export function applyScript<T extends Pick<ShotList, "shots">>(list: T, scenes: 
       next.set(s.id, { ...s, scriptText: p.text, ...(p.facing ? { facing: p.facing } : {}), ...(p.camera ? { camera: p.camera } : {}), ...(p.angle ? { angle: p.angle } : {}), ...(split.length ? { durationSec: split[k]! } : {}), ...scriptedSpec(s, p) });
     });
   }
-  return { ...list, shots: list.shots.map((s) => next.get(s.id) ?? s) };
+  return withScriptedTransitions({ ...list, shots: list.shots.map((s) => next.get(s.id) ?? s) }, scenes);
+}
+
+/**
+ * Portal film (item 5): the scripted world swaps / turn reveals go onto the right shot's spec.transitionOut: a part that
+ * opens on the change -> the shot before it; a part that ends on it (or turns around) -> this shot. Only when there is
+ * a next shot, and never over a transition the user set on the card. Pure.
+ */
+function withScriptedTransitions<T extends Pick<ShotList, "shots">>(list: T, scenes: ScriptScene[]): T {
+  const shots = ordered(list);
+  const set = new Map<string, ScriptedTransition["kind"]>();
+  for (const sc of scenes) {
+    const mine = shots.filter((s) => s.scene === sc.index);
+    partsFor(sc, mine.length).forEach((p, k) => {
+      const s = mine[k];
+      if (!s || !p.transition) return;
+      const i = shots.indexOf(s);
+      const target = p.transition.at === "start" ? shots[i - 1] : shots[i + 1] ? s : undefined;
+      if (target) set.set(target.id, p.transition.kind);
+    });
+  }
+  if (!set.size) return list;
+  return {
+    ...list,
+    shots: list.shots.map((s) => {
+      const kind = set.get(s.id);
+      if (!kind || s.spec?.userFields?.includes("transitionOut")) return s;
+      return { ...s, spec: { ...(s.spec ?? {}), transitionOut: kind } };
+    }),
+  };
 }
 
 /**
