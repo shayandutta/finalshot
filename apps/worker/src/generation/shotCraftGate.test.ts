@@ -90,3 +90,15 @@ describe("Part 2 items 5 and 6: prop truth, production equipment, dressed interi
     expect(input.placeTruth).toMatch(/an interior, furnished and lived-in \(lived-in and fully furnished: practical lamps switched on.*an empty, bare or derelict room is "no"/);
   });
 });
+
+describe("held props + wardrobe state in the keyframe gate (Shayan 2026-11-23)", () => {
+  it("first try soft (regenerate, may still be picked), after a retry hard (never picked)", () => {
+    expect(isSoftProblem("handHold doesn't match the plan: the umbrella floats, both hands down")).toBe(true);
+    expect(isSoftProblem("wardrobeState doesn't match the plan: hood down")).toBe(true);
+    expect(isSoftProblem("handHold still wrong after a retry: the umbrella floats")).toBe(false);
+    expect(isSoftProblem("wardrobeState still wrong after a retry: hood down")).toBe(false);
+    // prop colour (item 9, unchanged): soft first, hard after
+    expect(isSoftProblem("prop colour doesn't match the plan: Red Umbrella (blue)")).toBe(true);
+    expect(isSoftProblem("wrong prop colour again after a retry: Red Umbrella (blue)")).toBe(false);
+  });
+});

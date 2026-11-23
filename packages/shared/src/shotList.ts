@@ -24,6 +24,8 @@ export const AppearanceSchema = z.object({
   footwear: z.string().min(1).max(120), // "barefoot" if none
   // things the person always wears or carries that must never disappear (glasses, a red scarf, a watch)
   accessories: z.array(z.string().min(1).max(80)).max(5).default([]),
+  // small wardrobe states the lock holds (Shayan 2026-11-23): "hood up, glasses on, sleeves rolled up, coat open"
+  wardrobeState: z.string().max(120).optional(),
 });
 export type Appearance = z.infer<typeof AppearanceSchema>;
 
@@ -75,7 +77,7 @@ export type Beat = z.infer<typeof BeatSchema>;
 
 /** One line for tooltips and prompts. */
 export function appearanceText(a: Appearance): string {
-  return `Face: ${a.face}. Hair: ${a.hair}. Build: ${a.build}. Outfit: ${a.outfit}. Footwear: ${a.footwear}.${a.accessories?.length ? ` Always wearing: ${a.accessories.join(", ")}.` : ""}`;
+  return `Face: ${a.face}. Hair: ${a.hair}. Build: ${a.build}. Outfit: ${a.outfit}. Footwear: ${a.footwear}.${a.accessories?.length ? ` Always wearing: ${a.accessories.join(", ")}.` : ""}${a.wardrobeState ? ` Wardrobe state: ${a.wardrobeState}.` : ""}`;
 }
 
 /** What a character_sheet node is generated from: name, description, then the locked appearance. */

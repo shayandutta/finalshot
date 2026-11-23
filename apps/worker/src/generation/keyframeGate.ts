@@ -96,6 +96,9 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     ...(spec?.subjectMaxPct ? { subjectScale: true } : {}),
     ...(startState ? { startState } : {}),
     equipment: true,
+    // Shayan 2026-11-23: a held prop is held by a hand; the wardrobe lock's small states (hood, glasses, sleeves, coat)
+    ...(spec?.held?.length ? { heldObjects: spec.held } : {}),
+    ...(spec?.wardrobe.some((w) => w.state) ? { wardrobeState: spec.wardrobe.filter((w) => w.state).map((w) => `${w.name}: ${w.state}`) } : {}),
     ...(params.light || location?.params.light ? { lightTruth: String(params.light ?? location?.params.light) } : {}),
     action: String(params.action ?? ""),
     shotPlan: params.firstFrame, // R3: judged against its own planned first frame
@@ -369,7 +372,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 export const LITE_JUDGES = new Set(["gemini-3.5-flash-lite"]);
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
-export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour) doesn't match the plan|^accessory missing|^prop missing/.test(p);
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState) doesn't match the plan|^accessory missing|^prop missing/.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition, subjectHeightPct } = v;

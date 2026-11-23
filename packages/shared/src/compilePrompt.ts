@@ -119,7 +119,9 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     ...(spec.emotion ? [`Expression: ${spec.emotion}, clearly visible on the face`] : []),
     ...(spec.mood && spec.mood !== spec.emotion ? [`Mood: ${spec.mood}`] : []),
     ...(gaze ? [gaze] : []),
-    ...spec.wardrobe.map((w) => `The person: ${trim(w.look)}. Wardrobe, exactly the same in every shot: ${trim(w.outfit)}`),
+    ...spec.wardrobe.map((w) => `The person: ${trim(w.look)}. Wardrobe, exactly the same in every shot: ${trim(w.outfit)}${w.state ? `. Wardrobe state, as in the shots before: ${trim(w.state)}` : ""}`),
+    // a held prop is held: the hand visibly grips it (a floating umbrella over a man with both hands down passed, 2026-11-23)
+    ...(spec.held ?? []).map((o) => `The ${o} is held in a hand, the fingers visibly wrapped around it`),
     // an object whose start state differs from its reference is described in words, in that state (its image is not sent)
     ...spec.subjects.map((s) => { const o = states.get(s.id); return o ? `In the frame: ${s.name}, ${o.start} at this instant: ${trim(inState(s.description, s.name, { start: o.start, reference: o.reference ?? "" }))}` : `In the frame: ${s.name}: ${trim(s.description)}`; }),
     ...(spec.hero ? [heroLine(spec)] : []),
@@ -163,7 +165,8 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
     ...(spec.actionEnd ? [`It ends with: ${trim(spec.actionEnd)}`] : []),
     `${spec.people || spec.subjects.length ? "Around them" : "In the scene"}: ${environmentMotions(spec).join("; ")}`,
     ...(gaze ? [gaze] : []),
-    ...spec.wardrobe.map((w) => `${w.name} wears exactly: ${trim(w.outfit)}`),
+    ...spec.wardrobe.map((w) => `${w.name} wears exactly: ${trim(w.outfit)}${w.state ? `; ${trim(w.state)} throughout` : ""}`),
+    ...(spec.held ?? []).map((o) => `The ${o} stays in the hand that holds it`),
     ...spec.anchors.map((a) => `Continuity: ${trim(a)}`),
     ...(spec.light ? [`Light, the same throughout the shot: ${trim(spec.light)}`] : []),
     ...(spec.lightChange ? [`The light changes only gently and naturally: ${trim(spec.lightChange)}`] : []),

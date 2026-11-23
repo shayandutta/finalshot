@@ -1,3 +1,4 @@
+import { heldObjects, mergeStates, poseKey, wardrobeStatesIn } from "./shotStates";
 import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
 import { eyeLineFor } from "./realism";
@@ -85,6 +86,12 @@ export const ShotSpecSchema = z.object({
   leadingLines: z.string().max(160).optional(), // what leads the eye to the subject ("the wet road", "a row of lamps")
   small: z.boolean().optional(), // the subject is small in the frame: at most 20% of the frame's height
   setDressing: z.string().max(300).optional(), // interiors: practicals switched on, furniture, small props
+  // Shayan 2026-11-23: the subject's pose at the first instant ("lantern raised overhead"); two consecutive shots in one
+  // place may not repeat it (default: derived from actionStart)
+  pose: z.string().max(120).optional(),
+  // the wardrobe lock's small states per character (hood up, glasses off, sleeves rolled, coat open); they carry over
+  // to the next shots until a shot changes them (default: the character sheet, then the first shot's words)
+  wardrobeState: z.array(z.object({ characterId: z.string().max(40), state: z.string().min(1).max(120) })).max(6).optional(),
   // Part 2 rhythm (the editor applies them): the on-screen length when shorter than the clip (acceleration down to
   // 0.5 s flash bursts, cut from a longer clip), a speed change (0.5 = half speed, 2 = double), a silence beat
   cutSec: z.number().min(FLASH_SEC).max(5).multipleOf(FLASH_SEC).optional(),
@@ -115,7 +122,7 @@ export const ResolvedSpecSchema = z.object({
   time: z.string().optional(),
   light: z.string().optional(),
   lightChange: z.string().optional(),
-  wardrobe: z.array(z.object({ characterId: z.string(), name: z.string(), outfit: z.string(), look: z.string() })),
+  wardrobe: z.array(z.object({ characterId: z.string(), name: z.string(), outfit: z.string(), look: z.string(), state: z.string().optional() })),
   subjects: z.array(z.object({ id: z.string(), name: z.string(), description: z.string() })),
   anchors: z.array(z.string()),
   size: z.enum(SHOT_SIZES),
@@ -146,6 +153,8 @@ export const ResolvedSpecSchema = z.object({
   hero: z.boolean().optional(), // the film's one emotional close-up: 85 mm look, shallow depth of field, motivated light
   actionLater: z.string().optional(), // the script's words after the first instant (the change): video only, never the keyframe
   objectStates: z.array(z.object({ id: z.string(), name: z.string(), start: z.string(), reference: z.string().optional() })).optional(),
+  held: z.array(z.string()).optional(), // objects a person holds at the first instant: a hand must visibly hold each
+  pose: z.string().optional(), // the plan's own pose words (spec.pose), when set
   cutSec: z.number().optional(),
   speed: z.number().optional(),
   silence: z.boolean().optional(),
@@ -298,6 +307,27 @@ type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" |
  * Every field of a shot's spec, set: the planner's value, else the script's words (Script mode: the script wins over
  * the planner), else a default from the older fields. Deterministic: same plan, same spec.
  */
+/**
+ * A character's wardrobe STATE in one shot (Shayan 2026-11-23): what this shot's spec says, else the last earlier shot
+ * that said it (states carry over), else the character sheet's (appearance.wardrobeState), else the outfit's own
+ * words, else the first shot with this person (when only they are in it). "" when nothing is said. Pure.
+ */
+export function wardrobeStateFor(list: PlanLike, shot: Shot, c: { id: string; appearance: { outfit: string; accessories?: string[]; wardrobeState?: string } }): string {
+  const ordered = [...list.shots].sort((a, b) => a.order - b.order);
+  const own = (x: Shot) => x.spec?.wardrobeState?.find((w) => w.characterId === c.id)?.state;
+  let states = wardrobeStatesIn(c.appearance.wardrobeState ?? "");
+  if (!states.length) states = wardrobeStatesIn([c.appearance.outfit, ...(c.appearance.accessories ?? [])].join("; "));
+  if (c.appearance.wardrobeState && !states.length) states = [c.appearance.wardrobeState];
+  const first = ordered.find((x) => x.characterIds.length === 1 && x.characterIds[0] === c.id);
+  if (first) states = mergeStates(states, wardrobeStatesIn(`${first.spec?.actionStart ?? first.firstFrame}`));
+  for (const x of ordered) {
+    const said = own(x);
+    if (said) { const parsed = wardrobeStatesIn(said); states = parsed.length ? mergeStates(states, parsed) : mergeStates(states, [said]); }
+    if (x.id === shot.id) break;
+  }
+  return states.join(", ");
+}
+
 export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
   const s: ShotSpecInput = shot.spec ?? {};
   const src: Record<string, "user" | "plan" | "script" | "derived"> = {};
@@ -379,7 +409,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     ...(time ? { time } : {}),
     ...(loc?.light ? { light: loc.light } : {}),
     ...(lightChange ? { lightChange } : {}),
-    wardrobe: chars.map((c) => ({ characterId: c.id, name: c.name, outfit: [c.appearance.outfit, c.appearance.footwear, ...(c.appearance.accessories ?? [])].join("; "), look: `${c.name}: ${c.description} Face: ${c.appearance.face}. Hair: ${c.appearance.hair}. Build: ${c.appearance.build}.` })),
+    wardrobe: chars.map((c) => { const st = wardrobeStateFor(list, shot, c); return { characterId: c.id, name: c.name, outfit: [c.appearance.outfit, c.appearance.footwear, ...(c.appearance.accessories ?? [])].join("; "), look: `${c.name}: ${c.description} Face: ${c.appearance.face}. Hair: ${c.appearance.hair}. Build: ${c.appearance.build}.`, ...(st ? { state: st } : {}) }; }),
     subjects: subjects.map((x) => ({ id: x.id, name: x.name, description: x.description })),
     anchors,
     size,
@@ -409,6 +439,8 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     ...(hero ? { hero: true } : {}),
     ...(split?.later ? { actionLater: split.later } : {}),
     ...(objectStates.length ? { objectStates } : {}),
+    ...(people > 0 && heldObjects(actionStart).length ? { held: heldObjects(actionStart) } : {}),
+    ...(s.pose ? { pose: pick("pose", undefined, s.pose, s.pose) } : {}),
     ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}),
     ...(s.speed !== undefined && s.speed !== 1 ? { speed: s.speed } : {}),
     ...(s.silence ? { silence: true } : {}),
@@ -437,6 +469,11 @@ export function checkComposition(list: PlanLike): string[] {
     const pa = shots[i - 1]!, pb = shots[i]!;
     const samePlace = !!pb.locationId && pa.locationId === pb.locationId;
     const a = resolveSpec(list, pa), b = resolveSpec(list, pb);
+    // Shayan 2026-11-23: variety covers the subject's POSE too (a raised lantern twice in a row, same place)
+    if (samePlace && (pa.characterIds.length || pa.subjectIds.length) && !(b.sources.pose === "user")) {
+      const ka = poseKey(a.actionStart, pa.spec?.pose), kb = poseKey(b.actionStart, pb.spec?.pose);
+      if (ka && ka === kb) errors.push(`shots ${a.shotId} and ${b.shotId} follow each other in the same place with the same pose (${kb}); vary ${b.shotId}'s pose: change its "spec.actionStart" (another body position or gesture) or set "spec.pose"`);
+    }
     if (!(a.size === b.size && a.third === b.third && a.facing === b.facing)) continue;
     if (["size", "third", "facing"].some((f) => locked(b, f))) continue;
     if (samePlace) {

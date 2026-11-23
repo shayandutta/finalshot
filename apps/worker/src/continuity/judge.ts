@@ -37,6 +37,8 @@ export interface JudgeInput {
   subjectScale?: boolean; // v18: the subject is planned small: measure its height (% of the frame)
   startState?: string; // v18: the first instant the keyframe must show (before the change)
   equipment?: boolean; // v18: no production equipment in frame (hard)
+  heldObjects?: string[]; // v19: a hand visibly holds each (soft first try, hard after)
+  wardrobeState?: string[]; // v19: "Name: hood up, glasses on" per person (soft first try, hard after)
 }
 
 /**
@@ -93,6 +95,8 @@ function judgeParts(input: JudgeInput) {
     subjectScale: input.subjectScale,
     startState: input.startState,
     equipment: input.equipment,
+    heldObjects: input.heldObjects,
+    wardrobeState: input.wardrobeState,
   };
   return { images, prompt };
 }
