@@ -12,7 +12,7 @@ export * from "./kaggle/paths";
 export * from "./fal/queue";
 export { SeedanceAdapter } from "./fal/seedance";
 export { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";
-export { ModalImageAdapter, MODAL_IMAGE_MODEL_ID, MODAL_L4_USD_PER_SEC, MODAL_KLEIN_GEN_SEC, MODAL_KLEIN_OVERHEAD_SEC } from "./modal/modalImage";
+export { ModalImageAdapter, MODAL_IMAGE_MODEL_ID, MODAL_L4_USD_PER_SEC, MODAL_KLEIN_GEN_SEC, MODAL_KLEIN_OVERHEAD_SEC, MODAL_L40S_USD_PER_SEC, MODAL_KLEIN_BASE_GEN_SEC, keyframeEngine, engineSize } from "./modal/modalImage";
 export { ModalVideoAdapter, modalCall, modalCancel, MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_H100_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalOptions, type ModalVideoModel } from "./modal/modalVideo";
 export { ModalAppStoppedError, ModalBreaker, MODAL_FAILED_CALLS_TO_STOP, cliStopApp, modalAppNameFromUrl, modalBreaker, resetModalBreaker, type StopApp } from "./modal/breaker";
 export { ModalFinishAdapter, MODAL_FINISH_USD_PER_SEC, type FilmFinisher, type FilmSegment, type FinishOptions, type FinishResult } from "./modal/modalFinish";

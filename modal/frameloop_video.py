@@ -54,6 +54,12 @@ WAN_REPO = "Wan-AI/Wan2.2-I2V-A14B-Diffusers"
 LIGHTNING_REPO = "lightx2v/Wan2.2-Lightning"
 LIGHTNING_DIR = "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1"
 KLEIN_REPO = "black-forest-labs/FLUX.2-klein-4B"  # Apache-2.0, the same model Cloudflare serves as flux-2-klein-4b
+# engine B (Shayan 2026-11-23, contact sheet row B): the undistilled base, Apache-2.0 ("This model is licensed under the
+# https://www.apache.org/licenses/LICENSE-2.0"; "Outputs can be used for commercial purposes"), ~2 MP, 50 steps, CFG 4
+KLEIN_BASE_REPO = "black-forest-labs/FLUX.2-klein-base-4B"
+KLEIN_BASE_STEPS, KLEIN_BASE_CFG = 50, 4.0
+# an L40S container second: GPU $0.000542 + 32 GiB + 4 cores (modal.com/pricing, 2026-11-21)
+KLEIN_BASE_USD_PER_SEC = 0.000542 + 32 * 0.00000222 + 4 * 0.0000131
 # an L4 container second: GPU $0.000222 + 24 GiB x $0.00000222 + 2 cores x $0.0000131 (modal.com/pricing, 2026-11-21)
 KLEIN_USD_PER_SEC = 0.000222 + 24 * 0.00000222 + 2 * 0.0000131  # L4; the A10 fallback is ~$0.000085/s more
 KLEIN_BOOT_SECONDS = 20  # smaller image boot + ~16 GB of weights (measured in the smoke test)
@@ -87,6 +93,8 @@ def prefetch(which: str = "all"):
                                         "ltx-2-19b-distilled-lora-384.safetensors"])
     if which in ("all", "klein4b"):
         fetch(KLEIN_REPO)
+    if which in ("all", "kleinbase4b"):
+        fetch(KLEIN_BASE_REPO)
     if which in ("all", "wan22"):
         fetch(WAN_REPO)
         fetch(LIGHTNING_REPO, allow_patterns=[f"{LIGHTNING_DIR}/*.safetensors"])
@@ -209,6 +217,23 @@ class Wan22(Metered):
         return {"video_b64": base64.b64encode(mp4).decode(), "gen_seconds": time.time() - t0, "load_seconds": self.load_seconds, "cold": self._take_cold(),
                 "model": "wan22-lightning", "audio": False}
 
+    @modal.method()
+    def generate_flf(self, first_b64: str, last_b64: str, prompt: str, seconds: float, width: int, height: int, seed: int) -> dict:
+        """Part 3 morph bridge (Shayan 2026-11-23: deploy approved, cap $1 first test): Wan2.2 first-last-frame on the same
+        weights (the pipeline's last_image), 1-2 s from A's last frame to B's first frame."""
+        self.ready()
+        import torch
+
+        t0 = time.time()
+        w, h = width // 16 * 16, height // 16 * 16
+        frames = int(round(min(max(seconds, 1.0), 2.0) * 16 / 4)) * 4 + 1
+        out = self.pipe(image=_image(first_b64, w, h), last_image=_image(last_b64, w, h), prompt=prompt, width=w, height=h, num_frames=frames,
+                        num_inference_steps=4, guidance_scale=1.0, guidance_scale_2=1.0,
+                        generator=torch.Generator("cuda").manual_seed(seed))
+        mp4 = _encode(out.frames[0], 16, None, None)
+        return {"video_b64": base64.b64encode(mp4).decode(), "gen_seconds": time.time() - t0, "load_seconds": self.load_seconds, "cold": self._take_cold(),
+                "model": "wan22-flf-lightning", "audio": False, "frames": frames}
+
 
 @app.cls(image=image, volumes={"/weights": weights}, memory=24576, cpu=2,
          **gpu_kwargs(gpu=["L4", "A10"], timeout=600, test=False, max_containers=1, scaledown=30, startup_timeout=300))
@@ -284,7 +309,52 @@ def _encode(frames, fps: int, audio, vocoder_config) -> bytes:
 
 
 MODELS = {"ltx2": Ltx2, "wan22": Wan22}
-IMAGE_MODELS = {"klein4b": Klein4b}
+@app.cls(image=image, volumes={"/weights": weights}, memory=32768, cpu=4,
+         **gpu_kwargs(gpu=["L40S", "A100-40GB"], timeout=900, test=False, max_containers=1, scaledown=60, startup_timeout=300))
+class KleinBase4b(Metered):
+    """Keyframes, engine B: FLUX.2 [klein] base 4B (undistilled), ~2 MP, 50 steps, CFG 4, up to 4 refs <= 512 px."""
+
+    usd_per_sec = KLEIN_BASE_USD_PER_SEC
+    app_name = APP_NAME
+
+    @modal.enter()
+    def load(self):
+        self.guarded_load(self._load)
+
+    @modal.exit()
+    def stop(self):
+        self.mark_stopped()
+
+    def _load(self):
+        import torch
+        from diffusers import Flux2KleinPipeline
+
+        t0 = time.time()
+        self.pipe = Flux2KleinPipeline.from_pretrained(KLEIN_BASE_REPO, torch_dtype=torch.bfloat16).to("cuda")
+        self.load_seconds = time.time() - t0
+        self.cold = True
+
+    @modal.method()
+    def generate(self, images_b64: list, prompt: str, width: int, height: int, seed: int) -> dict:
+        self.ready()
+        import torch
+        from PIL import Image
+
+        t0 = time.time()
+        refs = [Image.open(io.BytesIO(base64.b64decode(b))).convert("RGB") for b in images_b64[:4]]
+        w, h = width // 16 * 16, height // 16 * 16
+        out = self.pipe(prompt=prompt, image=refs or None, width=w, height=h, num_inference_steps=KLEIN_BASE_STEPS,
+                        guidance_scale=KLEIN_BASE_CFG, generator=torch.Generator("cuda").manual_seed(seed))
+        buf = io.BytesIO()
+        out.images[0].save(buf, format="PNG")
+        cold, self.cold = self.cold, False
+        gen = time.time() - t0
+        return {"image_b64": base64.b64encode(buf.getvalue()).decode(), "gen_seconds": gen, "load_seconds": self.load_seconds,
+                "cold": cold, "model": "flux2-klein-base-4b", "usd_per_sec": KLEIN_BASE_USD_PER_SEC,
+                "usd_total": round(gen * KLEIN_BASE_USD_PER_SEC, 5)}
+
+
+IMAGE_MODELS = {"klein4b": Klein4b, "kleinbase4b": KleinBase4b}
 
 
 @app.function(image=image, timeout=600)
@@ -315,6 +385,20 @@ def api():
         if not cls:
             raise HTTPException(400, f"unknown model {job.model}")
         call = cls().generate.spawn(job.image_b64, job.prompt, job.seconds, job.width, job.height, job.seed)
+        return {"call_id": call.object_id, "submitted_at": time.time()}
+
+    class FlfJob(BaseModel):
+        first_b64: str
+        last_b64: str
+        prompt: str
+        seconds: float = 1.5
+        width: int = 1280
+        height: int = 720
+        seed: int = 0
+
+    @web.post("/submit_flf")
+    def submit_flf(job: FlfJob):
+        call = Wan22().generate_flf.spawn(job.first_b64, job.last_b64, job.prompt, job.seconds, job.width, job.height, job.seed)
         return {"call_id": call.object_id, "submitted_at": time.time()}
 
     @web.get("/usage")

@@ -134,13 +134,14 @@ export class ModalVideoAdapter implements ProviderAdapter {
   }
 
   /**
-   * Part 3 morph bridge (Wan2.2 first-last-frame). TODO: the Modal side is NOT deployed (no /submit_flf endpoint, no
-   * guarded app, no licence check of the FLF weights yet), so this never calls Modal: it refuses, $0. Deploying it
-   * needs Shayan's yes, a price and the guard (CLAUDE.md Money).
+   * Part 3 morph bridge (Wan2.2 first-last-frame on the deployed video app's /submit_flf; Shayan 2026-11-23: deploy
+   * approved, cap $1 for the first test). Same weights as the clips (Wan2.2 I2V A14B + Lightning, Apache-2.0); bridges
+   * stay OFF in films until MORPH_BRIDGES is turned on.
    */
   async submitFirstLastFrame(input: FirstLastFrameInput): Promise<{ providerJobId: string }> {
-    void this.describeFirstLastFrame(input);
-    throw new NotDeployedError("morph bridge: Wan first-last-frame is NOT deployed on Modal (Part 3 stub; no call made)");
+    const d = this.describeFirstLastFrame(input);
+    const r = await modalCall(this.opts, "/submit_flf", { method: "POST", body: JSON.stringify({ prompt: d.prompt, seconds: d.seconds, width: d.width, height: d.height, seed: d.seed, first_b64: input.first.toString("base64"), last_b64: input.last.toString("base64") }) });
+    return { providerJobId: String(r.call_id) };
   }
 
   async submit(input: GenInput): Promise<{ providerJobId: string }> {

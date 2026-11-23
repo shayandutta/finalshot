@@ -12,6 +12,22 @@ export const MODAL_L4_USD_PER_SEC = 0.000222 + 24 * 0.00000222 + 2 * 0.0000131;
 export const MODAL_KLEIN_GEN_SEC = 6;
 /** A cold start (boot + load ~16 GB) plus the 30 s warm window after the last image. */
 export const MODAL_KLEIN_OVERHEAD_SEC = 20 + 40 + 30;
+/** An L40S container second (engine B): GPU + 32 GiB + 4 cores (modal.com/pricing, 2026-11-21). */
+export const MODAL_L40S_USD_PER_SEC = 0.000542 + 32 * 0.00000222 + 4 * 0.0000131;
+/** Engine B (klein base 4B, 50 steps, CFG 4) at ~2 MP: 115.7-116.4 s per image on an L40S (contact sheet row B, 2026-11-23). */
+export const MODAL_KLEIN_BASE_GEN_SEC = 116;
+
+/** Keyframe engine (Shayan 2026-11-23: row B wins): "kleinbase4b" (default) or "klein4b" (fast, the old engine). */
+export function keyframeEngine(env: Record<string, string | undefined> = process.env): "kleinbase4b" | "klein4b" {
+  return (env.KEYFRAME_ENGINE ?? "").trim() === "klein4b" ? "klein4b" : "kleinbase4b";
+}
+
+/** Engine B renders at max resolution: the long side 1920 px (aspect kept, multiples of 16); klein4b keeps the worker's size. */
+export function engineSize(engine: string, width: number, height: number): { width: number; height: number } {
+  if (engine !== "kleinbase4b") return { width, height };
+  const k = 1920 / Math.max(width, height);
+  return { width: Math.round((width * k) / 16) * 16, height: Math.round((height * k) / 16) * 16 };
+}
 
 /**
  * Keyframes on the user's own Modal account (A3 step 1): FLUX.2 [klein] 4B, the same open model
@@ -34,17 +50,20 @@ export class ModalImageAdapter implements ProviderAdapter {
     return 0; // the user's own Modal credit
   }
   estimateUsd(): number {
-    return Math.round(MODAL_KLEIN_GEN_SEC * MODAL_L4_USD_PER_SEC * 100_000) / 100_000;
+    const usd = keyframeEngine() === "kleinbase4b" ? MODAL_KLEIN_BASE_GEN_SEC * MODAL_L40S_USD_PER_SEC : MODAL_KLEIN_GEN_SEC * MODAL_L4_USD_PER_SEC;
+    return Math.round(usd * 100_000) / 100_000;
   }
   describeRequest(input: GenInput) {
-    return { model: "klein4b", prompt: input.prompt, width: input.width, height: input.height, seed: input.seed, steps: 4, guidance: 1.0, refs: Math.min(input.refImages.length, 4) };
+    const engine = keyframeEngine();
+    const size = engineSize(engine, input.width, input.height);
+    return { model: engine, prompt: input.prompt, ...size, seed: input.seed, steps: engine === "kleinbase4b" ? 50 : 4, guidance: engine === "kleinbase4b" ? 4.0 : 1.0, refs: Math.min(input.refImages.length, 4) };
   }
 
   async submit(input: GenInput): Promise<{ providerJobId: string }> {
     const refs = await Promise.all(input.refImages.slice(0, 4).map(shrinkTo512)); // as Cloudflare: <= 512 px
     const r = await modalCall(this.opts, "/submit", {
       method: "POST",
-      body: JSON.stringify({ model: "klein4b", prompt: input.prompt, width: input.width, height: input.height, seed: input.seed, images_b64: refs.map((b) => b.toString("base64")) }),
+      body: JSON.stringify({ model: keyframeEngine(), prompt: input.prompt, ...engineSize(keyframeEngine(), input.width, input.height), seed: input.seed, images_b64: refs.map((b) => b.toString("base64")) }),
     });
     return { providerJobId: String(r.call_id) };
   }
