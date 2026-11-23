@@ -1,4 +1,4 @@
-import { asksForCameraLook, clipPlanFor, lifeBackground, type Life, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, clipPlanFor, identityLockFor, lifeBackground, type Life, type ShotVerdict } from "@frameloop/shared";
 import type { JudgeInput } from "./judge";
 
 /**
@@ -41,6 +41,8 @@ export function clipJudgeInput(c: ClipJudgeContext): JudgeInput {
     // item 4: the bodies over time, per planned person and animal (the keyframe's references + its planned people)
     // A2: a place with everyday life: passers-by (and its birds) come and go through the clip
     clip: { ...clipPlanFor(c.sheets.map((s) => s.params), typeof p.people === "number" ? p.people : undefined, c.frames.length, lifeBackground(c.location?.params.life?.items?.length ? c.location.params.life : undefined, c.location?.params.crowd || !!p.spec?.crowd || !!c.location?.params.extras?.length)), ...(p.spec?.surreal?.length ? { surreal: p.spec.surreal.length } : {}), fractions: c.fractions ?? CLIP_FRAMES },
+    // B3 identity lock: the clip's main person stays the character sheet's person in every frame (a different person = retake)
+    ...(identityLockFor(c.sheets).length ? { identityLock: identityLockFor(c.sheets) } : {}),
     ...(c.projectId ? { projectId: c.projectId } : {}),
     ...(c.model ? { model: c.model } : {}),
   };

@@ -1,6 +1,6 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, identityLockFor, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -127,6 +127,8 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     // judge v14: a WIDE keyframe shows the place, so its ground is checked like a plate's (Ridge s1: an ice slab under a rocky ridge)
     ...(params.camera === "wide" && location && text(location.params) ? { place: text(location.params) } : {}),
     ...(objects.length ? { objects } : {}),
+    // B3 identity lock: each main person with a sheet image is compared with it (a different person = redo)
+    ...(identityLockFor(c.sheets).length ? { identityLock: identityLockFor(c.sheets) } : {}),
     ...(c.priorState ? { priorState: c.priorState } : {}),
     ...(c.model ? { model: c.model } : {}),
     ...(c.projectId ? { projectId: c.projectId } : {}),
@@ -387,8 +389,8 @@ export const LITE_JUDGES = new Set(["gemini-3.5-flash-lite"]);
 export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal) doesn't match the plan|^accessory missing|^prop missing/.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
-  const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition, subjectHeightPct } = v;
-  return { ok: problems.length === 0, problems, hard: problems.some((p) => !isSoftProblem(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, ...(objects ? { objects } : {}), ...(composition ? { composition } : {}), ...(subjectHeightPct !== undefined ? { subjectHeightPct } : {}), model, shotMatch, interior } };
+  const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition, subjectHeightPct, identityDrift } = v;
+  return { ok: problems.length === 0, problems, hard: problems.some((p) => !isSoftProblem(p)), ...hue, planned, verdict: { score, medium, people, samePersonRepeated, reason, checks, accessories, ...(objects ? { objects } : {}), ...(identityDrift ? { identityDrift } : {}), ...(composition ? { composition } : {}), ...(subjectHeightPct !== undefined ? { subjectHeightPct } : {}), model, shotMatch, interior } };
 }
 
 /** On with a real judge. Canned fixture replies cannot count people, so mock runs skip it unless KEYFRAME_GATE=1 (tests). */

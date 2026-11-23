@@ -115,6 +115,14 @@ export interface VeoBudget {
 export interface VeoSubmit { image: Buffer; mimeType?: string; prompt: string; negativePrompt?: string; durationSec: 4 | 6 | 8; aspectRatio: "16:9" | "9:16"; seed?: number }
 export type VeoPoll = { state: "running" } | { state: "succeeded"; video: Buffer; costUsd: number } | { state: "failed"; error: string };
 
+/**
+ * B3 (2026-11-23): Veo 3.1 "asset" reference images (up to 3 of one subject) are NOT sent. Vertex's reference mode
+ * is prompt + referenceImages only, and the SDK (GenerateVideosConfig.referenceImages, @google/genai 2.32.0) says "The
+ * image, video, or last_frame field are not supported" with it; our clips start from the judged keyframe (image).
+ * Identity is held by the keyframe + the judge's identity lock instead (docs/IDENTITY_PLAN.md, "Batch 3").
+ */
+export const VEO_REFERENCE_IMAGES_WITH_FIRST_FRAME = false;
+
 /** Submit -> poll -> bytes, with the VERTEX_MAX_USD cap, billing = pause, and one ledger line per clip. */
 export class VeoClient {
   private api: Promise<VeoApi> | undefined;

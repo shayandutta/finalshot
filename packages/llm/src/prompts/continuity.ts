@@ -2,7 +2,7 @@
  * Continuity judge prompt v2 (QUICKSTART_MASTERPLAN D6 + §5.10 item 8). Changing the text?
  * Bump the version: it is part of the cache key and stored on every verdict.
  */
-export const CONTINUITY_PROMPT_VERSION = "continuity-v23"; // v23 (batch 2, E): declared SURREAL ELEMENTS are allowed (never an unplanned animal or a placeTruth "no"), answer "surreal" (present + physically lit: shadow, scene light, haze); an undeclared impossible element is placeTruth "no"; v22 (batch 2, F): BACKGROUND EXTRAS of a place (a consistent background cast) are allowed and never the main people; v21 (batch 2): background people that react to the main person (turn heads, step aside) are planned, gaze is judged on the main people; v20 (batch 2, A2): a place with everyday life: background people and vehicles are expected, only the main people are counted, a copy of a main person still fails; v19 (Shayan 2026-11-23): handHold (a held prop is visibly gripped by a hand), wardrobeState (hood up/down, glasses on/off, sleeves, coat open/closed); v18 (Part 2): subjectHeightPct (small in the frame <= 20%), startState (the keyframe shows the action's START), hero objects' colour, production equipment in frame (hard), interiors dressed (an empty/derelict room fails placeTruth unless planned); v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
+export const CONTINUITY_PROMPT_VERSION = "continuity-v24"; // v24 (batch 3, B3 identity lock): IDENTITY LOCK: each main person vs ALL their character reference images (front + profile): face shape, hair, apparent age, build, wardrobe -> "identityDrift" none / slight / different (different = hard: redo / retake); v23 (batch 2, E): declared SURREAL ELEMENTS are allowed (never an unplanned animal or a placeTruth "no"), answer "surreal" (present + physically lit: shadow, scene light, haze); an undeclared impossible element is placeTruth "no"; v22 (batch 2, F): BACKGROUND EXTRAS of a place (a consistent background cast) are allowed and never the main people; v21 (batch 2): background people that react to the main person (turn heads, step aside) are planned, gaze is judged on the main people; v20 (batch 2, A2): a place with everyday life: background people and vehicles are expected, only the main people are counted, a copy of a main person still fails; v19 (Shayan 2026-11-23): handHold (a held prop is visibly gripped by a hand), wardrobeState (hood up/down, glasses on/off, sleeves, coat open/closed); v18 (Part 2): subjectHeightPct (small in the frame <= 20%), startState (the keyframe shows the action's START), hero objects' colour, production equipment in frame (hard), interiors dressed (an empty/derelict room fails placeTruth unless planned); v17 (Lantern, Part A2/A3): placeTruth (this shot's own place) and lightTruth (its planned time and light), both hard; v16 (Desert Sunset): references count animals + heads/bodies/legs of their person or animal + backdrop; keyframes get a separate no-plan body count (COUNT_SYSTEM, count-v1); v15: gaze judged from the image (camera-facing face + centred pupils = eye contact, whatever the plan says); v14: gaze looks at the pupils (any eye contact with the lens = no), hero objects counted, onePlace on wide keyframes (the ground under the place), sameLight names time of day, direction and colour temperature // v13: lens (wide-angle distortion / low-angle close face) // v12: onePlace looks at the foreground ground // v11: onePlace for location plates (one coherent place, one terrain) // v10: samePerson and sameLight vs the previous shot; an accessory out of frame is not missing // v9: gaze (nobody looks into the camera unless asked), props keep their state // v8: framing vs the previous shot, emotion, surface; crowds // v6: yes/no checks with reasons (no 0-10 scores); keyframes judged against their planned first frame
 
 export const CONTINUITY_SYSTEM = `You are a strict continuity and quality supervisor for a live-action film.
 You get reference images (who the character is, what they wear, where we are) and one or more
@@ -160,6 +160,14 @@ WITHOUT a planned appearance (the reference text does not say what is worn below
 the feet), the other shots ARE the reference: list every garment in this shot and compare it with
 the other shots. Any difference (dark shorts in one, long khaki trousers in another) = outfit "no".
 
+IDENTITY LOCK (only when IDENTITY LOCK is listed below): one "identityDrift" entry per listed person, in the listed
+order. Compare the person in THIS shot's frames with ALL of their character reference images (front and profile
+views): face shape, nose, eyes, eyebrows, hair (colour, length, style, hairline), apparent age, build and wardrobe.
+Ignore expression, lighting, camera angle and motion blur. drift = "none" (clearly the same person), "slight" (the same
+person, but one feature has drifted: hair a little longer, a few years older or younger, a softer jaw), "different" (a
+stranger: you would not cast them as the same person, or the face changes into someone else between frames). The
+reason names the feature that differs. A person whose face is not visible (seen from behind, too small) is "none".
+
 The references may themselves be drawings: use them only for WHO and WHAT THEY WEAR, never as
 proof that a drawn style is acceptable.
 
@@ -169,11 +177,14 @@ Reply with JSON only:
  "objects": [{"item": "...", "count": 1, "colour": "yes", "reason": "..."}] (only when HERO OBJECTS TO COUNT are listed),
  "subjectHeightPct": 15 (only when asked),
  "creatures": [{"item": "...", "count": 1, "heads": 1, "bodies": 1, "legs": 2, "expectedLegs": 2, "whole": true, "reason": "..."}] (only when BODIES TO COUNT are listed),
+ "identityDrift": [{"item": "...", "drift": "none", "reason": "..."}] (only when IDENTITY LOCK is listed),
  "checks": {"photograph": {"answer": "yes", "reason": "..."}, "peopleCount": {...}, "cameraSize": {...},
  "action": {...}, "setting": {...}, "identity": {...}, "outfit": {...}, "anatomy": {...}}, "reason": "..."}`;
 
 export interface ContinuityPromptInput {
   characters: { description: string }[];
+  /** v24 (B3): main people compared with their character sheets (answer "identityDrift") */
+  identityLock?: string[];
   location?: { description: string };
   action: string;
   frames?: number; // default 4
@@ -281,6 +292,7 @@ export function continuityPrompt(input: ContinuityPromptInput): string {
     ...(input.equipment ? ["Answer \"equipment\" (no film production equipment in the frame)."] : []),
     ...(input.heldObjects?.length ? [`HELD OBJECTS (answer "handHold": a hand visibly holds each): ${input.heldObjects.join("; ")}`] : []),
     ...(input.wardrobeState?.length ? [`WARDROBE STATE (answer "wardrobeState"): ${input.wardrobeState.join("; ")}`] : []),
+    ...(input.identityLock?.length ? [`IDENTITY LOCK (answer "identityDrift", one entry each, against their character reference images): ${input.identityLock.join("; ")}`] : []),
   ];
   return [`The shot: ${input.action}`, "The film's look: photographic, live action.", ...plan, "", ...lines, "", "Return one verdict for the whole shot."].join("\n");
 }

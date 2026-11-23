@@ -71,6 +71,10 @@ describe("clipJudgeInput", () => {
     expect(input.frames).toHaveLength(5);
     expect(input.characters).toEqual(["Rider: A solitary traveler.", "Camel: A sturdy single-humped camel."]);
   });
+  it("B3 identity lock: the clip's main person (people only) is compared with the character sheet", () => {
+    expect(clipJudgeInput(ctx).identityLock).toEqual(["Rider: A solitary traveler"]);
+    expect(clipJudgeInput({ ...ctx, sheets: [ctx.sheets[1]!] }).identityLock).toBeUndefined();
+  });
   it("an empty landscape plans nobody", () => {
     expect(clipJudgeInput({ ...ctx, sheets: [], keyframe: { params: { action: "The sun dips.", people: 0 } } }).clip?.subjects).toEqual([]);
   });
