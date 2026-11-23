@@ -239,6 +239,7 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
             <label className={label}>Must not appear (comma-separated)
               <input aria-label="Negatives" className={`${input} w-full`} defaultValue={(spec.negatives ?? []).join(", ")} placeholder={resolved?.negatives.join(", ") || "nothing"}
                 onBlur={(e) => setSpec("negatives", e.target.value.split(",").map((x) => x.trim()).filter(Boolean).map((x) => x.slice(0, 80)).slice(0, 8))} />
+              <span className="text-[11px] normal-case tracking-normal text-text-faint">Used by the checker; the image model has no negative prompt, so the frame description also says &quot;The frame contains no ...&quot;.</span>
             </label>
           </fieldset>
         </div>
