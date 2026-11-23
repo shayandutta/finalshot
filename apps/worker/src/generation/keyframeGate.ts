@@ -1,6 +1,6 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -85,7 +85,9 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
   // SEPARATE call that never sees the plan (countBodies): given the plan, the judge counted what the plan said.
   // One-shot subjects are text only (kind unknown): each may be an animal, so they widen the allowance.
   const animals = c.sheets.filter((s) => s.params.kind === "animal").map((s) => text(s.params)).filter(Boolean);
-  const allowance = (params.others ?? []).length;
+  // E: a declared surreal element may be a creature (a whale in the sky): it widens the allowance; an undeclared one fails
+  const surreal = (params.spec?.surreal ?? []).map(surrealText);
+  const allowance = (params.others ?? []).length + surreal.length;
   // Part 2 (judge v18): small in the frame (<= 20%), the START state, no production equipment, a dressed interior
   const spec = params.spec;
   const startState = spec ? startStateText(spec) : undefined;
@@ -117,6 +119,7 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     ...(life ? { life: life.items.join(", ") } : {}),
     ...(reacts ? { reacts: true } : {}),
     ...(extras?.length ? { extras } : {}),
+    ...(surreal.length ? { surreal } : {}),
     // close/medium shots of people: no wide-angle distortion or low-angle close face (Ridge at Dawn s3)
     ...(planned > 0 && ["close", "medium", "over_shoulder"].includes(String(params.camera)) ? { lens: true } : {}),
     // A3 notes: nobody looks into the camera unless the shot asks; props keep their state
@@ -381,7 +384,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 export const LITE_JUDGES = new Set(["gemini-3.5-flash-lite"]);
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
-export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState) doesn't match the plan|^accessory missing|^prop missing/.test(p);
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal) doesn't match the plan|^accessory missing|^prop missing/.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition, subjectHeightPct } = v;

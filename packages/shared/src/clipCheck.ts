@@ -18,7 +18,7 @@ export interface ClipSubject { name: string; kind: ClipSubjectKind; count: numbe
  * A2 (batch 2): background = the place's everyday life moves through the clip (people walk past, birds take off):
  * people (or animals) in the background come and go, so their per-frame count is not a body defect.
  */
-export interface ClipPlan { subjects: ClipSubject[]; frames: number; background?: { people?: boolean; animals?: boolean } }
+export interface ClipPlan { subjects: ClipSubject[]; frames: number; background?: { people?: boolean; animals?: boolean }; surreal?: number }
 
 const answer = z.object({ answer: z.enum(["yes", "no"]), reason: z.string().min(1).max(200) });
 export const ClipReplySchema = z.object({
@@ -90,7 +90,8 @@ export function clipProblems(reply: ClipReply, plan: ClipPlan): { hard: string[]
     const what = kind === "person" ? "people" : "animals";
     if (min !== max) hard.push(`${what} per frame ${counts.join(",")}: a body appears, vanishes, splits or merges mid-clip (${planned[kind]} planned)`);
     // the same wrong count in EVERY frame came with the keyframe (its gate's job): a retake from it would not fix it
-    else if (max > planned[kind]) soft.push(`${max} ${what} in every frame, ${planned[kind]} planned`);
+    // E: a declared surreal element may be a creature (a whale in the sky): it is planned, not an extra animal
+    else if (max > planned[kind] + (kind === "animal" ? plan.surreal ?? 0 : 0)) soft.push(`${max} ${what} in every frame, ${planned[kind]} planned`);
     else if (max < planned[kind]) soft.push(`${max} ${what} in the clip, ${planned[kind]} planned`);
   }
   // species per frame vs the first frame, animal by animal (same count only: a count change is reported above)

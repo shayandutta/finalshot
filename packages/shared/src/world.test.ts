@@ -119,3 +119,31 @@ describe("F: ensemble extras + era", () => {
     expect(compileKeyframePrompt(spec)).not.toMatch(/Period:|Background extras/);
   });
 });
+
+describe("E: the surreal layer", () => {
+  const whale = { element: "a humpback whale", behaviour: "floats slowly in the sky above her", scale: "huge, 30x her height" };
+  it("compiles with physics wording into the keyframe and moves in the Wan + Veo prompts; unplanned = nothing", () => {
+    const l = plan({ name: "Ridge", description: "A rocky ridge.", interior: false });
+    const shots = l.shots.map((s, i) => ({ ...s, spec: i === 0 ? { surreal: [whale] } : {} }));
+    const r = resolveSpec({ ...l, shots }, shots[0]!);
+    expect(r.surreal).toEqual([whale]);
+    const kf = compileKeyframePrompt(r);
+    expect(kf).toContain("Surreal element, photographed for real: a humpback whale floats slowly in the sky above her (huge, 30x her height); it casts a real shadow on the ground");
+    expect(kf).toMatch(/lit by the scene's own light with a rim of light from the sun/);
+    expect(kf).toMatch(/atmospheric perspective and haze with its distance, with photoreal texture/);
+    for (const p of [compileVideoPrompt(r), compileVeoPrompt(r)]) expect(p).toContain("The surreal element moves as planned: a humpback whale floats slowly in the sky above her (huge, 30x her height); its shadow and reflections move with it");
+    const plain = resolveSpec({ ...l, shots }, shots[1]!);
+    expect(plain).not.toHaveProperty("surreal");
+    expect(compileKeyframePrompt(plain)).not.toMatch(/Surreal element/);
+  });
+  it("an empty landscape with a declared creature keeps only people out of the negatives", () => {
+    const l = ShotListSchema.parse({ title: "t", locations: [{ id: "l1", name: "Dunes", description: "Sand dunes." }], shots: [{ id: "s1", order: 1, characterIds: [], locationId: "l1", camera: "wide", firstFrame: "Dunes.", action: "Wind.", spec: { surreal: [whale] } }] });
+    expect(resolveSpec(l, l.shots[0]!).negatives).toEqual(["people"]);
+  });
+  it("clip check: a declared surreal creature is not an extra animal", () => {
+    const reply: ClipReply = { frames: [0, 1, 2, 3, 4].map(() => ({ people: 1, animals: [{ looksLike: "whale", head: "grey", body: "grey", headMatchesBody: "yes" as const }], note: "" })), sameKind: { answer: "yes", reason: "ok" }, bodiesIntact: { answer: "yes", reason: "ok" } };
+    const sheets = [{ description: "Mira: a woman", kind: "person" }];
+    expect(clipProblems(reply, clipPlanFor(sheets, 1, 5)).soft).toEqual(["1 animals in every frame, 0 planned"]);
+    expect(clipProblems(reply, { ...clipPlanFor(sheets, 1, 5), surreal: 1 }).soft).toEqual([]);
+  });
+});

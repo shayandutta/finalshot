@@ -2,7 +2,7 @@ import { heldObjects, mergeStates, poseKey, wardrobeStatesIn } from "./shotState
 import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
 import { eyeLineFor } from "./realism";
-import { LifeSchema, placeLife } from "./world";
+import { LifeSchema, placeLife, SurrealListSchema, SurrealSchema } from "./world";
 import type { Shot, ShotList } from "./shotList";
 
 /**
@@ -263,6 +263,8 @@ export const ShotSpecSchema = z.object({
   intensity: z.enum(INTENSITIES).optional(),
   // batch 2: what the place's background people do (none / passes / reacts to the main person); off unless planned
   crowd: z.enum(CROWD_MODES).optional(),
+  // E (batch 2): declared surreal elements (the concept's world rule / the script asks for the impossible)
+  surreal: SurrealListSchema.optional(),
   // Part 3: how this shot hands over to the next one (default "cut")
   transitionOut: z.enum(TRANSITIONS).optional(),
   wipe: z.enum(WIPE_STYLES).optional(), // object_wipe only: which template sweeps across
@@ -304,6 +306,7 @@ export const ResolvedSpecSchema = z.object({
   move2: z.enum(CAMERA_PRESETS).optional(), // Part 8 compound move (set only when the plan has one)
   intensity: z.enum(INTENSITIES), // C7: compiled into the Wan and Veo prompts (INTENSITY_WORDS)
   crowd: z.enum(["passes", "reacts"]).optional(), // batch 2: the background people pass / react (set only when planned)
+  surreal: z.array(SurrealSchema).optional(), // E: declared surreal elements (set only when planned)
   moveText: z.string().optional(), // the user's own camera words: they win over the preset wording
   framingText: z.string().optional(),
   actionStart: z.string(),
@@ -615,7 +618,8 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     .filter((a) => (!a.characterId || shot.characterIds.includes(a.characterId)) && (!a.subjectId || shot.subjectIds.includes(a.subjectId)))
     .map((a) => a.text);
   // derived negatives: an empty place stays empty (Desert Sunset sh6: the keyframe added a camel)
-  const negatives = [...(s.negatives ?? []), ...(people === 0 && subjects.length === 0 ? ["people", "animals"] : [])];
+  // E: a declared surreal element may be a creature (a whale in the sky): an empty place then keeps only "people" out
+  const negatives = [...(s.negatives ?? []), ...(people === 0 && subjects.length === 0 ? (s.surreal?.length ? ["people"] : ["people", "animals"]) : [])];
   const size0 = size;
   // Part 2 item 4: the keyframe shows the START; the script's later words (the change) go to the video only
   const split = script ? splitStartAndChange(script) : undefined;
@@ -667,6 +671,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     move: pick("move", undefined, s.move, presetFor(shot.cameraMove, shot.direction)),
     intensity: pick("intensity", undefined, s.intensity, intensityOf(shot.action)),
     ...(s.crowd && s.crowd !== "none" ? { crowd: s.crowd } : {}),
+    ...(s.surreal?.length ? { surreal: s.surreal } : {}),
     ...(s.move2 ? { move2: s.move2 } : {}),
     ...(shot.cameraMoveText ? { moveText: shot.cameraMoveText } : {}),
     ...(shot.framingText ? { framingText: shot.framingText } : {}),

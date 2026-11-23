@@ -29,6 +29,7 @@ export interface JudgeInput {
   gaze?: string; // planned gaze (nobody looks into the camera unless asked)
   priorState?: string; // what earlier shots at this place left behind
   crowd?: boolean; // bystanders belong in the place
+  surreal?: string[]; // E: declared surreal elements ("a humpback whale: floats in the sky above her (huge)"): allowed, checked present + lit
   extras?: string[]; // F: the place's ensemble extras (allowed, never the main people)
   reacts?: boolean; // batch 2: the background people react to the main person (turn heads, step aside): allowed
   life?: string; // A2: the place's everyday life ("pedestrians walking past, cars passing"): background people expected
@@ -94,6 +95,7 @@ function judgeParts(input: JudgeInput) {
     life: input.life,
     reacts: input.reacts,
     extras: input.extras,
+    surreal: input.surreal,
     objects: input.objects,
     animalsPlanned: input.animalsPlanned,
     creatures: input.creatures,

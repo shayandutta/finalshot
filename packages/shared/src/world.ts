@@ -117,3 +117,29 @@ export function extrasMotion(extras: string[]): string {
 export function eraLine(era: string): string {
   return `Period: ${trim(era)}: every garment, hairstyle, vehicle, sign, shopfront and prop belongs to that era`;
 }
+
+/**
+ * E (batch 2): a declared surreal element of a shot (the concept's world rule or the script asks for something
+ * impossible): what it is, what it does, how big. Compiled with physics wording so it reads as photographed for real.
+ */
+export const SurrealSchema = z.object({
+  element: z.string().min(1).max(120), // "a humpback whale"
+  behaviour: z.string().min(1).max(200), // "floats slowly in the sky above her"
+  scale: z.string().max(120).optional(), // "huge, 30x her height"
+});
+export type Surreal = z.infer<typeof SurrealSchema>;
+export const SurrealListSchema = z.array(SurrealSchema).max(3);
+
+const surrealWhat = (s: Surreal) => `${trim(s.element)} ${trim(s.behaviour)}${s.scale ? ` (${trim(s.scale)})` : ""}`;
+/** E: the physics wording: it is IN the scene (shadows, reflections, the scene's light, haze with distance, real texture). */
+export const SURREAL_PHYSICS = "it casts a real shadow on the ground and the things below it and shows in any reflections, it is lit by the scene's own light with a rim of light from the sun or the scene's main light, it is softened by atmospheric perspective and haze with its distance, with photoreal texture and detail, as if photographed for real";
+/** E: the keyframe line for one declared surreal element. */
+export function surrealLine(s: Surreal): string {
+  return `Surreal element, photographed for real: ${surrealWhat(s)}; ${SURREAL_PHYSICS}`;
+}
+/** E: the video line for one declared surreal element. */
+export function surrealMotion(s: Surreal): string {
+  return `The surreal element moves as planned: ${surrealWhat(s)}; its shadow and reflections move with it, it stays lit by the scene's light and hazy with distance, photoreal`;
+}
+/** E: the judge's description of a declared element ("a humpback whale: floats slowly in the sky above her (huge)"). */
+export const surrealText = (s: Surreal) => `${trim(s.element)}: ${trim(s.behaviour)}${s.scale ? ` (${trim(s.scale)})` : ""}`;

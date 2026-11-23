@@ -183,3 +183,23 @@ describe("F (batch 2): ensemble extras", () => {
     expect(referenceJudgeInput({ type: "location_ref", params: { description: "Bus", extras: ["x"] }, image: img }).crowd).toBe(true);
   });
 });
+
+describe("E (batch 2): declared surreal elements", () => {
+  const spec = { wardrobe: [], actionStart: "she looks up", negatives: [], surreal: [{ element: "a humpback whale", behaviour: "floats in the sky above her", scale: "huge" }] } as unknown as NonNullable<Parameters<typeof keyframeJudgeInput>[0]["params"]["spec"]>;
+  it("are listed for the judge and widen the animal allowance; an undeclared one is not", () => {
+    const { input, gateOpts } = keyframeJudgeInput({ image: img, params: { action: "she looks up", camera: "wide", people: 1, spec }, sheets: [maeve], location: field });
+    expect(input.surreal).toEqual(["a humpback whale: floats in the sky above her (huge)"]);
+    expect(gateOpts.animals).toEqual({ planned: 0, allowance: 1 });
+    expect(keyframeJudgeInput({ image: img, params: { action: "a", camera: "wide", people: 1 }, sheets: [maeve], location: field }).gateOpts.animals).toEqual({ planned: 0, allowance: 0 });
+  });
+  it("'surreal' is soft on the first try, hard after a retry; an undeclared animal still fails hard", () => {
+    const v = (checks: Record<string, unknown>, animals = 0): ShotVerdict => ({ score: "green", sameFace: 10, outfitMatches: true, settingConsistent: true, reason: "ok", medium: "photograph", criteria: {} as ShotVerdict["criteria"], people: 1, samePersonRepeated: false, animals, checks: { peopleCount: { answer: "yes", reason: "1" }, ...checks } as ShotVerdict["checks"] });
+    const first = keyframeGateProblems(v({ surreal: { answer: "no", reason: "no shadow under the whale" } }), 1, { animals: { planned: 0, allowance: 1 } });
+    expect(first).toEqual(["surreal doesn't match the plan: no shadow under the whale"]);
+    expect(isSoftProblem(first[0]!)).toBe(true);
+    const again = keyframeGateProblems(v({ surreal: { answer: "no", reason: "pasted on" } }), 1, { animals: { planned: 0, allowance: 1 }, attempt: 2 });
+    expect(isSoftProblem(again[0]!)).toBe(false);
+    expect(keyframeGateProblems(v({}, 1), 1, { animals: { planned: 0, allowance: 1 } })).toEqual([]);
+    expect(keyframeGateProblems(v({}, 1), 1, { animals: { planned: 0, allowance: 0 } })[0]).toMatch(/animal not planned/);
+  });
+});

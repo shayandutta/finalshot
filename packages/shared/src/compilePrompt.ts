@@ -1,5 +1,5 @@
 import { filterTriggers, realisticPrompt } from "./realism";
-import { eraLine, extrasLine, extrasMotion, lifeLine, lifeMotion } from "./world";
+import { eraLine, extrasLine, extrasMotion, lifeLine, lifeMotion, surrealLine, surrealMotion } from "./world";
 import { cameraSplit, INTENSITY_WORDS, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, VEO_MOVE, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
 
 /**
@@ -162,6 +162,8 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     // an object whose start state differs from its reference is described in words, in that state (its image is not sent)
     ...spec.subjects.map((s) => { const o = states.get(s.id); return o ? `In the frame: ${s.name}, ${o.start} at this instant: ${trim(inState(s.description, s.name, { start: o.start, reference: o.reference ?? "" }))}` : `In the frame: ${s.name}: ${trim(s.description)}`; }),
     ...(spec.hero ? [heroLine(spec)] : []),
+    // E: declared surreal elements, with physics wording (shadows, reflections, the scene's light, haze)
+    ...(spec.surreal ?? []).map(surrealLine),
     // F: the film's period
     ...(spec.era ? [eraLine(spec.era)] : []),
     ...spec.anchors.map((a) => `Continuity: ${trim(a)}, exactly as in every other shot`),
@@ -209,7 +211,8 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
     // A2: the place's everyday life moves in the background (people walking past, cars passing)
     ...(spec.place?.life ? [lifeMotion(spec.place.life)] : []),
     ...(crowdLine(spec, true) ? [crowdLine(spec, true)!] : []),
-    // F: the same background extras, the film's period
+    // E: declared surreal elements move as planned; F: the same background extras, the film's period
+    ...(spec.surreal ?? []).map(surrealMotion),
     ...(spec.place?.extras?.length ? [extrasMotion(spec.place.extras)] : []),
     ...(spec.era ? [eraLine(spec.era)] : []),
     ...(gaze ? [gaze] : []),
@@ -254,6 +257,7 @@ export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}
     // A2: the place's everyday life keeps moving behind the action
     ...(spec.place?.life ? [lifeMotion(spec.place.life)] : []),
     ...(crowdLine(spec, true) ? [crowdLine(spec, true)!] : []),
+    ...(spec.surreal ?? []).map(surrealMotion),
     ...(spec.place?.extras?.length ? [extrasMotion(spec.place.extras)] : []),
     ...(spec.era ? [eraLine(spec.era)] : []),
     ...(spec.light ? [`Light: ${trim(spec.light)}`] : []),

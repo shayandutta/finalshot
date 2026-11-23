@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SurrealListSchema } from "./world";
 
 /**
  * Part 1 Creative Director: before the screenwriter, the idea becomes 3 concepts; a judge scores them and the best
@@ -20,6 +21,8 @@ export const ConceptSchema = z.object({
   transitionLanguage: z.string().min(5).max(300), // how cuts happen THROUGH the rule
   sound: z.string().min(3).max(240), // pulse / ticking / a silence beat
   payoff: z.string().min(5).max(300), // the ending that reframes the opening
+  // E (batch 2): the impossible elements the world rule shows (element, behaviour, scale); [] / absent for a grounded film
+  surreal: SurrealListSchema.optional(),
 });
 export type Concept = z.infer<typeof ConceptSchema>;
 
@@ -94,6 +97,7 @@ export function conceptBrief(c: Concept, mode: "idea" | "script" = "idea"): stri
     `Transition language (cuts happen THROUGH the rule): ${c.transitionLanguage}`,
     `Sound idea: ${c.sound}`,
     `Payoff (reframes the opening): ${c.payoff}`,
+    ...(c.surreal?.length ? [`Surreal elements (declare each in "spec.surreal" of every shot that shows it, with its behaviour and scale): ${c.surreal.map((x) => `${x.element}, ${x.behaviour}${x.scale ? `, ${x.scale}` : ""}`).join("; ")}`] : []),
   ].join("\n");
 }
 
@@ -105,4 +109,14 @@ export interface ConceptOffer {
   chosen?: number; // the user's pick ("Use this one")
   skipped?: true; // the user planned without a concept (Script mode's layer is never forced)
   mode: "idea" | "script";
+}
+
+/**
+ * E (batch 2): a concept with surreal elements needs shots that declare them (spec.surreal): the prompts compile them
+ * with physics wording and the judge allows only declared ones. Planner repair. Pure.
+ */
+export function checkSurreal(list: { shots: { id: string; spec?: { surreal?: unknown[] } }[] }, concept?: Pick<Concept, "surreal">): string[] {
+  const want = concept?.surreal ?? [];
+  if (!want.length || list.shots.some((s) => s.spec?.surreal?.length)) return [];
+  return [`the concept's world rule has surreal elements (${want.map((x) => x.element).join(", ")}), but no shot declares them: add "spec.surreal": [{"element", "behaviour", "scale"}] to every shot that shows one`];
 }
