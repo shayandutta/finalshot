@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ShotListSchema } from "./shotList";
-import { BIG_MOVES, CAMERA_LIBRARY, CAMERA_PRESETS, cameraSplit, checkCameraMoves, checkSocial, compoundProblem, generationCamera, premiumRoute, resolveSpec, WAN_MOVE } from "./shotSpec";
+import { BIG_MOVES, CAMERA_LIBRARY, CAMERA_PRESETS, cameraSplit, checkCameraMoves, checkSocial, compoundProblem, generationCamera, premiumRoute, resolveSpec, WAN_CAM_MOVES, WAN_MOVE } from "./shotSpec";
 import { compileVideoPrompt } from "./compilePrompt";
 
 /** Part 8 kinetic camera library (constructed fixtures, no LLM). */
@@ -31,10 +31,13 @@ describe("Part 8: the preset library", () => {
     const z = plan([{ move: "crash_zoom_out" }]);
     expect(compileVideoPrompt(resolveSpec(z, z.shots[0]!))).toMatch(/^Camera: Static locked-off camera/);
   });
-  it("WAN_CAM: camera control only with WAN_CAMERA=1 and a pose code; otherwise the words", () => {
+  it("WAN_CAM: camera control only with WAN_CAM_ENABLED=1 and a pose code (not static); otherwise the words", () => {
     expect(generationCamera({ move: "push_in" }, {})).toEqual({ mode: "words", preset: "push_in", words: WAN_MOVE.push_in });
-    expect(generationCamera({ move: "push_in", move2: "crash_zoom_in" }, { WAN_CAMERA: "1" })).toEqual({ mode: "camera_control", preset: "push_in", code: "Zoom_In" });
-    expect(generationCamera({ move: "head_tracking" }, { WAN_CAMERA: "1" })).toMatchObject({ mode: "words" });
+    expect(generationCamera({ move: "push_in", move2: "crash_zoom_in" }, { WAN_CAM_ENABLED: "1" })).toEqual({ mode: "camera_control", preset: "push_in", code: "Zoom_In" });
+    expect(generationCamera({ move: "head_tracking" }, { WAN_CAM_ENABLED: "1" })).toMatchObject({ mode: "words" });
+    expect(generationCamera({ move: "static" }, { WAN_CAM_ENABLED: "1" })).toMatchObject({ mode: "words" });
+    expect(generationCamera({ move: "crane_down" }, { WAN_CAM_ENABLED: "1" })).toEqual({ mode: "camera_control", preset: "crane_down", code: "Pan_Down" });
+    expect([...WAN_CAM_MOVES].sort()).toEqual(["crane_down", "crane_up", "pan_left", "pan_right", "pull_out", "push_in", "tilt_down", "tilt_up"]);
   });
   it("PREMIUM: hero only, PREMIUM_CAMERA=1 and an approved price; else Wan words with the reason", () => {
     expect(premiumRoute({ move: "fpv" }, { env: { PREMIUM_CAMERA: "1" }, approved: true })).toMatchObject({ route: "wan", reason: expect.stringMatching(/hero shot only/) });

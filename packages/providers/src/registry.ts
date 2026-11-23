@@ -3,6 +3,7 @@ import { LivingStillAdapter } from "./local/livingStill";
 import { CF_VIDEO, CloudflareVideoAdapter, type CfVideoModel } from "./cloudflare/cfVideo";
 import { ModalVideoAdapter, type ModalOptions } from "./modal/modalVideo";
 import { ModalImageAdapter } from "./modal/modalImage";
+import { ModalWanCamAdapter, type WanCamOptions } from "./modal/modalWanCam";
 
 /** Extra Cloudflare image models (QUICKSTART_MASTERPLAN §5.10 item 6). */
 export const CF_EXTRA_MODELS = ["@cf/black-forest-labs/flux-2-klein-9b", "@cf/black-forest-labs/flux-2-dev"];
@@ -28,7 +29,7 @@ export class ProviderRegistry {
 
   constructor(
     readonly mode: ProviderMode,
-    opts: { cloudflare?: CloudflareOptions; kaggle?: KaggleConfig; paid?: PaidOptions; modal?: Omit<ModalOptions, "model">; cloudflareVideo?: { imageUrl?: (png: Buffer) => Promise<string> } } = {},
+    opts: { cloudflare?: CloudflareOptions; kaggle?: KaggleConfig; paid?: PaidOptions; modal?: Omit<ModalOptions, "model">; wancam?: WanCamOptions; cloudflareVideo?: { imageUrl?: (png: Buffer) => Promise<string> } } = {},
   ) {
     this.register(new MockImageAdapter());
     this.register(new MockVideoAdapter());
@@ -44,6 +45,9 @@ export class ProviderRegistry {
       for (const model of ["ltx2", "wan22"] as const) this.register(new ModalVideoAdapter({ ...opts.modal, model }));
       this.register(new ModalImageAdapter(opts.modal)); // keyframes without Cloudflare's daily cap (A3 step 1)
     }
+    // camera-control clips (modal/frameloop_wancam.py): registered when its URL is set; the worker routes to it only
+    // with WAN_CAM_ENABLED=1 (apps/worker/src/generation/wanCamRoute.ts)
+    if (opts.wancam?.url && opts.wancam.proxyKey && opts.wancam.proxySecret) this.register(new ModalWanCamAdapter(opts.wancam));
     if (mode === "free" && opts.cloudflare) {
       this.register(new CloudflareImageAdapter(opts.cloudflare));
       // higher-quality Free options: selectable (bake-off, Settings), never defaults (non-commercial licences)

@@ -135,8 +135,17 @@ export function cameraSplit(spec: Pick<ResolvedSpec, "move" | "move2">): { gener
   return { generate: gen ?? CAMERA_LIBRARY[post[0]!].base ?? "static", post };
 }
 
-/** Wan2.2-Fun-Camera-Control is used only with WAN_CAMERA=1 (NOT deployed yet: modal/wan_camera.py is a test app). */
-export const wanCameraOn = (env: Record<string, string | undefined>) => env.WAN_CAMERA === "1";
+/**
+ * Wan2.2-Fun-Camera-Control (modal/frameloop_wancam.py) is used only with WAN_CAM_ENABLED=1; the worker also needs
+ * MODAL_WANCAM_URL (apps/worker/src/generation/wanCamRoute.ts).
+ */
+export const wanCameraOn = (env: Record<string, string | undefined>) => env.WAN_CAM_ENABLED === "1";
+/**
+ * The moves the camera-control model makes (a WAN_CAM preset with a pose file). "static" is not one: a locked-off clip
+ * is today's Wan with the static words (4 steps, cheaper than a 20-step camera clip). Keep in step with
+ * modal/frameloop_wancam.py MOVES.
+ */
+export const WAN_CAM_MOVES = CAMERA_PRESETS.filter((p) => p !== "static" && CAMERA_LIBRARY[p].engine === "WAN_CAM" && !!CAMERA_LIBRARY[p].wanCam);
 /**
  * How the generation makes a shot's camera move: the camera-control pose code when the model is on and the move has
  * one, else the camera words in the Wan prompt. Pure.
@@ -144,7 +153,7 @@ export const wanCameraOn = (env: Record<string, string | undefined>) => env.WAN_
 export function generationCamera(spec: Pick<ResolvedSpec, "move" | "move2">, env: Record<string, string | undefined>): { mode: "camera_control"; preset: CameraPreset; code: string } | { mode: "words"; preset: CameraPreset; words: string } {
   const { generate } = cameraSplit(spec);
   const code = CAMERA_LIBRARY[generate].wanCam;
-  if (wanCameraOn(env) && CAMERA_LIBRARY[generate].engine === "WAN_CAM" && code) return { mode: "camera_control", preset: generate, code };
+  if (wanCameraOn(env) && code && WAN_CAM_MOVES.includes(generate)) return { mode: "camera_control", preset: generate, code };
   return { mode: "words", preset: generate, words: WAN_MOVE[generate] };
 }
 

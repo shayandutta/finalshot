@@ -41,6 +41,7 @@ async function main() {
       },
       kaggle: kaggleConfigFromEnv(process.env),
       modal: { url: env.MODAL_VIDEO_URL, proxyKey: env.MODAL_PROXY_KEY, proxySecret: env.MODAL_PROXY_SECRET },
+      wancam: { url: env.MODAL_WANCAM_URL, proxyKey: env.MODAL_PROXY_KEY, proxySecret: env.MODAL_PROXY_SECRET, size: env.WANCAM_SIZE },
       // LTX-2.5 on Cloudflare needs an HTTPS link to the keyframe: a short-lived R2 presigned URL
       cloudflareVideo: { imageUrl: transfer ? async (png) => { const key = `cfv/${randomUUID()}.png`; await transfer.put(key, png, "image/png"); return transfer.getUrl(key, 3600); } : undefined },
       paid: {

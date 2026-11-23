@@ -29,6 +29,9 @@ const EnvSchema = z.object({
   MODAL_VIDEO_URL: z.string().default(""),
   MODAL_PROXY_KEY: z.string().default(""),
   MODAL_PROXY_SECRET: z.string().default(""),
+  // 4b camera control (modal/frameloop_wancam.py): its endpoint; used only with WAN_CAM_ENABLED=1 (read from process.env)
+  MODAL_WANCAM_URL: z.string().default(""),
+  WANCAM_SIZE: z.enum(["480p", "720p"]).default("480p"), // 720p on one H100: memory and time NOT MEASURED
   // R2: temporary transfer storage for Kaggle (private bucket, presigned URLs, objects deleted after 1 day)
   R2_ACCOUNT_ID: z.string().default(""),
   R2_ACCESS_KEY_ID: z.string().default(""),
