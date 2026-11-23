@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AdminShell, input } from "@/components/admin/AdminShell";
 import { adminApi, putWithProgress } from "@/lib/adminApi";
+import { playVideo } from "@/lib/playVideo";
 
 type Detail = MediaAssetView & { usages: string[] };
 
@@ -73,7 +74,7 @@ export default function AdminMedia() {
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={m.posterUrl} alt={m.altText || ""} className="absolute inset-0 h-full w-full object-cover" />
                 )}
-                {m.previewUrl && <video src={m.previewUrl} muted loop playsInline className="absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity hover:opacity-100" onMouseEnter={(e) => void e.currentTarget.play()} onMouseLeave={(e) => e.currentTarget.pause()} />}
+                {m.previewUrl && <video src={m.previewUrl} muted loop playsInline className="absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity hover:opacity-100" onMouseEnter={(e) => playVideo(e.currentTarget)} onMouseLeave={(e) => e.currentTarget.pause()} />}
                 <span className={`label absolute left-2 top-2 rounded-full bg-kohl/60 px-2 py-1 text-[10px] ${m.status === "failed" ? "text-bad" : ""}`}>{m.kind} · {m.status}</span>
               </div>
               <p className={`truncate p-3 text-sm ${m.altText ? "" : "text-warn"}`}>{m.altText || "needs alt text"}</p>

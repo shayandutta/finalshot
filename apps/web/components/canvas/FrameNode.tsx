@@ -7,6 +7,7 @@ import { NODE_META, summary } from "@/lib/nodeMeta";
 import type { ApiNode } from "@/lib/types";
 import { ContinuityBadge } from "../ContinuityBadge";
 import { StatusChip } from "../StatusChip";
+import { playVideo } from "@/lib/playVideo";
 
 export type FrameNodeData = { node: ApiNode; dimmed: boolean; needsManual?: boolean; message?: string };
 export type FrameNodeType = Node<FrameNodeData, "frame">;
@@ -47,7 +48,7 @@ function FrameNodeView({ data, selected }: NodeProps<FrameNodeType>) {
             playsInline
             preload="metadata"
             className="h-full w-full object-cover"
-            onMouseEnter={() => void video.current?.play()}
+            onMouseEnter={() => playVideo(video.current)}
             onMouseLeave={() => video.current?.pause()}
           />
         )}

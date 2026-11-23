@@ -1,6 +1,7 @@
 "use client";
 import type { MediaSlotData } from "@frameloop/shared";
 import { useEffect, useRef } from "react";
+import { playVideo } from "@/lib/playVideo";
 
 /**
  * A CMS media slot (VISUAL_PASS §2). With an asset: video plays only while in
@@ -15,7 +16,7 @@ export function MediaSlot({ media, fill = false, className = "", showLabel = tru
     const v = video.current;
     // reduced motion: never autoplay, the poster stays (VISUAL_PASS §4)
     if (!v || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const io = new IntersectionObserver(([e]) => (e?.isIntersecting ? void v.play().catch(() => undefined) : v.pause()), { threshold: 0.2 });
+    const io = new IntersectionObserver(([e]) => (e?.isIntersecting ? playVideo(v) : v.pause()), { threshold: 0.2 });
     io.observe(v);
     return () => io.disconnect();
   }, [media.src]);
