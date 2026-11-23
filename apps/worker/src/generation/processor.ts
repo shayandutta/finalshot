@@ -1,8 +1,8 @@
 import { KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { clipFrameAt, probeVideo } from "../media/frames";
-import { CANCELLED_BY_USER, clipRetakeOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
+import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
-import { retakeOnce } from "../continuity/retake";
+import { bestOfTwo, retakeOnce } from "../continuity/retake";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
@@ -15,7 +15,7 @@ import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candid
 import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
 import { previousShotLastFrame, type LastFrame } from "./lastFrame";
-import { projectHashes, transferKeys } from "@frameloop/db";
+import { outputKey, projectHashes, transferKeys } from "@frameloop/db";
 import { env } from "../env";
 import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
@@ -309,6 +309,54 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     }
     return r.kept;
   };
+  /**
+   * B4 best-of-2 (BEST_OF=2, the hero + big-move shots): a second take with another seed on the same route (Veo or
+   * Wan, same guard and spend accounting: both takes' cost lands in attemptCost), both checked by the clip judge, the
+   * better kept. The other take is stored as its own succeeded job of this node ($0 on it: the cost is on this job), so
+   * Retake clip's side-by-side lists it and "pick" can switch to it.
+   */
+  const bestOfClips = async (first: Generated): Promise<Generated> => {
+    const check = async (take: Generated, n: 1 | 2) => {
+      try {
+        const c = await checkClip(deps, { projectId: job.projectId, videoNodeId: job.nodeId, video: take.bytes, jobId: `${job.id}-take${n}` });
+        await prisma.continuityResult.create({ data: clipResultData(job.nodeId, job.id, c) });
+        log.info({ take: n, providerJobId: take.id, score: c.verdict.score, judgedBy: c.judgedBy }, `best-of-2: take ${n} checked (judged by ${c.judgedBy})`);
+        return takeCheckOf(c);
+      } catch (err) {
+        log.warn({ take: n, err: (err as Error).message }, "best-of-2: clip check failed, this take is not compared");
+        return null;
+      }
+    };
+    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: "Best of 2: making a second take of this shot" });
+    let seeds: number[] = [];
+    const r = await bestOfTwo(first, check, async () => {
+      const base = await buildInput();
+      seeds = [base.seed, (base.seed + 104_729) % 2_147_483_647];
+      return generate({ ...base, seed: seeds[1]! }, { bestOfTake: 2 }).catch((err: Error) => {
+        log.warn({ err: err.message }, "best-of-2: the second take failed at the provider, keeping the first");
+        return first;
+      });
+    });
+    const request = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as Record<string, unknown>;
+    const takes = r.checks.map((c, i) => (c ? { take: i + 1, ...c } : { take: i + 1, unchecked: true }));
+    let otherJobId: string | undefined;
+    if (r.other && r.otherTake) {
+      const alt = await prisma.job.create({ data: {
+        projectId: job.projectId, nodeId: job.nodeId, kind: job.kind, status: "succeeded", provider: job.provider, providerJobId: r.other.id,
+        costEstimate: 0, costActual: 0, costUsd: 0, inputHash: job.inputHash, idempotencyKey: `${job.idempotencyKey}:bestof-take${r.otherTake}`,
+        startedAt: job.startedAt ?? new Date(), finishedAt: new Date(Date.now() - 1000),
+        request: { modelId: request.modelId ?? adapter.id, seed: seeds[r.otherTake - 1], bestOf: { of: job.id, take: r.otherTake, kept: false, check: takes[r.otherTake - 1] ?? null } } as never,
+      } });
+      const key = outputKey(job.projectId, job.nodeId, alt.id, "mp4");
+      await deps.storage.put(key, r.other.bytes, "video/mp4");
+      await prisma.job.update({ where: { id: alt.id }, data: { outputKey: key } });
+      otherJobId = alt.id;
+    }
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, ...(seeds.length ? { seed: seeds[r.keptTake - 1] } : {}), clipTakes: takes, bestOf: { kept: r.keptTake, made: r.checks.length, flagged: r.flagged, ...(otherJobId ? { otherJobId } : {}) } } as never } });
+    log.info({ keptTake: r.keptTake, takes, otherJobId }, `best-of-2: kept take ${r.keptTake}`);
+    if (r.flagged) await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Both takes have problems: kept the better one (${r.checks[r.keptTake - 1]?.reason ?? ""})` });
+    return r.kept;
+  };
   const saveGates = async (tries: Gate[]) => {
     const request = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as Record<string, unknown>;
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, gate: tries.map(gateRecord) } } }); // item 8: each try says who judged it
@@ -404,10 +452,12 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // CLIP_RETAKE=1 (item 4, off by default): a clip that fails its check is made again ONCE on this same path
   // (generate: same adapter, same guard, both takes' cost in attemptCost). Never on a re-entry after the retake was
   // sent (request.clipRetake): a crashed job polls that retake again instead of paying for a third clip.
-  if (job.node.type === "shot_video" && adapter.capabilities.kind === "video" && job.node.modelId !== STILL_MODEL_ID && clipRetakeOn(process.env)
-    && !(job.request as { clipRetake?: unknown } | null)?.clipRetake) {
-    out = await clipRetake(out);
-  }
+  // B4 BEST_OF=2: the hero + big-move shots get two takes and keep the better (instead of CLIP_RETAKE's retake-on-fail).
+  // Never on a re-entry after the second take was sent (request.bestOfTake / clipRetake): no third paid clip.
+  const reentry = job.request as { clipRetake?: unknown; bestOfTake?: unknown } | null;
+  const clipPath = job.node.type === "shot_video" && adapter.capabilities.kind === "video" && job.node.modelId !== STILL_MODEL_ID && !reentry?.clipRetake && !reentry?.bestOfTake;
+  if (clipPath && !bridge && bestOfShot(process.env, (job.node.params as { spec?: ResolvedSpec }).spec)) out = await bestOfClips(out);
+  else if (clipPath && clipRetakeOn(process.env)) out = await clipRetake(out);
   }
 
   const { status, bytes } = out;

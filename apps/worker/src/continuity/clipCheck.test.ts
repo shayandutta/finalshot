@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { END_MARGIN_SEC, extractFrames, frameTimes } from "../media/frames";
 import { CLIP_FRAMES, clipFailed, clipJudgeInput } from "./clipCheck";
 import { judgeShot } from "./judge";
-import { clipJudgeRecord, stored, takeCheckOf, type ClipCheck } from "./processor";
+import { clipJudgeRecord, stored, takeAxes, takeCheckOf, type ClipCheck } from "./processor";
 
 const run = promisify(execFile);
 
@@ -155,9 +155,25 @@ describe("what is stored (item 8: judged by)", () => {
   });
   it("the retake rule sees a failed clip with its hard problems; red for another reason counts as one", () => {
     const c: ClipCheck = { verdict: v as never, cacheKey: "k", framesKeys: [], cached: false, judgedBy: "claude" };
-    expect(takeCheckOf(c)).toEqual({ failed: true, score: "red", hard: 1, soft: 0, reason: "clip: x", judgedBy: "claude" });
+    expect(takeCheckOf(c)).toEqual({ failed: true, score: "red", hard: 1, soft: 0, reason: "clip: x", judgedBy: "claude", axes: { motion: true, artifacts: false, identity: true, startState: true, action: true } });
     const { clip: _c, ...noClip } = v;
     expect(takeCheckOf({ ...c, verdict: { ...noClip, reason: "not a photograph" } as never }).hard).toBe(1);
     expect(takeCheckOf({ ...c, verdict: { ...noClip, score: "amber" } as never }).failed).toBe(false);
+  });
+});
+
+describe("B4 best-of-2: the five compared axes of one clip check", () => {
+  const v = { score: "green" as const, reason: "ok", criteria: { identity: 10, firstFrame: 0.97 }, checks: { anatomy: { answer: "yes", reason: "-" }, action: { answer: "yes", reason: "-" }, identity: { answer: "yes", reason: "-" } } };
+  it("all fine on a clean take; each axis fails on its own signal", () => {
+    expect(takeAxes({ verdict: v as never })).toEqual({ motion: true, artifacts: true, identity: true, startState: true, action: true });
+    expect(takeAxes({ verdict: v as never, motion: { fail: true } as never }).motion).toBe(false);
+    expect(takeAxes({ verdict: { ...v, criteria: { ...v.criteria, firstFrame: 0.6 } } as never }).startState).toBe(false);
+    expect(takeAxes({ verdict: { ...v, identityDrift: [{ item: "Mira", drift: "slight", reason: "hair" }] } as never }).identity).toBe(false);
+    expect(takeAxes({ verdict: { ...v, checks: { ...v.checks, action: { answer: "no", reason: "stands still" } } } as never }).action).toBe(false);
+  });
+  it("identity drift is stored in the criteria JSON, never a Prisma column", () => {
+    const s = stored({ ...v, sameFace: 10, outfitMatches: true, settingConsistent: true, medium: "photograph", people: 1, samePersonRepeated: false, identityDrift: [{ item: "Mira", drift: "none", reason: "same" }] } as never) as Record<string, unknown>;
+    expect(s).not.toHaveProperty("identityDrift");
+    expect((s.criteria as { identityDrift?: unknown[] }).identityDrift).toHaveLength(1);
   });
 });

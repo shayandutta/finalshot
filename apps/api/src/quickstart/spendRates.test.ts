@@ -44,4 +44,13 @@ describe("film estimate from real ledger averages (Shayan 2026-11-23)", () => {
     expect(filmUsdFromRates(p, r, { shots: "all", usdPerSec: 0.08, durationSec: dur })).toBeCloseTo(base + (6 + 4 + 8) * 0.08, 4);
     expect(filmUsdFromRates(p, r, { shots: new Set(["s1"]), usdPerSec: 0.08, durationSec: dur })).toBeCloseTo(base + 6 * 0.08 + r.clipColdUsd + r.clipWarmUsd, 4);
   });
+  it("B4 best-of-2: an extra take costs one more clip on its route + one more clip judge call", () => {
+    const r = computeRates([], { images: [], clips: [] });
+    const p = { shots: [{ id: "s1", durationSec: 5 }, { id: "s2", durationSec: 3 }], characters: [], locations: [{}], subjects: [] } as never;
+    const dur = (s: number) => [4, 6, 8].find((d) => d >= s) ?? 8;
+    expect(filmUsdFromRates(p, r, undefined, new Set(["s1"]))).toBeCloseTo(filmUsdFromRates(p, r) + r.clipWarmUsd + r.judgeCallUsd, 6);
+    const veo = { shots: new Set(["s1"]), usdPerSec: 0.08, durationSec: dur };
+    expect(filmUsdFromRates(p, r, veo, new Set(["s1"]))).toBeCloseTo(filmUsdFromRates(p, r, veo) + 6 * 0.08 + r.judgeCallUsd, 6);
+    expect(filmUsdFromRates(p, r, undefined, new Set())).toBeCloseTo(filmUsdFromRates(p, r), 6);
+  });
 });
