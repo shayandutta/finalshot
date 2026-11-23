@@ -736,7 +736,17 @@ export function normalizeShotListJson(json: unknown): unknown {
   if (!json || typeof json !== "object") return json;
   const j = json as { shots?: unknown[] };
   if (!Array.isArray(j.shots)) return json;
-  return { ...j, shots: j.shots.map((s) => (s && typeof s === "object" ? Object.fromEntries(Object.entries(s as Record<string, unknown>).map(([k, v]) => [k, SYNONYMS[k] ? canon(k, v) : v])) : s)) };
+  // a detailed script yields more than 12 locks: keep the first 12 (Script mode carries the words verbatim anyway)
+  // instead of failing the whole plan on the schema (2026-11-23: "locks: Too big")
+  const locks = (j as { locks?: unknown }).locks;
+  const shots = j.shots.map((s) => {
+    if (!s || typeof s !== "object") return s;
+    const o = Object.fromEntries(Object.entries(s as Record<string, unknown>).map(([k, v]) => [k, SYNONYMS[k] ? canon(k, v) : v]));
+    // a still first frame: "slowly"/"gradually" describe motion, not the instant (code strips them; no repair round)
+    if (typeof o.firstFrame === "string") o.firstFrame = o.firstFrame.replace(/\s*\b(slowly|gradually)\b/gi, "").replace(/\s{2,}/g, " ").trim();
+    return o;
+  });
+  return { ...j, ...(Array.isArray(locks) && locks.length > 12 ? { locks: locks.slice(0, 12) } : {}), shots };
 }
 
 
@@ -788,6 +798,9 @@ export function checkAnimalContact(list: CastList): string[] {
   const errors: string[] = [];
   for (const shot of list.shots) {
     if (!shot.characterIds.length || !CONTACT.test(shot.action)) continue;
+    // a reflection, or a creature in the sky above the person, is not body contact (2026-11-23: "the manta's reflection
+    // gliding alongside her" was sent back for repair)
+    if (/\breflection\b|\bin the sky\b|\boverhead\b|\babove (?:her|him|them)\b|\bshadow\b/i.test(shot.action)) continue;
     for (const aid of shot.subjectIds) {
       const animal = list.subjects.find((x) => x.id === aid && x.kind === "animal");
       if (!animal) continue;

@@ -204,8 +204,18 @@ export function partsFor(sc: ScriptScene, k: number): ScriptPart[] {
  * ("scriptText", the keyframe prompt's source), the views/sizes/angles the script names, and the scene's
  * scripted duration (split over its shots) when it has one. Shots without a scene are left as they are.
  */
+/** The planner sometimes drops "scene" on a repair: with one shot per scene, code fills it from the order (no repair round). */
+export function fillMissingScenes<T extends Pick<ShotList, "shots">>(list: T, scenes: ScriptScene[]): T {
+  if (!scenes.length || list.shots.every((s) => s.scene)) return list;
+  if (list.shots.length !== scenes.length) return list;
+  const ordered = [...list.shots].sort((a, b) => a.order - b.order);
+  const byId = new Map(ordered.map((s, i) => [s.id, scenes[i]!.index]));
+  return { ...list, shots: list.shots.map((s) => (s.scene ? s : { ...s, scene: byId.get(s.id) })) };
+}
+
 export function applyScript<T extends Pick<ShotList, "shots">>(list: T, scenes: ScriptScene[]): T {
   if (!scenes.length) return list;
+  list = fillMissingScenes(list, scenes);
   const shots = ordered(list);
   const next = new Map<string, Shot>();
   for (const sc of scenes) {
@@ -213,7 +223,9 @@ export function applyScript<T extends Pick<ShotList, "shots">>(list: T, scenes: 
     const parts = partsFor(sc, mine.length);
     const split = sc.durationSec ? spread(sc.durationSec, mine.length) : [];
     mine.forEach((s, k) => {
-      const p = parts[k]!;
+      // more shots on a scene than it has parts: the extra shots keep the scene's last part (the fidelity check reports
+      // the extra shot; this must never throw inside the planner's check: 2026-11-23 crash)
+      const p = parts[k] ?? parts[parts.length - 1] ?? { text: sc.text };
       next.set(s.id, { ...s, scriptText: p.text, ...(p.facing ? { facing: p.facing } : {}), ...(p.camera ? { camera: p.camera } : {}), ...(p.angle ? { angle: p.angle } : {}), ...(split.length ? { durationSec: split[k]! } : {}), ...scriptedSpec(s, p) });
     });
   }

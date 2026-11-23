@@ -167,3 +167,26 @@ describe("D9: script camera words -> Part 8 camera presets (DROP IN script lines
     expect(checkCameraMoves({ ...list, shots: list.shots.map((s, i) => ({ ...s, spec: { move: i ? "dolly_zoom" : "crash_zoom_in" } })) } as never)).toHaveLength(1);
   });
 });
+
+import { applyScript as _apply, fillMissingScenes as _fill, parseScript as _parse } from "./scriptMode";
+import { checkAnimalContact as _contact, normalizeShotListJson as _norm } from "./shotList";
+describe("2026-11-23 plan-failure fixes (THE KEY)", () => {
+  const scenes = _parse("EXT. A - DUSK (3s). She runs.\n\nEXT. B - DUSK (3s). She stops.");
+  const shot = (id: string, order: number, scene?: number) => ({ id, order, action: "x", firstFrame: "x", characterIds: [], subjectIds: [], locationId: null, ...(scene ? { scene } : {}) });
+  it("missing scene numbers are filled from the order when there is one shot per scene", () => {
+    const out = _fill({ shots: [shot("a", 1), shot("b", 2)] } as never, scenes);
+    expect((out as any).shots.map((s: any) => s.scene)).toEqual([1, 2]);
+  });
+  it("more shots than parts on a scene never throws", () => {
+    expect(() => _apply({ shots: [shot("a", 1, 1), shot("b", 2, 1), shot("c", 3, 2)] } as never, scenes)).not.toThrow();
+  });
+  it("more than 12 locks are cut to 12; 'slowly' is stripped from a first frame", () => {
+    const j = _norm({ locks: Array.from({ length: 15 }, (_, i) => ({ kind: "framing", text: `t${i}` })), shots: [{ firstFrame: "She slowly turns." }] }) as any;
+    expect(j.locks).toHaveLength(12);
+    expect(j.shots[0].firstFrame).toBe("She turns.");
+  });
+  it("a reflection or a creature in the sky is not body contact", () => {
+    const list = { characters: [{ id: "c1", name: "Her" }], subjects: [{ id: "s1", kind: "animal", name: "Manta" }], shots: [{ id: "sh6", order: 1, characterIds: ["c1"], subjectIds: ["s1"], action: "She runs, the manta's reflection gliding alongside her." }] };
+    expect(_contact(list as never)).toEqual([]);
+  });
+});
