@@ -57,7 +57,13 @@ image = (
     .apt_install("ffmpeg", "git", "libsndfile1")
     .run_commands(f"git clone {ACESTEP_REPO} /opt/acestep && cd /opt/acestep && git checkout {ACESTEP_COMMIT}")
     .pip_install("huggingface_hub[hf_transfer]", "fastapi[standard]", "numpy<2.3")
-    .run_commands("cd /opt/acestep && pip install -e .")
+    # ace-step's pyproject requires nano-vllm (not on PyPI; only its built-in LM planner uses it, we don't): install the
+    # package without deps, then every declared dependency except nano-vllm / vllm (2026-11-23: the plain install failed)
+    .run_commands(
+        "cd /opt/acestep && python -c \"import tomllib,re;d=tomllib.load(open('pyproject.toml','rb'))['project']['dependencies'];"
+        "open('/tmp/req.txt','w').write('\\n'.join(x for x in d if not re.match(r'(nano-vllm|vllm)\\b',x)))\" && cat /tmp/req.txt",
+        "pip install --extra-index-url https://download.pytorch.org/whl/cu128 -r /tmp/req.txt && cd /opt/acestep && pip install --no-deps -e .",
+    )
     .env({"HF_HUB_ENABLE_HF_TRANSFER": "1"})
     .add_local_file(Path(__file__).parent / "audio_core.py", "/root/audio_core.py")
     .add_local_python_source("guard")  # the budget guard (modal/guard.py), in every container
