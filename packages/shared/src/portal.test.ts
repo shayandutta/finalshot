@@ -105,3 +105,56 @@ describe("portal film: turn_reveal (item 4)", () => {
     expect(anchorEditLine(1, resolveSpec(l, l.shots[1]!))).toMatch(/^Image 1 is the previous shot's frame: keep the blue door exactly as in Image 1 — same position, size, light direction on it — keep Mira at the same position and size in the same clothes, now turned around, in three-quarter view — and replace everything else with: Snow Forest/);
   });
 });
+
+describe("portal film: Script mode (item 5)", () => {
+  it("phrases -> transitions: opening on the change hands over from the shot before; a turn around ends this shot", async () => {
+    const { scriptedTransition } = await import("./scriptMode");
+    expect(scriptedTransition("Suddenly, the background changes to a snowy pine forest.")).toEqual({ kind: "world_swap", at: "start" });
+    expect(scriptedTransition("Mira stands by the blue door. The world transforms around her into a night market.")).toEqual({ kind: "world_swap", at: "end" });
+    expect(scriptedTransition("Everything around them changes.")).toEqual({ kind: "world_swap", at: "start" });
+    expect(scriptedTransition("She turns around and the desert is gone.")).toEqual({ kind: "turn_reveal", at: "end" });
+    // not a world change: everyday words
+    for (const t of ["Everything becomes quiet.", "They all change their clothes.", "A warm light turns on inside the window.", "She turns to the door."]) expect(scriptedTransition(t)).toBeUndefined();
+  });
+  it("applyScript puts world_swap / turn_reveal on the right shot (and never over the user's own pick)", async () => {
+    const { applyScript, parseScript } = await import("./scriptMode");
+    const script = [
+      "EXT. SALT FLAT - DAY. Mira stands beside the blue door, her hand on its handle.",
+      "",
+      "EXT. SNOW FOREST - DUSK. Mira beside the blue door in the snow. She turns around and sees the city.",
+      "",
+      "EXT. CITY ROOFTOP - NIGHT. Mira faces the door. Suddenly, the background changes to a moonlit beach.",
+    ].join("\n");
+    const sc = parseScript(script);
+    expect(sc.map((s) => s.parts.length)).toEqual([1, 1, 2]);
+    const base = portal();
+    const shot = (id: string, order: number, scene: number, loc: string) => ({ ...base.shots[0]!, id, order, scene, locationId: loc, spec: {} });
+    const list = { ...base, locations: [...base.locations, { id: "l3", name: "City Rooftop", description: "A rooftop at night." }, { id: "l4", name: "Moonlit Beach", description: "A beach under the moon." }],
+      shots: [shot("a", 1, 1, "l1"), shot("b", 2, 2, "l2"), shot("c", 3, 3, "l3"), shot("d", 4, 3, "l4")] };
+    const out = applyScript(list, sc);
+    expect(out.shots.map((s) => s.spec?.transitionOut ?? "cut")).toEqual(["cut", "turn_reveal", "world_swap", "cut"]);
+    const locked = { ...list, shots: list.shots.map((s) => (s.id === "c" ? { ...s, spec: { transitionOut: "whip_pan" as const, userFields: ["transitionOut"] } } : s)) };
+    expect(applyScript(locked, sc).shots.find((s) => s.id === "c")!.spec?.transitionOut).toBe("whip_pan");
+  });
+  it("the shot after a world swap may be in the new world the script names (fidelity check)", async () => {
+    const { checkScriptFidelity, parseScript } = await import("./scriptMode");
+    const sc = parseScript("EXT. SALT FLAT - DAY. Mira stands by the blue door. Suddenly, the background changes to a snowy pine forest.");
+    const l = portal({ transitionOut: "world_swap" });
+    const withScene = { ...l, shots: l.shots.map((s) => ({ ...s, scene: 1 })) };
+    expect(checkScriptFidelity(sc, withScene).filter((e) => /is not salt flat/.test(e))).toEqual([]);
+    const plain = { ...withScene, shots: withScene.shots.map((s) => ({ ...s, spec: { ...s.spec, transitionOut: undefined } })) };
+    expect(checkScriptFidelity(sc, plain).some((e) => /is not salt flat/.test(e))).toBe(true);
+  });
+});
+
+describe("portal film: no false triggers on the saved scripts", () => {
+  it("Lantern (Shayan's script) gets no world swap or turn reveal", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { applyScript, parseScript } = await import("./scriptMode");
+    const dir = join(__dirname, "../../../evals/judge/regressions/lantern");
+    const good = ShotListSchema.parse(JSON.parse(readFileSync(join(dir, "plan-good.json"), "utf8")));
+    const out = applyScript(good, parseScript(readFileSync(join(dir, "script.txt"), "utf8")));
+    expect(out.shots.filter((s) => s.spec?.transitionOut === "world_swap" || s.spec?.transitionOut === "turn_reveal")).toEqual([]);
+  });
+});
