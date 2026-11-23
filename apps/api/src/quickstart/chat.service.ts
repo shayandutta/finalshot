@@ -4,7 +4,7 @@ import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, devel
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
-  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
+  durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, checkEmptyPublicPlaces, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
   parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat } from "@frameloop/shared";
 import { conceptsOn, developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 import { randomInt, randomUUID } from "node:crypto";
@@ -453,7 +453,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return [...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
             // Script mode: code copies the script's own words onto each shot (applyScript), so the story checks (beats,
             // "change") and the copy-the-user's-words checks don't apply; checkScriptFidelity guards the script instead
-            ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...scriptCheck(scenes, full)]; },
+            ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...checkEmptyPublicPlaces(full, text), ...scriptCheck(scenes, full)]; },
           maxRepairs: 4,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)

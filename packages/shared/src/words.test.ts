@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isPublicPlace, saysAlone, verbInText, wordStem } from "./words";
-import { checkActionLocks, checkFootwear, checkScript, checkTargetLength, scriptSceneMax } from "./shotList";
+import { checkActionLocks, checkEmptyPublicPlaces, checkFootwear, checkScript, checkTargetLength, scriptSceneMax } from "./shotList";
 import { keyframeGateProblems, type ShotVerdict } from "./continuity";
 
 describe("word stems (supervisor review 1c)", () => {
@@ -37,6 +37,15 @@ describe("planner checks (supervisor review 2a, 2b, 5)", () => {
     const list = { characters: [{ name: "Kai", appearance: { footwear: "Barefoot" } }] } as never;
     expect(checkFootwear(list, "A runner sprints across the water")).toHaveLength(1);
     expect(checkFootwear(list, "A barefoot runner sprints across the water")).toEqual([]);
+  });
+  it("D8: a public place is never made empty unless the user said so; an empty cup is fine", () => {
+    const list = (loc: string, ff: string) => ({ locations: [{ id: "l1", name: "Main street", description: loc }], shots: [{ id: "s1", locationId: "l1", firstFrame: ff, action: "She waits." }] }) as never;
+    expect(checkEmptyPublicPlaces(list("A deserted city street at dusk.", "Wide shot."), "A girl waits for the bus on a city street")).toHaveLength(1);
+    expect(checkEmptyPublicPlaces(list("A city street at dusk.", "The empty street, nobody around."), "A girl waits for the bus")).toHaveLength(1);
+    expect(checkEmptyPublicPlaces(list("A city street at dusk.", "An empty coffee cup on the bench."), "A girl waits for the bus")).toEqual([]);
+    expect(checkEmptyPublicPlaces(list("A deserted city street at dusk.", "Wide shot."), "A girl alone on an empty street at night")).toEqual([]);
+    const field = { locations: [{ id: "l1", name: "Meadow", description: "A deserted meadow." }], shots: [] } as never;
+    expect(checkEmptyPublicPlaces(field, "A fox in a meadow")).toEqual([]);
   });
   it("an action lock keeps the user's verb", () => {
     const shots = [{ action: "Elena strides through the crowd", firstFrame: "Medium shot" }];

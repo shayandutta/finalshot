@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
-import { verbInText } from "./words";
+import { isPublicPlace, saysAlone, verbInText } from "./words";
 import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
 import { ConceptSchema } from "./concept";
 import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
@@ -817,6 +817,34 @@ export function checkEyeLines(list: Pick<ShotList, "shots" | "characters">, user
   return errors;
 }
 
+
+/** D8: public places (where people normally are). */
+const PLACE_NOUNS = "streets?|alley(?:way)?s?|roads?|avenues?|boulevards?|crosswalks?|crossings?|sidewalks?|pavements?|plazas?|squares?|piazzas?|markets?|bazaars?|stations?|platforms?|subway|metro|underground|terminals?|airports?|bus(?:es)?|trams?|trains?|carriages?|ferry|ferries|malls?|shops?|caf(?:e|é)s?|restaurants?|bars?|diners?|parks?|promenades?|boardwalks?|piers?|harbou?rs?|beach(?:es)?|downtown|city|town|village|neighbou?rhood|intersections?|traffic|stadiums?|concourses?|lobby|lobbies";
+/** D8: "nobody here" wording (never about an object: "an empty cup" is fine). */
+const NOBODY = /\b(deserted|desolate|lifeless|uninhabited|unpopulated|no one|nobody|no people|not a soul|no other people|no pedestrians|no passers-?by|no traffic|devoid of (?:people|life)|completely alone|all alone)\b/i;
+/** "empty / vacant / abandoned" only next to the place itself ("an empty street", "the platform is empty"). */
+const EMPTY_PLACE = new RegExp(`\\b(?:(?:empty|vacant|abandoned)\\s+(?:[\\w-]+\\s+){0,2}(?:${PLACE_NOUNS})|(?:${PLACE_NOUNS})\\s+(?:[\\w-]+\\s+){0,3}(?:empty|vacant|abandoned))\\b`, "i");
+const emptyWords = (t: string): string | undefined => NOBODY.exec(t)?.[0] ?? EMPTY_PLACE.exec(t)?.[0];
+/**
+ * D8 (Shayan 2026-11-23, DROP IN): the planner never makes a public place (street, plaza, market, station, bus...)
+ * "empty" / "deserted" unless the user's own text says so: real places have life in them. A repair (planner loop):
+ * flags a location or a shot that pairs a public place with "nobody here" wording the user never wrote.
+ */
+export function checkEmptyPublicPlaces(list: Pick<ShotList, "shots" | "locations">, userText: string): string[] {
+  if (saysAlone(userText) || NOBODY.test(userText)) return [];
+  const errors: string[] = [];
+  const flag = (what: string, text: string, place: string) => {
+    const e = emptyWords(text);
+    if (e && (isPublicPlace(place) || EMPTY_PLACE.test(text))) errors.push(`${what} makes a public place empty ("${e}"), but the user never asked for that: streets, squares, markets, stations and buses have everyday life (people passing, traffic, open shops); describe it as it normally is, without "${e}"`);
+  };
+  for (const l of list.locations) flag(`location ${l.id}`, `${l.name}. ${l.description}`, `${l.name} ${l.description}`);
+  for (const s of list.shots) {
+    const loc = list.locations.find((l) => l.id === s.locationId);
+    const own = `${s.firstFrame ?? ""}. ${s.action}`;
+    flag(`shot ${s.id}`, own, `${own} ${loc ? `${loc.name} ${loc.description}` : ""}`);
+  }
+  return errors;
+}
 
 /** Kinds of place a shot can be set in (general nouns; one group = one kind of place). */
 const PLACE_GROUPS: [string, RegExp][] = ([
