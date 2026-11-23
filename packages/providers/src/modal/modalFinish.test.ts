@@ -41,3 +41,17 @@ describe("finish submit survives a dropped upload", () => {
     expect(f.seen).toEqual(["POST /submit", "POST /submit"]);
   });
 });
+
+describe("finish request carries motion blur and the editor's timing", () => {
+  it("motion_blur, speed and offset are sent only when set", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const steps = [json({ call_id: "fc-2" }), done()];
+    const fn = (async (_url: string, init?: RequestInit) => {
+      if (init?.body) bodies.push(JSON.parse(String(init.body)));
+      return steps.shift()!;
+    }) as unknown as typeof fetch;
+    await adapter(fn).finish(Buffer.from("raw"), [{ frames: 24, srcFps: 16 }, { frames: 40, srcFps: 16, srcFrames: 14, speed: 0.5, offset: 12 }], { motionBlur: true });
+    expect(bodies[0]).toMatchObject({ motion_blur: true, segments: [{ frames: 24, src_fps: 16, src_frames: null }, { frames: 40, src_fps: 16, src_frames: 14, speed: 0.5, offset: 12 }] });
+    expect(bodies[0]!.segments).toEqual([{ frames: 24, src_fps: 16, src_frames: null }, { frames: 40, src_fps: 16, src_frames: 14, speed: 0.5, offset: 12 }]);
+  });
+});

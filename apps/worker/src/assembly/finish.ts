@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Logger } from "pino";
 import { FILM } from "./assemble";
-import type { Edl } from "./edl";
+import { entryFrames, type Edl } from "./edl";
 
 const run = promisify(execFile);
 
@@ -33,7 +33,10 @@ export const RESIZE_UNSHARP = 0.35;
  * face A/B), so they're parked until after the beta. No grain.
  */
 export function finishOptions(env: NodeJS.ProcessEnv): FinishOptions {
-  return env.FINISH_RESIZE_1080 === "1" ? { upscale: true, upscaler: "lanczos", unsharp: RESIZE_UNSHARP } : { upscale: false };
+  const o: FinishOptions = env.FINISH_RESIZE_1080 === "1" ? { upscale: true, upscaler: "lanczos", unsharp: RESIZE_UNSHARP } : { upscale: false };
+  // FINISH_MOTION_BLUR=1: RIFE to 48 fps, frame pairs blended to 24 fps (a 180-degree shutter); off until the look is approved
+  if (env.FINISH_MOTION_BLUR === "1") o.motionBlur = true;
+  return o;
 }
 
 /** Where the un-finished (raw) film is kept next to the finished one, so both can be compared. */
@@ -65,13 +68,23 @@ export function filmSegments(clips: { duration: number; fps: number; frames?: nu
  * were never smoothed (Desert Sunset, 2026-11-22). null when an entry's clip fps is unknown.
  */
 export function edlSegments(edl: Edl, fpsByShot: Map<string, number>): FilmSegment[] | null {
+  // dissolves / whips / wipes overlap two shots (xfade): the film is shorter than the entries' sum. Each overlap is
+  // its own segment (already 24 fps film frames, never interpolated across: two shots are on screen), and the shot
+  // around it keeps its source timing through `offset` (film frames into the shot where its segment starts).
+  // Before this the sum didn't match, so a film with any transition was never smoothed.
+  const { frames, overlap } = entryFrames(edl);
   const out: FilmSegment[] = [];
-  for (const e of edl.entries) {
+  for (const [i, e] of edl.entries.entries()) {
     // Part 2: the end card is made at the film's 24 fps (nothing to interpolate)
     const fps = e.kind === "end_card" ? FILM.fps : fpsByShot.get(e.shotId);
     if (!fps) return null;
     const sec = e.outSec - e.inSec; // source seconds; a speed change shows them for sec / speed
-    out.push({ frames: Math.max(1, Math.round((sec / (e.speed ?? 1)) * FILM.fps)), srcFps: fps, srcFrames: Math.max(1, Math.round(sec * fps)) });
+    const speed = e.speed && e.speed !== 1 ? e.speed : undefined; // the finisher retimes slow motion from the real frames
+    const ovIn = overlap[i]!, ovOut = overlap[i + 1] ?? 0;
+    const own = frames[i]! - ovIn - ovOut;
+    if (own < 1) return null; // transitions overlap each other: leave timing alone
+    if (ovIn) out.push({ frames: ovIn, srcFps: FILM.fps, srcFrames: ovIn });
+    out.push({ frames: own, srcFps: fps, srcFrames: Math.max(1, Math.round(sec * fps)), ...(speed ? { speed } : {}), ...(ovIn ? { offset: ovIn } : {}) });
   }
   return out;
 }

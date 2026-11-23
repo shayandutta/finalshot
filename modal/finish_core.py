@@ -230,23 +230,33 @@ def add_grain(frames_u8: torch.Tensor, strength: float, device, seed: int = 7, f
 # synthesise the missing in-betweens with RIFE. Never interpolate across a segment boundary (a cut).
 
 
-def unique_source_frames(n: int, src_fps: float, src_frames: int | None, fps: float = 24.0) -> list[int]:
+def unique_source_frames(n: int, src_fps: float, src_frames: int | None, fps: float = 24.0, offset: int = 0) -> list[int]:
     """Indices (into a segment of n film frames) of the real source frames, dropping assembly's repeats.
     Assembly's ffmpeg `fps=24` shows source frame floor(j * src_fps / 24) at film frame j (checked
     frame by frame on the fixture's 16 fps clip s2), so source frame k first appears at film frame
     ceil(k * 24 / src_fps). Deterministic: no difference threshold (slow motion is as small as
-    encoder noise, so picking the smallest differences chose wrong frames on the fixture)."""
-    k_count = int(math.floor((n - 1) * src_fps / fps + 1e-9)) + 1
+    encoder noise, so picking the smallest differences chose wrong frames on the fixture).
+    offset: the segment starts `offset` film frames into its shot (the part after a dissolve's overlap);
+    the first index is then the source frame on screen at that frame (see source_phase)."""
+    k0 = int(math.floor(offset * src_fps / fps + 1e-9))
+    k1 = int(math.floor((offset + n - 1) * src_fps / fps + 1e-9))
     if src_frames:
-        k_count = min(k_count, src_frames)
-    return [min(n - 1, int(math.ceil(k * fps / src_fps - 1e-9))) for k in range(k_count)]
+        k1 = min(k1, src_frames - 1)
+    k1 = max(k1, k0)
+    return [min(n - 1, max(0, int(math.ceil(k * fps / src_fps - 1e-9)) - offset)) for k in range(k0, k1 + 1)]
 
 
-def retime_plan(n_src: int, src_fps: float, n_out: int, fps: float = 24.0, snap: float = 0.02):
+def source_phase(src_fps: float, fps: float = 24.0, offset: int = 0) -> float:
+    """Where (in source frames, past the first frame unique_source_frames returns) the segment's frame 0 sits."""
+    x = offset * src_fps / fps
+    return x - math.floor(x + 1e-9)
+
+
+def retime_plan(n_src: int, src_fps: float, n_out: int, fps: float = 24.0, snap: float = 0.02, phase: float = 0.0):
     """For each output frame: (i0, i1, t). t == 0 -> copy source frame i0."""
     plan = []
     for j in range(n_out):
-        x = j * src_fps / fps
+        x = j * src_fps / fps + phase
         i0 = min(int(math.floor(x + 1e-9)), n_src - 1)
         t = x - i0
         if i0 >= n_src - 1 or t < snap:
@@ -309,19 +319,20 @@ def segment_timing(src_fps: float, speed: float = 1.0, fps: float = 24.0, raw: b
     return eff, True
 
 
-def blend_plan(n_src: int, src_fps: float, n_out: int, fps: float = 24.0):
+def blend_plan(n_src: int, src_fps: float, n_out: int, fps: float = 24.0, phase: float = 0.0):
     """Motion blur (FINISH_MOTION_BLUR): retime to 2 x fps (16 -> 48 is a clean 3x: two in-betweens per source
     pair), then output frame k = the average of intermediate frames 2k and 2k+1, a synthetic 180-degree shutter.
     Returns, per output frame, the pair of (i0, i1, t) entries (retime_plan's form) to average."""
-    p = retime_plan(n_src, src_fps, 2 * n_out, 2 * fps)
+    p = retime_plan(n_src, src_fps, 2 * n_out, 2 * fps, phase=phase)
     return [(p[2 * k], p[2 * k + 1]) for k in range(n_out)]
 
 
 def retime_segment(rife, seg: torch.Tensor, src_fps: float, src_frames: int | None, dedupe: bool, n_out: int, fps: float = 24.0,
-                   motion_blur: bool = False):
+                   motion_blur: bool = False, offset: int = 0):
     """seg (N,3,H,W) float -> (n_out,3,H,W) float at `fps`. Returns (frames, synthesised count).
     motion_blur: via the 2 x fps intermediate, blended in pairs (blend_plan); never reaches past this segment."""
-    src = seg[unique_source_frames(seg.shape[0], src_fps, src_frames, fps)] if dedupe else seg
+    src = seg[unique_source_frames(seg.shape[0], src_fps, src_frames, fps, offset)] if dedupe else seg
+    phase = source_phase(src_fps, fps, offset) if dedupe else 0.0
     cache, made = {}, 0
 
     def frame(i0, i1, t):
@@ -335,9 +346,9 @@ def retime_segment(rife, seg: torch.Tensor, src_fps: float, src_frames: int | No
         return cache[key]
 
     if motion_blur:
-        out = [(frame(*a) + frame(*b)) * 0.5 for a, b in blend_plan(src.shape[0], src_fps, n_out, fps)]
+        out = [(frame(*a) + frame(*b)) * 0.5 for a, b in blend_plan(src.shape[0], src_fps, n_out, fps, phase)]
     else:
-        out = [frame(*e) for e in retime_plan(src.shape[0], src_fps, n_out, fps)]
+        out = [frame(*e) for e in retime_plan(src.shape[0], src_fps, n_out, fps, phase=phase)]
     return torch.stack(out), made
 
 

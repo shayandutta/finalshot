@@ -6,6 +6,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
+import math  # noqa: E402
+
 import torch  # noqa: E402
 
 import finish_core as fc  # noqa: E402
@@ -96,6 +98,27 @@ class MotionBlur(unittest.TestCase):
         self.assertEqual(u[:4], [0, 3, 6, 9])
         self.assertEqual(len(u), 16)
         self.assertEqual(len(fc.blend_plan(len(u), eff, 48)), 48)
+
+
+class TransitionOffset(unittest.TestCase):
+    def test_a_shot_after_a_dissolve_keeps_its_source_timing(self):
+        """The part of a 16 fps shot after a 7-frame whip overlap: film frame j of the shot shows source
+        floor(j * 16 / 24); the segment starts 7 frames in. Recovered frames are consecutive and the retime
+        lands every output frame on its true source position (a linear stand-in for RIFE)."""
+        o, n = 7, 60
+        val = lambda j: math.floor((j + o) * 16 / 24)  # noqa: E731
+        seg = torch.tensor([float(val(j)) for j in range(n)]).view(n, 1, 1, 1).expand(n, 3, 1, 1).clone()
+        u = fc.unique_source_frames(n, 16, 49, 24, offset=o)
+        vals = [int(seg[i, 0, 0, 0].item()) for i in u]
+        self.assertEqual(vals, list(range(vals[0], vals[0] + len(vals))))
+        self.assertEqual(vals[0], val(0))
+        lerp = lambda a, b, t: a + (b - a) * t  # noqa: E731
+        out, _ = fc.retime_segment(lerp, seg, 16, 49, True, n, 24, offset=o)
+        want = [min((j + o) * 16 / 24, vals[-1]) for j in range(n)]
+        got = [out[j, 0, 0, 0].item() for j in range(n)]
+        for g, w in zip(got, want):
+            self.assertAlmostEqual(g, w, delta=0.021)  # retime_plan's snap
+        self.assertEqual(fc.unique_source_frames(74, 16, 49), fc.unique_source_frames(74, 16, 49, 24, 0))
 
 
 class Speed(unittest.TestCase):

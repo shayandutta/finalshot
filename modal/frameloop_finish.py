@@ -230,7 +230,8 @@ class Finisher(Metered):
                 pos += n_in
                 eff, dedupe = fc.segment_timing(float(s["src_fps"]), float(s.get("speed") or 1.0), fps, raw=bool(s.get("raw")))
                 if interpolate and (motion_blur or eff < fps - 0.01):
-                    r, m = fc.retime_segment(self.rife, seg.float() / 255, eff, s.get("src_frames"), dedupe, int(s["frames"]), fps, motion_blur=motion_blur)
+                    r, m = fc.retime_segment(self.rife, seg.float() / 255, eff, s.get("src_frames"), dedupe, int(s["frames"]), fps,
+                                             motion_blur=motion_blur, offset=int(s.get("offset") or 0))
                     out.append((r * 255 + 0.5).clamp(0, 255).byte())
                     made += m
                 elif s.get("raw") and abs(in_fps - fps) > 0.01:
