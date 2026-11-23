@@ -355,6 +355,54 @@ export function facingIn(text: string): SpecFacing | undefined {
 
 const HEIGHT_FOR: Record<string, (typeof CAMERA_HEIGHTS)[number]> = { eye_level: "eye", low: "knee", high: "high", overhead: "overhead" };
 
+/**
+ * D9: the camera words a script names, mapped to the Part 8 presets (first one named wins per side). Each pattern is
+ * the cinematographer's phrase ("Crash zoom in.", "Dolly zoom.", "Tilt up", "Push in", "handheld", "orbit", "FPV").
+ */
+const SCRIPT_MOVES: [RegExp, CameraPreset][] = [
+  [/\bcrash[- ]?zoom(?:s|ing)?\s+(?:out|back)\b/i, "crash_zoom_out"],
+  [/\bcrash[- ]?zoom(?:s|ing)?\b(?!\s+(?:out|back)\b)/i, "crash_zoom_in"],
+  [/\bdolly[- ]?zoom\b|\bvertigo (?:shot|effect|zoom)\b|\bzolly\b/i, "dolly_zoom"],
+  [/\bwhip[- ]?pan(?:s|ning)?\b/i, "whip_pan"],
+  [/\bhand[- ]?held\b|\bshaky[- ]?cam\b/i, "handheld"],
+  [/\bhyper[- ]?lapse\b|\btime[- ]?lapse\b/i, "hyperlapse"],
+  [/\bbullet[- ]?time\b/i, "bullet_time"],
+  [/\bfpv\b|\bfirst[- ]person drone\b/i, "fpv"],
+  [/\bhead[- ]tracking\b/i, "head_tracking"],
+  [/\borbit(?:s|ing)?\b|\barc(?:s|ing)? (?:shot|around)\b|\b360[- ]degree (?:move|shot|orbit)\b/i, "orbit"],
+  [/\bpush(?:es|ing)?[- ]in\b|\bdolly(?:ing)?[- ]in\b|(?<!crash[- ]?)\bzoom(?:s|ing)? in\b|\bslow push\b/i, "push_in"],
+  [/\bpull(?:s|ing)?[- ](?:out|back)\b|\bdolly(?:ing)?[- ](?:out|back)\b|(?<!crash[- ]?)\bzoom(?:s|ing)? out\b/i, "pull_out"],
+  [/\bpan(?:s|ning)?\s+(?:to (?:the )?)?left\b/i, "pan_left"],
+  [/\bpan(?:s|ning)?\s+(?:to (?:the )?)?right\b/i, "pan_right"],
+  [/\btilt(?:s|ing)?\s+up(?:wards?)?\b/i, "tilt_up"],
+  [/\btilt(?:s|ing)?\s+down(?:wards?)?\b/i, "tilt_down"],
+  [/\bcrane(?:s|ing)?\s+(?:shot\s+)?(?:up|rises|rising)\b|\bjib(?:s)? up\b|\bpedestal up\b/i, "crane_up"],
+  [/\bcrane(?:s|ing)?\s+(?:shot\s+)?(?:down|descends|descending|lowers)\b|\bjib(?:s)? down\b|\bpedestal down\b/i, "crane_down"],
+  [/\bdrone shot\b|\baerial (?:shot|view)\b/i, "drone"],
+  [/\btracking shot\b|\btracks? (?:alongside|with)\b/i, "tracking"],
+  [/\bstatic (?:shot|camera|frame)\b|\blocked[- ]off\b/i, "static"],
+];
+/** D9: "speed ramp" / "slow motion" in a script = the edit's slow motion (spec.speed 0.5); "fast motion" = 2. */
+const SLOW = /\bspeed[- ]?ramp(?:s|ing)?\b(?!\s+(?:up|to (?:fast|double|normal)))|\bslow[- ]?(?:motion|mo)\b/i;
+const FAST = /\bspeed[- ]?ramp(?:s|ing)?\s+(?:up|to (?:fast|double))\b|\bfast[- ]motion\b/i;
+
+/**
+ * D9: the camera move(s) a script's own words name: one generation move (move) and one editor (POST) move (move2), as
+ * a compound move when compoundProblem allows; a POST move alone is the move. speed from "speed ramp" / "slow motion".
+ * Pure; nothing named = {}.
+ */
+export function scriptedMove(text: string): { move?: CameraPreset; move2?: CameraPreset; speed?: number } {
+  const hits = SCRIPT_MOVES.map(([re, p]) => ({ p, at: re.exec(text)?.index ?? -1 })).filter((h) => h.at >= 0).sort((a, b) => a.at - b.at);
+  const gen = hits.find((h) => CAMERA_LIBRARY[h.p].engine !== "POST")?.p;
+  const post = hits.find((h) => CAMERA_LIBRARY[h.p].engine === "POST")?.p;
+  const speed = FAST.test(text) ? 2 : SLOW.test(text) ? 0.5 : undefined;
+  const sp = speed !== undefined ? { speed } : {};
+  if (gen && post && gen !== "static" && !compoundProblem(gen, post)) return { move: gen, move2: post, ...sp };
+  // static + an editor move = the editor move alone (a crash zoom is cut from a locked-off clip); two big = the first
+  const first = post && (gen === "static" || !gen) ? post : gen ?? post;
+  return { ...(first ? { move: first } : {}), ...sp };
+}
+
 /** An older plan's cameraMove (+ its screen direction) as a preset. */
 export function presetFor(move: string | undefined, direction?: string | null): CameraPreset {
   switch (move) {
@@ -741,7 +789,8 @@ export function checkTransitions(list: PlanLike): string[] {
 export function checkCameraMoves(list: PlanLike): string[] {
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
   const errors: string[] = [];
-  const user = (s: Shot, f: string) => !!s.spec?.userFields?.includes(f);
+  // the edit lock: a move the user set on the card, or (D9) the move the script's own words name
+  const user = (s: Shot, f: string) => !!s.spec?.userFields?.includes(f) || (!!s.scriptText && (scriptedMove(s.scriptText) as Record<string, unknown>)[f] === (s.spec as Record<string, unknown> | undefined)?.[f]);
   for (const s of shots) {
     const a = s.spec?.move, b = s.spec?.move2;
     if (!b) continue;

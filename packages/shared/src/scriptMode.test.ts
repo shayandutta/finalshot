@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyScript, checkScriptFidelity, parseScript, scriptedSeconds, scriptShotRange, scriptedView } from "./scriptMode";
 import { checkContinuity, ShotListSchema, type ShotList } from "./shotList";
+import { checkCameraMoves, scriptedMove } from "./shotSpec";
 
 // Lantern (Shayan's own script, 2026-11-22): evals/judge/regressions/lantern/script.txt is plan.json's "script",
 // the text he wrote. plan.json is the BAD plan (4 places merged into l1, a filler shot); plan-good.json is
@@ -118,5 +119,51 @@ describe("a Script-mode plan never runs the lock checks (approve/edit/sync call 
     const errs = (extra: object) => _csl({ ...(base as object), shots: [{ ...shot, ...extra }] } as never).filter((e) => e.includes("copy those exact words"));
     expect(errs({ scriptText: "seen from behind" })).toEqual([]);
     expect(errs({}).length).toBe(1);
+  });
+});
+
+describe("D9: script camera words -> Part 8 camera presets (DROP IN script lines)", () => {
+  it("maps each line to its preset(s), compound moves and speed", () => {
+    expect(scriptedMove("Crash zoom in.")).toEqual({ move: "crash_zoom_in" });
+    expect(scriptedMove("Crash zoom out to the skyline.")).toEqual({ move: "crash_zoom_out" });
+    expect(scriptedMove("Dolly zoom.")).toEqual({ move: "dolly_zoom" });
+    expect(scriptedMove("Tilt up, speed ramp to slow motion.")).toEqual({ move: "tilt_up", speed: 0.5 });
+    expect(scriptedMove("Push in, low angle, handheld.")).toEqual({ move: "push_in", move2: "handheld" });
+    expect(scriptedMove("Whip pan to the girl.")).toEqual({ move: "whip_pan" });
+    expect(scriptedMove("Crane down onto the plaza.")).toEqual({ move: "crane_down" });
+    expect(scriptedMove("Crane up over the rooftops.")).toEqual({ move: "crane_up" });
+    expect(scriptedMove("Pull out slowly.")).toEqual({ move: "pull_out" });
+    expect(scriptedMove("Pan left across the market.")).toEqual({ move: "pan_left" });
+    expect(scriptedMove("Pan right.")).toEqual({ move: "pan_right" });
+    expect(scriptedMove("Tilt down to her shoes.")).toEqual({ move: "tilt_down" });
+    expect(scriptedMove("The camera orbits her.")).toEqual({ move: "orbit" });
+    expect(scriptedMove("FPV through the bus.")).toEqual({ move: "fpv" });
+    expect(scriptedMove("Static shot, locked-off.")).toEqual({ move: "static" });
+    expect(scriptedMove("Static shot. Crash zoom in.")).toEqual({ move: "crash_zoom_in" });
+    expect(scriptedMove("Slow motion as the cup falls.")).toEqual({ speed: 0.5 });
+    expect(scriptedMove("She walks to the bus stop.")).toEqual({});
+  });
+  it("applyScript puts the scripted moves and speed on spec.move/move2/speed; a card edit keeps the user's value", () => {
+    const sc = parseScript("Scene 1: She steps off the bus. Crash zoom in.\n\nScene 2: Push in, low angle, handheld.\n\nScene 3: Tilt up, speed ramp to slow motion.\n\nScene 4: She waits.\n");
+    const list = { shots: [
+      { id: "a", order: 1, scene: 1, durationSec: 4, spec: { move: "pan_left", move2: "handheld" } },
+      { id: "b", order: 2, scene: 2, durationSec: 4 },
+      { id: "c", order: 3, scene: 3, durationSec: 4, spec: { move: "orbit", userFields: ["move"] } },
+      { id: "d", order: 4, scene: 4, durationSec: 4, spec: { move: "pan_right" } },
+    ] } as unknown as Pick<ShotList, "shots">;
+    const out = applyScript(list, sc).shots.map((s) => s.spec);
+    expect(out[0]).toEqual({ move: "crash_zoom_in" });
+    expect(out[1]).toEqual({ move: "push_in", move2: "handheld" });
+    expect(out[2]).toEqual({ move: "orbit", userFields: ["move"], speed: 0.5 });
+    expect(out[3]).toEqual({ move: "pan_right" });
+  });
+  it("scripted big moves are the user's choice: camera restraint never asks the planner to change them", () => {
+    const sc = parseScript("Scene 1: Crash zoom in.\n\nScene 2: Dolly zoom.\n");
+    const list = { shots: [
+      { id: "a", order: 1, scene: 1, durationSec: 3, characterIds: [], firstFrame: "x", action: "y", camera: "wide" },
+      { id: "b", order: 2, scene: 2, durationSec: 3, characterIds: [], firstFrame: "x", action: "y", camera: "wide" },
+    ] } as unknown as ShotList;
+    expect(checkCameraMoves(applyScript(list, sc))).toEqual([]);
+    expect(checkCameraMoves({ ...list, shots: list.shots.map((s, i) => ({ ...s, spec: { move: i ? "dolly_zoom" : "crash_zoom_in" } })) } as never)).toHaveLength(1);
   });
 });

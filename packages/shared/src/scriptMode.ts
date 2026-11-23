@@ -1,4 +1,5 @@
 import { MAX_SHOTS, placeKinds, type Shot, type ShotList } from "./shotList";
+import { scriptedMove, type CameraPreset } from "./shotSpec";
 
 /**
  * Part C (script fidelity, Shayan 2026-11-22): Script mode PARSES the user's script and never rewrites it.
@@ -16,8 +17,11 @@ type Facing = Shot["facing"];
 type Camera = Shot["camera"];
 type Angle = Shot["angle"];
 
-/** What the script fixes for one shot: its verbatim text and the view, size and angle it names (if any). */
-export interface ScriptPart { text: string; facing?: Facing; camera?: Camera; angle?: Angle }
+/**
+ * What the script fixes for one shot: its verbatim text and the view, size and angle it names (if any); D9: the camera
+ * move(s) it names (Part 8 presets) and a speed change ("speed ramp", "slow motion").
+ */
+export interface ScriptPart { text: string; facing?: Facing; camera?: Camera; angle?: Angle; move?: CameraPreset; move2?: CameraPreset; speed?: number }
 
 export interface ScriptScene {
   index: number; // 1-based, the script's order
@@ -78,7 +82,7 @@ export function scriptedView(text: string): Omit<ScriptPart, "text"> {
     [/\boverhead\b|\btop[- ]down\b|\bbird'?s[- ]eye\b/i, "overhead"],
     [/\beye[- ]level\b/i, "eye_level"],
   ]);
-  return { ...(facing ? { facing } : {}), ...(camera ? { camera } : {}), ...(angle ? { angle } : {}) };
+  return { ...(facing ? { facing } : {}), ...(camera ? { camera } : {}), ...(angle ? { angle } : {}), ...scriptedMove(text) };
 }
 
 function partsOf(text: string): ScriptPart[] {
@@ -210,10 +214,26 @@ export function applyScript<T extends Pick<ShotList, "shots">>(list: T, scenes: 
     const split = sc.durationSec ? spread(sc.durationSec, mine.length) : [];
     mine.forEach((s, k) => {
       const p = parts[k]!;
-      next.set(s.id, { ...s, scriptText: p.text, ...(p.facing ? { facing: p.facing } : {}), ...(p.camera ? { camera: p.camera } : {}), ...(p.angle ? { angle: p.angle } : {}), ...(split.length ? { durationSec: split[k]! } : {}) });
+      next.set(s.id, { ...s, scriptText: p.text, ...(p.facing ? { facing: p.facing } : {}), ...(p.camera ? { camera: p.camera } : {}), ...(p.angle ? { angle: p.angle } : {}), ...(split.length ? { durationSec: split[k]! } : {}), ...scriptedSpec(s, p) });
     });
   }
   return { ...list, shots: list.shots.map((s) => next.get(s.id) ?? s) };
+}
+
+/**
+ * D9: the scripted camera move(s) and speed go onto the shot's spec (a field the user edited on the card keeps the
+ * user's value). A named move replaces the planner's move and move2; nothing named leaves the spec as it is.
+ */
+function scriptedSpec(s: Shot, p: ScriptPart): Partial<Shot> {
+  if (!p.move && p.speed === undefined) return {};
+  const spec = { ...(s.spec ?? {}) };
+  const user = new Set(spec.userFields ?? []);
+  if (p.move && !user.has("move")) {
+    spec.move = p.move;
+    if (!user.has("move2")) { if (p.move2) spec.move2 = p.move2; else delete spec.move2; }
+  }
+  if (p.speed !== undefined && !user.has("speed")) spec.speed = p.speed;
+  return { spec };
 }
 
 const spread = (total: number, k: number) => Array.from({ length: k }, (_, i) => Math.floor(total / k) + (i < total % k ? 1 : 0));
