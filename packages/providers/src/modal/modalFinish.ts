@@ -7,6 +7,10 @@ export interface FilmSegment {
   frames: number;
   srcFps: number;
   srcFrames?: number;
+  /** the editor's speed change on this shot (0.5 = half speed); the finisher retimes from the real source frames */
+  speed?: number;
+  /** film frames into the shot where this segment starts (the part after a dissolve's overlap) */
+  offset?: number;
 }
 
 export interface FinishResult {
@@ -26,6 +30,8 @@ export interface FinishOptions {
   upscaler?: "x2plus" | "general" | "lanczos";
   /** lanczos only: mild luma unsharp strength (0 = off) */
   unsharp?: number;
+  /** FINISH_MOTION_BLUR: RIFE to 48 fps, pairs blended to 24 fps (180-degree shutter), every source conformed */
+  motionBlur?: boolean;
 }
 
 export interface FilmFinisher {
@@ -57,12 +63,13 @@ export class ModalFinishAdapter implements FilmFinisher {
   async finish(film: Buffer, segments: FilmSegment[], options: FinishOptions = {}): Promise<FinishResult> {
     const body = {
       video_b64: film.toString("base64"),
-      segments: segments.map((s) => ({ frames: s.frames, src_fps: s.srcFps, src_frames: s.srcFrames ?? null })),
+      segments: segments.map((s) => ({ frames: s.frames, src_fps: s.srcFps, src_frames: s.srcFrames ?? null, ...(s.speed && s.speed !== 1 ? { speed: s.speed } : {}), ...(s.offset ? { offset: s.offset } : {}) })),
       short_edge: 1080,
       fps: 24,
       upscale: options.upscale ?? false,
       ...(options.upscaler ? { upscaler: options.upscaler } : {}),
       ...(options.unsharp ? { unsharp: options.unsharp } : {}),
+      ...(options.motionBlur ? { motion_blur: true } : {}),
     };
     const submit = () => modalCall(this.opts, "/submit", { method: "POST", body: JSON.stringify(body) });
     let submitted: Record<string, unknown>;

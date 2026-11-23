@@ -13,6 +13,7 @@ pipeline (FINISH_ENABLED=1 turns it on): see docs/A7_FINISHING.md.
 Deploy:   modal deploy modal/frameloop_finish.py
 Prefetch: modal run modal/frameloop_finish.py::prefetch           (CPU box, ~100 MB of weights)
 Bench:    modal run modal/frameloop_finish.py::bench               (A7 test; own $1 hard stop, writes out/a7/)
+Blur A/B: modal run modal/frameloop_finish.py::blur_ab --clips a.mp4,b.mp4   (motion blur off vs on; $0.10 stop, out/a7/blur/)
 """
 import base64
 import json
@@ -186,13 +187,17 @@ class Finisher(Metered):
     @modal.method()
     def finish(self, video_b64: str, segments: list | None = None, short_edge: int = 1080, fps: int = 24,
                upscale: bool = True, interpolate: bool = True, grade: bool = True,
-               upscaler: str = "x2plus", denoise: float = 0.2, grain: float = 0.0, seed: int = 7, unsharp: float = 0.0) -> dict:
+               upscaler: str = "x2plus", denoise: float = 0.2, grain: float = 0.0, seed: int = 7, unsharp: float = 0.0,
+               motion_blur: bool = False) -> dict:
         """mp4 in -> finished mp4 out (+ per-stage seconds). `segments`: the film's shots in order,
         [{frames, src_fps, src_frames}] in output-fps frames (from assembly). None -> the input is one
         raw clip at its own fps (no repeats to remove). upscaler: x2plus (Real-ESRGAN x2plus; 720p
         sources take the 1.5x path) | general (realesr-general-x4v3 blended with the weak-denoise
         model at `denoise`) | resize (bicubic only) | lanczos (ffmpeg lanczos, `unsharp` > 0 adds a mild
-        luma unsharp). grain: fine luma grain strength (0 = off). upscale=False keeps the film's own size."""
+        luma unsharp). grain: fine luma grain strength (0 = off). upscale=False keeps the film's own size.
+        motion_blur (FINISH_MOTION_BLUR): every segment, whatever its own fps or speed change, is retimed by RIFE
+        to 2 x fps (Wan 16 -> 48, a clean 3x) and blended in pairs down to fps (a 180-degree shutter); segments
+        may carry `speed` (the editor's speed change) so slow motion uses real in-betweens, not repeats."""
         import torch
 
         self.ready()  # refuses at once when the load failed or the app is disabled
@@ -223,8 +228,10 @@ class Finisher(Metered):
                 n_in = frames.shape[0] - pos if s.get("raw") else int(s["frames"])
                 seg = frames[pos:pos + n_in]
                 pos += n_in
-                if interpolate and float(s["src_fps"]) < fps - 0.01:
-                    r, m = fc.retime_segment(self.rife, seg.float() / 255, float(s["src_fps"]), s.get("src_frames"), not s.get("raw"), int(s["frames"]), fps)
+                eff, dedupe = fc.segment_timing(float(s["src_fps"]), float(s.get("speed") or 1.0), fps, raw=bool(s.get("raw")))
+                if interpolate and (motion_blur or eff < fps - 0.01):
+                    r, m = fc.retime_segment(self.rife, seg.float() / 255, eff, s.get("src_frames"), dedupe, int(s["frames"]), fps,
+                                             motion_blur=motion_blur, offset=int(s.get("offset") or 0))
                     out.append((r * 255 + 0.5).clamp(0, 255).byte())
                     made += m
                 elif s.get("raw") and abs(in_fps - fps) > 0.01:
@@ -295,7 +302,7 @@ class Finisher(Metered):
         cold, self.cold = self.cold, False
         t["total"] = time.time() - t0
         return {"video_b64": base64.b64encode(mp4).decode(), "seconds": {k: round(x, 2) for k, x in t.items()}, "load_seconds": round(self.load_seconds, 2),
-                "cold": cold, "enter_at": self.enter_at, "frames_out": int(frames.shape[0]), "interpolated_frames": made, "size": [tw, th], "fps": fps, "upscale_path": path, "grain": grain,
+                "cold": cold, "enter_at": self.enter_at, "frames_out": int(frames.shape[0]), "interpolated_frames": made, "motion_blur": motion_blur, "size": [tw, th], "fps": fps, "upscale_path": path, "grain": grain,
                 "usd_per_sec": FINISH_USD_PER_SEC, "gpu": "L4", "models": {"upscale": path if upscaler == "lanczos" else {"x2plus": "Real-ESRGAN x2plus", "general": f"realesr-general-x4v3 (denoise {denoise})", "resize": "bicubic"}[upscaler], "interpolate": "Practical-RIFE 4.26", "grade": "frameloop LUT v1"}}
 
 
@@ -369,11 +376,13 @@ def api():
         denoise: float = 0.2
         grain: float = 0.0
         unsharp: float = 0.0
+        motion_blur: bool = False  # FINISH_MOTION_BLUR on the worker; off until Shayan approves the look
 
     @web.post("/submit")
     def submit(job: Job):
         call = Finisher().finish.spawn(job.video_b64, job.segments, job.short_edge, job.fps, upscale=job.upscale,
-                                       upscaler=job.upscaler, denoise=job.denoise, grain=job.grain, unsharp=job.unsharp)
+                                       upscaler=job.upscaler, denoise=job.denoise, grain=job.grain, unsharp=job.unsharp,
+                                       motion_blur=job.motion_blur)
         return {"call_id": call.object_id, "submitted_at": time.time()}
 
     @web.get("/usage")
@@ -727,6 +736,62 @@ def bench_faces(clip: str = "s2", native: bool = True):
                                  "usd_per_10s_warm": round(r["seconds"]["total"] * 10 / secs * FINISH_USD_PER_SEC, 4)}
     report["ab_total_usd"] = round(budget.spent, 4)
     json.dump(report, open("out/a7/faces/timings.json", "w"), indent=1)
+    print(json.dumps(report, indent=1))
+
+
+# ----------------------------------------------------------------------------------------------
+# Motion blur A/B (FINISH_MOTION_BLUR): each given raw clip finished twice, blur off and on (smoothing + grade,
+# the film's own size, no upscale), so before/after side-by-sides can be built. Own hard stop: $0.10.
+
+BLUR_CAP = 0.10
+BLUR_TIMEOUT = 180  # a 5 s 832x480 clip at 48 fps intermediate: ~160 RIFE frames, far under this (NOT MEASURED)
+
+
+@app.local_entrypoint()
+def blur_ab(clips: str, out_dir: str = "out/a7/blur"):
+    """modal run modal/frameloop_finish.py::blur_ab --clips a.mp4,b.mp4
+    -> <out_dir>/<name>_blur_off.mp4, <name>_blur_on.mp4, <name>_*.json, timings.json; spend -> out/a7/spend.json
+    ("blur" phase) and one line per call in out/spend/ledger.jsonl."""
+    budget = Budget(BLUR_CAP, "blur")
+    os.makedirs(out_dir, exist_ok=True)
+    f = Finisher.with_options(timeout=BLUR_TIMEOUT)()
+    worst = BLUR_TIMEOUT + 60 + SCALEDOWN
+    runs, last_end = {}, None
+
+    def ledger(item, usd, wall):
+        os.makedirs("out/spend", exist_ok=True)
+        with open("out/spend/ledger.jsonl", "a") as lf:
+            lf.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "app": APP_NAME, "item": item,
+                                 "guardUsd": None, "jobUsd": round(usd, 5), "wallSec": round(wall, 2),
+                                 "source": "blur_ab local estimate (container start -> reply); check the guard meter /usage"}) + "\n")
+
+    try:
+        for path in [c for c in clips.split(",") if c]:
+            name = Path(path).stem
+            b64 = base64.b64encode(open(path, "rb").read()).decode()
+            for blur in (False, True):
+                label = f"{name}_blur_{'on' if blur else 'off'}"
+                budget.check(label, worst, FINISH_USD_PER_SEC)
+                t0, r = time.time(), None
+                try:
+                    r = f.finish.remote(b64, None, 1080, 24, upscale=False, interpolate=True, grade=True, motion_blur=blur)
+                finally:
+                    end = time.time()
+                    start = last_end if last_end is not None else (max(t0, r["enter_at"] - 10) if r is not None else t0)
+                    budget.add(label, end - start, FINISH_USD_PER_SEC, wall=round(end - t0, 2))
+                    ledger(label, (end - start) * FINISH_USD_PER_SEC, end - t0)
+                    last_end = end
+                r["wall"] = round(end - t0, 2)
+                open(f"{out_dir}/{label}.mp4", "wb").write(base64.b64decode(r.pop("video_b64")))
+                json.dump(r, open(f"{out_dir}/{label}.json", "w"))
+                runs[label] = {k: r[k] for k in ("wall", "cold", "seconds", "frames_out", "interpolated_frames", "motion_blur", "size")}
+                print(json.dumps({"run": label, **runs[label]}), flush=True)
+    finally:
+        if last_end:
+            budget.add("blur warm window after last call", SCALEDOWN, FINISH_USD_PER_SEC)
+            ledger("blur warm window after last call", SCALEDOWN * FINISH_USD_PER_SEC, 0)
+    report = {"rate_usd_per_sec": FINISH_USD_PER_SEC, "runs": runs, "blur_total_usd": round(budget.spent, 4)}
+    json.dump(report, open(f"{out_dir}/timings.json", "w"), indent=1)
     print(json.dumps(report, indent=1))
 
 

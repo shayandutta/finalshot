@@ -65,6 +65,34 @@ describe("finish step (A7)", () => {
     expect(rawFilmKey("projects/p/nodes/n/j.mp4")).toBe("projects/p/nodes/n/j.raw.mp4");
   });
 
+  it("motion blur is its own switch, off by default", () => {
+    expect(finishOptions({}).motionBlur).toBeUndefined();
+    expect(finishOptions({ FINISH_MOTION_BLUR: "0" }).motionBlur).toBeUndefined();
+    expect(finishOptions({ FINISH_MOTION_BLUR: "1" })).toEqual({ upscale: false, motionBlur: true });
+    expect(finishOptions({ FINISH_MOTION_BLUR: "1", FINISH_RESIZE_1080: "1" })).toEqual({ upscale: true, upscaler: "lanczos", unsharp: 0.35, motionBlur: true });
+  });
+
+  it("speed: an 81-frame 16 fps clip plays 81/16 = 5.0625 s after assembly (no retime), within half a film frame", async () => {
+    const c = await clip("320x240", 16, 81);
+    const timing = await clipTiming(c);
+    const film = await assembleFilm([c], { width: 320, height: 240 });
+    const dir = await mkdtemp(join(tmpdir(), "fl-finish-speed-"));
+    try {
+      const f = join(dir, "film.mp4");
+      await (await import("node:fs/promises")).writeFile(f, film);
+      const { stdout } = await run("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,r_frame_rate", "-of", "json", f]);
+      const st = JSON.parse(stdout).streams[0] as { nb_read_frames: string; r_frame_rate: string };
+      const seconds = Number(st.nb_read_frames) / 24;
+      console.log(`[speed] clip ${timing.frames} frames @ ${timing.fps} fps = ${timing.duration} s -> film ${st.nb_read_frames} frames @ ${st.r_frame_rate} = ${seconds.toFixed(4)} s`);
+      expect(st.r_frame_rate).toBe("24/1");
+      expect(Math.abs(seconds - 81 / 16)).toBeLessThanOrEqual(0.5 / 24 + 1e-9);
+      // what the finisher is told: the same frame count, the clip's own fps and all 81 source frames
+      expect(filmSegments([timing])).toEqual([{ frames: Number(st.nb_read_frames), srcFps: 16, srcFrames: 81 }]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("failure falls back to the un-finished film and records why", async () => {
     const film = Buffer.from("assembled film");
     const finisher = fakeFinisher(async () => { throw new Error("Modal 500: CUDA out of memory"); });
