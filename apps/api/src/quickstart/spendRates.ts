@@ -81,13 +81,26 @@ export function computeRates(lines: LedgerLine[], jobs: { images: number[]; clip
   };
 }
 
-/** Pure: a film's $ from the rates: the plan, every reference and keyframe image, one cold clip + warm ones, the judge. */
-export function filmUsdFromRates(plan: Pick<ShotList, "shots" | "characters" | "locations"> & { subjects?: unknown[] }, r: SpendRates): number {
+/**
+ * The Veo part of an estimate (A1): which shots render on Veo ("all", or the hero shot ids) and its $ per second (Vertex
+ * price table, veoCostUsd). A Veo clip is 4, 6 or 8 s (veoDurationSec), paid in full; the editor trims it.
+ */
+export interface VeoEstimate { shots: "all" | ReadonlySet<string>; usdPerSec: number; durationSec: (shotSec: number) => number }
+
+/**
+ * Pure: a film's $ from the rates: the plan, every reference and keyframe image, one cold clip + warm ones, the judge.
+ * With `veo`, the Veo shots are priced as Veo seconds x Veo price instead of Wan clips (the Wan cold start is paid only
+ * when at least one clip stays on Wan).
+ */
+export function filmUsdFromRates(plan: Pick<ShotList, "shots" | "characters" | "locations"> & { subjects?: unknown[] }, r: SpendRates, veo?: VeoEstimate): number {
   const shots = plan.shots.length;
   if (!shots) return 0;
   const refs = plan.characters.length + plan.locations.length + (plan.subjects?.length ?? 0);
   const images = (refs + shots) * r.keyframeUsd;
-  const clips = r.clipColdUsd + (shots - 1) * r.clipWarmUsd;
+  const onVeo = veo ? plan.shots.filter((s) => veo.shots === "all" || veo.shots.has(s.id)) : [];
+  const wan = shots - onVeo.length;
+  const veoUsd = onVeo.reduce((a, s) => a + veo!.durationSec(s.durationSec) * veo!.usdPerSec, 0);
+  const clips = (wan ? r.clipColdUsd + (wan - 1) * r.clipWarmUsd : 0) + veoUsd;
   const judge = (shots * JUDGE_CALLS_PER_SHOT + refs) * r.judgeCallUsd;
   return round4(r.planUsd + images + clips + judge);
 }

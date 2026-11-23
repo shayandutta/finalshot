@@ -1,5 +1,5 @@
 import { filterTriggers, realisticPrompt } from "./realism";
-import { cameraSplit, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
+import { cameraSplit, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, VEO_MOVE, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
 
 /**
  * Part B: the keyframe (FLUX) and Wan prompts COMPILED from a shot's resolved spec (shotSpec.ts), by code. Same spec
@@ -201,13 +201,14 @@ export function compileNegative(spec: ResolvedSpec): string {
 }
 
 /**
- * Part 6 premium hero: the Veo 3.1 prompt for the hero close-up, from the same spec as the Wan prompt. The approved
+ * Part 6 / A1: the Veo 3.1 prompt for a Veo clip (the hero close-up, or every shot with PREMIUM_VIDEO=all), from the same spec as the Wan prompt. The approved
  * keyframe is the first frame (image-to-video), so the prompt only says what MOVES: camera, action, light; Veo follows a
  * short cinematic prompt better than Wan's long lock list, and takes the spec's negatives as its own negative prompt
  * (compileNegative). Silent: the film has its own sound (generateAudio false), so no speech or music words.
  */
 export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}): string {
-  const camera = spec.moveText?.trim() ? spec.moveText.trim() : WAN_MOVE[cameraSplit(spec).generate];
+  // A1: the generation move as a Veo camera phrase (VEO_MOVE); POST moves stay the editor's; the user's words win
+  const camera = spec.moveText?.trim() ? spec.moveText.trim() : VEO_MOVE[cameraSplit(spec).generate];
   const action = trim(x.action ?? spec.action);
   const gaze = gazeLine(spec, true);
   const parts = [

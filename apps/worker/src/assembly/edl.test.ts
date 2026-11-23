@@ -158,6 +158,12 @@ describe("editor pass: cut on action (§2, PHASE 4), synthetic motion", () => {
     expect([plain.entries[0]!.inSec, plain.entries[0]!.outSec]).toEqual([0, 4]);
     expect(edl.filmSec).toBe(plain.filmSec); // same lengths: only the window moved
   });
+  it("A1: a longer Veo clip (4/6/8 s) is trimmed to the planned length, never below planned - 0.5 s", () => {
+    expect(plainShotSec(5, 6)).toBe(5);
+    expect(plainShotSec(3.5, 4)).toBeGreaterThanOrEqual(3);
+    expect(plainShotSec(7, 8)).toBe(7);
+    expect(plainShotSec(4, 8)).toBe(4);
+  });
   it("plainShotSec matches shotLengths for non-hero shots", () => {
     expect(plainShotSec(4, 81 / 16)).toBe(4);
     expect(plainShotSec(3, 81 / 16)).toBe(3);

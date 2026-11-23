@@ -1,8 +1,9 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
-import { GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { premiumVideoMode, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
+import { GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
-import { filmUsdFromRates, spendRates } from "./spendRates";
+import { filmUsdFromRates, spendRates, type VeoEstimate } from "./spendRates";
 
 type Db = Prisma.TransactionClient;
 export type VideoFamily = "kaggle" | "fal" | "modal" | "other";
@@ -90,7 +91,31 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
   const family = mode === "mock" ? "other" : familyOf(videoModelId);
   const eta = await etaMinutes(db, family, live);
   // Modal: averages of what films really cost (ledger + job records, cached), never below the container-seconds floor
-  if (family === "modal") return { usd: Math.max(modalUsd(plan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, await spendRates(db))), free: false, ...eta };
+  // A1: with PREMIUM_VIDEO=all|hero the Veo clips are priced as Veo seconds x the Vertex price (the Wan floor then
+  // counts only the clips left on Wan)
+  if (family === "modal") {
+    const veo = veoEstimate(plan);
+    const wanPlan = veo ? { ...plan, shots: plan.shots.filter((s) => !(veo.shots === "all" || veo.shots.has(s.id))) } : plan;
+    return { usd: Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, await spendRates(db), veo)), free: false, ...eta };
+  }
   const paid = family === "fal";
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
+}
+
+/**
+ * Which shots the worker will render on Veo (same env as the worker: PREMIUM_VIDEO / PREMIUM_HERO + GEMINI_BACKEND),
+ * priced from the Veo table (VEO_MODEL / VEO_RESOLUTION, audio per VEO_AUDIO). Hero = the resolved spec's hero flag.
+ */
+export function veoEstimate(plan: ShotList, env: Record<string, string | undefined> = process.env): VeoEstimate | undefined {
+  const mode = premiumVideoMode(env);
+  if (mode === "off") return undefined;
+  const usdPerSec = veoCostUsd(env.VEO_MODEL || VEO_DEFAULT_MODEL, 1, env.VEO_RESOLUTION === "1080p" ? "1080p" : "720p", env.VEO_AUDIO === "1");
+  const heroIds = (): Set<string> => {
+    const ids = new Set<string>();
+    for (const s of plan.shots) {
+      try { if (resolveSpec(plan, s).hero) ids.add(s.id); } catch { /* an unresolvable shot stays on Wan */ }
+    }
+    return ids;
+  };
+  return { shots: mode === "all" ? "all" : heroIds(), usdPerSec, durationSec: veoDurationSec };
 }

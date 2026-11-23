@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { premiumHeroOn, VeoClient, veoAspect, veoCostUsd, veoDurationSec, VeoError, VeoQuotaError, veoVertexFromEnv, type VeoApi, type VeoOperation } from "./veo";
+import { premiumHeroOn, premiumVideoMode, VeoClient, veoAspect, veoCostUsd, veoDurationSec, VeoError, VeoQuotaError, veoVertexFromEnv, type VeoApi, type VeoOperation } from "./veo";
 import { appendVeoSpend, vertexSpentUsd, VertexPausedError } from "./vertexSpend";
 
 /** A fake Vertex: records the request, answers with the given operations in turn. No real call anywhere. */
@@ -43,6 +43,17 @@ describe("Veo price, duration, aspect", () => {
     expect(premiumHeroOn({ ...env, PREMIUM_HERO: "1" })).toBe(true);
     expect(premiumHeroOn({ PREMIUM_HERO: "1" })).toBe(false);
     expect(premiumHeroOn(env)).toBe(false);
+  });
+  it("PREMIUM_VIDEO=all|hero|off (default off); PREMIUM_HERO=1 is an alias for hero; needs the Vertex backend", () => {
+    const v = { GEMINI_BACKEND: "vertex" };
+    expect(premiumVideoMode(v)).toBe("off");
+    expect(premiumVideoMode({ ...v, PREMIUM_VIDEO: "all" })).toBe("all");
+    expect(premiumVideoMode({ ...v, PREMIUM_VIDEO: "HERO" })).toBe("hero");
+    expect(premiumVideoMode({ ...v, PREMIUM_HERO: "1" })).toBe("hero");
+    expect(premiumVideoMode({ ...v, PREMIUM_HERO: "1", PREMIUM_VIDEO: "all" })).toBe("all");
+    expect(premiumVideoMode({ ...v, PREMIUM_HERO: "1", PREMIUM_VIDEO: "off" })).toBe("off");
+    expect(premiumVideoMode({ PREMIUM_VIDEO: "all" })).toBe("off");
+    expect(premiumHeroOn({ ...v, PREMIUM_VIDEO: "all" })).toBe(true);
   });
 });
 

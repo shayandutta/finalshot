@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ShotListSchema } from "./shotList";
-import { BIG_MOVES, CAMERA_LIBRARY, CAMERA_PRESETS, cameraSplit, checkCameraMoves, checkSocial, compoundProblem, generationCamera, premiumRoute, resolveSpec, WAN_CAM_MOVES, WAN_MOVE } from "./shotSpec";
-import { compileVideoPrompt } from "./compilePrompt";
+import { BIG_MOVES, CAMERA_LIBRARY, CAMERA_PRESETS, cameraSplit, checkCameraMoves, checkSocial, compoundProblem, generationCamera, premiumRoute, resolveSpec, VEO_MOVE, WAN_CAM_MOVES, WAN_MOVE } from "./shotSpec";
+import { compileVeoPrompt, compileVideoPrompt } from "./compilePrompt";
 
 /** Part 8 kinetic camera library (constructed fixtures, no LLM). */
 const plan = (specs: Record<string, unknown>[], extra: Record<string, unknown> = {}, sec = 5) => ShotListSchema.parse({
@@ -92,3 +92,16 @@ describe("Part 8: social session settings", () => {
     expect(SessionCreateBody.parse({ text: "a ferry", style: "social" }).style).toBe("social");
   });
 });
+
+describe("A1: Veo camera phrases", () => {
+  it("every preset has a Veo phrase; POST moves are generated with their base move's phrase; the user's words win", () => {
+    for (const p of CAMERA_PRESETS) expect(VEO_MOVE[p].length).toBeGreaterThan(10);
+    const l = plan([{ move: "push_in" }, { move: "crash_zoom_in" }, { move: "orbit" }, { move: "dolly_zoom" }]);
+    const veo = l.shots.map((s) => compileVeoPrompt(resolveSpec(l, s)));
+    expect(veo[0]).toContain(`Camera: ${VEO_MOVE.push_in}.`);
+    expect(veo[1]).toContain(`Camera: ${VEO_MOVE.static}.`);
+    expect(veo[2]).toContain(`Camera: ${VEO_MOVE.orbit}.`);
+    expect(veo[3]).toContain(`Camera: ${VEO_MOVE.push_in}.`);
+  });
+});
+

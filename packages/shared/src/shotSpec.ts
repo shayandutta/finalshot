@@ -98,6 +98,34 @@ export const CAMERA_LIBRARY: Record<CameraPreset, CameraPresetInfo> = {
 };
 /** The mapping table: preset -> Wan-friendly wording (plain, physical, one move, positive phrasing). */
 export const WAN_MOVE = Object.fromEntries(CAMERA_PRESETS.map((p) => [p, CAMERA_LIBRARY[p].wan])) as Record<CameraPreset, string>;
+/**
+ * A1: the camera phrase Veo gets for each generation move (Veo follows cinematography terms; no pose files). A POST move
+ * is still made by the editor: the clip is generated with its base move's phrase (cameraSplit), as on Wan. Veo makes the
+ * PREMIUM moves (orbit, FPV, bullet time) itself.
+ */
+export const VEO_MOVE: Record<CameraPreset, string> = {
+  static: "Locked-off static shot on a tripod; the frame does not move",
+  push_in: "Slow, steady dolly push-in toward the subject",
+  pull_out: "Slow, steady dolly pull-back, revealing more of the place",
+  pan_left: "Smooth slow pan to the left",
+  pan_right: "Smooth slow pan to the right",
+  tilt_up: "Smooth slow tilt up",
+  tilt_down: "Smooth slow tilt down",
+  tracking: "Smooth tracking shot moving alongside the subject at the same pace",
+  orbit: "Smooth arc shot: the camera orbits around the subject",
+  handheld: "Handheld camera with a slight natural sway",
+  crane_up: "Crane shot rising smoothly upward",
+  drone: "Aerial drone shot flying slowly and steadily",
+  crane_down: "Crane shot descending smoothly",
+  fpv: "FPV drone shot flying fast and low through the scene, banking smoothly",
+  crash_zoom_in: "Locked-off static shot on a tripod; the frame does not move",
+  crash_zoom_out: "Locked-off static shot on a tripod; the frame does not move",
+  dolly_zoom: "Slow, steady dolly push-in toward the subject",
+  whip_pan: "Locked-off static shot on a tripod; the frame does not move",
+  hyperlapse: "Hyperlapse: the camera glides steadily forward while clouds, light and people move fast",
+  head_tracking: "Close follow shot tracking the subject's head, keeping the face steady in frame",
+  bullet_time: "Bullet-time shot: the moment almost freezes while the camera arcs slowly around the subject",
+};
 /** The big moves (restraint: at most one per 10 s of film). */
 export const BIG_MOVES = CAMERA_PRESETS.filter((p) => CAMERA_LIBRARY[p].big);
 export const isBigMove = (p: CameraPreset | undefined) => !!p && !!CAMERA_LIBRARY[p].big;

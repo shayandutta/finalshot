@@ -55,7 +55,7 @@ async function main() {
     llm: createWorkerLlm(prisma, env, logger, redis), // the shared quota registry lives in Redis
     logger,
     transfer, // R2 for Kaggle (early start + clip-by-clip) and Cloudflare LTX image links
-    veo: veoAdapterFromEnv(), // Part 6: PREMIUM_HERO=1 + Vertex -> the hero close-up on Veo 3.1 Fast
+    veo: veoAdapterFromEnv(), // A1/Part 6: PREMIUM_VIDEO=all|hero (PREMIUM_HERO=1 = hero) + Vertex -> Veo 3.1 Fast
   };
   await deps.prisma.$queryRaw`SELECT 1`;
   recordEventsWith(prisma);
