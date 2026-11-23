@@ -57,8 +57,9 @@ CAM_REPO, CAM_REV = "alibaba-pai/Wan2.2-Fun-A14B-Control-Camera", "da1f119dcf562
 CAM_DIR = "/cam/Wan2.2-Fun-A14B-Control-Camera"
 cam_weights = modal.Volume.from_name("frameloop-camera-weights", create_if_missing=True)
 
-# VideoX-Fun at a pinned commit + its requirements (torch pinned to the project's 2.6.0); local sources LAST
-cam_image = (
+# VideoX-Fun at a pinned commit + its requirements (torch pinned to the project's 2.6.0); local sources LAST.
+# cam_base (no local sources) is shared with the deployable film app modal/frameloop_wancam.py (same layers, same cache).
+cam_base = (
     modal.Image.debian_slim(python_version="3.11")
     .apt_install("git", "ffmpeg", "libgl1", "libglib2.0-0")
     .pip_install("torch==2.6.0", "torchvision==0.21.0")
@@ -68,8 +69,8 @@ cam_image = (
         f"pip install -r {VXF_DIR}/requirements.txt torch==2.6.0 torchvision==0.21.0 huggingface_hub",
     )
     .env({"PYTHONPATH": VXF_DIR, "HF_HOME": "/cam/hf", "HF_HUB_ENABLE_HF_TRANSFER": "0"})
-    .add_local_python_source("frameloop_video", "guard")  # this file imports both at the top
 )
+cam_image = cam_base.add_local_python_source("frameloop_video", "guard")  # this file imports both at the top
 prompt_image = image.add_local_python_source("frameloop_video")
 flow_image = (modal.Image.debian_slim(python_version="3.11").pip_install("opencv-python-headless==4.10.0.84", "numpy<2.1")
               .add_local_python_source("frameloop_video", "guard"))
