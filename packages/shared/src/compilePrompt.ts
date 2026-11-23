@@ -97,6 +97,17 @@ export interface KeyframeExtras {
   firstFrame?: string; // the node's own first frame (an edit on the canvas wins over the plan's)
 }
 
+/**
+ * Realism block (Shayan 2026-11-23: contact sheet row B = klein base + this block wins). Light comes from the scene,
+ * never from the references' studio light; light interaction, environment detail and film language.
+ */
+export const REALISM_BLOCK = [
+  "The reference images give face, hair, clothes and objects only: ignore their studio light and plain backgrounds; all light comes from this scene",
+  "Light interacts with everything: practical lights fall off quickly across faces, hands and the ground; a soft rim of sky light on hair and shoulders; soft contact shadows where feet and objects meet the ground",
+  "Environment detail: real surface texture, footprints and small marks of use, clear depth layers from foreground to the far distance",
+  "A 35mm film still: natural film grain, true colours, no colour filter, no glow, no painterly or CGI look",
+];
+
 /** The keyframe prompt, compiled from the spec. */
 export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}): string {
   const frame = trim(x.firstFrame ?? spec.actionStart);
@@ -138,7 +149,7 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     subject,
     setting: p ? `Setting${p.interior === false ? ", outdoors in the open air" : ""}: ${p.name}: ${trim(p.description)}${p.crowd ? ". Bystanders in the background" : ""}${spec.setDressing ? `. Set dressing: ${trim(spec.setDressing)}` : ""}` : undefined,
     light: light || undefined,
-    extra: [lensLine(spec.lensMm)],
+    extra: [lensLine(spec.lensMm), ...REALISM_BLOCK],
   });
 }
 
