@@ -29,6 +29,9 @@ export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
 export const PLAN_STYLES = ["default", "calm_wide", "social"] as const;
 export type PlanStyle = (typeof PLAN_STYLES)[number];
+/** C7: how fast the action moves (derived from the action words, editable on the card). */
+export const INTENSITIES = ["calm", "brisk", "fast"] as const;
+export type Intensity = (typeof INTENSITIES)[number];
 /** Part 2: where the horizon sits in the frame (composition varies it across a motif). */
 export const HORIZONS = ["low", "middle", "high"] as const;
 export type Horizon = (typeof HORIZONS)[number];
@@ -239,6 +242,8 @@ export const ShotSpecSchema = z.object({
   cutSec: z.number().min(FLASH_SEC).max(5).multipleOf(FLASH_SEC).optional(),
   speed: z.number().min(0.25).max(4).optional(),
   silence: z.boolean().optional(),
+  // C7: how fast the action moves (calm / brisk / fast); default from the action words (intensityOf)
+  intensity: z.enum(INTENSITIES).optional(),
   // Part 3: how this shot hands over to the next one (default "cut")
   transitionOut: z.enum(TRANSITIONS).optional(),
   wipe: z.enum(WIPE_STYLES).optional(), // object_wipe only: which template sweeps across
@@ -276,6 +281,7 @@ export const ResolvedSpecSchema = z.object({
   headroom: z.enum(HEADROOMS),
   move: z.enum(CAMERA_PRESETS),
   move2: z.enum(CAMERA_PRESETS).optional(), // Part 8 compound move (set only when the plan has one)
+  intensity: z.enum(INTENSITIES), // C7: compiled into the Wan and Veo prompts (INTENSITY_WORDS)
   moveText: z.string().optional(), // the user's own camera words: they win over the preset wording
   framingText: z.string().optional(),
   actionStart: z.string(),
@@ -402,6 +408,27 @@ export function scriptedMove(text: string): { move?: CameraPreset; move2?: Camer
   const first = post && (gen === "static" || !gen) ? post : gen ?? post;
   return { ...(first ? { move: first } : {}), ...sp };
 }
+
+/** C7: action words that mean fast, energetic motion (a camera term like "crash zoom" is not action). */
+const FAST_ACTION = /\b(run(?:s|ning)?|sprint(?:s|ing)?|dash(?:es|ing)?|rac(?:es|ing)|leap(?:s|ing|t)?|jump(?:s|ing)?|div(?:es|ing)|dives?|plunge(?:s|ing)?|drop(?:s|ping)? in|spin(?:s|ning)?|flip(?:s|ping)?|kick(?:s|ing)?|punch(?:es|ing)?|throw(?:s|ing)?|hurl(?:s|ing)?|explod(?:es|ing)|burst(?:s|ing)?|chas(?:es|ing)|skat(?:es|ing)|skateboard(?:s|ing)?|surf(?:s|ing)?|swerv(?:es|ing)|slam(?:s|ming)?|charg(?:es|ing)|rush(?:es|ing)?|whirl(?:s|ing)?|dart(?:s|ing)?|bolt(?:s|ing)?|lung(?:es|ing)|grind(?:s|ing)?|ollie|kickflip|tumbl(?:es|ing)|speed(?:s|ing)|zoom(?:s|ing) past|fast|quickly|rapidly|explosive(?:ly)?|frantic(?:ally)?)\b/i;
+/** C7: purposeful, everyday-quick action. */
+const BRISK_ACTION = /\b(walk(?:s|ing)?|strid(?:es|ing)|hurr(?:ies|ying|y)|climb(?:s|ing)?|step(?:s|ping)?|march(?:es|ing)?|cycl(?:es|ing)|rid(?:es|ing)|danc(?:es|ing)|wav(?:es|ing)|push(?:es|ing)?|pull(?:s|ing)?|grab(?:s|bing)?|swing(?:s|ing)?|jog(?:s|ging)?|paddl(?:es|ing)|hik(?:es|ing)|play(?:s|ing)?|carr(?:ies|ying)|chop(?:s|ping)?|stir(?:s|ring)?|typing|briskly|busy|bustl(?:es|ing))\b/i;
+/** C7: a slow adverb overrides the verb ("spins slowly"). */
+const CALM_ADVERB = /\b(slow(?:ly)?|gently|calmly|softly|lazily|peacefully|leisurely)\b/i;
+/** C7: the action's intensity from its words: a slow adverb, then fast verbs, then brisk verbs; else calm. Pure. */
+export function intensityOf(action: string): Intensity {
+  const a = action.replace(/\b(?:crash[- ]?zoom|whip[- ]?pan|speed[- ]?ramp|slow[- ]?(?:motion|mo))\w*/gi, "");
+  if (CALM_ADVERB.test(a)) return "calm";
+  if (FAST_ACTION.test(a)) return "fast";
+  if (BRISK_ACTION.test(a)) return "brisk";
+  return "calm";
+}
+/** C7: the movement line the Wan and Veo prompts end with, per intensity. */
+export const INTENSITY_WORDS: Record<Intensity, string> = {
+  calm: "Slow, gentle, natural movement, realistic physics",
+  brisk: "Brisk, purposeful, natural movement at an everyday pace, realistic physics",
+  fast: "Fast, energetic movement, motion blur on fast-moving parts, realistic physics",
+};
 
 /** An older plan's cameraMove (+ its screen direction) as a preset. */
 export function presetFor(move: string | undefined, direction?: string | null): CameraPreset {
@@ -611,6 +638,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     facing,
     headroom: pick("headroom", undefined, s.headroom, size === "close" || size === "extreme_close" ? "tight" : isWideSize(size) && size !== "medium_wide" ? "generous" : "normal"),
     move: pick("move", undefined, s.move, presetFor(shot.cameraMove, shot.direction)),
+    intensity: pick("intensity", undefined, s.intensity, intensityOf(shot.action)),
     ...(s.move2 ? { move2: s.move2 } : {}),
     ...(shot.cameraMoveText ? { moveText: shot.cameraMoveText } : {}),
     ...(shot.framingText ? { framingText: shot.framingText } : {}),

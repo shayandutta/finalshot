@@ -1,5 +1,5 @@
 import { filterTriggers, realisticPrompt } from "./realism";
-import { cameraSplit, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, VEO_MOVE, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
+import { cameraSplit, INTENSITY_WORDS, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, VEO_MOVE, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
 
 /**
  * Part B: the keyframe (FLUX) and Wan prompts COMPILED from a shot's resolved spec (shotSpec.ts), by code. Same spec
@@ -190,7 +190,8 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
     ...(spec.mood ? [`Mood: ${trim(spec.mood)}`] : []),
     ...(spec.style === "calm_wide" ? ["Calm, quiet pace"] : []),
     lensLine(spec.lensMm),
-    "Natural, unhurried movement, realistic physics. Live-action footage",
+    // C7: the action's intensity (calm / brisk / fast)
+    `${INTENSITY_WORDS[spec.intensity ?? "calm"]}. Live-action footage`,
   ];
   return filterTriggers(parts.map(trim).filter(Boolean).map((t) => `${t}.`).join(" "));
 }
@@ -223,7 +224,7 @@ export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}
     ...(spec.lightChange ? [`The light changes only gently: ${trim(spec.lightChange)}`] : []),
     ...(spec.mood ? [`Mood: ${trim(spec.mood)}`] : []),
     lensLine(spec.lensMm),
-    "Subtle, natural, unhurried movement with realistic physics. No text, no subtitles, no cuts",
+    `${INTENSITY_WORDS[spec.intensity ?? "calm"]}. No text, no subtitles, no cuts`,
   ];
   return filterTriggers(parts.map(trim).filter(Boolean).map((t) => `${t}.`).join(" "));
 }

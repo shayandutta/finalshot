@@ -1,6 +1,6 @@
 "use client";
 import {
-  addLocation, appearanceText, usesSpec, CAMERA_HEIGHTS, CAMERA_LIBRARY, CAMERA_PRESETS, CAMERAS, HEADROOMS, HORIZONS, resolveSpec, SHOT_SIZES, SPEC_FACINGS, THIRDS, TRANSITIONS, withUserEdit,
+  addLocation, appearanceText, usesSpec, CAMERA_HEIGHTS, CAMERA_LIBRARY, CAMERA_PRESETS, CAMERAS, HEADROOMS, HORIZONS, INTENSITIES, resolveSpec, SHOT_SIZES, SPEC_FACINGS, THIRDS, TRANSITIONS, withUserEdit,
   type NewLocation, type ShotList, type ShotSpecInput,
 } from "@frameloop/shared";
 import { ArrowDown, ArrowUp, ChevronDown, Lock, MapPinPlus, Trash2, Unlock } from "lucide-react";
@@ -63,7 +63,7 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
     } catch { /* the form keeps its text; the button is disabled until name + description are set */ }
   };
 
-  const enumSelect = (field: "size" | "cameraHeight" | "move" | "move2" | "third" | "facing" | "headroom" | "horizon" | "transitionOut", values: readonly string[], aria: string) => (
+  const enumSelect = (field: "size" | "cameraHeight" | "move" | "move2" | "third" | "facing" | "headroom" | "horizon" | "transitionOut" | "intensity", values: readonly string[], aria: string) => (
     <select aria-label={aria} className={input} value={spec[field] ?? ""} disabled={fromScript(field)}
       onChange={(e) => setSpec(field, (e.target.value || undefined) as never)}>
       <option value="">auto{shown?.[field] !== undefined ? ` (${words(String(shown[field]))})` : ""}</option>
@@ -236,6 +236,7 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
             <legend className="mb-1 text-xs font-medium text-text-muted">Action, start to end</legend>
             <label className={label}>First instant {text("actionStart", "Action start")}</label>
             <label className={label}>Last instant {text("actionEnd", "Action end", "auto")}</label>
+            <label className={label}>Intensity {enumSelect("intensity", INTENSITIES, "Action intensity")}</label>
             {people.length > 0 && <label className={label}>Eye line (what they look at) {text("eyeLine", "Eye-line target")}</label>}
             <label className={label}>Mood {text("mood", "Mood", "auto")}</label>
             <label className={label}>Must not appear (comma-separated)

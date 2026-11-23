@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ShotListSchema } from "./shotList";
-import { BIG_MOVES, CAMERA_LIBRARY, CAMERA_PRESETS, cameraSplit, checkCameraMoves, checkSocial, compoundProblem, generationCamera, premiumRoute, resolveSpec, VEO_MOVE, WAN_CAM_MOVES, WAN_MOVE } from "./shotSpec";
+import { BIG_MOVES, CAMERA_LIBRARY, CAMERA_PRESETS, cameraSplit, checkCameraMoves, checkSocial, compoundProblem, generationCamera, premiumRoute, resolveSpec, INTENSITY_WORDS, intensityOf, VEO_MOVE, WAN_CAM_MOVES, WAN_MOVE } from "./shotSpec";
 import { compileVeoPrompt, compileVideoPrompt } from "./compilePrompt";
 
 /** Part 8 kinetic camera library (constructed fixtures, no LLM). */
@@ -105,3 +105,27 @@ describe("A1: Veo camera phrases", () => {
   });
 });
 
+
+describe("C7: action intensity", () => {
+  it("is derived from the action words: fast verbs, a slow adverb wins, brisk verbs, else calm", () => {
+    expect(intensityOf("She sprints down the stairs and leaps onto the bus.")).toBe("fast");
+    expect(intensityOf("The skater drops in and carves the bowl.")).toBe("fast");
+    expect(intensityOf("He walks to the kiosk.")).toBe("brisk");
+    expect(intensityOf("The fan spins slowly.")).toBe("calm");
+    expect(intensityOf("She waits at the stop, breathing.")).toBe("calm");
+    expect(intensityOf("Crash zoom in on her face.")).toBe("calm");
+  });
+  it("compiles into the Wan and Veo prompts; an edit on the card wins", () => {
+    const l = plan([{}, { intensity: "calm", userFields: ["intensity"] }]);
+    const shots = l.shots.map((s) => ({ ...s, action: "She sprints across the plaza." }));
+    const fast = resolveSpec({ ...l, shots }, shots[0]!);
+    expect(fast.intensity).toBe("fast");
+    expect(compileVideoPrompt(fast)).toContain(`${INTENSITY_WORDS.fast}.`);
+    expect(compileVideoPrompt(fast)).toContain("motion blur on fast-moving parts");
+    expect(compileVeoPrompt(fast)).toContain(`${INTENSITY_WORDS.fast}.`);
+    const edited = resolveSpec({ ...l, shots }, shots[1]!);
+    expect(edited.intensity).toBe("calm");
+    expect(edited.sources.intensity).toBe("user");
+    expect(compileVeoPrompt(edited)).toContain("Slow, gentle");
+  });
+});
