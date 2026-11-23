@@ -8,6 +8,9 @@ export interface TakeCheck {
   soft: number;
   reason: string;
   judgedBy: string;
+  /** mean flow (px/frame at 320 px) and the near-still outcome, kept in the job record's clipTakes */
+  flowMean?: number;
+  nearStill?: "fail" | "flag";
 }
 
 export interface RetakeResult<T> {

@@ -10,6 +10,8 @@ import { loadReferences } from "./references";
 import { CLIP_FRAMES, clipFailed, clipJudgeInput } from "./clipCheck";
 import type { TakeCheck } from "./retake";
 import { fullError } from "../generation/finalize";
+import { clipMotion } from "../media/motion";
+import { nearStillRule, type MotionPlanParams, type NearStillResult } from "./nearStill";
 
 /** How long to wait before retrying when the free LLM quota is used up. */
 export const QUOTA_RETRY_MS = 30 * 60_000;
@@ -23,6 +25,8 @@ export interface ClipCheck {
   framesKeys: string[];
   cached: boolean;
   judgedBy: string;
+  /** the near-still check (free, ffmpeg): null when it could not run (it never blocks a clip) */
+  motion: NearStillResult | null;
 }
 
 /**
@@ -87,7 +91,10 @@ export async function checkClip(deps: Deps, args: { projectId: string; videoNode
     const sim = await keyframeSimilarity(args.video, await storage.get(refs.keyframe.outputKey)).catch(() => null);
     if (sim) verdict = { ...applyKeyframeCheck(verdict, sim), ...(verdict.clip ? { clip: verdict.clip } : {}) };
   }
-  return { verdict, cacheKey, framesKeys, cached: !!cached, judgedBy: judgedBy(verdict.model) };
+  // near-still check (Shayan 2026-11-23): free (ffmpeg + CPU), not part of the judge cache; fail only when the shot plans motion
+  const node = await prisma.node.findUnique({ where: { id: args.videoNodeId }, select: { params: true } });
+  const motion = await clipMotion(args.video).then((m) => nearStillRule(m, (node?.params ?? {}) as MotionPlanParams)).catch(() => null);
+  return { verdict, cacheKey, framesKeys, cached: !!cached, judgedBy: judgedBy(verdict.model), motion };
 }
 
 /** The ContinuityResult row of one clip check (the verdict, which model judged it, which prompt versions). */
@@ -100,6 +107,8 @@ export function clipJudgeRecord(c: ClipCheck) {
   return {
     judgedBy: c.judgedBy, judgeModel: c.verdict.model ?? null, judgeVersion: CLIP_JUDGE_VERSION, frames: CLIP_FRAMES, cached: c.cached,
     score: c.verdict.score, reason: c.verdict.reason, ...(c.verdict.clip ? { clipProblems: c.verdict.clip.hard } : {}),
+    // near-still: fail -> counted by takeCheckOf (retake); flag only -> recorded here
+    ...(c.motion ? { motion: c.motion } : {}),
   };
 }
 
@@ -107,7 +116,13 @@ export function clipJudgeRecord(c: ClipCheck) {
 export function takeCheckOf(c: ClipCheck): TakeCheck {
   const v = c.verdict;
   const clipHard = v.clip?.hard.length ?? 0;
-  return { failed: clipFailed(v), score: v.score, hard: clipHard + (v.score === "red" && clipHard === 0 ? 1 : 0), soft: v.clip?.soft.length ?? 0, reason: v.reason, judgedBy: c.judgedBy };
+  const still = c.motion?.fail ? 1 : 0; // near-still while the shot plans a camera move or an action: one more hard problem
+  const failed = clipFailed(v) || !!still;
+  const reason = still && !clipFailed(v) ? c.motion!.reason! : v.reason;
+  return {
+    failed, score: still ? "red" : v.score, hard: clipHard + (v.score === "red" && clipHard === 0 ? 1 : 0) + still, soft: (v.clip?.soft.length ?? 0) + (c.motion?.flag ? 1 : 0), reason, judgedBy: c.judgedBy,
+    ...(c.motion ? { flowMean: c.motion.flowMean, ...(c.motion.nearStill ? { nearStill: c.motion.fail ? "fail" as const : "flag" as const } : {}) } : {}),
+  };
 }
 
 /** The continuity job: check the node's current clip, store the verdict, publish the badge. */
