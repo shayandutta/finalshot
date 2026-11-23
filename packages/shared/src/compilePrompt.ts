@@ -1,4 +1,5 @@
 import { filterTriggers, realisticPrompt } from "./realism";
+import { lifeLine, lifeMotion } from "./world";
 import { cameraSplit, INTENSITY_WORDS, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, VEO_MOVE, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
 
 /**
@@ -111,6 +112,12 @@ export const REALISM_BLOCK = [
   "A 35mm film still: natural film grain, true colours, no colour filter, no glow, no painterly or CGI look",
 ];
 
+/** A2: the place's life (or the older plans' crowd line) after its description. */
+function placeLifeText(p: NonNullable<ResolvedSpec["place"]>): string {
+  if (p.life) return `. ${lifeLine(p.life)}`;
+  return p.crowd ? ". Bystanders in the background" : "";
+}
+
 /** The keyframe prompt, compiled from the spec. */
 export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}): string {
   const frame = trim(x.firstFrame ?? spec.actionStart);
@@ -152,7 +159,7 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
   ].filter(Boolean).join(". ");
   return realisticPrompt({
     subject,
-    setting: p ? `Setting${p.interior === false ? ", outdoors in the open air" : ""}: ${p.name}: ${trim(p.description)}${p.crowd ? ". Bystanders in the background" : ""}${spec.setDressing ? `. Set dressing: ${trim(spec.setDressing)}` : ""}` : undefined,
+    setting: p ? `Setting${p.interior === false ? ", outdoors in the open air" : ""}: ${p.name}: ${trim(p.description)}${placeLifeText(p)}${spec.setDressing ? `. Set dressing: ${trim(spec.setDressing)}` : ""}` : undefined,
     light: light || undefined,
     extra: [lensLine(spec.lensMm), ...REALISM_BLOCK],
   });
@@ -181,6 +188,8 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
     ...(spec.actionLater && !(x.action ?? spec.action).toLowerCase().includes(trim(spec.actionLater).toLowerCase()) ? [`Then: ${trim(spec.actionLater)}`] : []),
     ...(spec.actionEnd ? [`It ends with: ${trim(spec.actionEnd)}`] : []),
     `${spec.people || spec.subjects.length ? "Around them" : "In the scene"}: ${environmentMotions(spec).join("; ")}`,
+    // A2: the place's everyday life moves in the background (people walking past, cars passing)
+    ...(spec.place?.life ? [lifeMotion(spec.place.life)] : []),
     ...(gaze ? [gaze] : []),
     ...spec.wardrobe.map((w) => `${w.name} wears exactly: ${trim(w.outfit)}${w.state ? `; ${trim(w.state)} throughout` : ""}`),
     ...(spec.held ?? []).map((o) => `The ${o} stays in the hand that holds it`),
@@ -220,6 +229,8 @@ export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}
     ...(spec.actionEnd ? [`It ends with: ${trim(spec.actionEnd)}`] : []),
     ...(gaze ? [gaze] : []),
     ...(spec.held ?? []).map((o) => `The ${o} stays in the hand that holds it`),
+    // A2: the place's everyday life keeps moving behind the action
+    ...(spec.place?.life ? [lifeMotion(spec.place.life)] : []),
     ...(spec.light ? [`Light: ${trim(spec.light)}`] : []),
     ...(spec.lightChange ? [`The light changes only gently: ${trim(spec.lightChange)}`] : []),
     ...(spec.mood ? [`Mood: ${trim(spec.mood)}`] : []),

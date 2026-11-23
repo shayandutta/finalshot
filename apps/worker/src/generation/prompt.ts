@@ -1,5 +1,5 @@
 import type { GenInput } from "@frameloop/providers";
-import { asksForCameraLook, compileKeyframePrompt, compileVideoPrompt, eyeLineFor, motionPrompt, realisticPrompt, withRetakeNote, type Camera, type NodeType, type ResolvedSpec } from "@frameloop/shared";
+import { asksForCameraLook, compileKeyframePrompt, compileVideoPrompt, eyeLineFor, lifeLine, motionPrompt, realisticPrompt, withRetakeNote, type Camera, type Life, type NodeType, type ResolvedSpec } from "@frameloop/shared";
 
 /**
  * Graph-derived context for a keyframe (never params: params are hashed). lastFrame: the first input image is
@@ -18,6 +18,8 @@ interface NodeLike {
 
 
 const p = (n: NodeLike) => n.params as Record<string, string | number | boolean | string[] | undefined>;
+/** A2: a location node's life (set on its params by the API when the place has it). */
+const lifeOf = (n: NodeLike): Life | undefined => { const l = (n.params as { life?: Life }).life; return l?.items?.length ? l : undefined; };
 
 /**
  * Turn a node + its parents into a model prompt. Parent descriptions are
@@ -65,18 +67,22 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
         extra: [...fromPhoto, "The whole body is visible from head to shoes, arms relaxed at the sides", "Exactly one person, shown once, the only person in the frame"],
       });
     }
-    case "location_ref":
+    case "location_ref": {
+      // A2: a place with life (default for public places) shows it on the plate too, so every keyframe copies it
+      const life = lifeOf(node);
+      const lively = !!params.crowd || !!life;
       // the place's own light; open-air places say so positively (no negative prompts on FLUX)
       return realisticPrompt({
-        medium: params.crowd ? `Candid 35mm film photograph of a ${params.interior === false ? "busy open-air place outdoors" : "busy place"}`
+        medium: lively ? `Candid 35mm film photograph of a ${params.interior === false ? "busy open-air place outdoors" : "busy place"}`
           : `Candid 35mm film photograph of an empty ${params.interior === false ? "open-air place outdoors" : "place"}`,
         subject: desc(node), light: params.light ? String(params.light) : undefined, camera: "wide",
         // the plate is the ground the shots stand on: seen from that ground, which fills the foreground
         // (Ridge at Dawn's plate had a flat paved foreground under a rocky ridge, and each shot used a different part)
-        extra: [params.crowd ? "Bystanders go about their day in the background" : "The place is empty of people",
+        extra: [life ? lifeLine(life) : params.crowd ? "Bystanders go about their day in the background" : "The place is empty of people",
           "Seen from eye level standing on that same ground, which fills the foreground and continues into the distance",
           `The ground right up to the camera is the terrain described: ${desc(node)}`],
       });
+    }
     case "shot_keyframe": {
       // ViMax "Image N" addressing: one line per input image, in the order they are sent. References
       // give identity only; the composition, pose and placement come from the planned first frame.
@@ -131,7 +137,7 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
         subject: [...images, ...earlier, ...(params.framingText ? [`Framing: ${String(params.framingText)}`] : []), ...(params.cameraMoveText ? [`Camera: ${String(params.cameraMoveText)}, at its first instant`] : []), ...scripted,
           ...(params.emotion ? [`Expression: ${String(params.emotion)}, clearly visible on the face`] : []), ...gaze,
           ...looks.map((a) => `The person: ${a}`), ...others.map((o) => `In the frame: ${o}`)].join(". "),
-        setting: loc ? `Setting${lp?.interior === false ? ", outdoors in the open air" : ""}: ${desc(loc)}${lp?.crowd ? ". Bystanders in the background" : ""}` : undefined,
+        setting: loc ? `Setting${lp?.interior === false ? ", outdoors in the open air" : ""}: ${desc(loc)}${lifeOf(loc) ? `. ${lifeLine(lifeOf(loc)!)}` : lp?.crowd ? ". Bystanders in the background" : ""}` : undefined,
         // the scene's light, written once per place and the same in every shot there
         light: lp?.light ? `Light, the same in every shot of this scene: ${String(lp.light)}` : undefined,
         camera,

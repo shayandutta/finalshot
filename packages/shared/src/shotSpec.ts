@@ -2,6 +2,7 @@ import { heldObjects, mergeStates, poseKey, wardrobeStatesIn } from "./shotState
 import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
 import { eyeLineFor } from "./realism";
+import { LifeSchema, placeLife } from "./world";
 import type { Shot, ShotList } from "./shotList";
 
 /**
@@ -265,7 +266,8 @@ export const ResolvedSpecSchema = z.object({
   v: z.literal(2),
   shotId: z.string(),
   style: z.enum(PLAN_STYLES),
-  place: z.object({ id: z.string(), name: z.string(), description: z.string(), interior: z.boolean().optional(), crowd: z.boolean().optional() }).nullable(),
+  // A2: life = the place's everyday background life (placeLife), set only when the place has it
+  place: z.object({ id: z.string(), name: z.string(), description: z.string(), interior: z.boolean().optional(), crowd: z.boolean().optional(), life: LifeSchema.optional() }).nullable(),
   time: z.string().optional(),
   light: z.string().optional(),
   lightChange: z.string().optional(),
@@ -623,7 +625,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     v: 2,
     shotId: shot.id,
     style: list.style ?? "default",
-    place: loc ? { id: loc.id, name: loc.name, description: loc.description, ...(loc.interior !== undefined ? { interior: loc.interior } : {}), ...(loc.crowd ? { crowd: true } : {}) } : null,
+    place: loc ? { id: loc.id, name: loc.name, description: loc.description, ...(loc.interior !== undefined ? { interior: loc.interior } : {}), ...(loc.crowd ? { crowd: true } : {}), ...(() => { const life = placeLife(loc); return life ? { life } : {}; })() } : null,
     ...(time ? { time } : {}),
     ...(loc?.light ? { light: loc.light } : {}),
     ...(lightChange ? { lightChange } : {}),

@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { ShotListSchema } from "./shotList";
+import { resolveSpec } from "./shotSpec";
+import { compileKeyframePrompt, compileVeoPrompt, compileVideoPrompt } from "./compilePrompt";
+import { clipPlanFor, clipProblems, type ClipReply } from "./clipCheck";
+import { defaultLife, lifeBackground, lifeMotion, placeLife } from "./world";
+
+/** Quality batch 2 (world): constructed fixtures, no LLM. */
+const plan = (loc: Record<string, unknown>, extra: Record<string, unknown> = {}) => ShotListSchema.parse({
+  title: "World", characters: [{ id: "c1", name: "Mira", description: "a woman in her thirties", appearance: { face: "oval", hair: "black bob", build: "slim", outfit: "green raincoat", footwear: "boots" } }], subjects: [],
+  locations: [{ id: "l1", ...loc }],
+  shots: [
+    { id: "s1", order: 1, characterIds: ["c1"], locationId: "l1", camera: "wide", firstFrame: "Mira at the kerb, left third.", action: "She walks to the corner." },
+    { id: "s2", order: 2, characterIds: ["c1"], locationId: "l1", camera: "medium", firstFrame: "Mira at the corner, three-quarter view.", action: "She looks up the street." },
+  ],
+  ...extra,
+});
+
+describe("A2: real-world life per place", () => {
+  it("public places get a default life by kind; busy/quiet words set the density", () => {
+    expect(defaultLife({ name: "High Street", description: "A wet city street with shops." })).toEqual({ items: ["pedestrians walking past", "a cyclist", "cars and a bus passing", "cars parked along the kerb", "lit shop windows"], density: "lively" });
+    expect(defaultLife({ name: "Night market", description: "A bustling market under strings of bulbs." })?.density).toBe("busy");
+    expect(defaultLife({ name: "Village square", description: "A small square by the church." })?.density).toBe("quiet");
+    expect(defaultLife({ name: "The 42 bus", description: "The top deck of a city bus." })?.items[0]).toBe("seated passengers");
+  });
+  it("is off for places that are not public, and for a place whose words say empty / deserted", () => {
+    expect(defaultLife({ name: "Ridge", description: "A rocky mountain ridge." })).toBeUndefined();
+    expect(defaultLife({ name: "Main street", description: "A deserted main street at dawn." })).toBeUndefined();
+    expect(defaultLife({ name: "Platform", description: "An empty station platform." })).toBeUndefined();
+    // a non-public place the plan marked "crowd" still gets life
+    expect(defaultLife({ name: "Hall", description: "A wedding hall.", crowd: true })?.items).toEqual(["passers-by going about their day"]);
+  });
+  it("the plan's own life wins; items [] = the user asked for it empty", () => {
+    expect(placeLife({ name: "Street", description: "A street.", life: { items: ["taxis with wet headlights"], density: "busy" } })).toEqual({ items: ["taxis with wet headlights"], density: "busy" });
+    expect(placeLife({ name: "Street", description: "A street.", life: { items: [], density: "quiet" } })).toBeUndefined();
+  });
+  it("compiles into the keyframe (setting), the Wan prompt and the Veo prompt with background motion", () => {
+    const l = plan({ name: "High Street", description: "A wet city street with shops.", interior: false });
+    const spec = resolveSpec(l, l.shots[0]!);
+    expect(spec.place?.life?.density).toBe("lively");
+    const kf = compileKeyframePrompt(spec);
+    expect(kf).toContain("Real-world life in the background (the everyday life of the place going on around): pedestrians walking past, a cyclist, cars and a bus passing");
+    expect(kf).toContain("the main people stay the focus");
+    const wan = compileVideoPrompt(spec), veo = compileVeoPrompt(spec);
+    for (const p of [wan, veo]) {
+      expect(p).toContain("Background life keeps moving: people walk past in the background at an everyday pace; cars and traffic pass by behind them; a cyclist rides through.");
+    }
+  });
+  it("a place without life compiles as before (no life line), and its spec has no life (older hashes kept)", () => {
+    const l = plan({ name: "Ridge", description: "A rocky mountain ridge.", interior: false });
+    const spec = resolveSpec(l, l.shots[0]!);
+    expect(spec.place).not.toHaveProperty("life");
+    expect(compileKeyframePrompt(spec)).not.toMatch(/Real-world life/);
+    expect(compileVideoPrompt(spec)).not.toMatch(/Background life/);
+  });
+  it("quiet life: someone now and then; birds", () => {
+    expect(lifeMotion({ items: ["a dog walker", "pigeons on the grass"], density: "quiet" })).toBe("Background life keeps moving: now and then someone walks past in the background; birds hop and take off");
+  });
+  it("clip check: passers-by coming and going is not a body defect in a place with life; it still is elsewhere", () => {
+    const reply: ClipReply = { frames: [1, 3, 2, 4, 2].map((people) => ({ people, animals: [], note: "" })), sameKind: { answer: "yes", reason: "ok" }, bodiesIntact: { answer: "yes", reason: "ok" } };
+    const sheets = [{ description: "Mira: a woman", kind: "person" }];
+    expect(clipProblems(reply, clipPlanFor(sheets, 1, 5)).hard[0]).toMatch(/people per frame 1,3,2,4,2/);
+    const bg = lifeBackground({ items: ["pedestrians walking past", "pigeons"], density: "lively" });
+    expect(bg).toEqual({ people: true, animals: true });
+    expect(clipProblems(reply, clipPlanFor(sheets, 1, 5, bg)).hard).toEqual([]);
+    // a broken body is still caught
+    expect(clipProblems({ ...reply, bodiesIntact: { answer: "no", reason: "two bodies merge" } }, clipPlanFor(sheets, 1, 5, bg)).hard).toEqual(["bodies merge or split: two bodies merge"]);
+    expect(lifeBackground(undefined)).toBeUndefined();
+  });
+});

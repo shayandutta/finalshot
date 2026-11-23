@@ -3,6 +3,7 @@ import { asksForCameraLook } from "./continuity";
 import { isPublicPlace, saysAlone, verbInText } from "./words";
 import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
 import { ConceptSchema } from "./concept";
+import { LifeSchema } from "./world";
 import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
@@ -58,6 +59,9 @@ const Location = Entity.extend({
   light: z.string().max(300).optional(),
   // bystanders belong in this place (a busy market, a crowded street): they don't count as cast
   crowd: z.boolean().optional(),
+  // A2 (batch 2): the place's real-world life (pedestrians, cyclists, traffic, birds, lit shop windows...) + density;
+  // default on for public places (placeLife) unless the place says empty; items [] = the user asked for it empty
+  life: LifeSchema.optional(),
   // 180° rule: the line between the people here and the side the camera stays on
   lineOfAction: z.string().max(300).optional(),
   // Part B, per-place natural light (off unless set): how the light moves across this place's shots ("the dusk

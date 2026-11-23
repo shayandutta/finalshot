@@ -1,4 +1,4 @@
-import { asksForCameraLook, clipPlanFor, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, clipPlanFor, lifeBackground, type Life, type ShotVerdict } from "@frameloop/shared";
 import type { JudgeInput } from "./judge";
 
 /**
@@ -14,7 +14,7 @@ export interface ClipJudgeContext {
   keyframe: { params: { action?: string; firstFrame?: string; people?: number } };
   /** the keyframe's character_sheet parents: people and subjects (animals, objects) */
   sheets: { params: { description?: string; kind?: string }; image: Buffer }[];
-  location?: { params: { description?: string }; image: Buffer };
+  location?: { params: { description?: string; crowd?: boolean; life?: Life }; image: Buffer };
   otherShots: Buffer[];
   /** where the frames were taken (default CLIP_FRAMES) */
   fractions?: number[];
@@ -39,7 +39,8 @@ export function clipJudgeInput(c: ClipJudgeContext): JudgeInput {
     // the clip is judged on gaze too (Ridge at Dawn s3: the keyframe looked away, the clip grinned into the lens)
     ...(c.sheets.length && !asksForCameraLook(`${p.firstFrame ?? ""} ${p.action ?? ""}`) ? { gaze: "nobody looks into the camera" } : {}),
     // item 4: the bodies over time, per planned person and animal (the keyframe's references + its planned people)
-    clip: { ...clipPlanFor(c.sheets.map((s) => s.params), typeof p.people === "number" ? p.people : undefined, c.frames.length), fractions: c.fractions ?? CLIP_FRAMES },
+    // A2: a place with everyday life: passers-by (and its birds) come and go through the clip
+    clip: { ...clipPlanFor(c.sheets.map((s) => s.params), typeof p.people === "number" ? p.people : undefined, c.frames.length, lifeBackground(c.location?.params.life?.items?.length ? c.location.params.life : undefined, c.location?.params.crowd)), fractions: c.fractions ?? CLIP_FRAMES },
     ...(c.projectId ? { projectId: c.projectId } : {}),
     ...(c.model ? { model: c.model } : {}),
   };

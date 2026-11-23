@@ -1,0 +1,98 @@
+import { z } from "zod";
+import { isPublicPlace, saysAlone } from "./words";
+
+/**
+ * Quality batch 2 (world): the life a real place has around the film's people. Pure helpers shared by the plan, the
+ * prompt compiler (location plates, keyframes, Wan and Veo clips) and the judge input builders.
+ */
+
+/** A2: how much everyday life a place shows. */
+export const LIFE_DENSITIES = ["quiet", "lively", "busy"] as const;
+export type LifeDensity = (typeof LIFE_DENSITIES)[number];
+
+/**
+ * A2: real-world life per place: a short list of what lives there (pedestrians, cyclists, traffic, parked cars,
+ * birds, lit shop windows, market stalls) and its density. items [] = the user asked for an empty place.
+ */
+export const LifeSchema = z.object({
+  items: z.array(z.string().min(1).max(80)).max(8),
+  density: z.enum(LIFE_DENSITIES).default("lively"),
+});
+export type Life = z.infer<typeof LifeSchema>;
+
+/** A2: the default life of a kind of public place (first match wins; general nouns only). */
+const LIFE_BY_PLACE: [RegExp, string[]][] = [
+  [/\b(?:bus(?:es)?|tram|coach)\b/i, ["seated passengers", "passengers standing and holding the rails", "traffic passing outside the windows"]],
+  [/\b(?:train|carriage|subway|metro|underground)\b/i, ["seated passengers", "commuters standing with bags", "the platform or tunnel passing outside the windows"]],
+  [/\b(?:station|platform|terminal|airport|concourse)\b/i, ["commuters walking with bags", "people waiting along the platform", "departure boards lit up"]],
+  [/\b(?:market|bazaar|stalls?|fair|festival)\b/i, ["shoppers browsing", "vendors at their market stalls", "strings of lights over the stalls"]],
+  [/\b(?:caf[eé]s?|coffee shop|restaurant|diner|bar|pub)\b/i, ["customers at the other tables", "a waiter moving between the tables", "steam rising from cups"]],
+  [/\b(?:shop|store|mall|boutique)\b/i, ["shoppers browsing", "staff behind the counter", "lit displays"]],
+  [/\b(?:beach|pier|harbou?r|promenade|boardwalk)\b/i, ["people strolling in the distance", "gulls wheeling overhead", "boats on the water"]],
+  [/\b(?:park|garden)\b/i, ["people strolling along the paths", "a jogger", "a dog walker", "pigeons on the grass"]],
+  [/\b(?:square|plaza|piazza)\b/i, ["people crossing the square", "pigeons on the paving", "café tables along the edge"]],
+  [/\b(?:streets?|road|avenue|boulevard|alley|sidewalk|pavement|crosswalk|city|downtown|town|neighbou?rhood|intersection)\b/i, ["pedestrians walking past", "a cyclist", "cars and a bus passing", "cars parked along the kerb", "lit shop windows"]],
+];
+const BUSY = /\b(?:busy|bustling|crowded|packed|rush[- ]hour|teeming|thronged|heaving)\b/i;
+const QUIET = /\b(?:quiet|calm|sleepy|hushed|early morning|dawn|late at night|after midnight|small town|village)\b/i;
+/** "Nobody here" wording in a place's own text (the planner only writes it when the user asked: D8). */
+const NOBODY = /\b(?:deserted|desolate|lifeless|abandoned|empty|vacant|nobody|no one|not a soul|no people|no pedestrians|no traffic)\b/i;
+
+/** A2: is this a place where everyday life belongs (a public place, or one the plan marked "crowd")? Pure. */
+export function placeWantsLife(loc: { name: string; description: string; crowd?: boolean }): boolean {
+  const text = `${loc.name}. ${loc.description}`;
+  if (NOBODY.test(text) || saysAlone(text)) return false;
+  return !!loc.crowd || isPublicPlace(text);
+}
+
+/** A2: the default life of a place from its own words (kind of place -> items; busy/quiet words -> density). Pure. */
+export function defaultLife(loc: { name: string; description: string; crowd?: boolean; light?: string }): Life | undefined {
+  if (!placeWantsLife(loc)) return undefined;
+  const text = `${loc.name}. ${loc.description}`;
+  const items = LIFE_BY_PLACE.find(([re]) => re.test(text))?.[1] ?? ["passers-by going about their day"];
+  const density: LifeDensity = BUSY.test(text) ? "busy" : QUIET.test(`${text} ${loc.light ?? ""}`) ? "quiet" : "lively";
+  return { items: [...items], density };
+}
+
+/**
+ * A2: the life a place has: the plan's own (items [] = the user asked for it empty) else the default for a public
+ * place (on unless the place's words say empty / deserted). undefined = no life. Pure.
+ */
+export function placeLife(loc: { name: string; description: string; crowd?: boolean; light?: string; life?: Life }): Life | undefined {
+  if (loc.life) return loc.life.items.length ? loc.life : undefined;
+  return defaultLife(loc);
+}
+
+const trim = (t: string) => t.trim().replace(/[.\s]+$/, "");
+const DENSITY_WORDS: Record<LifeDensity, string> = {
+  quiet: "a few people about, the place quiet but alive",
+  lively: "the everyday life of the place going on around",
+  busy: "busy, full of everyday life",
+};
+
+/** A2: the keyframe / plate line: what lives in the place, in the background, at its density. */
+export function lifeLine(life: Life): string {
+  return `Real-world life in the background (${DENSITY_WORDS[life.density]}): ${life.items.map(trim).join(", ")}; ordinary people going about their day, none of them looking at the camera, the main people stay the focus`;
+}
+
+/** A2: background motion for the video prompts: the place's life moving (people walking past, cars passing). */
+export function lifeMotion(life: Life): string {
+  const t = life.items.join(" ").toLowerCase();
+  const out: string[] = [];
+  if (/\b(?:pedestrian|people|passer|commuter|shopper|customer|walker|stroll|crowd|passenger|vendor|jogger|tourist)/.test(t)) out.push(life.density === "quiet" ? "now and then someone walks past in the background" : "people walk past in the background at an everyday pace");
+  if (/\b(?:car|bus|traffic|taxi|van|truck|tram|train|scooter|moped|motorbike)/.test(t)) out.push("cars and traffic pass by behind them");
+  if (/\b(?:cyclist|bike|bicycle)/.test(t)) out.push("a cyclist rides through");
+  if (/\b(?:bird|pigeon|gull|seagull|sparrow|crow|duck)/.test(t)) out.push("birds hop and take off");
+  if (/\b(?:boat|ship|ferry)/.test(t)) out.push("boats drift on the water");
+  if (/\b(?:steam|smoke)/.test(t)) out.push("steam curls up");
+  if (!out.length) out.push("the place's everyday life moves in the background");
+  return `Background life keeps moving: ${out.join("; ")}`;
+}
+
+/** A2: what of a place's life moves through a clip (for the clip check: background people / animals come and go). */
+export function lifeBackground(life: Life | undefined, crowd?: boolean): { people?: boolean; animals?: boolean } | undefined {
+  if (!life && !crowd) return undefined;
+  const t = (life?.items ?? []).join(" ").toLowerCase();
+  const animals = /\b(?:bird|pigeon|gull|seagull|sparrow|crow|duck|dog|cat|horse)/.test(t);
+  return { people: true, ...(animals ? { animals: true } : {}) };
+}

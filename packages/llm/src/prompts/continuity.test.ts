@@ -73,7 +73,7 @@ describe("judge v13: lens (wide-angle distortion / low-angle close face)", () =>
 describe("judge v14: gaze at the pupils, hero objects counted, ground on wide keyframes, sameLight", () => {
   it("bumps the version (it is part of the cache key)", async () => {
     const { CONTINUITY_PROMPT_VERSION } = await import("./continuity");
-    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v19");
+    expect(CONTINUITY_PROMPT_VERSION).toBe("continuity-v20");
     // v15: gaze from the image, not the plan (Red Door sh7: a plan said "embracing the view", the face stared into the lens)
     expect(CONTINUITY_SYSTEM).toMatch(/from the IMAGE, never from the plan/);
     // general wording only: no example from a regression case (doors) in the prompt
@@ -142,5 +142,16 @@ describe("judge v16 (Desert Sunset): animals counted, heads/bodies/legs counted,
     expect(continuityPrompt({ ...base, animalsPlanned: 2 })).not.toMatch(/ANIMALS[^\n]*\b2\b/);
     expect(continuityPrompt({ ...base, creatures: ["Beast: a grey beast"] })).toContain('BODIES TO COUNT (one of each is planned; answer "creatures"): Beast: a grey beast');
     expect(continuityPrompt({ ...base, backdrop: true })).toMatch(/answer "backdrop"/);
+  });
+});
+
+describe("judge v20 (batch 2, A2): a place with everyday life", () => {
+  it("background people and vehicles are expected; only the main people count; a copy of a main person still fails", async () => {
+    const { CONTINUITY_SYSTEM, continuityPrompt } = await import("./continuity");
+    expect(CONTINUITY_SYSTEM).toMatch(/samePersonRepeated is about a MAIN person/);
+    const p = continuityPrompt({ action: "a", characters: [], frames: 1, plannedPeople: 1, crowd: true, life: "pedestrians walking past, cars passing" });
+    expect(p).toContain("PLANNED NUMBER OF MAIN PEOPLE: 1. This place has everyday life in the background (pedestrians walking past, cars passing): background people and vehicles are expected.");
+    expect(p).toContain("A second copy of a main person (the same face, hair and outfit) is still samePersonRepeated.");
+    expect(continuityPrompt({ action: "a", characters: [], frames: 1, plannedPeople: 1 })).toContain("PLANNED NUMBER OF PEOPLE: 1");
   });
 });

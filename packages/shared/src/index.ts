@@ -28,3 +28,4 @@ export * from "./storyboard";
 export * from "./concept";
 export * from "./shotStates";
 export * from "./clipTakes";
+export * from "./world";
