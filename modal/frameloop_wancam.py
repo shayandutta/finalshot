@@ -111,8 +111,17 @@ def _smoke():
     import tempfile
 
     from videox_fun.data import process_pose_file
-    from videox_fun.models import AutoencoderKLWan, Wan2_2Transformer3DModel, WanT5EncoderModel  # noqa: F401
-    from videox_fun.pipeline import Wan2_2FunControlPipeline  # noqa: F401
+
+    # the model modules import triton kernels, which need a GPU driver: on this CPU box that import fails by design
+    # (2026-11-23: "0 active drivers"); the GPU guard self-test is the real load check
+    try:
+        from videox_fun.models import AutoencoderKLWan, Wan2_2Transformer3DModel, WanT5EncoderModel  # noqa: F401
+        from videox_fun.pipeline import Wan2_2FunControlPipeline  # noqa: F401
+        print("smoke ok: model imports", flush=True)
+    except RuntimeError as e:
+        if "active drivers" not in str(e):
+            raise
+        print("smoke: model imports SKIPPED on CPU (triton needs a GPU driver); the GPU self-test checks them", flush=True)
 
     for move in MOVES:
         with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
