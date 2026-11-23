@@ -45,7 +45,7 @@ export function computeRates(lines: LedgerLine[], jobs: { images: number[]; clip
   const set = <K extends keyof SpendRates["basis"]>(k: K, xs: number[], dflt: number, src: "ledger" | "jobs"): number => {
     samples[k] = xs.length;
     basis[k] = xs.length ? src : "default";
-    return xs.length ? mean(xs) : dflt;
+    return xs.length ? median(xs) : dflt;
   };
   // guard / job ratio on the video app's lines that have both (clamped 1..3: a cancelled film reports little job $)
   const both = lines.filter((l) => l.app === "frameloop-video" && (l.guardUsd ?? 0) > 0 && (l.jobUsd ?? 0) > 0);
