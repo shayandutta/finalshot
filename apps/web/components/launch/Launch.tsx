@@ -3,7 +3,6 @@
 import { AnimatePresence, motion, useAnimationFrame, useMotionValue, useMotionValueEvent, useReducedMotion, useScroll, useSpring, useTransform, useVelocity, type MotionValue } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Burst, BurstFill, BurstLockup } from "../brand/Burst";
-import { Dust } from "./Dust";
 import { GALLERY } from "./gallery";
 import { STAGES, THAW_SHOTS, type ThawShot } from "./thaw";
 
@@ -122,14 +121,65 @@ function Hero() {
         </div>
       </div>
 
-      <figure className="relative mx-auto mt-20 max-w-[1120px]">
-        <div aria-hidden className="absolute -inset-x-10 -inset-y-8 rounded-[48px] bg-[radial-gradient(60%_60%_at_50%_50%,rgba(255,138,31,0.18),transparent_70%)] blur-2xl" />
-        <div className="relative overflow-hidden rounded-[28px] bg-[#141210] shadow-[0_40px_80px_-30px_rgba(60,30,0,0.45)] ring-1 ring-black/5">
-          <Loop src="/thaw/film.mp4" poster="/thaw/poster.jpg" className="block aspect-video w-full object-cover" />
-        </div>
-        <figcaption className="mt-4 text-[14px] text-[#57534E]">The Thaw, three shots. Written in a few lines, made with farsight.</figcaption>
-      </figure>
+      <ShotGrid />
     </header>
+  );
+}
+
+/* ───────────────────────── Hero shot grid: tiles spawn one after another and fill the block ───────────────────────── */
+
+const TILES: { src: string; poster: string; label: string; area: string; still?: boolean }[] = [
+  { src: "/thaw/clip-1.mp4", poster: "/thaw/kf-1.jpg", label: "The Thaw, the boat", area: "lg:col-span-3 lg:row-span-2" },
+  { src: "/launch/desert-sh1.mp4", poster: "/launch/desert-sh1.jpg", label: "Desert Sunset", area: "lg:col-span-3" },
+  { src: "/launch/ad-3.jpg", poster: "/launch/ad-3.jpg", label: "Social ad", area: "lg:col-span-1", still: true },
+  { src: "/thaw/clip-2.mp4", poster: "/thaw/kf-2.jpg", label: "The birch clearing", area: "lg:col-span-1" },
+  { src: "/thaw/clip-3.mp4", poster: "/thaw/kf-3.jpg", label: "The river valley", area: "lg:col-span-1" },
+];
+
+/**
+ * Each tile first lands as an orange block, then its shot wipes in from the centre over it and starts playing,
+ * 180 ms after the one before, until the block is full. Once, when the grid comes into view.
+ */
+function ShotGrid() {
+  const reduced = useReducedMotion();
+  const ref = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => { if (e?.isIntersecting) { setShown(true); io.disconnect(); } }, { threshold: 0.25 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  const on = shown || !!reduced;
+  return (
+    <div ref={ref} className="relative mx-auto mt-20 max-w-[1180px]">
+      <div aria-hidden className="absolute -inset-x-10 -inset-y-8 rounded-[48px] bg-[radial-gradient(60%_60%_at_50%_50%,rgba(255,138,31,0.16),transparent_70%)] blur-2xl" />
+      <div className="relative grid grid-cols-2 gap-2.5 sm:gap-3 lg:h-[min(620px,52vw)] lg:grid-cols-6 lg:grid-rows-2">
+        {TILES.map((t, i) => (
+          <motion.figure
+            key={t.src}
+            className={`relative overflow-hidden rounded-[18px] bg-[#FF8A1F] ${i === 0 ? "col-span-2 aspect-video lg:aspect-auto" : "aspect-[4/3] lg:aspect-auto"} ${i === 1 ? "col-span-2" : ""} ${t.area}`}
+            initial={reduced ? false : { scale: 0.6, opacity: 0, borderRadius: 60 }}
+            animate={on ? { scale: 1, opacity: 1, borderRadius: 18 } : {}}
+            transition={{ type: "spring", stiffness: 260, damping: 24, delay: i * 0.18 }}
+          >
+            <motion.div
+              className="absolute inset-0"
+              initial={reduced ? false : { clipPath: "inset(50% 50% 50% 50%)" }}
+              animate={on ? { clipPath: "inset(0% 0% 0% 0%)" } : {}}
+              transition={{ duration: 0.8, ease: EASE, delay: i * 0.18 + 0.3 }}
+            >
+              {t.still
+                ? <motion.img src={t.src} alt="" className="h-full w-full object-cover" animate={reduced ? {} : { scale: [1, 1.08] }} transition={{ duration: 9, repeat: Infinity, repeatType: "reverse", ease: "linear" }} />
+                : <Loop src={t.src} poster={t.poster} active={on} className="h-full w-full object-cover" />}
+            </motion.div>
+            <figcaption className="absolute bottom-2.5 left-2.5 rounded-full bg-white/90 px-2.5 py-1 text-[12px] text-[#141210] shadow-sm backdrop-blur-md sm:text-[13px]">{t.label}</figcaption>
+          </motion.figure>
+        ))}
+      </div>
+      <p className="mt-4 text-center text-[14px] text-[#57534E]">Shots made with farsight, each from a few written lines.</p>
+    </div>
   );
 }
 
@@ -512,13 +562,13 @@ function ProductShoot() {
   );
 }
 
-/* ───────────────────────── Closing: the rider turns to dust ───────────────────────── */
+/* ───────────────────────── Closing: the rider turns to dust (Veo 3.1, footerDust.ts) ───────────────────────── */
 
 function Closing() {
   return (
     <footer>
       <section id="waitlist" aria-labelledby="waitlist-h" className="relative min-h-[100svh] overflow-hidden bg-[#2a1a10] text-white">
-        <Dust className="absolute inset-0 h-full w-full" />
+        <Loop src="/launch/footer-dust.mp4" poster="/launch/footer-dust.jpg" className="absolute inset-0 h-full w-full object-cover" />
         <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(20,10,4,0.62)_0%,rgba(20,10,4,0.25)_55%,rgba(20,10,4,0)_80%),linear-gradient(to_top,rgba(20,10,4,0.55),transparent_45%)]" />
         <div className="relative mx-auto flex min-h-[100svh] max-w-[1280px] flex-col justify-center px-4 pb-44 pt-28 sm:px-8 sm:pb-36">
           <h2 id="waitlist-h" className={`${DISPLAY} max-w-[11ch] text-[clamp(48px,7vw,112px)] font-semibold leading-[0.95] tracking-[-0.035em]`}>Your film starts with a sentence.</h2>
