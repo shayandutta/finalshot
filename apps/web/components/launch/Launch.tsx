@@ -642,7 +642,7 @@ function ProductShoot() {
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#ECE7E0] pt-4 text-[14px] text-[#57534E]">
               <span>Ad, phone look, 9:16, 15 seconds</span>
-              <span className="rounded-full bg-[#141210] px-4 py-2 text-white">Make the ad</span>
+              <a href="#waitlist" className="rounded-full bg-[#141210] px-4 py-2 text-white transition-transform hover:-translate-y-px">Make the ad</a>
             </div>
           </div>
           </div>
