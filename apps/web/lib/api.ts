@@ -100,6 +100,11 @@ export const api = {
   consentAsset: (id: string) => request<{ id: string; consent: true }>("PATCH", `/assets/${id}/consent`),
   deleteAsset: (id: string) => request<{ id: string; removed: boolean }>("DELETE", `/assets/${id}`),
   assets: () => request<{ id: string; description: string; url: string; createdAt: string }[]>("GET", "/assets"),
+  // E1 library: saved actors, products, places and looks, used in the composer as @handle
+  library: () => request<LibraryItemView[]>("GET", "/library"),
+  addLibraryItem: (b: { kind: LibraryKindView; handle: string; name: string; description?: string; labelText?: string; assetId: string; consent?: boolean }) => request<LibraryItemView>("POST", "/library", b),
+  updateLibraryItem: (id: string, b: Partial<{ handle: string; name: string; description: string; labelText: string; consent: boolean }>) => request<LibraryItemView>("PATCH", `/library/${id}`, b),
+  removeLibraryItem: async (id: string) => { await fetch(`${API_URL}/library/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${API_TOKEN}` } }); },
   creditEntries: () => request<{ available: number; entries: { id: string; type: string; amount: number; createdAt: string; jobId: string | null }[] }>("GET", "/credits"),
   credits: () => request<{ available: number }>("GET", "/credits"),
   eventsUrl: (projectId: string) => `${API_URL}/projects/${projectId}/events?token=${encodeURIComponent(API_TOKEN)}`,
@@ -113,3 +118,6 @@ export interface RefVideoAnalysisView {
   shots: { index: number; durationSec: number; cameraMove: string; size?: string; action?: string }[];
   thumbs: { index: number; url: string }[]; palette: string[]; look?: { palette: string; light: string; lens: string };
 }
+
+export type LibraryKindView = "actor" | "product" | "location" | "style";
+export interface LibraryItemView { id: string; kind: LibraryKindView; handle: string; name: string; description: string; labelText: string | null; assetId: string; imageUrl: string | null; consent: boolean; hasFace: boolean | null }

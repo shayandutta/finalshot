@@ -42,7 +42,7 @@ export function Sidebar() {
     { href: "/studio", label: "Films", icon: Film, active: path === "/studio" },
   ];
   const bottom = [
-    { href: "/assets", label: "Asset Library", icon: Images },
+    { href: "/assets", label: "Library", icon: Images },
     { href: "/credits", label: "Credits & usage", icon: Coins },
     { href: "/help", label: "Help", icon: CircleHelp },
   ];

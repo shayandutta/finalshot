@@ -1,7 +1,7 @@
 "use client";
 import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Sparkles, Timer, X } from "lucide-react";
-import { DURATIONS, VIDEO_CHOICES } from "@frameloop/shared";
-import type { RefVideoAnalysisView } from "@/lib/api";
+import { DURATIONS, parseMentions, VIDEO_CHOICES } from "@frameloop/shared";
+import type { LibraryItemView, RefVideoAnalysisView } from "@/lib/api";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -67,6 +67,26 @@ export const Composer = forwardRef<ComposerHandle, {
   }, [video]);
   const [sending, setSending] = useState(false);
   const [menu, setMenu] = useState(false);
+  // E1: @mentions from the user's library (loaded once; the list pops up while typing "@...")
+  const [library, setLibrary] = useState<LibraryItemView[]>([]);
+  useEffect(() => { api.library().then(setLibrary).catch(() => undefined); }, []);
+  const [mention, setMention] = useState<{ query: string; start: number; index: number } | null>(null);
+  const matches = mention ? library.filter((i) => i.handle.startsWith(mention.query) || i.name.toLowerCase().includes(mention.query)).slice(0, 6) : [];
+  const mentioned = parseMentions(text).map((h) => library.find((i) => i.handle === h)).filter((i): i is LibraryItemView => !!i);
+  const findMention = (el: HTMLTextAreaElement) => {
+    const before = el.value.slice(0, el.selectionStart ?? el.value.length);
+    const m = before.match(/(^|[^a-z0-9_.@])@([a-z0-9_-]{0,32})$/i);
+    setMention(m ? { query: m[2]!.toLowerCase(), start: before.length - m[2]!.length - 1, index: 0 } : null);
+  };
+  const pick = (item: LibraryItemView) => {
+    if (!mention || !area.current) return;
+    const el = area.current;
+    const end = el.selectionStart ?? text.length;
+    const next = `${text.slice(0, mention.start)}@${item.handle} ${text.slice(end)}`;
+    setText(next);
+    setMention(null);
+    requestAnimationFrame(() => { const pos = mention.start + item.handle.length + 2; el.focus(); el.setSelectionRange(pos, pos); grow(el); });
+  };
   const area = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const grow = (el: HTMLTextAreaElement) => { el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 8 * 26)}px`; };
@@ -169,11 +189,44 @@ export const Composer = forwardRef<ComposerHandle, {
             </div>
           ))}</div>
         )}
+        {mentioned.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-1.5 px-1">{mentioned.map((i) => (
+            <span key={i.id} className="flex items-center gap-1.5 rounded-full border border-line bg-ink-2 py-0.5 pl-0.5 pr-2.5 text-[13px] text-bone">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {i.imageUrl ? <img src={i.imageUrl} alt="" className="h-5 w-5 rounded-full object-cover" /> : <span className="h-5 w-5 rounded-full bg-ink-3" />}
+              {i.name}<span className="text-smoke">· {i.kind === "location" ? "place" : i.kind === "style" ? "look" : i.kind}</span>
+            </span>
+          ))}</div>
+        )}
+        {mention && matches.length > 0 && (
+          <div role="listbox" aria-label="Library" className="relative">
+            <ul className="absolute bottom-1 left-0 z-20 w-full max-w-[360px] overflow-hidden rounded-xl border border-line bg-ink shadow-lg">{matches.map((i, n) => (
+              <li key={i.id} role="option" aria-selected={n === mention.index}>
+                <button type="button" onMouseDown={(e) => { e.preventDefault(); pick(i); }} className={`flex w-full items-center gap-2.5 px-3 py-2 text-left ${n === mention.index ? "bg-ink-3" : "hover:bg-ink-2"}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {i.imageUrl ? <img src={i.imageUrl} alt="" className="h-8 w-8 rounded-md object-cover" /> : <span className="h-8 w-8 rounded-md bg-ink-3" />}
+                  <span className="min-w-0"><span className="block truncate text-[14px] text-bone">{i.name}</span><span className="block truncate text-[12px] text-smoke">@{i.handle} · {i.kind === "location" ? "place" : i.kind === "style" ? "look" : i.kind}</span></span>
+                </button>
+              </li>
+            ))}</ul>
+          </div>
+        )}
+        {mention && !matches.length && library.length === 0 && mention.query.length === 0 && (
+          <p className="mb-1 px-2 text-[12px] text-smoke">Save actors and products in the Library to use them here as @name.</p>
+        )}
         <textarea
           ref={area} rows={hero ? 2 : 1} value={text} aria-label={hero ? "Describe your idea" : "Message"}
           placeholder={hero ? "Describe your idea or paste your script" : "Type your message..."}
-          onChange={(e) => { setText(e.target.value); grow(e.target); }}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
+          onChange={(e) => { setText(e.target.value); grow(e.target); findMention(e.target); }}
+          onKeyDown={(e) => {
+            if (mention && matches.length) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setMention({ ...mention, index: (mention.index + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length }); return; }
+              if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(matches[mention.index] ?? matches[0]!); return; }
+              if (e.key === "Escape") { e.preventDefault(); setMention(null); return; }
+            }
+            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
+          }}
+          onBlur={() => setTimeout(() => setMention(null), 150)}
           className={`composer-input w-full resize-none bg-transparent px-2 text-[15px] leading-[22px] text-bone placeholder:text-smoke focus:outline-none ${hero ? "min-h-[54px]" : ""}`}
         />
         <div className="mt-2 flex items-start gap-2">

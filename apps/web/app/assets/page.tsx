@@ -1,26 +1,169 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Plus, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
 import { AppShell } from "@/components/shell/AppShell";
-import { api } from "@/lib/api";
+import { api, type LibraryItemView, type LibraryKindView } from "@/lib/api";
 
-/** Asset Library: reference images attached in Quickstart, with the look the vision model read from them. */
-export default function Assets() {
-  const [items, setItems] = useState<Awaited<ReturnType<typeof api.assets>>>([]);
-  useEffect(() => { api.assets().then(setItems).catch(() => undefined); }, []);
+const KINDS: { kind: LibraryKindView; title: string; one: string; hint: string }[] = [
+  { kind: "actor", title: "Actors", one: "actor", hint: "Real people from your photos. Use them as @name in any film." },
+  { kind: "product", title: "Products", one: "product", hint: "Your products, with the exact label text. Every frame is checked against it." },
+  { kind: "location", title: "Places", one: "place", hint: "Places from your photos. The film is set in them." },
+  { kind: "style", title: "Looks", one: "look", hint: "Colours, light and mood to copy." },
+];
+
+const toHandle = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+
+/**
+ * E1 Library: saved actors, products, places and looks. Type @handle in the composer to use one; it binds to the
+ * film by role and name. Real people need consent ("this is me, or I have their permission").
+ */
+export default function Library() {
+  const [items, setItems] = useState<LibraryItemView[]>([]);
+  const [uploads, setUploads] = useState<Awaited<ReturnType<typeof api.assets>>>([]);
+  const [adding, setAdding] = useState<LibraryKindView | null>(null);
+  const load = () => { api.library().then(setItems).catch(() => undefined); api.assets().then(setUploads).catch(() => undefined); };
+  useEffect(load, []);
+  const byKind = useMemo(() => new Map(KINDS.map((k) => [k.kind, items.filter((i) => i.kind === k.kind)])), [items]);
+
   return (
     <AppShell>
       <div className="h-full overflow-y-auto"><div className="mx-auto max-w-[1100px] px-4 pb-24 pt-10 sm:pt-24">
-        <h1 className="font-serif text-[clamp(40px,5vw,56px)] font-normal leading-[1.05] tracking-[-0.01em] text-bone">Asset Library</h1>
-        <p className="mt-2 text-smoke">Reference images you attached in Quick Start (fictional subjects only).</p>
-        {items.length === 0 && <p className="mt-10 text-smoke">Nothing yet. Use the + button in Quick Start to attach a reference.</p>}
-        <ul className="mt-8 grid grid-cols-2 gap-4 md:grid-cols-4">{items.map((a) => (
-          <li key={a.id} className="overflow-hidden rounded-xl border border-line">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={a.url} alt={a.description || "reference"} className="aspect-square w-full object-cover" />
-            <p className="p-3 text-xs text-smoke">{a.description || "Not described yet (described when used in a plan)"}</p>
-          </li>
-        ))}</ul>
+        <h1 className="font-serif text-[clamp(40px,5vw,56px)] font-normal leading-[1.05] tracking-[-0.01em] text-bone">Library</h1>
+        <p className="mt-2 text-smoke">Save your actors, products, places and looks once. Type <span className="text-bone">@name</span> in Quick Start to use them in any film.</p>
+
+        {KINDS.map((k) => (
+          <section key={k.kind} className="mt-12">
+            <div className="flex items-end justify-between gap-4">
+              <div>
+                <h2 className="text-[22px] text-bone">{k.title}</h2>
+                <p className="mt-1 text-[13px] text-smoke">{k.hint}</p>
+              </div>
+              <button onClick={() => setAdding(k.kind)} className="flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-ink-2 px-3.5 py-2 text-[14px] text-bone hover:bg-ink-3">
+                <Plus size={15} aria-hidden /> Add {k.one}
+              </button>
+            </div>
+            {(byKind.get(k.kind) ?? []).length === 0
+              ? <p className="mt-4 text-[14px] text-smoke">None yet.</p>
+              : <ul className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">{(byKind.get(k.kind) ?? []).map((i) => <ItemCard key={i.id} item={i} onChanged={load} />)}</ul>}
+          </section>
+        ))}
+
+        {uploads.length > 0 && (
+          <section className="mt-16">
+            <h2 className="text-[22px] text-bone">Uploaded references</h2>
+            <p className="mt-1 text-[13px] text-smoke">Images you attached in Quick Start.</p>
+            <ul className="mt-4 grid grid-cols-3 gap-3 md:grid-cols-6">{uploads.map((a) => (
+              <li key={a.id} className="overflow-hidden rounded-xl border border-line">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={a.url} alt={a.description || "reference"} className="aspect-square w-full object-cover" />
+              </li>
+            ))}</ul>
+          </section>
+        )}
       </div></div>
+      {adding && <AddDialog kind={adding} onClose={() => setAdding(null)} onSaved={() => { setAdding(null); load(); }} />}
     </AppShell>
+  );
+}
+
+function ItemCard({ item, onChanged }: { item: LibraryItemView; onChanged: () => void }) {
+  const remove = async () => {
+    if (!window.confirm(`Remove @${item.handle} from your library? Films already made keep it.`)) return;
+    await api.removeLibraryItem(item.id).catch(() => undefined);
+    onChanged();
+  };
+  return (
+    <li className="group relative overflow-hidden rounded-xl border border-line bg-ink">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {item.imageUrl ? <img src={item.imageUrl} alt={item.name} className="aspect-square w-full object-cover" /> : <div className="aspect-square w-full bg-ink-2" />}
+      <div className="p-3">
+        <p className="truncate text-[15px] text-bone">{item.name}</p>
+        <p className="truncate text-[13px] text-saffron">@{item.handle}</p>
+        {item.labelText && <p className="mt-1 truncate text-[12px] text-smoke" title={item.labelText}>Label: “{item.labelText}”</p>}
+        {item.kind === "actor" && <p className="mt-1 text-[12px] text-smoke">{item.consent ? "Consent confirmed" : "Consent needed"}</p>}
+      </div>
+      <button aria-label={`Remove ${item.name}`} onClick={() => void remove()} className="absolute right-2 top-2 rounded-full bg-kohl/80 p-1.5 text-bone opacity-0 transition-opacity hover:bg-kohl group-hover:opacity-100 focus:opacity-100">
+        <Trash2 size={14} aria-hidden />
+      </button>
+    </li>
+  );
+}
+
+function AddDialog({ kind, onClose, onSaved }: { kind: LibraryKindView; onClose: () => void; onSaved: () => void }) {
+  const meta = KINDS.find((k) => k.kind === kind)!;
+  const [photo, setPhoto] = useState<{ id: string; url: string; hasFace: boolean } | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [name, setName] = useState("");
+  const [handle, setHandle] = useState("");
+  const [handleEdited, setHandleEdited] = useState(false);
+  const [description, setDescription] = useState("");
+  const [labelText, setLabelText] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  const needsConsent = kind === "actor" || !!photo?.hasFace;
+  const h = handleEdited ? handle : toHandle(name);
+  const canSave = !!photo && name.trim().length > 0 && /^[a-z0-9][a-z0-9_-]{1,31}$/.test(h) && (!needsConsent || consent) && !saving;
+
+  const upload = async (f: File | undefined) => {
+    if (!f) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(f.type)) { toast.error("Use a PNG, JPG or WebP photo"); return; }
+    setUploading(true);
+    try { const a = await api.uploadReference(f); setPhoto({ id: a.id, url: a.url, hasFace: a.hasFace }); }
+    catch (e) { toast.error((e as Error).message); }
+    finally { setUploading(false); }
+  };
+  const save = async () => {
+    if (!canSave || !photo) return;
+    setSaving(true);
+    try {
+      await api.addLibraryItem({ kind, handle: h, name: name.trim(), assetId: photo.id, ...(description.trim() ? { description: description.trim() } : {}), ...(kind === "product" && labelText.trim() ? { labelText: labelText.trim() } : {}), ...(needsConsent ? { consent } : {}) });
+      toast.success(`Saved. Type @${h} in Quick Start to use it.`);
+      onSaved();
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label={`Add ${meta.one}`} className="fixed inset-0 z-50 grid place-items-center bg-black/60 px-4" onClick={onClose}>
+      <div className="w-full max-w-[460px] rounded-2xl border border-line bg-ink p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-[20px] text-bone">Add {meta.one}</h3>
+          <button aria-label="Close" onClick={onClose} className="rounded-full p-1 text-smoke hover:text-bone"><X size={18} /></button>
+        </div>
+        <button onClick={() => file.current?.click()} disabled={uploading} className="mt-4 grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-xl border border-dashed border-line bg-ink-2 text-[14px] text-smoke hover:border-line-strong">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {photo ? <img src={photo.url} alt="" className="h-full w-full object-cover" /> : uploading ? "Uploading…" : `Upload a photo of the ${meta.one}`}
+        </button>
+        <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void upload(e.target.files?.[0])} />
+        <label className="mt-4 block text-[13px] text-smoke">Name
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "actor" ? "Maya" : kind === "product" ? "Northfield can" : kind === "location" ? "Lake house" : "Dawn film"} className="mt-1 w-full rounded-lg border border-line bg-ink-2 px-3 py-2 text-[15px] text-bone focus:border-saffron/60 focus:outline-none" />
+        </label>
+        <label className="mt-3 block text-[13px] text-smoke">Handle
+          <div className="mt-1 flex items-center rounded-lg border border-line bg-ink-2 px-3 focus-within:border-saffron/60">
+            <span className="text-saffron">@</span>
+            <input value={h} onChange={(e) => { setHandleEdited(true); setHandle(e.target.value.toLowerCase()); }} className="w-full bg-transparent px-1 py-2 text-[15px] text-bone focus:outline-none" />
+          </div>
+        </label>
+        {kind === "product" && (
+          <label className="mt-3 block text-[13px] text-smoke">Exact label text <span className="text-smoke/70">(what is printed on it)</span>
+            <input value={labelText} onChange={(e) => setLabelText(e.target.value)} placeholder="NORTHFIELD COLD BREW OAT LATTE" className="mt-1 w-full rounded-lg border border-line bg-ink-2 px-3 py-2 text-[15px] text-bone focus:border-saffron/60 focus:outline-none" />
+          </label>
+        )}
+        <label className="mt-3 block text-[13px] text-smoke">Notes <span className="text-smoke/70">(optional)</span>
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className="mt-1 w-full resize-none rounded-lg border border-line bg-ink-2 px-3 py-2 text-[15px] text-bone focus:border-saffron/60 focus:outline-none" />
+        </label>
+        {needsConsent && (
+          <label className="mt-4 flex items-start gap-2.5 text-[14px] text-bone">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-1 accent-[var(--color-saffron,#e8a33d)]" />
+            <span>This is me, or I have this person’s permission to use their likeness.</span>
+          </label>
+        )}
+        <button onClick={() => void save()} disabled={!canSave} className="mt-5 w-full rounded-full bg-bone py-2.5 text-[15px] text-kohl disabled:opacity-40">
+          {saving ? "Saving…" : `Save as @${h || "handle"}`}
+        </button>
+      </div>
+    </div>
   );
 }
