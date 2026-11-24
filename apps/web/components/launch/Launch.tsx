@@ -35,7 +35,6 @@ export function Launch() {
       <Hero />
       <Making />
       <Gallery />
-      <Stills />
       <ProductShoot />
       <Closing />
     </main>
@@ -57,7 +56,7 @@ function Nav() {
       <div className="mx-auto flex h-[72px] max-w-[1280px] items-center justify-between px-4 sm:px-8">
         <a href="#top" aria-label="farsight, back to top" className="rounded-md"><BurstLockup /></a>
         <div className="flex items-center gap-1 sm:gap-2">
-          {[["#making", "How it works"], ["#gallery", "Gallery"], ["#stills", "Stills"], ["#brands", "For brands"]].map(([h, l]) => (
+          {[["#making", "How it works"], ["#gallery", "Gallery"], ["#brands", "For brands"]].map(([h, l]) => (
             <a key={h} href={h} className="hidden rounded-full px-4 py-2 text-[16px] text-[#57534E] hover:text-[#141210] md:inline-block">{l}</a>
           ))}
           <a href="#waitlist" className="rounded-full bg-[#141210] px-5 py-2.5 text-[15px] font-medium text-white ring-4 ring-[#F4F1EC] transition-transform hover:-translate-y-px">Join waitlist</a>
@@ -345,33 +344,54 @@ function Gallery() {
         <h2 id="gallery-h" className={`${DISPLAY} text-[clamp(40px,5.5vw,80px)] font-semibold leading-[1] tracking-[-0.035em]`}>Made with farsight</h2>
         <p className="mx-auto mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-[#57534E]">Social ad frames from our test shoots, all with the same product and the same face. Each one names the look it was made with. Drag to turn.</p>
       </div>
-      <div className="mt-6"><Ring items={ads} ratio={16 / 9} tone="light" /></div>
+      <div className="mt-6"><Ring items={ads} /></div>
     </section>
   );
 }
 
-/* ───────────────────────── Ring: prints on the inside wall of a cylinder ───────────────────────── */
+/* ───────────────────────── Ring: prints on a curve that always face you ───────────────────────── */
+
+const STEP = (20 * Math.PI) / 180;
+const wrapAngle = (t: number, span: number) => ((((t + span / 2) % span) + span) % span) - span / 2;
 
 /**
- * The prints stand on the inside wall of a cylinder and the viewer stands inside it, pulled back from the centre,
- * so the far prints are small in the middle and the near ones curve in large at the edges. The ring turns on its own
- * and faster while you scroll; drag turns it by hand. Reduced motion: it stands still.
+ * One print on the curve. Its place comes from a single angle: further from the centre means further out, bigger and
+ * slightly turned. Prints never skew more than a few degrees, so faces keep their true proportions.
  */
-function Ring({ items, ratio, tone }: { items: { src: string; look: string }[]; ratio: number; tone: "light" | "dark" }) {
+function RingCard({ it, i, n, angle, w, alt }: { it: { src: string; look: string }; i: number; n: number; angle: MotionValue<number>; w: number; alt: string }) {
+  const theta = useTransform(angle, (a) => wrapAngle(a + i * STEP, n * STEP));
+  // even gaps: each step moves by the average width of the two neighbours (scale 1 + 0.45t^2 integrated) plus 24 px
+  const x = useTransform(theta, (t) => (w / STEP) * (t + 0.15 * t * t * t) + (24 / STEP) * t);
+  const scale = useTransform(theta, (t) => 1 + 0.45 * t * t);
+  const rotateY = useTransform(theta, (t) => -Math.sign(t) * Math.min(10, Math.abs(t) * 9));
+  const opacity = useTransform(theta, (t) => (Math.abs(t) > 1.55 ? 0 : Math.abs(t) > 1.3 ? (1.55 - Math.abs(t)) / 0.25 : 1));
+  const zIndex = useTransform(theta, (t) => Math.round(Math.abs(t) * 100));
+  return (
+    <motion.figure
+      className="absolute left-1/2 top-1/2 overflow-hidden rounded-[20px] bg-[#141210] shadow-[0_24px_50px_-24px_rgba(0,0,0,0.55)]"
+      style={{ width: w, height: w * (16 / 9), marginLeft: -w / 2, marginTop: -(w * (16 / 9)) / 2, x, scale, rotateY, opacity, zIndex }}
+    >
+      <img src={it.src} alt={alt} draggable={false} decoding="async" className="h-full w-full object-cover" />
+      <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-10 text-[13px] leading-[1.3] text-white">{it.look}</figcaption>
+    </motion.figure>
+  );
+}
+
+/** The ad frames on a curve that turns on its own, faster while you scroll; drag to turn. Reduced motion: still. */
+function Ring({ items }: { items: { src: string; look: string }[] }) {
   const reduced = useReducedMotion();
-  const all = items.length < 14 ? [...items, ...items] : items;
+  const all = [...items, ...items]; // 16 prints, 20 degrees apart: a full lap
   const n = all.length;
-  const step = 360 / n;
-  const [dims, setDims] = useState({ w: 240, r: 700 });
+  const [dims, setDims] = useState({ w: 200, k: 520 });
   useEffect(() => {
     const on = () => {
-      const w = Math.max(150, Math.min(260, window.innerWidth * 0.17));
-      setDims({ w, r: ((w + 16) * n) / (2 * Math.PI) });
+      const vw = window.innerWidth;
+      setDims({ w: Math.max(120, Math.min(220, vw * 0.14)), k: Math.max(250, Math.min(560, vw * 0.37)) });
     };
     on();
     window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
-  }, [n]);
+  }, []);
 
   const angle = useMotionValue(0);
   const { scrollY } = useScroll();
@@ -379,74 +399,21 @@ function Ring({ items, ratio, tone }: { items: { src: string; look: string }[]; 
   const drag = useRef<{ x: number; a: number } | null>(null);
   useAnimationFrame((_, delta) => {
     if (reduced || drag.current) return;
-    const boost = Math.min(8, Math.abs(vel.get()) / 400);
-    angle.set(angle.get() - (delta / 1000) * 6 * (1 + boost));
+    const boost = Math.min(6, Math.abs(vel.get()) / 500);
+    angle.set(angle.get() - (delta / 1000) * 0.09 * (1 + boost));
   });
-  const ringTransform = useTransform(angle, (a) => `translateZ(${dims.r * 0.78}px) rotateY(${a}deg)`);
-  const h = dims.w * ratio;
-  const fade = tone === "dark" ? "from-black" : "from-white";
 
   return (
     <div
-      className="relative cursor-grab touch-pan-y select-none active:cursor-grabbing"
-      style={{ height: h * 1.75, perspective: `${dims.r * 0.62}px`, perspectiveOrigin: "50% 45%" }}
+      className="relative cursor-grab touch-pan-y select-none overflow-hidden active:cursor-grabbing"
+      style={{ height: dims.w * (16 / 9) * 1.55, perspective: "2400px" }}
       onPointerDown={(e) => { drag.current = { x: e.clientX, a: angle.get() }; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }}
-      onPointerMove={(e) => { if (drag.current) angle.set(drag.current.a + (e.clientX - drag.current.x) * 0.15); }}
+      onPointerMove={(e) => { if (drag.current) angle.set(drag.current.a + (e.clientX - drag.current.x) / (dims.k * 1.4)); }}
       onPointerUp={() => { drag.current = null; }}
       onPointerCancel={() => { drag.current = null; }}
     >
-      <motion.div className="absolute left-1/2 top-1/2 [transform-style:preserve-3d]" style={{ transform: ringTransform }}>
-        {all.map((it, i) => (
-          <figure
-            key={`${it.src}-${i}`}
-            className="absolute overflow-hidden rounded-[20px] bg-[#141210] shadow-[0_20px_40px_-20px_rgba(0,0,0,0.5)] [backface-visibility:hidden]"
-            style={{ width: dims.w, height: h, left: -dims.w / 2, top: -h / 2, transform: `rotateY(${i * step}deg) translateZ(${-dims.r}px)` }}
-          >
-            <img src={it.src} alt={i < items.length ? it.look : ""} draggable={false} decoding="async" className="h-full w-full object-cover" />
-            <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-10 text-[13px] leading-[1.3] text-white">{it.look}</figcaption>
-          </figure>
-        ))}
-      </motion.div>
-      <div aria-hidden className={`pointer-events-none absolute inset-y-0 left-0 w-[6%] bg-gradient-to-r ${fade} to-transparent`} />
-      <div aria-hidden className={`pointer-events-none absolute inset-y-0 right-0 w-[6%] bg-gradient-to-l ${fade} to-transparent`} />
+      {all.map((it, i) => <RingCard key={`${it.src}-${i}`} it={it} i={i} n={n} angle={angle} w={dims.w} alt={i < items.length ? it.look : ""} />)}
     </div>
-  );
-}
-
-/* ───────────────────────── Stills: frames stack like prints as you scroll ───────────────────────── */
-
-function Still({ src, look, i, n, progress }: { src: string; look: string; i: number; n: number; progress: MotionValue<number> }) {
-  // once the next print lands on top, this one shrinks back and dims
-  const scale = useTransform(progress, [i / n, 1], [1, 1 - (n - i) * 0.035]);
-  const dim = useTransform(progress, [i / n, Math.min(1, (i + 1) / n)], [0, i === n - 1 ? 0 : 0.45]);
-  return (
-    <div className="sticky h-[78svh]" style={{ top: `calc(12svh + ${i * 14}px)` }}>
-      <motion.figure style={{ scale }} className="relative mx-auto aspect-[2.2/1] max-h-[66svh] w-full max-w-[1120px] origin-top overflow-hidden rounded-[26px] bg-black shadow-[0_-30px_60px_-30px_rgba(0,0,0,0.7)]">
-        <img src={src} alt={look} decoding="async" className="h-full w-full object-cover" />
-        <motion.div aria-hidden style={{ opacity: dim }} className="absolute inset-0 bg-black" />
-        <figcaption className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 bg-gradient-to-t from-black/70 to-transparent px-6 pb-5 pt-16 text-white sm:px-8 sm:pb-7">
-          <span className="text-[clamp(16px,1.6vw,22px)] font-medium">{look}</span>
-          <span className="shrink-0 text-[14px] tabular-nums text-white/70">{String(i + 1).padStart(2, "0")} / {String(n).padStart(2, "0")}</span>
-        </figcaption>
-      </motion.figure>
-    </div>
-  );
-}
-
-function Stills() {
-  const ref = useRef<HTMLDivElement>(null);
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end end"] });
-  const items = [...GALLERY.find((g) => g.id === "film")!.items, ...GALLERY.find((g) => g.id === "brand")!.items];
-  return (
-    <section id="stills" aria-labelledby="stills-h" className="bg-[#141210] px-4 pt-28 text-white sm:px-8 sm:pt-36">
-      <div className="mx-auto max-w-[1120px]">
-        <h2 id="stills-h" className={`${DISPLAY} text-[clamp(40px,5vw,72px)] font-semibold leading-[1] tracking-[-0.035em]`}>Stills</h2>
-        <p className="mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-white/70">Frames from our short films and brand films, as they came out of farsight.</p>
-      </div>
-      <div ref={ref} className="mt-12 pb-[10svh]">
-        {items.map((it, i) => <Still key={it.src} {...it} i={i} n={items.length} progress={scrollYProgress} />)}
-      </div>
-    </section>
   );
 }
 
@@ -564,7 +531,6 @@ function Closing() {
             <nav aria-label="Footer" className="flex gap-6">
               <a href="#making" className="hover:text-white">How it works</a>
               <a href="#gallery" className="hover:text-white">Gallery</a>
-              <a href="#stills" className="hover:text-white">Stills</a>
               <a href="#brands" className="hover:text-white">For brands</a>
             </nav>
             <p>Films and ads made with farsight are labelled as made with AI.</p>
