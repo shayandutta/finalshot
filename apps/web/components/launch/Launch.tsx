@@ -111,9 +111,14 @@ function Making() {
     <section id="making" ref={ref} aria-label="How The Thaw was made" className="relative" style={{ height: `${STAGES.length * 100 + 40}svh` }}>
       <div className="sticky top-0 flex h-[100svh] flex-col overflow-hidden pt-20 sm:pt-24">
         <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-center gap-7 px-4 pb-6 sm:px-[5vw] lg:gap-9 lg:pb-10">
-          <div className="grid gap-3 lg:grid-cols-[1fr_minmax(0,46ch)] lg:items-end lg:gap-12">
+          <div className="grid gap-3 lg:grid-cols-[1fr_minmax(0,56ch)] lg:items-end lg:gap-12">
             <h2 className="font-serif text-[clamp(34px,4.2vw,68px)] leading-[0.95] tracking-[-0.015em]">How this film was made</h2>
-            <p key={stage} aria-live="polite" className="text-[15px] leading-[1.5] text-bone/75 motion-safe:animate-[rise_500ms_ease-out] lg:text-[16px]"><span className="text-bone md:hidden">{STAGES[stage]!.title}. </span>{STAGES[stage]!.body}</p>
+            {/* all five stacked in one cell: the box is always as tall as the longest, so the lanes below never move */}
+            <div className="grid" aria-live="polite">
+              {STAGES.map((s, i) => (
+                <p key={s.title} aria-hidden={i !== stage} className={`[grid-area:1/1] text-[15px] leading-[1.5] text-bone/75 transition-[opacity,transform] duration-500 lg:text-[16px] ${i === stage ? "opacity-100" : "invisible translate-y-1 opacity-0"}`}><span className="text-bone md:hidden">{s.title}. </span>{s.body}</p>
+              ))}
+            </div>
           </div>
           <Stepper stage={stage} progress={progress} />
           <div className="grid w-full gap-4 lg:grid-cols-3 lg:gap-5">
