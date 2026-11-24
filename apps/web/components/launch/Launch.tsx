@@ -229,7 +229,7 @@ function Waitlist({ tone }: { tone: "light" | "dark" }) {
         <input id={`${id}-email`} type="email" required autoComplete="email" inputMode="email" placeholder="you@company.com" value={email}
           onChange={(e) => { setEmail(e.target.value); if (state === "error") setState("idle"); }}
           aria-invalid={state === "error"} aria-describedby={state === "error" ? `${id}-err` : undefined}
-          className={`h-12 min-w-0 flex-1 bg-transparent text-[17px] focus:outline-none ${dark ? "text-white placeholder:text-white/60" : "text-[#141210] placeholder:text-[#78716C]"}`} />
+          className={`composer-input h-12 min-w-0 flex-1 bg-transparent text-[17px] focus:outline-none ${dark ? "text-white placeholder:text-white/60" : "text-[#141210] placeholder:text-[#78716C]"}`} />
         <input tabIndex={-1} autoComplete="off" aria-hidden name="website" value={website} onChange={(e) => setWebsite(e.target.value)} className="absolute left-[-9999px] h-px w-px opacity-0" />
         <button type="submit" disabled={state === "sending"} className="h-12 shrink-0 rounded-full bg-[#FF8A1F] px-5 text-[16px] font-semibold text-[#141210] transition-[transform,background] hover:-translate-y-px hover:bg-[#FF9A3D] disabled:opacity-60 sm:px-7">
           {state === "sending" ? "Joining…" : "Join waitlist"}
