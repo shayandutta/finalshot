@@ -246,3 +246,13 @@ html { scroll-behavior: smooth; }
 .lockup-word { height: 17px; width: auto; margin-top: 6px; color: var(--bone); } /* x-height centred on the eye (almond centre, not the bindu) */
 /* light theme: the solid pill is ink on paper */
 [data-theme="light"] .pill-solid { background: var(--text); color: #fff; }
+
+/* browser autofill: keep the pill's own colours (no blue box) */
+.composer-input:-webkit-autofill,
+.composer-input:-webkit-autofill:hover,
+.composer-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: inherit;
+  caret-color: inherit;
+  transition: background-color 9999s ease-in-out 0s;
+}
+.composer-input:autofill { background: transparent; }
