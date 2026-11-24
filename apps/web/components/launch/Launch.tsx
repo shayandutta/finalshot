@@ -337,61 +337,79 @@ function Lane({ shot, lane, stage, className = "" }: { shot: ThawShot; lane: num
 
 /* ───────────────────────── Gallery: two endless rows, scroll speeds them up ───────────────────────── */
 
-const wrap = (min: number, max: number, v: number) => { const r = max - min; return ((((v - min) % r) + r) % r) + min; };
-
-/** An endless row. Base speed in %/s of one copy; scrolling adds speed (and direction) through the scroll velocity. */
-function Marquee({ children, speed, className = "" }: { children: React.ReactNode; speed: number; className?: string }) {
-  const reduced = useReducedMotion();
-  const x = useMotionValue(0);
-  const { scrollY } = useScroll();
-  const vel = useSpring(useVelocity(scrollY), { damping: 50, stiffness: 400 });
-  const boost = useTransform(vel, [-2500, 0, 2500], [-5, 0, 5], { clamp: false });
-  const dir = useRef(1);
-  const tx = useTransform(x, (v) => `${wrap(-50, 0, v)}%`);
-  useAnimationFrame((_, delta) => {
-    if (reduced) return;
-    const b = boost.get();
-    if (b < -0.05) dir.current = -1; else if (b > 0.05) dir.current = 1;
-    x.set(x.get() + dir.current * speed * (delta / 1000) * (1 + Math.abs(b)));
-  });
-  return (
-    <div className={`overflow-hidden ${reduced ? "overflow-x-auto" : ""} ${className}`}>
-      <motion.div className="flex w-max gap-5 pr-5" style={{ x: reduced ? 0 : tx }}>
-        {children}
-        {!reduced && <div aria-hidden className="contents">{children}</div>}
-      </motion.div>
-    </div>
-  );
-}
-
-function Card({ src, look, tall, i }: { src: string; look: string; tall: boolean; i: number }) {
-  return (
-    <motion.figure
-      whileHover={{ y: -10, rotate: i % 2 ? 1.5 : -1.5, scale: 1.03 }}
-      transition={{ type: "spring", stiffness: 300, damping: 20 }}
-      className={`relative shrink-0 overflow-hidden rounded-[22px] bg-[#F4F1EC] shadow-[0_18px_40px_-22px_rgba(60,30,0,0.45)] ${tall ? "h-[clamp(320px,38vw,480px)] aspect-[9/16]" : "h-[clamp(200px,22vw,290px)] aspect-video"}`}
-    >
-      <img src={src} alt={look} decoding="async" draggable={false} className="h-full w-full object-cover" />
-      <figcaption className="absolute bottom-3 left-3 max-w-[calc(100%-24px)] truncate rounded-full bg-white/90 px-3 py-1 text-[13px] text-[#141210] shadow-sm backdrop-blur-md">{look}</figcaption>
-    </motion.figure>
-  );
-}
-
 function Gallery() {
-  const ref = useRef<HTMLElement>(null);
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start end", "end start"] });
-  const left = useTransform(scrollYProgress, [0, 1], ["8%", "-8%"]);
   const ads = GALLERY.find((g) => g.id === "ads")!.items;
   return (
-    <section id="gallery" ref={ref} aria-labelledby="gallery-h" className="overflow-hidden py-28 sm:py-36">
-      <div className="mx-auto max-w-[1280px] px-4 sm:px-8">
-        <h2 id="gallery-h" className={`${DISPLAY} text-[clamp(40px,5vw,72px)] font-semibold leading-[1] tracking-[-0.035em]`}>Made with farsight</h2>
-        <p className="mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-[#57534E]">Social ad frames from our test shoots, all with the same product and the same face. Each one names the look it was made with.</p>
+    <section id="gallery" aria-labelledby="gallery-h" className="overflow-hidden pb-20 pt-28 sm:pt-36">
+      <div className="mx-auto max-w-[760px] px-4 text-center">
+        <h2 id="gallery-h" className={`${DISPLAY} text-[clamp(40px,5.5vw,80px)] font-semibold leading-[1] tracking-[-0.035em]`}>Made with farsight</h2>
+        <p className="mx-auto mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-[#57534E]">Social ad frames from our test shoots, all with the same product and the same face. Each one names the look it was made with. Drag to turn.</p>
       </div>
-      <motion.div style={{ x: left }} className="mt-14 -rotate-[1.5deg]">
-        <Marquee speed={2.2}>{ads.map((it, i) => <Card key={it.src} {...it} tall i={i} />)}</Marquee>
-      </motion.div>
+      <div className="mt-6"><Ring items={ads} ratio={16 / 9} tone="light" /></div>
     </section>
+  );
+}
+
+/* ───────────────────────── Ring: prints on the inside wall of a cylinder ───────────────────────── */
+
+/**
+ * The prints stand on the inside wall of a cylinder and the viewer stands inside it, pulled back from the centre,
+ * so the far prints are small in the middle and the near ones curve in large at the edges. The ring turns on its own
+ * and faster while you scroll; drag turns it by hand. Reduced motion: it stands still.
+ */
+function Ring({ items, ratio, tone }: { items: { src: string; look: string }[]; ratio: number; tone: "light" | "dark" }) {
+  const reduced = useReducedMotion();
+  const all = items.length < 14 ? [...items, ...items] : items;
+  const n = all.length;
+  const step = 360 / n;
+  const [dims, setDims] = useState({ w: 240, r: 700 });
+  useEffect(() => {
+    const on = () => {
+      const w = Math.max(150, Math.min(260, window.innerWidth * 0.17));
+      setDims({ w, r: ((w + 16) * n) / (2 * Math.PI) });
+    };
+    on();
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, [n]);
+
+  const angle = useMotionValue(0);
+  const { scrollY } = useScroll();
+  const vel = useSpring(useVelocity(scrollY), { damping: 50, stiffness: 300 });
+  const drag = useRef<{ x: number; a: number } | null>(null);
+  useAnimationFrame((_, delta) => {
+    if (reduced || drag.current) return;
+    const boost = Math.min(8, Math.abs(vel.get()) / 400);
+    angle.set(angle.get() - (delta / 1000) * 6 * (1 + boost));
+  });
+  const ringTransform = useTransform(angle, (a) => `translateZ(${dims.r * 0.78}px) rotateY(${a}deg)`);
+  const h = dims.w * ratio;
+  const fade = tone === "dark" ? "from-black" : "from-white";
+
+  return (
+    <div
+      className="relative cursor-grab touch-pan-y select-none active:cursor-grabbing"
+      style={{ height: h * 1.75, perspective: `${dims.r * 0.62}px`, perspectiveOrigin: "50% 45%" }}
+      onPointerDown={(e) => { drag.current = { x: e.clientX, a: angle.get() }; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }}
+      onPointerMove={(e) => { if (drag.current) angle.set(drag.current.a + (e.clientX - drag.current.x) * 0.15); }}
+      onPointerUp={() => { drag.current = null; }}
+      onPointerCancel={() => { drag.current = null; }}
+    >
+      <motion.div className="absolute left-1/2 top-1/2 [transform-style:preserve-3d]" style={{ transform: ringTransform }}>
+        {all.map((it, i) => (
+          <figure
+            key={`${it.src}-${i}`}
+            className="absolute overflow-hidden rounded-[20px] bg-[#141210] shadow-[0_20px_40px_-20px_rgba(0,0,0,0.5)] [backface-visibility:hidden]"
+            style={{ width: dims.w, height: h, left: -dims.w / 2, top: -h / 2, transform: `rotateY(${i * step}deg) translateZ(${-dims.r}px)` }}
+          >
+            <img src={it.src} alt={i < items.length ? it.look : ""} draggable={false} decoding="async" className="h-full w-full object-cover" />
+            <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-10 text-[13px] leading-[1.3] text-white">{it.look}</figcaption>
+          </figure>
+        ))}
+      </motion.div>
+      <div aria-hidden className={`pointer-events-none absolute inset-y-0 left-0 w-[6%] bg-gradient-to-r ${fade} to-transparent`} />
+      <div aria-hidden className={`pointer-events-none absolute inset-y-0 right-0 w-[6%] bg-gradient-to-l ${fade} to-transparent`} />
+    </div>
   );
 }
 
