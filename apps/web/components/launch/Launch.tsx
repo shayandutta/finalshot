@@ -419,7 +419,7 @@ function RingCard({ it, i, n, angle, w, alt }: { it: { src: string; look: string
   const zIndex = useTransform(theta, (t) => Math.round(Math.abs(t) * 100));
   return (
     <motion.figure
-      className="absolute left-1/2 top-1/2 overflow-hidden rounded-none bg-[#141210] shadow-[0_24px_50px_-24px_rgba(0,0,0,0.55)]"
+      className="absolute left-1/2 top-1/2 overflow-hidden rounded-[20px] bg-[#141210] shadow-[0_24px_50px_-24px_rgba(0,0,0,0.55)]"
       style={{ width: w, height: w * (16 / 9), marginLeft: -w / 2, marginTop: -(w * (16 / 9)) / 2, x, scale, rotateY, opacity, zIndex }}
     >
       <img src={it.src} alt={alt} draggable={false} decoding="async" className="h-full w-full object-cover" />
