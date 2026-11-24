@@ -1,7 +1,7 @@
 # Cloudflare Pages project for the public landing page. Create the D1 database once:
 #   npx wrangler d1 create onlytake-waitlist   -> paste its database_id below
 #   npx wrangler d1 migrations apply onlytake-waitlist --remote
-name = "onlytake-site"
+name = "finalshot"
 pages_build_output_dir = "out"
 compatibility_date = "2026-11-01"
 
