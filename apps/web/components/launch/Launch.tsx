@@ -400,10 +400,8 @@ function Gallery() {
   const ads = GALLERY.find((g) => g.id === "ads")!.items;
   // one close-up, one scene, in turn
   const mixed: RingItem[] = [];
-  for (let i = 0; i < Math.max(ads.length, SCENERY.length); i++) {
-    if (ads[i]) mixed.push(ads[i]!);
-    if (SCENERY[i]) mixed.push(SCENERY[i]!);
-  }
+  const n = Math.min(ads.length, SCENERY.length); // equal counts, strictly alternating
+  for (let i = 0; i < n; i++) mixed.push(ads[i]!, SCENERY[i]!);
   return (
     <section id="gallery" aria-labelledby="gallery-h" className="overflow-hidden pb-20 pt-28 sm:pt-36">
       <div className="mx-auto max-w-[760px] px-4 text-center">
@@ -428,8 +426,8 @@ type RingItem = { src: string; look: string; wide?: boolean; pos?: string };
 function RingCard({ it, centre, total, offset, R, h }: { it: RingItem; centre: number; total: number; offset: MotionValue<number>; R: number; h: number }) {
   const w = it.wide ? h * 1.5 : h * (9 / 16);
   const t = useTransform(offset, (o) => ((((centre - o) % total) + total * 1.5) % total - total / 2) / R);
-  const x = useTransform(t, (v) => R * (v + 0.15 * v * v * v));
-  const scale = useTransform(t, (v) => 1 + 0.45 * v * v);
+  const x = useTransform(t, (v) => R * (v + 0.04 * v * v * v));
+  const scale = useTransform(t, (v) => 1 + 0.12 * v * v);
   const rotateY = useTransform(t, (v) => -Math.sign(v) * Math.min(10, Math.abs(v) * 9));
   const opacity = useTransform(t, (v) => (Math.abs(v) > 1.55 ? 0 : Math.abs(v) > 1.3 ? (1.55 - Math.abs(v)) / 0.25 : 1));
   const zIndex = useTransform(t, (v) => Math.round(Math.abs(v) * 100));
