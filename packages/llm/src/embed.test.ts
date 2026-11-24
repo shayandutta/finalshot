@@ -30,3 +30,11 @@ describe("embedTexts guards", () => {
     expect(api).not.toHaveBeenCalled();
   });
 });
+
+describe("judge thinking (cost)", () => {
+  it("E2 product reads run with minimal thinking, like the other judges", async () => {
+    const { isJudgePurpose } = await import("./gemini");
+    expect(isJudgePurpose("product_check")).toBe(true);
+    expect(isJudgePurpose("shotlist")).toBe(false);
+  });
+});

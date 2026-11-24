@@ -208,7 +208,7 @@ export function vertexFromEnv(env: Record<string, string | undefined> = process.
 /** Judge calls (keyframe / count / clip / reference checks all go out as "continuity"; face and reference-image checks):
  * yes/no verdicts on images, where thinking tokens are billed as output and add cost, not accuracy (Shayan 2026-11-23).
  * Planner purposes (shotlist, story, script, concepts, fixplan, ...) keep the model's default thinking. */
-export const JUDGE_PURPOSES: ReadonlySet<string> = new Set(["continuity", "face_check", "reference"]);
+export const JUDGE_PURPOSES: ReadonlySet<string> = new Set(["continuity", "face_check", "reference", "product_check"]); // product_check: E2, ~1k thinking tokens per read without it (ledger 2026-11-24)
 export const isJudgePurpose = (purpose: string) => JUDGE_PURPOSES.has(purpose);
 
 /** The least thinking each model allows (@google/genai ThinkingConfig: "thinkingBudget 0 is DISABLED"; ranges are model
