@@ -3,7 +3,7 @@ import { motion, useReducedMotion, useTransform, type MotionValue } from "motion
 import { useId } from "react";
 
 /**
- * The onlytake mark: eight petals around a hollow centre. The five upper petals are long (the rays of the old eye),
+ * The finalshot mark: eight petals around a hollow centre. The five upper petals are long (the rays of the old eye),
  * the three lower ones shorter (where its lid and pupil were), so it still reads as an eye at sunrise.
  * Each petal is narrow at the centre and round at its tip.
  */
@@ -97,7 +97,7 @@ export function BurstLockup({ className = "" }: { className?: string }) {
   return (
     <span className={`inline-flex items-center gap-2.5 ${className}`}>
       <Burst className="h-8 w-8 shrink-0" />
-      <span className="font-[family-name:var(--display)] text-[25px] font-medium leading-none tracking-[-0.02em]">onlytake</span>
+      <span className="font-[family-name:var(--display)] text-[25px] font-medium leading-none tracking-[-0.02em]">finalshot</span>
     </span>
   );
 }

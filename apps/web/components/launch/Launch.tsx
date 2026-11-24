@@ -53,7 +53,7 @@ function Nav() {
   return (
     <nav aria-label="Main" className={`fixed inset-x-0 top-0 z-50 transition-[background,box-shadow] duration-300 ${scrolled ? "bg-white/80 shadow-[0_1px_0_#ECE7E0] backdrop-blur-xl" : ""}`}>
       <div className="mx-auto flex h-[72px] max-w-[1280px] items-center justify-between px-4 sm:px-8">
-        <a href="#top" aria-label="onlytake, back to top" className="rounded-md"><BurstLockup /></a>
+        <a href="#top" aria-label="finalshot, back to top" className="rounded-md"><BurstLockup /></a>
         <div className="flex items-center gap-1 sm:gap-2">
           {[["#making", "How it works"], ["#brands", "For brands"]].map(([h, l]) => (
             <a key={h} href={h} className="hidden rounded-full px-4 py-2 text-[16px] text-[#57534E] hover:text-[#141210] md:inline-block">{l}</a>
@@ -114,7 +114,7 @@ function Hero() {
           <span>Film it.</span>
         </h1>
         <p className="mx-auto mt-9 max-w-[34em] text-[clamp(18px,1.6vw,22px)] leading-[1.5] text-[#57534E]">
-          onlytake turns a few written lines into a finished film. It plans every shot, keeps your people looking the same, and checks each frame before you see it.
+          finalshot turns a few written lines into a finished film. It plans every shot, keeps your people looking the same, and checks each frame before you see it.
         </p>
         <div className="mx-auto mt-10 max-w-[620px]">
           <Waitlist tone="light" />
@@ -179,7 +179,7 @@ function ShotGrid() {
           </motion.figure>
         ))}
       </div>
-      <p className="mt-4 text-center text-[14px] text-[#57534E]">Shots made with onlytake, each from a few written lines.</p>
+      <p className="mt-4 text-center text-[14px] text-[#57534E]">Shots made with finalshot, each from a few written lines.</p>
     </div>
   );
 }
@@ -209,7 +209,7 @@ function Waitlist({ tone }: { tone: "light" | "dark" }) {
       setError(res.status === 429 ? (body?.message ?? "Too many sign-ups. Try again in a few minutes.") : body?.issues?.[0]?.message === "enter a valid email" ? "Enter a valid email address." : "Couldn't save your email. Try again.");
       setState("error");
     } catch {
-      setError("Couldn't reach onlytake. Check your connection and try again.");
+      setError("Couldn't reach finalshot. Check your connection and try again.");
       setState("error");
     }
   };
@@ -392,7 +392,7 @@ function Gallery() {
   return (
     <section id="gallery" aria-labelledby="gallery-h" className="overflow-hidden pb-20 pt-28 sm:pt-36">
       <div className="mx-auto max-w-[760px] px-4 text-center">
-        <h2 id="gallery-h" className={`${DISPLAY} text-[clamp(40px,5.5vw,80px)] font-semibold leading-[1] tracking-[-0.035em]`}>Made with onlytake</h2>
+        <h2 id="gallery-h" className={`${DISPLAY} text-[clamp(40px,5.5vw,80px)] font-semibold leading-[1] tracking-[-0.035em]`}>Made with finalshot</h2>
         <p className="mx-auto mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-[#57534E]">Social ad frames from our test shoots, all with the same product and the same face. Each one names the look it was made with. Drag to turn.</p>
       </div>
       <div className="mt-6"><Ring items={ads} /></div>
@@ -673,7 +673,7 @@ function Closing() {
         <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(20,10,4,0.62)_0%,rgba(20,10,4,0.25)_55%,rgba(20,10,4,0)_80%),linear-gradient(to_top,rgba(20,10,4,0.55),transparent_45%)]" />
         <div className="relative mx-auto flex min-h-[100svh] max-w-[1280px] flex-col justify-center px-4 pb-44 pt-28 sm:px-8 sm:pb-36">
           <h2 id="waitlist-h" className={`${DISPLAY} max-w-[11ch] text-[clamp(48px,7vw,112px)] font-semibold leading-[0.95] tracking-[-0.035em]`}>Your film starts with a sentence.</h2>
-          <p className="mt-6 max-w-[40ch] text-[19px] leading-[1.5] text-white/85">onlytake is in private beta. Leave your email and we'll invite you as places open up.</p>
+          <p className="mt-6 max-w-[40ch] text-[19px] leading-[1.5] text-white/85">finalshot is in private beta. Leave your email and we'll invite you as places open up.</p>
           <div className="mt-10 max-w-[560px]"><Waitlist tone="dark" /></div>
         </div>
         <div className="absolute inset-x-0 bottom-0">
@@ -683,7 +683,7 @@ function Closing() {
               <a href="#making" className="hover:text-white">How it works</a>
               <a href="#brands" className="hover:text-white">For brands</a>
             </nav>
-            <p>Films and ads made with onlytake are labelled as made with AI.</p>
+            <p>Films and ads made with finalshot are labelled as made with AI.</p>
           </div>
         </div>
       </section>

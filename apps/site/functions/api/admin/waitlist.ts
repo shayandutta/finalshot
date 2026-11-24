@@ -21,7 +21,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (url.searchParams.get("format") === "csv") {
     const body = ["email,role,note,signed_up_utc,invited_utc", ...results.map((r) => [r.email, r.role, r.note, r.created_at, r.invited_at].map(csvCell).join(","))].join("\n");
     const day = new Date().toISOString().slice(0, 10);
-    return new Response(body, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="onlytake-waitlist-${onlyNew ? "not-invited-" : ""}${day}.csv"`, "cache-control": "no-store" } });
+    return new Response(body, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="finalshot-waitlist-${onlyNew ? "not-invited-" : ""}${day}.csv"`, "cache-control": "no-store" } });
   }
   const byRole: Record<string, number> = {};
   const byDay: Record<string, number> = {};

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 /**
- * onlytake waitlist admin (/admin). Own login (email + password, stored hashed in D1; see functions/_auth.ts).
+ * finalshot waitlist admin (/admin). Own login (email + password, stored hashed in D1; see functions/_auth.ts).
  * Sign-ups per day, totals by role, a searchable table, CSV export, and an "invited" mark for sending invites.
  */
 interface Row { email: string; role: string; note: string; created_at: string; invited_at: string | null }
@@ -63,7 +63,7 @@ function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: () => v
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-[family-name:var(--display)] text-[40px] font-semibold leading-none tracking-[-0.03em]">Waitlist</h1>
-          <p className="mt-2 text-[15px] text-[#57534E]">Everyone who joined on onlytake, newest first.</p>
+          <p className="mt-2 text-[15px] text-[#57534E]">Everyone who joined on finalshot, newest first.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Account email={email} onSignedOut={onSignedOut} />
@@ -186,7 +186,7 @@ export default function AdminPage() {
   return (
     <main className="grid min-h-screen place-items-center bg-[#FBF9F6] px-4 text-[#141210]">
       <div className="w-full max-w-[400px] rounded-[24px] bg-white p-6 shadow-[0_18px_50px_-24px_rgba(60,30,0,0.3)] ring-1 ring-black/5">
-        <p className="font-[family-name:var(--display)] text-[26px] font-semibold tracking-[-0.02em]">onlytake admin</p>
+        <p className="font-[family-name:var(--display)] text-[26px] font-semibold tracking-[-0.02em]">finalshot admin</p>
         {auth.state === "loading" && <p className="mt-4 text-[15px] text-[#57534E]">Loading…</p>}
         {auth.state === "error" && <p role="alert" className="mt-4 text-[15px] text-[#B3372B]">{auth.message}</p>}
         {auth.state === "login" && <LoginForm onDone={() => void check()} />}
