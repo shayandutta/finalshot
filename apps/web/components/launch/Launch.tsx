@@ -389,11 +389,11 @@ function Lane({ shot, lane, stage, className = "" }: { shot: ThawShot; lane: num
 
 const SCENERY: RingItem[] = [
   // approver's picks from the image review (2026-11-25): ST13, ST14, ST15, ST18, ST24
-  { src: "/launch/scn-1.jpg", look: "Teal and orange, misty lake", wide: true },
-  { src: "/launch/scn-2.jpg", look: "Soft overcast morning", wide: true },
-  { src: "/launch/scn-3.jpg", look: "Blue hour by the truck", wide: true },
-  { src: "/launch/scn-4.jpg", look: "Sunrise over the lake", wide: true },
-  { src: "/launch/scn-5.jpg", look: "Lakeside dawn, full face detail", wide: true },
+  { src: "/launch/scn-1.jpg", look: "Teal and orange, misty lake", pos: "72% 50%" },
+  { src: "/launch/scn-2.jpg", look: "Soft overcast morning", pos: "30% 50%" },
+  { src: "/launch/scn-3.jpg", look: "Blue hour by the truck", pos: "55% 50%" },
+  { src: "/launch/scn-4.jpg", look: "Sunrise over the lake", pos: "76% 50%" },
+  { src: "/launch/scn-5.jpg", look: "Lakeside dawn, full face detail", pos: "35% 50%" },
 ];
 
 function Gallery() {
@@ -418,7 +418,7 @@ function Gallery() {
 /* ───────────────────────── Ring: prints on a curve that always face you ───────────────────────── */
 
 const GAP = 24;
-type RingItem = { src: string; look: string; wide?: boolean };
+type RingItem = { src: string; look: string; wide?: boolean; pos?: string };
 
 /**
  * One print on the curve. Prints sit on a track (each takes its own width plus a gap) that scrolls by `offset`.
@@ -438,7 +438,7 @@ function RingCard({ it, centre, total, offset, R, h }: { it: RingItem; centre: n
       className="absolute left-1/2 top-1/2 overflow-hidden rounded-[20px] bg-[#141210] shadow-[0_24px_50px_-24px_rgba(0,0,0,0.55)]"
       style={{ width: w, height: h, marginLeft: -w / 2, marginTop: -h / 2, x, scale, rotateY, opacity, zIndex }}
     >
-      <img src={it.src} alt={it.look} draggable={false} decoding="async" className="h-full w-full object-cover" />
+      <img src={it.src} alt={it.look} draggable={false} decoding="async" className="h-full w-full object-cover" style={{ objectPosition: it.pos ?? "50% 50%" }} />
       <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-10 text-[13px] leading-[1.3] text-white">{it.look}</figcaption>
     </motion.figure>
   );
