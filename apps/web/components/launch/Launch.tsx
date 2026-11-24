@@ -3,7 +3,6 @@
 import { AnimatePresence, motion, useAnimationFrame, useMotionValue, useMotionValueEvent, useReducedMotion, useScroll, useSpring, useTransform, useVelocity, type MotionValue } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Burst, BurstFill, BurstLockup } from "../brand/Burst";
-import { Dust } from "./Dust";
 import { GALLERY } from "./gallery";
 import { STAGES, THAW_SHOTS, type ThawShot } from "./thaw";
 
@@ -593,13 +592,13 @@ function ProductShoot() {
   );
 }
 
-/* ───────────────────────── Closing: the rider turns to dust (canvas; the Veo take was rejected 2026-11-24) ───────────────────────── */
+/* ───────────────────────── Closing: the rider turns to dust (Veo take B from 3.0 s, approver's pick) ───────────────────────── */
 
 function Closing() {
   return (
     <footer>
       <section id="waitlist" aria-labelledby="waitlist-h" className="relative min-h-[100svh] overflow-hidden bg-[#2a1a10] text-white">
-        <Dust className="absolute inset-0 h-full w-full" />
+        <Loop src="/launch/footer-dust.mp4" poster="/launch/footer-dust.jpg" className="absolute inset-0 h-full w-full object-cover" />
         <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(20,10,4,0.62)_0%,rgba(20,10,4,0.25)_55%,rgba(20,10,4,0)_80%),linear-gradient(to_top,rgba(20,10,4,0.55),transparent_45%)]" />
         <div className="relative mx-auto flex min-h-[100svh] max-w-[1280px] flex-col justify-center px-4 pb-44 pt-28 sm:px-8 sm:pb-36">
           <h2 id="waitlist-h" className={`${DISPLAY} max-w-[11ch] text-[clamp(48px,7vw,112px)] font-semibold leading-[0.95] tracking-[-0.035em]`}>Your film starts with a sentence.</h2>

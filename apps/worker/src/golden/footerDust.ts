@@ -10,6 +10,10 @@
  * yes): LAST = the empty-dune plate as Veo 3.1's last frame (the clip must end with nobody there), a locked-off camera
  * (a move fights the last frame), and wording that says the dust peels off gradually from the edges, nothing bursts,
  * nothing sinks or reappears.
+ *
+ * Take C (2026-11-24, $1.60, with that fix) was also REJECTED: a second rider appeared mid-clip. Two failures for the
+ * same effect: generation for this clip is STOPPED (approver, 2026-11-24). The footer uses take B trimmed to start at
+ * 3.0 s (after the head burst).
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { loadEnv } from "@frameloop/db";
