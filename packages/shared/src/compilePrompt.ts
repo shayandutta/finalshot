@@ -1,5 +1,5 @@
 import { filterTriggers, realisticPrompt } from "./realism";
-import { LOOK_PRESETS, type LookPreset } from "./shortPrompt";
+import { characterDetailLine, LOOK_PRESETS, type LookPreset } from "./shortPrompt";
 import { eraLine, extrasLine, extrasMotion, lifeLine, lifeMotion, surrealLine, surrealMotion } from "./world";
 import { cameraSplit, INTENSITY_WORDS, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, VEO_MOVE, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
 
@@ -293,6 +293,7 @@ export function compileGeminiKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtra
     ...(spec.lightChange ? [`By now: ${trim(spec.lightChange)}`] : []),
     ...(spec.negatives.includes("people") && !spec.people ? ["Nobody else is in the frame"] : []),
     ...(spec.negatives.length ? [`No ${listOr(spec.negatives.map((n) => n.trim().replace(/^(a|an|the|any)\s+/i, "")))} in the frame`] : []),
+    ...(spec.people > 0 ? [characterDetailLine(spec.size, spec.facing)] : []),
     LOOK_PRESETS[lookFor(spec)],
     "No text, captions or watermarks",
   ];

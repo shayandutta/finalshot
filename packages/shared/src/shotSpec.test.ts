@@ -181,6 +181,16 @@ describe("parity P1: the Gemini keyframe prompt", () => {
     expect(g).not.toMatch(/no beauty filter|not an illustration or a render/);
     expect(g.length).toBeLessThan(kfLen(spec));
   });
+  it("M1c: frames with people carry the character-detail line; wide framings add the small-in-frame clause", () => {
+    const toward = { ...spec, facing: "toward" as const };
+    expect(compileGeminiKeyframePrompt(toward)).toContain("Character detail: real skin with pores");
+    expect(compileGeminiKeyframePrompt({ ...toward, size: "wide" })).toContain("Faces stay sharp and fully detailed");
+    expect(compileGeminiKeyframePrompt({ ...toward, size: "close" })).not.toContain("Faces stay sharp");
+    expect(compileGeminiKeyframePrompt({ ...toward, people: 0 })).not.toContain("Character detail");
+    // the Lantern woman is seen from behind: no face words
+    expect(g).toContain("Character detail: individual strands of hair");
+    expect(g).not.toContain("catchlights");
+  });
   it("look preset follows the light", () => {
     expect(lookFor({ light: "street lamps at night", time: undefined } as never)).toBe("night-sodium");
     expect(lookFor({ light: "low sun at sunset" } as never)).toBe("golden-handheld");
