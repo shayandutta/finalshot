@@ -129,12 +129,13 @@ function Hero() {
 /* ───────────────────────── Hero shot grid: tiles spawn one after another and fill the block ───────────────────────── */
 
 const TILES: { src: string; poster: string; label: string; area: string; still?: boolean; pos?: string }[] = [
-  // tiles stay small enough that every source is sharp (clips are 720p); ad frames are tall stills shown whole
-  { src: "/launch/ad-7.jpg", poster: "/launch/ad-7.jpg", label: "Social ad", area: "aspect-[3/4] lg:aspect-auto lg:row-span-2", still: true },
-  { src: "/launch/desert-sh1.mp4", poster: "/launch/desert-sh1.jpg", label: "Desert Sunset", area: "col-span-2 aspect-video lg:aspect-auto lg:col-span-2" },
-  { src: "/launch/ad-3.jpg", poster: "/launch/ad-3.jpg", label: "Social ad, street", area: "aspect-[3/4] lg:aspect-auto lg:row-span-2", still: true },
-  { src: "/thaw/clip-1.mp4", poster: "/thaw/kf-1.jpg", label: "The boat", area: "aspect-[4/3] lg:aspect-auto", pos: "object-[72%_50%]" },
-  { src: "/thaw/clip-2.mp4", poster: "/thaw/kf-2.jpg", label: "The birch clearing", area: "aspect-[4/3] lg:aspect-auto" },
+  // the approver's picks from the review sheet (2026-11-24); 1280 px clips with a 4% edge crop
+  { src: "/launch/picks/U3.mp4", poster: "/launch/picks/U3.jpg", label: "The Red Umbrella", area: "col-span-2 aspect-video lg:aspect-auto lg:col-span-6" },
+  { src: "/launch/picks/T4.mp4", poster: "/launch/picks/T4.jpg", label: "The Thaw", area: "col-span-2 aspect-video lg:aspect-auto lg:col-span-6" },
+  { src: "/launch/picks/U5.mp4", poster: "/launch/picks/U5.jpg", label: "Petals in spring", area: "aspect-[4/3] lg:aspect-auto lg:col-span-3" },
+  { src: "/launch/picks/DS2.mp4", poster: "/launch/picks/DS2.jpg", label: "Desert Sunset", area: "aspect-[4/3] lg:aspect-auto lg:col-span-3" },
+  { src: "/launch/picks/R8.mp4", poster: "/launch/picks/R8.jpg", label: "Under the aurora", area: "aspect-[4/3] lg:aspect-auto lg:col-span-3" },
+  { src: "/launch/picks/T2.mp4", poster: "/launch/picks/T2.jpg", label: "Across the lake", area: "aspect-[4/3] lg:aspect-auto lg:col-span-3" },
 ];
 
 /**
@@ -156,7 +157,7 @@ function ShotGrid() {
   return (
     <div ref={ref} className="relative mx-auto mt-20 max-w-[1080px]">
       <div aria-hidden className="absolute -inset-x-10 -inset-y-8 rounded-[48px] bg-[radial-gradient(60%_60%_at_50%_50%,rgba(255,138,31,0.16),transparent_70%)] blur-2xl" />
-      <div className="relative grid grid-cols-2 gap-2.5 sm:gap-3 lg:h-[min(480px,38vw)] lg:grid-cols-4 lg:grid-rows-2">
+      <div className="relative grid grid-cols-2 gap-2.5 sm:gap-3 lg:h-[min(520px,42vw)] lg:grid-cols-12 lg:grid-rows-2">
         {TILES.map((t, i) => (
           <motion.figure
             key={t.src}
@@ -470,6 +471,44 @@ function Ring({ items }: { items: { src: string; look: string }[] }) {
 
 /* ───────────────────────── Product shoot ───────────────────────── */
 
+/** A fanned deck of frames: the front one is fully visible; click any card to bring it forward; it shuffles every 3 s. */
+function Fan({ srcs }: { srcs: string[] }) {
+  const reduced = useReducedMotion();
+  const [front, setFront] = useState(0);
+  const [hover, setHover] = useState(false);
+  useEffect(() => {
+    if (reduced || hover) return;
+    const t = setInterval(() => setFront((f) => (f + 1) % srcs.length), 3000);
+    return () => clearInterval(t);
+  }, [reduced, hover, srcs.length]);
+  const n = srcs.length;
+  return (
+    <div className="relative h-full" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      {srcs.map((src, i) => {
+        const rel = (i - front + n) % n; // 0 = front
+        const side = rel === 0 ? 0 : rel % 2 ? 1 : -1;
+        const depth = Math.ceil(rel / 2);
+        return (
+          <motion.button
+            key={src}
+            type="button"
+            onClick={() => setFront(i)}
+            aria-label={rel === 0 ? "Front frame" : "Bring this frame to the front"}
+            className="absolute left-1/2 top-1/2 h-[84%] overflow-hidden rounded-xl shadow-lg ring-2 ring-white"
+            style={{ aspectRatio: "9 / 16", zIndex: 10 - rel }}
+            animate={{ x: `calc(-50% + ${side * depth * 24}%)`, y: "-50%", rotate: side * depth * 7, scale: 1 - depth * 0.06 }}
+            transition={{ type: "spring", stiffness: 260, damping: 26 }}
+          >
+            <img src={src} alt="" draggable={false} className="h-full w-full object-cover" />
+          </motion.button>
+        );
+      })}
+    </div>
+  );
+}
+
+
+
 /**
  * A note that floats in over a picture, stays ~2 s and fades, every `every` seconds while the picture is in view,
  * so it never sits on the details for long. Reduced motion: not shown (the text under the picture says the same).
@@ -509,6 +548,37 @@ const PROMPT: { t: string; chip?: "actor" | "product" }[] = [
   { t: " at her kitchen counter and takes a first sip. End on the can. Call to action: Try it today." },
 ];
 
+/** The library the prompt reads from: what each @handle is, sliding in one card at a time. */
+function LibraryPanel() {
+  const reduced = useReducedMotion();
+  const items = [
+    { handle: "@ava", kind: "Actor", src: "/launch/ad-7.jpg", pos: "50% 22%", note: "Consent confirmed", tone: "bg-[#FFEBD6] text-[#9A3412]" },
+    { handle: "@northfield", kind: "Product", src: "/launch/product.jpg", pos: "50% 50%", note: "Label: NORTHFIELD COLD BREW OAT LATTE", tone: "bg-[#E7F0E9] text-[#1F5131]" },
+    { handle: "@kitchen", kind: "Place", src: "/launch/ad-6.jpg", pos: "15% 30%", note: "Every shot is set here", tone: "bg-[#F4F1EC] text-[#57534E]" },
+  ];
+  return (
+    <div className="flex h-full flex-col rounded-[24px] bg-white p-4 shadow-[0_18px_50px_-24px_rgba(60,30,0,0.3)] ring-1 ring-black/5 sm:p-5">
+      <p className="px-1 pb-3 text-[14px] text-[#57534E]">Your library</p>
+      <ul className="flex flex-1 flex-col gap-2.5">
+        {items.map((it, i) => (
+          <motion.li key={it.handle}
+            initial={reduced ? false : { opacity: 0, x: 40 }}
+            whileInView={{ opacity: 1, x: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ type: "spring", stiffness: 220, damping: 24, delay: i * 0.15 }}
+            className="flex flex-1 items-center gap-4 rounded-2xl bg-[#FBF9F6] p-2.5 pr-4 ring-1 ring-[#ECE7E0]">
+            <img src={it.src} alt="" className="h-20 w-20 shrink-0 rounded-xl object-cover" style={{ objectPosition: it.pos }} />
+            <div className="min-w-0">
+              <p className="flex items-center gap-2"><span className={`rounded-md px-1.5 text-[15px] font-medium ${it.tone}`}>{it.handle}</span><span className="text-[13px] text-[#57534E]">{it.kind}</span></p>
+              <p className="mt-1 truncate text-[13px] text-[#57534E]">{it.note}</p>
+            </div>
+          </motion.li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function ProductShoot() {
   const steps = [
     {
@@ -527,14 +597,11 @@ function ProductShoot() {
       ),
     },
     {
+      bare: true,
       title: "Shots with your product",
       body: "Real-looking people, your product in use, in the look you pick.",
       visual: (
-        <div className="relative h-full bg-[#FBF5EE]">
-          {["/launch/ad-3.jpg", "/launch/ad-7.jpg", "/launch/ad-2.jpg"].map((s, i) => (
-            <img key={s} src={s} alt="" className="absolute top-1/2 h-[86%] w-auto rounded-xl shadow-lg ring-2 ring-white" style={{ left: `${14 + i * 22}%`, transform: `translateY(-50%) rotate(${(i - 1) * 7}deg)`, zIndex: i === 1 ? 2 : 1 }} />
-          ))}
-        </div>
+        <Fan srcs={["/launch/ad-3.jpg", "/launch/ad-7.jpg", "/launch/ad-2.jpg"]} />
       ),
     },
     {
@@ -542,7 +609,7 @@ function ProductShoot() {
       body: "A label that's covered or misspelled is caught, and the frame is redrawn.",
       visual: (
         <div className="relative h-full bg-[#141210]">
-          <img src="/launch/ad-caught.jpg" alt="A frame where her fingers cover part of the NORTHFIELD label" className="mx-auto h-full w-auto object-cover" />
+          <img src="/launch/ad-caught.jpg" alt="A frame where her fingers cover part of the NORTHFIELD label" className="h-full w-full object-cover" />
           <Blink className="absolute left-1/2 top-3 -translate-x-1/2">
             <span className="whitespace-nowrap rounded-full bg-white px-3 py-1.5 text-[13px] shadow-lg"><span className="font-semibold text-[#B3372B]">Caught:</span> label covered. Redrawn.</span>
           </Blink>
@@ -563,25 +630,30 @@ function ProductShoot() {
   return (
     <section id="brands" aria-labelledby="brands-h" className="bg-[#FBF9F6]">
       <div className="mx-auto max-w-[1280px] px-4 py-28 sm:px-8 sm:py-36">
-        <h2 id="brands-h" className={`${DISPLAY} max-w-[18ch] text-[clamp(40px,5vw,72px)] font-semibold leading-[1] tracking-[-0.035em]`}>A product shoot, start to finish</h2>
-        <p className="mt-4 max-w-[52ch] text-[18px] leading-[1.5] text-[#57534E]">Save your people, products and logo once in your library, then type @ to use them. Real people need their consent, which you confirm when you add them.</p>
+        <div className="grid items-stretch gap-12 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-16">
+          <div>
+          <h2 id="brands-h" className={`${DISPLAY} max-w-[18ch] text-[clamp(40px,5vw,72px)] font-semibold leading-[1] tracking-[-0.035em]`}>A product shoot, start to finish</h2>
+          <p className="mt-4 max-w-[52ch] text-[18px] leading-[1.5] text-[#57534E]">Save your people, products and logo once in your library, then type @ to use them. Real people need their consent, which you confirm when you add them.</p>
 
-        <div className="mt-10 max-w-[820px] rounded-[24px] bg-white p-5 shadow-[0_18px_50px_-24px_rgba(60,30,0,0.3)] ring-1 ring-black/5 sm:p-6">
-          <p className="text-[18px] leading-[1.7] sm:text-[21px]">
-            {PROMPT.map((p, i) => p.chip
-              ? <span key={i} className={`mx-0.5 inline-block rounded-md px-1.5 font-medium leading-[1.35] ${p.chip === "actor" ? "bg-[#FFEBD6] text-[#9A3412]" : "bg-[#E7F0E9] text-[#1F5131]"}`}>{p.t}</span>
-              : <span key={i}>{p.t}</span>)}
-          </p>
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#ECE7E0] pt-4 text-[14px] text-[#57534E]">
-            <span>Ad, phone look, 9:16, 15 seconds</span>
-            <span className="rounded-full bg-[#141210] px-4 py-2 text-white">Make the ad</span>
+          <div className="mt-10 max-w-[820px] rounded-[24px] bg-white p-5 shadow-[0_18px_50px_-24px_rgba(60,30,0,0.3)] ring-1 ring-black/5 sm:p-6">
+            <p className="text-[18px] leading-[1.7] sm:text-[21px]">
+              {PROMPT.map((p, i) => p.chip
+                ? <span key={i} className={`mx-0.5 inline-block rounded-md px-1.5 font-medium leading-[1.35] ${p.chip === "actor" ? "bg-[#FFEBD6] text-[#9A3412]" : "bg-[#E7F0E9] text-[#1F5131]"}`}>{p.t}</span>
+                : <span key={i}>{p.t}</span>)}
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#ECE7E0] pt-4 text-[14px] text-[#57534E]">
+              <span>Ad, phone look, 9:16, 15 seconds</span>
+              <span className="rounded-full bg-[#141210] px-4 py-2 text-white">Make the ad</span>
+            </div>
           </div>
+          </div>
+          <LibraryPanel />
         </div>
 
         <ol className="-mx-4 mt-14 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-4 lg:mx-0 lg:grid lg:grid-cols-5 lg:overflow-visible lg:px-0">
           {steps.map((s, i) => (
             <li key={s.title} className="w-[76vw] max-w-[300px] shrink-0 snap-start lg:w-auto lg:max-w-none">
-              <div className="aspect-[4/5] overflow-hidden rounded-[20px] ring-1 ring-black/5">{s.visual}</div>
+              <div className={`aspect-[4/5] ${"bare" in s && s.bare ? "" : "overflow-hidden rounded-[20px] ring-1 ring-black/5"}`}>{s.visual}</div>
               <p className="mt-4 flex gap-2 text-[17px] font-semibold tracking-[-0.01em]"><span className="tabular-nums text-[#C2410C]">{i + 1}</span>{s.title}</p>
               <p className="mt-1.5 text-[15px] leading-[1.5] text-[#57534E]">{s.body}</p>
             </li>
