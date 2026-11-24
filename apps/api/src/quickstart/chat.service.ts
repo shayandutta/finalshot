@@ -5,7 +5,7 @@ import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
   durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, checkEmptyPublicPlaces, checkSurreal, checkPlaceFingerprints, pastPlaceNotes, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
-  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptModeWaivers, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat } from "@frameloop/shared";
+  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptModeWaivers, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat, bindByName, mentionNote, mentionRole, parseMentions, resolveMentions, type LibraryKind, type MentionedItem } from "@frameloop/shared";
 import { conceptsOn, developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
@@ -341,6 +341,9 @@ export class QuickstartChatService implements OnModuleDestroy {
   private async plan(sessionId: string, text: string, attachmentIds: string[]) {
     const s = await this.prisma.db.quickstartSession.findUniqueOrThrow({ where: { id: sessionId } });
     const projectId = s.projectId;
+    // E1: "@maya drinks @northfield": the user's library items, bound by role and name; the planner reads names
+    const mentioned = await this.mentionedItems(projectId, text);
+    text = resolveMentions(text, mentioned);
     const messages = s.messages as unknown as ChatMessage[];
     const previous = s.plan ? (s.plan as unknown) : undefined; // may predate locked appearances; the planner adds them
     // steps that won't run are left out (no reference video; a follow-up has no story step)
@@ -404,7 +407,8 @@ export class QuickstartChatService implements OnModuleDestroy {
       }
       await step("read", async () => ({ value: null, note: `${words(text)} words` }));
       const references = await step("understand", async () => {
-        const refs = await this.classifyReferences(projectId, attachmentIds, text);
+        const fromLibrary = new Set(mentioned.map((m) => m.assetId));
+        const refs = [...mentionRefs(mentioned), ...(await this.classifyReferences(projectId, attachmentIds.filter((id) => !fromLibrary.has(id)), text))];
         return { value: refs, note: previous ? "revising the current plan" : refs.length ? refs.map((r) => `reference: ${r.role}`).join(", ") : undefined };
       });
       // R7: live shots at the video model's native clip length (5 s on Wan 2.2)
@@ -425,7 +429,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       const shotRange = scenes.length && !structure ? scriptShotRange(scenes) : structure
         ? (() => { const n = structureShotCount(structure.shots.length, s.durationSec, clipSec ?? 5); return { min: n, max: n }; })()
         : calmRange(shotCountRange(s.durationSec, clipSec), style, s.durationSec, clipSec);
-      const refNotes = references.map((r) => r.role === "location" ? `The user's photo of the PLACE (it becomes the location; set the film in it${r.interior === false ? ", outdoors" : ""}): ${r.description}`
+      const refNotes = references.map((r: PlanRef) => r.item ? mentionNote(r.item) : r.role === "location" ? `The user's photo of the PLACE (it becomes the location; set the film in it${r.interior === false ? ", outdoors" : ""}): ${r.description}`
         : r.role === "style" ? `The user's photo for the COLOURS, LIGHT AND MOOD only: ${r.description}`
         : `The user's photo of a ${r.role === "character" ? "PERSON (their look becomes a character's appearance)" : "SUBJECT (an animal or object to appear in the film)"}: ${r.description}`);
       if (video && refVideo) refNotes.push(referenceVideoBrief(video, refVideo.role));
@@ -548,6 +552,17 @@ export class QuickstartChatService implements OnModuleDestroy {
    * identity, or the colour/mood. The photo itself is then fed to the image model in that role;
    * the description only helps the planner write the shots.
    */
+  /** E1: the library items a text mentions (@handle), the project owner's only, with ready photos. */
+  private async mentionedItems(projectId: string, text: string): Promise<MentionedLibraryItem[]> {
+    const handles = parseMentions(text);
+    if (!handles.length) return [];
+    const project = await this.prisma.db.project.findUnique({ where: { id: projectId }, select: { userId: true } });
+    if (!project) return [];
+    const items = await this.prisma.db.libraryItem.findMany({ where: { userId: project.userId, handle: { in: handles } } });
+    const assets = new Map((await this.prisma.db.userAsset.findMany({ where: { userId: project.userId, id: { in: items.map((i) => i.assetId) }, status: "ready" } })).map((a) => [a.id, a]));
+    return items.filter((i) => assets.has(i.assetId)).map((i) => ({ handle: i.handle, kind: i.kind as LibraryKind, name: i.name, description: i.description, labelText: i.labelText, assetId: i.assetId, assetKey: assets.get(i.assetId)!.storageKey }));
+  }
+
   private async classifyReferences(projectId: string, ids: string[], idea: string): Promise<{ assetId: string; assetKey: string; role: "location" | "character" | "subject" | "style"; interior?: boolean; people?: number; description: string }[]> {
     if (!ids.length) return [];
     const assets = await this.prisma.db.userAsset.findMany({ where: { id: { in: ids }, status: "ready" } });
@@ -623,10 +638,28 @@ export function outputLimits(videoModelId: string): OutputLimits {
   };
 }
 
-/** The user's photos, by role, onto the plan (targets: the first location / character / subject). */
-function attachReferences(plan: ShotList, refs: { assetId: string; assetKey: string; role: "location" | "character" | "subject" | "style"; interior?: boolean; people?: number; description: string }[]): ShotList {
-  const target = (role: string) => role === "location" ? plan.locations[0]?.id : role === "character" ? plan.characters[0]?.id : role === "subject" ? plan.subjects[0]?.id : undefined;
-  const references = refs.map((r) => ({ assetId: r.assetId, assetKey: r.assetKey, role: r.role, description: r.description, ...(r.people ? { people: r.people } : {}), ...(target(r.role) ? { targetId: target(r.role) } : {}) }));
+type MentionedLibraryItem = MentionedItem & { assetId: string; assetKey: string };
+type PlanRef = { assetId: string; assetKey: string; role: "location" | "character" | "subject" | "style"; interior?: boolean; people?: number; description: string; item?: MentionedItem };
+
+/** E1: mentioned library items as references with known roles (no classifier call). */
+export function mentionRefs(items: MentionedLibraryItem[]): PlanRef[] {
+  return items.map((i) => ({ assetId: i.assetId, assetKey: i.assetKey, role: mentionRole(i.kind), description: i.description || i.name, item: i }));
+}
+
+/**
+ * The user's photos, by role, onto the plan. A mentioned library item binds to the character / subject with its name
+ * (E1); an unnamed photo takes the first one not yet taken (before E1: always the first).
+ */
+export function attachReferences(plan: ShotList, refs: PlanRef[]): ShotList {
+  const taken = new Set<string>();
+  const target = (r: PlanRef) => {
+    const id = r.role === "location" ? plan.locations[0]?.id : r.role === "character" ? bindByName(r.item?.name, plan.characters, taken) : r.role === "subject" ? bindByName(r.item?.name, plan.subjects, taken) : undefined;
+    if (id && (r.role === "character" || r.role === "subject")) taken.add(id);
+    return id;
+  };
+  // named references bind first, so an unnamed photo never takes a named item's character
+  const ordered = [...refs.filter((r) => r.item), ...refs.filter((r) => !r.item)];
+  const references = ordered.map((r) => { const t = target(r); return { assetId: r.assetId, assetKey: r.assetKey, role: r.role, description: r.description.slice(0, 400), ...(r.people ? { people: r.people } : {}), ...(t ? { targetId: t } : {}), ...(r.item ? { name: r.item.name, handle: r.item.handle, ...(r.item.labelText ? { labelText: r.item.labelText } : {}) } : {}) }; });
   const plate = refs.find((r) => r.role === "location" && r.interior !== undefined);
   const locations = plate && plan.locations[0] ? [{ ...plan.locations[0], interior: plate.interior }, ...plan.locations.slice(1)] : plan.locations;
   return { ...plan, references, locations };

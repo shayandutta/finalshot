@@ -99,7 +99,8 @@ function identityItems(list: ShotList) {
   return [
     ...list.characters.filter((c) => ids.has(c.id)).map((c) => ({ id: c.id, name: c.name, params: { description: characterDescription(c), style: "", kind: "person" as const, ...(ref(c.id) ? { referenceAssetKey: ref(c.id)!.assetKey } : {}) } })),
     ...list.characters.filter((c) => ids.has(c.id)).flatMap((c) => views(c.id).map((v) => ({ id: `${c.id}:${v}`, name: `${c.name} (${v})`, front: c.id, params: { description: characterDescription(c), style: "", kind: "person" as const, view: v } }))),
-    ...list.subjects.filter((x) => ids.has(x.id)).map((x) => ({ id: x.id, name: x.name, params: { description: `${x.name}: ${x.description}`, style: "", kind: x.kind, ...(ref(x.id) ? { referenceAssetKey: ref(x.id)!.assetKey } : {}) } })),
+    // E1/E2: a mentioned product's printed label rides on its reference node (the gate reads every frame against it)
+    ...list.subjects.filter((x) => ids.has(x.id)).map((x) => { const r = ref(x.id); return { id: x.id, name: x.name, params: { description: `${x.name}: ${x.description}`, style: "", kind: r?.labelText ? ("product" as const) : x.kind, ...(r ? { referenceAssetKey: r.assetKey } : {}), ...(r?.labelText ? { labelText: r.labelText } : {}) } }; }),
   ];
 }
 

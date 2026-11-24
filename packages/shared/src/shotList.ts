@@ -209,7 +209,9 @@ export const ShotListSchema = z.object({
     assetId: z.string(), assetKey: z.string(), role: z.enum(["location", "character", "subject", "style"]),
     targetId: z.string().optional(), description: z.string().max(400).optional(),
     people: z.number().int().min(0).max(20).optional(), // people already in the photo
-  })).max(4).default([]),
+    // E1 @mentions: the library item's name (binding is by name) and a product's printed label (E2 checks it)
+    name: z.string().max(60).optional(), handle: z.string().max(32).optional(), labelText: z.string().max(300).optional(),
+  })).max(8).default([]), // E1: actor + product + place + look per film, several actors
   shots: z.array(ShotSchema).min(1).max(20), // MAX_SHOTS
   // Part B: 2 = this plan's prompts are compiled from shot specs (set by code; older plans keep their prompts)
   specVersion: z.literal(2).optional(),

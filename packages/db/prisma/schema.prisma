@@ -508,3 +508,21 @@ model CraftRule {
 
   @@index([userId, kind, status])
 }
+
+/// E1 library: a user's saved actor (a real person, consent recorded on the asset), product, place or look, reused
+/// across films with @handle in the prompt. Tenant-scoped; the photo is a UserAsset.
+model LibraryItem {
+  id          String   @id @default(cuid())
+  userId      String
+  kind        String // actor | product | location | style
+  handle      String // @handle, unique per user
+  name        String
+  description String   @default("")
+  labelText   String? // products: the exact printed label
+  assetId     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, handle])
+  @@index([userId, kind])
+}
