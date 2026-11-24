@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { embedCostUsd, embedTexts, normalise, type EmbedFn } from "./embed";
 
 describe("embedTexts", () => {
@@ -20,5 +20,13 @@ describe("embedTexts", () => {
   it("prices by chars/4 tokens", () => {
     expect(embedCostUsd(["x".repeat(4000)])).toBeCloseTo((1000 * 0.15) / 1e6, 9);
     expect(normalise([0, 0])).toEqual([0, 0]);
+  });
+});
+
+describe("embedTexts guards", () => {
+  it("refuses an empty text before any call (Vertex 400 'The text content is empty')", async () => {
+    const api = vi.fn();
+    await expect(embedTexts(api as never, ["close shot", "  "])).rejects.toThrow(/text 1 is empty/);
+    expect(api).not.toHaveBeenCalled();
   });
 });

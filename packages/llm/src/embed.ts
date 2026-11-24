@@ -25,6 +25,9 @@ export async function createEmbedApi(v: { project: string; location: string; api
 
 /** Embeds in batches (the API takes up to 250 texts per call; we send 100). Unit-normalised vectors. */
 export async function embedTexts(api: EmbedFn, texts: readonly string[], opts: { ledger?: string; purpose?: string; taskType?: string } = {}): Promise<number[][]> {
+  // Vertex rejects the whole batch on one empty text ("The text content is empty"): refuse before paying
+  const empty = texts.findIndex((t) => !t.trim());
+  if (empty >= 0) throw new Error(`embedTexts: text ${empty} is empty`);
   const out: number[][] = [];
   for (let i = 0; i < texts.length; i += 100) {
     const batch = texts.slice(i, i + 100);
