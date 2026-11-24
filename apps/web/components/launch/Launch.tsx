@@ -132,10 +132,9 @@ const TILES: { src: string; poster: string; label: string; area: string; still?:
   // the approver's picks from the review sheet (2026-11-24); 1280 px clips with a 4% edge crop
   { src: "/launch/picks/U3.mp4", poster: "/launch/picks/U3.jpg", label: "The Red Umbrella", area: "col-span-2 aspect-video lg:aspect-auto lg:col-span-6" },
   { src: "/launch/picks/T4.mp4", poster: "/launch/picks/T4.jpg", label: "The Thaw", area: "col-span-2 aspect-video lg:aspect-auto lg:col-span-6" },
-  { src: "/launch/picks/U5.mp4", poster: "/launch/picks/U5.jpg", label: "Petals in spring", area: "aspect-[4/3] lg:aspect-auto lg:col-span-3" },
-  { src: "/launch/picks/DS2.mp4", poster: "/launch/picks/DS2.jpg", label: "Desert Sunset", area: "aspect-[4/3] lg:aspect-auto lg:col-span-3" },
-  { src: "/launch/picks/R8.mp4", poster: "/launch/picks/R8.jpg", label: "Under the aurora", area: "aspect-[4/3] lg:aspect-auto lg:col-span-3" },
-  { src: "/launch/picks/T2.mp4", poster: "/launch/picks/T2.jpg", label: "Across the lake", area: "aspect-[4/3] lg:aspect-auto lg:col-span-3" },
+  { src: "/launch/picks/U5.mp4", poster: "/launch/picks/U5.jpg", label: "Petals in spring", area: "aspect-[4/3] lg:aspect-auto lg:col-span-4" },
+  { src: "/launch/picks/DS2.mp4", poster: "/launch/picks/DS2.jpg", label: "Desert Sunset", area: "aspect-[4/3] lg:aspect-auto lg:col-span-4" },
+  { src: "/launch/picks/R8.mp4", poster: "/launch/picks/R8.jpg", label: "Under the aurora", area: "col-span-2 aspect-video sm:col-span-1 sm:aspect-[4/3] lg:aspect-auto lg:col-span-4" },
 ];
 
 /**
