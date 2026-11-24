@@ -1,20 +1,20 @@
 /// <reference types="@cloudflare/workers-types" />
 /**
- * Admin waitlist API (behind Cloudflare Access, verified in code: see ../../_access.ts).
+ * Admin waitlist API (signed-in admin only: see ../../_auth.ts).
  *   GET                         -> { rows, total, byRole, byDay }
  *   GET ?format=csv[&only=new]  -> CSV download (only=new: not invited yet)
  *   POST { emails: [], invited: true|false } -> marks / unmarks as invited
  */
-import { accessEmail, type AccessEnv } from "../../_access";
+import { sameOrigin, sessionEmail, type AuthEnv } from "../../_auth";
 
-interface Env extends AccessEnv { DB: D1Database }
+type Env = AuthEnv;
 interface Row { email: string; role: string; note: string; created_at: string; invited_at: string | null }
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 const csvCell = (v: string | null) => { const s = v ?? ""; return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${s.replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"` : s; };
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  if (!(await accessEmail(request, env))) return json({ message: "Sign in through Cloudflare Access to see the waitlist." }, 401);
+  if (!(await sessionEmail(request, env))) return json({ message: "Sign in to see the waitlist." }, 401);
   const url = new URL(request.url);
   const onlyNew = url.searchParams.get("only") === "new";
   const { results } = await env.DB.prepare(`SELECT email, role, note, created_at, invited_at FROM waitlist ${onlyNew ? "WHERE invited_at IS NULL" : ""} ORDER BY created_at DESC`).all<Row>();
@@ -30,7 +30,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 };
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  if (!(await accessEmail(request, env))) return json({ message: "Sign in through Cloudflare Access." }, 401);
+  if (!sameOrigin(request)) return json({ message: "Not allowed." }, 403);
+  if (!(await sessionEmail(request, env))) return json({ message: "Sign in first." }, 401);
   const b = (await request.json().catch(() => null)) as { emails?: unknown; invited?: unknown } | null;
   const emails = Array.isArray(b?.emails) ? b!.emails.filter((e): e is string => typeof e === "string").slice(0, 5000) : [];
   if (!emails.length || typeof b?.invited !== "boolean") return json({ message: "Send emails[] and invited: true or false." }, 400);

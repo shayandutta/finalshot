@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 /**
- * onlytake waitlist admin (/admin). Cloudflare Access guards the page; the API checks the Access token again.
+ * onlytake waitlist admin (/admin). Own login (email + password, stored hashed in D1; see functions/_auth.ts).
  * Sign-ups per day, totals by role, a searchable table, CSV export, and an "invited" mark for sending invites.
  */
 interface Row { email: string; role: string; note: string; created_at: string; invited_at: string | null }
@@ -12,7 +12,7 @@ const API = "/api/admin/waitlist";
 const ROLE_LABEL: Record<string, string> = { brand: "Brand", creator: "Creator", filmmaker: "Filmmaker", other: "Not said" };
 const fmt = (iso: string) => new Date(`${iso.replace(" ", "T")}Z`).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-export default function Admin() {
+function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: () => void }) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
@@ -24,7 +24,7 @@ export default function Admin() {
     setError("");
     const r = await fetch(API, { cache: "no-store" }).catch(() => null);
     if (!r) { setError("Couldn't reach the server. Check your connection and reload."); return; }
-    if (r.status === 401) { setError("You're not signed in. Open this page through Cloudflare Access (reload, and sign in with your email code)."); return; }
+    if (r.status === 401) { onSignedOut(); return; }
     if (!r.ok) { setError(`The server answered ${r.status}. Reload to try again.`); return; }
     setData((await r.json()) as Data);
   };
@@ -65,7 +65,8 @@ export default function Admin() {
           <h1 className="font-[family-name:var(--display)] text-[40px] font-semibold leading-none tracking-[-0.03em]">Waitlist</h1>
           <p className="mt-2 text-[15px] text-[#57534E]">Everyone who joined on onlytake, newest first.</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Account email={email} onSignedOut={onSignedOut} />
           <a href={`${API}?format=csv&only=new`} className="rounded-full bg-[#FF8A1F] px-4 py-2 text-[15px] font-semibold">Download not invited (CSV)</a>
           <a href={`${API}?format=csv`} className="rounded-full bg-[#F4F1EC] px-4 py-2 text-[15px] ring-1 ring-[#ECE7E0]">Download all (CSV)</a>
         </div>
@@ -157,5 +158,114 @@ export default function Admin() {
       )}
       {!data && !error && <p className="mt-10 text-[15px] text-[#57534E]">Loading…</p>}
     </main>
+  );
+}
+
+/* ───────────── auth ───────────── */
+
+const AUTH = "/api/admin/auth";
+type AuthState = { state: "loading" } | { state: "setup" } | { state: "login" } | { state: "in"; email: string } | { state: "error"; message: string };
+
+async function post(body: Record<string, unknown>) {
+  const r = await fetch(AUTH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+  if (!r) return { ok: false, message: "Couldn't reach the server. Check your connection." };
+  const j = (await r.json().catch(() => ({}))) as { message?: string };
+  return { ok: r.ok, message: j.message ?? (r.ok ? "" : `The server answered ${r.status}.`) };
+}
+
+export default function AdminPage() {
+  const [auth, setAuth] = useState<AuthState>({ state: "loading" });
+  const check = async () => {
+    const r = await fetch(AUTH, { cache: "no-store" }).catch(() => null);
+    if (!r?.ok) { setAuth({ state: "error", message: "Couldn't reach the server. Reload to try again." }); return; }
+    setAuth((await r.json()) as AuthState);
+  };
+  useEffect(() => { void check(); }, []);
+
+  if (auth.state === "in") return <Dashboard email={auth.email} onSignedOut={() => void check()} />;
+  return (
+    <main className="grid min-h-screen place-items-center bg-[#FBF9F6] px-4 text-[#141210]">
+      <div className="w-full max-w-[400px] rounded-[24px] bg-white p-6 shadow-[0_18px_50px_-24px_rgba(60,30,0,0.3)] ring-1 ring-black/5">
+        <p className="font-[family-name:var(--display)] text-[26px] font-semibold tracking-[-0.02em]">onlytake admin</p>
+        {auth.state === "loading" && <p className="mt-4 text-[15px] text-[#57534E]">Loading…</p>}
+        {auth.state === "error" && <p role="alert" className="mt-4 text-[15px] text-[#B3372B]">{auth.message}</p>}
+        {auth.state === "login" && <LoginForm onDone={() => void check()} />}
+        {auth.state === "setup" && <SetupForm onDone={() => void check()} />}
+      </div>
+    </main>
+  );
+}
+
+const field = "mt-1 h-11 w-full rounded-xl bg-[#F4F1EC] px-3 text-[15px] ring-1 ring-[#ECE7E0] focus:outline-none focus:ring-2 focus:ring-[#C2410C]/40";
+
+function LoginForm({ onDone }: { onDone: () => void }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form className="mt-5 space-y-3" onSubmit={async (e) => { e.preventDefault(); setBusy(true); const r = await post({ action: "login", email, password }); setBusy(false); if (r.ok) onDone(); else setMsg(r.message); }}>
+      <label className="block text-[14px] text-[#57534E]">Email<input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className={field} /></label>
+      <label className="block text-[14px] text-[#57534E]">Password<input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className={field} /></label>
+      {msg && <p role="alert" className="text-[14px] text-[#B3372B]">{msg}</p>}
+      <button disabled={busy} className="h-11 w-full rounded-full bg-[#141210] text-[15px] text-white disabled:opacity-50">{busy ? "Signing in…" : "Sign in"}</button>
+    </form>
+  );
+}
+
+function SetupForm({ onDone }: { onDone: () => void }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [code, setCode] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form className="mt-2 space-y-3" onSubmit={async (e) => {
+      e.preventDefault();
+      if (password !== again) { setMsg("The two passwords don't match."); return; }
+      setBusy(true); const r = await post({ action: "setup", email, password, code }); setBusy(false);
+      if (r.ok) onDone(); else setMsg(r.message);
+    }}>
+      <p className="text-[15px] text-[#57534E]">Create the admin account. This works once; after that, the page only offers sign-in.</p>
+      <label className="block text-[14px] text-[#57534E]">Your email<input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className={field} /></label>
+      <label className="block text-[14px] text-[#57534E]">Password (12+ characters)<input type="password" autoComplete="new-password" required minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} className={field} /></label>
+      <label className="block text-[14px] text-[#57534E]">Password again<input type="password" autoComplete="new-password" required value={again} onChange={(e) => setAgain(e.target.value)} className={field} /></label>
+      <label className="block text-[14px] text-[#57534E]">Setup code<input type="password" autoComplete="off" required value={code} onChange={(e) => setCode(e.target.value)} className={field} /></label>
+      {msg && <p role="alert" className="text-[14px] text-[#B3372B]">{msg}</p>}
+      <button disabled={busy} className="h-11 w-full rounded-full bg-[#FF8A1F] text-[15px] font-semibold disabled:opacity-50">{busy ? "Creating…" : "Create admin account"}</button>
+    </form>
+  );
+}
+
+function Account({ email, onSignedOut }: { email: string; onSignedOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="relative">
+      <div className="flex items-center gap-2 text-[14px] text-[#57534E]">
+        <span className="hidden sm:inline">{email}</span>
+        <button onClick={() => { setOpen((o) => !o); setMsg(""); }} className="rounded-full px-3 py-2 ring-1 ring-[#ECE7E0] hover:bg-[#F4F1EC]">Change password</button>
+        <button onClick={async () => { await post({ action: "logout" }); onSignedOut(); }} className="rounded-full px-3 py-2 ring-1 ring-[#ECE7E0] hover:bg-[#F4F1EC]">Sign out</button>
+      </div>
+      {open && (
+        <form className="absolute right-0 top-12 z-10 w-[320px] space-y-3 rounded-2xl bg-white p-4 shadow-xl ring-1 ring-black/5" onSubmit={async (e) => {
+          e.preventDefault();
+          if (next !== again) { setMsg("The two new passwords don't match."); return; }
+          setBusy(true); const r = await post({ action: "password", current, next }); setBusy(false);
+          if (r.ok) { setMsg("Password changed. Other devices are signed out."); setCurrent(""); setNext(""); setAgain(""); } else setMsg(r.message);
+        }}>
+          <label className="block text-[14px] text-[#57534E]">Current password<input type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} className={field} /></label>
+          <label className="block text-[14px] text-[#57534E]">New password (12+ characters)<input type="password" autoComplete="new-password" required minLength={12} value={next} onChange={(e) => setNext(e.target.value)} className={field} /></label>
+          <label className="block text-[14px] text-[#57534E]">New password again<input type="password" autoComplete="new-password" required value={again} onChange={(e) => setAgain(e.target.value)} className={field} /></label>
+          {msg && <p role="status" className="text-[14px] text-[#57534E]">{msg}</p>}
+          <button disabled={busy} className="h-10 w-full rounded-full bg-[#141210] text-[14px] text-white disabled:opacity-50">{busy ? "Saving…" : "Change password"}</button>
+        </form>
+      )}
+    </div>
   );
 }
