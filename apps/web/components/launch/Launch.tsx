@@ -1,346 +1,151 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
-import Link from "next/link";
-import { useMotionValueEvent, useScroll } from "motion/react";
-import { useEffect, useRef, useState } from "react";
-import { Lockup } from "../brand/Brand";
+import { AnimatePresence, motion, useAnimationFrame, useMotionValue, useMotionValueEvent, useReducedMotion, useScroll, useSpring, useTransform, useVelocity } from "motion/react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Burst, BurstFill, BurstLockup } from "../brand/Burst";
+import { Dust } from "./Dust";
+import { GALLERY } from "./gallery";
 import { STAGES, THAW_SHOTS, type ThawShot } from "./thaw";
 
-/** prefers-reduced-motion, live */
-function useReducedMotion() {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const m = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const on = () => setReduced(m.matches);
-    on();
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  return reduced;
-}
+/*
+ * Light theme, orange on white. Contrast on white: ink #141210 (18:1), ink-2 #57534E (7.6:1), orange text #C2410C
+ * (5.2:1). Buttons: orange #FF8A1F with ink text (8:1); white on that orange fails, so it isn't used.
+ * Headlines and the wordmark: Outfit (var(--display)); body: Inter Tight.
+ */
+const EASE = [0.2, 0.7, 0.2, 1] as const;
+const DISPLAY = "font-[family-name:var(--display)]";
 
-/** A muted looping video that only plays while `active` (and never on reduced motion: the poster stays). */
+/** A muted looping video that plays only while `active` (reduced motion: the poster stays). */
 function Loop({ src, poster, active = true, className }: { src: string; poster?: string; active?: boolean; className?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
   const reduced = useReducedMotion();
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
-    if (active && !reduced) {
-      v.play().catch(() => undefined);
-    } else {
-      v.pause();
-    }
+    if (active && !reduced) v.play().catch(() => undefined);
+    else v.pause();
   }, [active, reduced]);
   return <video ref={ref} src={src} poster={poster} muted loop playsInline preload="metadata" className={className} aria-hidden />;
 }
 
 export function Launch() {
   return (
-    <main className="overflow-x-clip bg-kohl text-bone">
+    <main className="min-h-screen overflow-x-clip bg-white text-[#141210] [color-scheme:light]">
       <Nav />
       <Hero />
       <Making />
-      <Checks />
-      <Brands />
+      <Gallery />
+      <ProductShoot />
       <Closing />
     </main>
   );
 }
 
+/* ───────────────────────── Nav ───────────────────────── */
+
 function Nav() {
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
-    const on = () => setScrolled(window.scrollY > 40);
+    const on = () => setScrolled(window.scrollY > 24);
     on();
     window.addEventListener("scroll", on, { passive: true });
     return () => window.removeEventListener("scroll", on);
   }, []);
   return (
-    <nav aria-label="Main" className={`fixed inset-x-0 top-0 z-50 transition-colors duration-300 ${scrolled ? "bg-kohl/70 backdrop-blur-xl" : ""}`}>
-      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-4 sm:h-20 sm:px-[5vw]">
-        <a href="#top" aria-label="farsight, back to top" className="rounded-md"><Lockup /></a>
+    <nav aria-label="Main" className={`fixed inset-x-0 top-0 z-50 transition-[background,box-shadow] duration-300 ${scrolled ? "bg-white/80 shadow-[0_1px_0_#ECE7E0] backdrop-blur-xl" : ""}`}>
+      <div className="mx-auto flex h-[72px] max-w-[1280px] items-center justify-between px-4 sm:px-8">
+        <a href="#top" aria-label="farsight, back to top" className="rounded-md"><BurstLockup /></a>
         <div className="flex items-center gap-1 sm:gap-2">
-          <a href="#making" className="hidden rounded-full px-4 py-2 text-[15px] text-bone/80 hover:text-bone md:inline-block">How it works</a>
-          <a href="#brands" className="hidden rounded-full px-4 py-2 text-[15px] text-bone/80 hover:text-bone md:inline-block">For brands</a>
-          <a href="#waitlist" className="rounded-full bg-bone px-4 py-2 text-[15px] font-medium text-kohl transition-transform hover:-translate-y-px sm:px-5 sm:py-2.5">Join the waitlist</a>
+          {[["#making", "How it works"], ["#gallery", "Gallery"], ["#brands", "For brands"]].map(([h, l]) => (
+            <a key={h} href={h} className="hidden rounded-full px-4 py-2 text-[16px] text-[#57534E] hover:text-[#141210] md:inline-block">{l}</a>
+          ))}
+          <a href="#waitlist" className="rounded-full bg-[#141210] px-5 py-2.5 text-[15px] font-medium text-white ring-4 ring-[#F4F1EC] transition-transform hover:-translate-y-px">Join waitlist</a>
         </div>
       </div>
     </nav>
   );
 }
 
-function Hero() {
+/* ───────────────────────── Hero ───────────────────────── */
+
+/** Thin drafting lines around the headline's mark: cap and base lines across the page, the mark's edges, a measure. */
+function Guides() {
+  const l = "pointer-events-none absolute bg-[#141210]/[0.13]";
   return (
-    <header id="top" className="relative h-[100svh] min-h-[600px] overflow-hidden">
-      <Loop src="/thaw/film.mp4" poster="/thaw/poster.jpg" className="absolute inset-0 h-full w-full object-cover object-[72%_center] md:object-center" />
-      <div className="absolute inset-0 bg-[linear-gradient(to_top,#000_0%,rgb(0_0_0/0.55)_38%,rgb(0_0_0/0.05)_70%,rgb(0_0_0/0.35)_100%)]" />
-      <div className="relative mx-auto flex h-full max-w-[1440px] flex-col justify-end px-4 pb-10 sm:px-[5vw] sm:pb-16">
-        <h1 className="font-serif text-[clamp(56px,10.5vw,184px)] leading-[0.86] tracking-[-0.025em]">
-          <span className="block">Write the scene.</span>
-          <span className="block text-bone/55">Get the film.</span>
+    <span aria-hidden className="absolute inset-0 -z-10">
+      <span className={`${l} left-[-100vw] right-[-100vw] top-0 h-px`} />
+      <span className={`${l} bottom-0 left-[-100vw] right-[-100vw] h-px`} />
+      <span className={`${l} left-[-100vw] right-[-100vw] top-1/2 h-px opacity-60`} />
+      <span className={`${l} -bottom-[0.45em] -top-[0.45em] left-0 w-px`} />
+      <span className={`${l} -bottom-[0.45em] -top-[0.45em] right-0 w-px`} />
+      <span className="absolute -bottom-[0.34em] left-0 right-0 flex items-center">
+        <span className="h-[7px] w-px bg-[#C2410C]/60" />
+        <span className="h-px flex-1 bg-[#C2410C]/40" />
+        <span className="h-[7px] w-px bg-[#C2410C]/60" />
+      </span>
+    </span>
+  );
+}
+
+function Hero() {
+  const reduced = useReducedMotion();
+  return (
+    <header id="top" className="relative px-4 pb-24 pt-36 text-center sm:px-8 sm:pt-44">
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[560px] bg-[radial-gradient(45%_60%_at_50%_0%,rgba(255,170,80,0.26),rgba(255,170,80,0)_70%)]" />
+      <div className="relative mx-auto max-w-[1100px]">
+        <a href="#waitlist" className="inline-flex items-center gap-2.5 rounded-full bg-[#F4F1EC] py-1.5 pl-4 pr-1.5 text-[15px] ring-1 ring-[#ECE7E0] transition-colors hover:bg-[#EFEAE3]">
+          <span className="font-semibold">Now in private beta</span>
+          <span className="text-[#57534E]">Get an invite</span>
+          <span aria-hidden className="grid h-7 w-7 place-items-center rounded-full bg-white text-[13px] shadow-sm">↗</span>
+        </a>
+        <h1 className={`${DISPLAY} relative isolate mt-10 flex flex-wrap items-center justify-center gap-x-[0.24em] text-[clamp(52px,9vw,128px)] font-semibold leading-[0.95] tracking-[-0.035em]`}>
+          <span>Write it.</span>
+          <span className="relative inline-block h-[0.78em] w-[0.78em]">
+            <Guides />
+            <motion.span
+              aria-hidden
+              className="block h-full w-full"
+              initial={reduced ? false : { scale: 0.3, rotate: -90, opacity: 0 }}
+              animate={{ scale: 1, rotate: 0, opacity: 1 }}
+              transition={{ duration: 1.1, ease: EASE, delay: 0.15 }}
+            >
+              <Burst className="h-full w-full" />
+            </motion.span>
+          </span>
+          <span>Film it.</span>
         </h1>
-        <div className="mt-8 flex flex-col gap-8 sm:mt-10 md:flex-row md:items-end md:justify-between">
-          <p className="max-w-[34ch] text-[17px] leading-[1.5] text-bone/80 sm:text-[19px]">
-            farsight plans every shot, casts your people, draws and checks each frame, then films it and cuts it together.
-          </p>
-          <div className="flex flex-wrap items-center gap-3">
-            <a href="#waitlist" className="rounded-full bg-[image:var(--eye)] px-6 py-3.5 text-[16px] font-medium text-kohl transition-transform hover:-translate-y-px">Join the waitlist</a>
-            <a href="#making" className="rounded-full border border-line-strong px-6 py-3.5 text-[16px] text-bone backdrop-blur-md hover:bg-white/[0.06]">See how this film was made</a>
-          </div>
+        <p className="mx-auto mt-9 max-w-[34em] text-[clamp(18px,1.6vw,22px)] leading-[1.5] text-[#57534E]">
+          farsight turns a few written lines into a finished film. It plans every shot, keeps your people looking the same, and checks each frame before you see it.
+        </p>
+        <div className="mx-auto mt-10 max-w-[620px]">
+          <Waitlist tone="light" />
         </div>
-        <p className="mt-10 text-[13px] text-bone/55">The Thaw, three shots. Made with farsight from a written scene.</p>
       </div>
+
+      <figure className="relative mx-auto mt-20 max-w-[1120px]">
+        <div aria-hidden className="absolute -inset-x-10 -inset-y-8 rounded-[48px] bg-[radial-gradient(60%_60%_at_50%_50%,rgba(255,138,31,0.18),transparent_70%)] blur-2xl" />
+        <div className="relative overflow-hidden rounded-[28px] bg-[#141210] shadow-[0_40px_80px_-30px_rgba(60,30,0,0.45)] ring-1 ring-black/5">
+          <Loop src="/thaw/film.mp4" poster="/thaw/poster.jpg" className="block aspect-video w-full object-cover" />
+        </div>
+        <figcaption className="mt-4 text-[14px] text-[#57534E]">The Thaw, three shots. Written in a few lines, made with farsight.</figcaption>
+      </figure>
     </header>
   );
 }
 
-/* ───────────────────────── Making of: the pinned stage ───────────────────────── */
+/* ───────────────────────── Waitlist ───────────────────────── */
 
-function Making() {
-  const ref = useRef<HTMLElement>(null);
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end end"] });
-  const [stage, setStage] = useState(0);
-  const [progress, setProgress] = useState(0);
-  useMotionValueEvent(scrollYProgress, "change", (p) => {
-    setProgress(p);
-    setStage(Math.min(STAGES.length - 1, Math.max(0, Math.floor(p * STAGES.length))));
-  });
+type Role = "brand" | "creator" | "filmmaker" | "other";
+const ROLES: [Role, string][] = [["brand", "Brand"], ["creator", "Creator"], ["filmmaker", "Filmmaker"]];
 
-  return (
-    <section id="making" ref={ref} aria-label="How The Thaw was made" className="relative" style={{ height: `${STAGES.length * 100 + 40}svh` }}>
-      <div className="sticky top-0 flex h-[100svh] flex-col overflow-hidden pt-20 sm:pt-24">
-        <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-center gap-7 px-4 pb-6 sm:px-[5vw] lg:gap-9 lg:pb-10">
-          <div className="grid gap-3 lg:grid-cols-[1fr_minmax(0,56ch)] lg:items-end lg:gap-12">
-            <h2 className="font-serif text-[clamp(34px,4.2vw,68px)] leading-[0.95] tracking-[-0.015em]">How this film was made</h2>
-            {/* all five stacked in one cell: the box is always as tall as the longest, so the lanes below never move */}
-            <div className="grid" aria-live="polite">
-              {STAGES.map((s, i) => (
-                <p key={s.title} aria-hidden={i !== stage} className={`[grid-area:1/1] text-[15px] leading-[1.5] text-bone/75 transition-[opacity,transform] duration-500 lg:text-[16px] ${i === stage ? "opacity-100" : "invisible translate-y-1 opacity-0"}`}><span className="text-bone md:hidden">{s.title}. </span>{s.body}</p>
-              ))}
-            </div>
-          </div>
-          <Stepper stage={stage} progress={progress} />
-          <div className="grid w-full gap-4 lg:grid-cols-3 lg:gap-5">
-            {THAW_SHOTS.map((s, i) => <Lane key={s.n} shot={s} stage={stage} className={i > 0 ? "hidden lg:block" : ""} />)}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/** The five steps as a timeline; each segment fills while you scroll through it. */
-function Stepper({ stage, progress }: { stage: number; progress: number }) {
-  const n = STAGES.length;
-  return (
-    <ol className="grid grid-cols-5 gap-2 sm:gap-3">
-      {STAGES.map((s, i) => {
-        const fill = Math.min(1, Math.max(0, progress * n - i));
-        const on = i === stage;
-        return (
-          <li key={s.title} aria-current={on ? "step" : undefined}>
-            <div className="h-[3px] overflow-hidden rounded-full bg-line">
-              <div className={`h-full origin-left ${on ? "bg-[image:var(--eye)]" : "bg-bone/70"}`} style={{ transform: `scaleX(${fill})` }} />
-            </div>
-            <p className={`mt-3 flex gap-2 text-[13px] transition-colors duration-300 sm:text-[15px] ${on ? "text-bone" : "text-smoke"}`}>
-              <span className="tabular-nums">{i + 1}</span>
-              <span className="hidden md:inline">{s.title}</span>
-            </p>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-/** One shot's lane: the same 16:9 frame turns from words into a plan, references, a checked first frame and film. */
-function Lane({ shot, stage, className = "" }: { shot: ThawShot; stage: number; className?: string }) {
-  const layer = (i: number) => `absolute inset-0 transition-[opacity,filter,transform] duration-700 ease-[cubic-bezier(.2,.7,.2,1)] ${stage === i ? "opacity-100" : "pointer-events-none opacity-0"}`;
-  const caption = ["As written", `${shot.size}, ${shot.lens}`, `${shot.cast.map((c) => c.name).join(" and ")} at the ${shot.place.name.toLowerCase()}`, shot.action, `${shot.seconds} seconds`][stage];
-  return (
-    <figure className={className}>
-      <div className="mb-2.5 flex items-baseline justify-between text-[13px] text-smoke">
-        <span>Shot {shot.n}</span>
-        <span className="tabular-nums">{shot.seconds} s</span>
-      </div>
-      <div className="relative aspect-[4/3] max-h-[52svh] w-full overflow-hidden rounded-[14px] bg-ink ring-1 ring-line">
-        {/* 1 written */}
-        <div className={layer(0)}>
-          <div className="flex h-full flex-col justify-center p-[7%]">
-            <p className="text-[11px] tracking-[0.04em] text-smoke">{shot.slug}</p>
-            <p className="mt-2 font-serif text-[clamp(15px,1.35vw,21px)] leading-[1.3] text-bone/90">{shot.written}</p>
-          </div>
-        </div>
-        {/* 2 plan */}
-        <div className={layer(1)}>
-          <div className="flex h-full flex-col justify-between p-[7%]">
-            <p className="whitespace-nowrap font-serif text-[clamp(48px,5.4vw,92px)] leading-none tracking-[-0.02em]">{shot.lens}</p>
-            <dl className="grid gap-y-2 text-[clamp(13px,1vw,15px)]">
-              {[["Size", shot.size], ["Camera", shot.camera], ["Length", `${shot.seconds} s`]].map(([k, v]) => (
-                <div key={k} className="grid grid-cols-[72px_1fr] border-t border-line pt-2">
-                  <dt className="text-smoke">{k}</dt><dd className="text-bone">{v}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        </div>
-        {/* 3 cast and place */}
-        <div className={layer(2)}>
-          <img src={shot.place.src} alt="" className="h-full w-full object-cover" />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" />
-          <div className="absolute bottom-[6%] right-[5%] flex gap-2">
-            {shot.cast.map((c, i) => (
-              <div key={c.name} className="overflow-hidden rounded-lg bg-[#e9e8e4] ring-1 ring-white/30 transition-transform duration-700" style={{ transform: stage === 2 ? "none" : `translateY(${16 + i * 8}px)` }}>
-                <img src={c.src} alt={`${c.name}, cast sheet`} className="h-[clamp(90px,13vw,190px)] w-auto" />
-              </div>
-            ))}
-          </div>
-          <p className="absolute bottom-[7%] left-[5%] text-[13px] text-bone">{shot.place.name}</p>
-        </div>
-        {/* 4 first frame, checked: develops from a blurred, washed-out print */}
-        <div className={layer(3)} style={{ filter: stage === 3 ? "none" : "blur(14px) grayscale(1) brightness(1.4)", transform: stage === 3 ? "none" : "scale(1.04)" }}>
-          <img src={shot.keyframe} alt={`First frame of shot ${shot.n}`} className="h-full w-full object-cover" />
-          <ul className="absolute bottom-[6%] left-[5%] flex flex-wrap gap-1.5 text-[12px]">
-            {(shot.cast.length > 1 ? ["Same faces", "Same coat", "Right place"] : ["Same face", "Same coat", "Right place"]).map((c, i) => (
-              <li key={c} className="flex items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 text-bone backdrop-blur-md transition-opacity duration-500" style={{ opacity: stage === 3 ? 1 : 0, transitionDelay: stage === 3 ? `${500 + i * 180}ms` : "0ms" }}>
-                <svg aria-hidden width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 5.2 4 7.5 8.5 2.5" fill="none" stroke="var(--ok)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                {c}
-              </li>
-            ))}
-          </ul>
-        </div>
-        {/* 5 film */}
-        <div className={layer(4)}>
-          <Loop src={shot.clip} poster={shot.keyframe} active={stage === 4} className="h-full w-full object-cover" />
-        </div>
-      </div>
-      <figcaption className="mt-2.5 min-h-[2.6em] text-[14px] leading-[1.35] text-bone/75">{caption}</figcaption>
-    </figure>
-  );
-}
-
-/* ───────────────────────── Checks ───────────────────────── */
-
-function Checks() {
-  return (
-    <section aria-labelledby="checks-h" className="mx-auto max-w-[1440px] px-4 py-28 sm:px-[5vw] sm:py-40">
-      <div className="grid items-center gap-12 lg:grid-cols-[1.35fr_1fr] lg:gap-20">
-        <div className="relative">
-          <img src="/thaw/kf-1.jpg" alt="First frame of the boat shot: the young woman in the bow, the boatman rowing behind her" className="w-full rounded-[18px]" />
-          <div className="absolute -bottom-8 right-4 flex gap-2 sm:-bottom-10 sm:right-8">
-            {THAW_SHOTS[0]!.cast.map((c) => (
-              <figure key={c.name} className="overflow-hidden rounded-xl bg-[#e9e8e4] shadow-[0_20px_50px_-12px_rgb(0_0_0/0.8)] ring-1 ring-white/25">
-                <img src={c.src} alt={`${c.name}, cast sheet`} className="h-[110px] w-auto sm:h-[170px]" />
-                <figcaption className="bg-kohl px-2 py-1 text-[12px] text-smoke">{c.name}</figcaption>
-              </figure>
-            ))}
-          </div>
-        </div>
-        <div>
-          <h2 id="checks-h" className="font-serif text-[clamp(44px,5vw,80px)] leading-[0.95] tracking-[-0.02em]">Checked before you see it.</h2>
-          <p className="mt-6 max-w-[44ch] text-[17px] leading-[1.6] text-bone/75">
-            Every first frame is compared with its cast sheets and the shot plan. Wrong face, wrong coat, a missing person or the wrong place, and it's redrawn. You only review frames that already match.
-          </p>
-          <ul className="mt-8 space-y-3 text-[16px]">
-            {["The same face in every shot", "Wardrobe and props that stay put", "Product labels that read exactly what you typed", "Camera, lens and framing from the plan"].map((t) => (
-              <li key={t} className="flex items-start gap-3">
-                <svg aria-hidden width="18" height="18" viewBox="0 0 18 18" className="mt-[3px] shrink-0"><circle cx="9" cy="9" r="8.25" fill="none" stroke="var(--line-strong)" /><path d="M5.2 9.3 7.8 11.8 12.8 6.4" fill="none" stroke="var(--ok)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                <span className="text-bone/90">{t}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/* ───────────────────────── Brands: library + @mentions ───────────────────────── */
-
-const PROMPT: { t: string; chip?: "actor" | "product" | "logo" }[] = [
-  { t: "@maya", chip: "actor" },
-  { t: " cracks open a cold " },
-  { t: "@northfield", chip: "product" },
-  { t: " on a rooftop at golden hour. End on the can with " },
-  { t: "@northfield-logo", chip: "logo" },
-  { t: ". Call to action: Grab one today." },
-];
-
-function Brands() {
-  return (
-    <section id="brands" aria-labelledby="brands-h" className="border-t border-line">
-      <div className="mx-auto max-w-[1440px] px-4 py-28 sm:px-[5vw] sm:py-40">
-        <h2 id="brands-h" className="max-w-[16ch] font-serif text-[clamp(44px,6vw,104px)] leading-[0.92] tracking-[-0.02em]">Ads with your faces and your products.</h2>
-        <p className="mt-6 max-w-[52ch] text-[17px] leading-[1.6] text-bone/75">
-          Save your people, products, places and logo once. Type @ to put them in any ad. Real people need their consent, and you confirm it when you add them.
-        </p>
-
-        <div className="mt-14 max-w-[880px] rounded-[22px] border border-line bg-ink p-5 sm:p-7">
-          <p className="text-[19px] leading-[1.7] sm:text-[23px]">
-            {PROMPT.map((p, i) => p.chip
-              ? <span key={i} className={`mx-0.5 inline-block rounded-md px-1.5 leading-[1.35] ${p.chip === "actor" ? "bg-saffron/15 text-saffron" : p.chip === "product" ? "bg-rani/15 text-[#ff7a9a]" : "bg-white/10 text-bone"}`}>{p.t}</span>
-              : <span key={i} className="text-bone/90">{p.t}</span>)}
-          </p>
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 text-[14px] text-smoke">
-            <span>Ad, phone look, 9:16, 15 seconds</span>
-            <span className="rounded-full bg-bone px-4 py-2 text-kohl">Make the ad</span>
-          </div>
-        </div>
-
-        <dl className="mt-20 grid gap-x-12 gap-y-10 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            ["Your product, exactly", "Every frame is read back and checked against the label text you typed. Misspelled or covered labels are redrawn."],
-            ["A real packshot", "The ad ends on your own product photo with your call to action, not a drawn copy."],
-            ["Your logo, safely placed", "Inside the platform safe zone, clear of captions and buttons."],
-            ["Every format", "9:16, 1:1 and 16:9 versions from one render, tagged as made with AI."],
-          ].map(([t, b]) => (
-            <div key={t} className="border-t border-line-strong pt-5">
-              <dt className="text-[18px] text-bone">{t}</dt>
-              <dd className="mt-2 text-[15px] leading-[1.55] text-smoke">{b}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    </section>
-  );
-}
-
-/* ───────────────────────── Closing ───────────────────────── */
-
-function Closing() {
-  return (
-    <footer id="waitlist" className="relative scroll-mt-10 overflow-hidden border-t border-line">
-      <img src="/thaw/kf-3.jpg" alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" />
-      <div className="absolute inset-0 bg-gradient-to-b from-kohl via-kohl/60 to-kohl" />
-      <div className="relative mx-auto max-w-[1440px] px-4 pb-10 pt-40 sm:px-[5vw] sm:pt-56">
-        <h2 className="max-w-[12ch] font-serif text-[clamp(56px,9vw,160px)] leading-[0.88] tracking-[-0.025em]">Your film starts with a sentence.</h2>
-        <p className="mt-6 max-w-[46ch] text-[17px] leading-[1.6] text-bone/75">farsight is in early access. Leave your email and we'll invite you as places open up.</p>
-        <Waitlist />
-        <div className="mt-40 flex flex-col gap-6 border-t border-line pt-8 text-[14px] text-smoke sm:flex-row sm:items-center sm:justify-between">
-          <Lockup />
-          <nav aria-label="Footer" className="flex gap-6">
-            <a href="#making" className="hover:text-bone">How it works</a>
-            <a href="#brands" className="hover:text-bone">For brands</a>
-            <Link href="/help" className="hover:text-bone">Help</Link>
-          </nav>
-          <p>Films and ads made with AI are labelled as such.</p>
-        </div>
-      </div>
-    </footer>
-  );
-}
-
-/* ───────────────────────── Waitlist form ───────────────────────── */
-
-const ROLES = [["brand", "A brand"], ["creator", "A creator"], ["filmmaker", "A filmmaker"]] as const;
-
-function Waitlist() {
+function Waitlist({ tone }: { tone: "light" | "dark" }) {
+  const id = useId();
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"brand" | "creator" | "filmmaker" | "other">("other");
+  const [role, setRole] = useState<Role>("brand");
   const [website, setWebsite] = useState(""); // honeypot
   const [state, setState] = useState<"idle" | "sending" | "done" | "error">("idle");
   const [error, setError] = useState("");
+  const dark = tone === "dark";
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -360,30 +165,358 @@ function Waitlist() {
 
   if (state === "done") {
     return (
-      <div role="status" className="mt-10 max-w-[560px] rounded-[18px] border border-line-strong bg-black/50 p-6 backdrop-blur-md">
-        <p className="font-serif text-[32px] leading-none">You're on the list.</p>
-        <p className="mt-3 text-[15px] text-bone/75">We'll email {email} when your invite is ready.</p>
+      <div role="status" className={`rounded-[28px] p-6 text-left ${dark ? "bg-white/10 text-white backdrop-blur-md" : "bg-[#F4F1EC]"}`}>
+        <p className={`${DISPLAY} text-[26px] font-semibold tracking-[-0.02em]`}>You're on the list.</p>
+        <p className={`mt-2 text-[16px] ${dark ? "text-white/80" : "text-[#57534E]"}`}>We'll email {email} when your invite is ready.</p>
       </div>
     );
   }
   return (
-    <form onSubmit={(e) => void submit(e)} className="mt-10 max-w-[620px]" noValidate>
-      <fieldset>
-        <legend className="text-[15px] text-bone/75">I'm</legend>
-        <div className="mt-2 flex flex-wrap gap-2">
+    <form onSubmit={(e) => void submit(e)} noValidate>
+      <div className={`flex items-center gap-2 rounded-full p-1.5 pl-6 ring-1 ${dark ? "bg-white/[0.12] ring-white/25 backdrop-blur-md focus-within:ring-white/60" : "bg-[#F4F1EC] ring-[#ECE7E0] focus-within:ring-[#C2410C]/50"}`}>
+        <label className="sr-only" htmlFor={`${id}-email`}>Email</label>
+        <input id={`${id}-email`} type="email" required autoComplete="email" inputMode="email" placeholder="you@company.com" value={email}
+          onChange={(e) => { setEmail(e.target.value); if (state === "error") setState("idle"); }}
+          aria-invalid={state === "error"} aria-describedby={state === "error" ? `${id}-err` : undefined}
+          className={`h-12 min-w-0 flex-1 bg-transparent text-[17px] focus:outline-none ${dark ? "text-white placeholder:text-white/60" : "text-[#141210] placeholder:text-[#78716C]"}`} />
+        <input tabIndex={-1} autoComplete="off" aria-hidden name="website" value={website} onChange={(e) => setWebsite(e.target.value)} className="absolute left-[-9999px] h-px w-px opacity-0" />
+        <button type="submit" disabled={state === "sending"} className="h-12 shrink-0 rounded-full bg-[#FF8A1F] px-5 text-[16px] font-semibold text-[#141210] transition-[transform,background] hover:-translate-y-px hover:bg-[#FF9A3D] disabled:opacity-60 sm:px-7">
+          {state === "sending" ? "Joining…" : "Join waitlist"}
+        </button>
+      </div>
+      {state === "error" && <p id={`${id}-err`} role="alert" className={`mt-3 text-left text-[15px] ${dark ? "text-[#FFB4A8]" : "text-[#B3372B]"}`}>{error}</p>}
+      <fieldset className={`mt-4 flex flex-wrap items-center gap-3 ${dark ? "" : "justify-center"}`}>
+        <legend className="sr-only">I'm a</legend>
+        <span aria-hidden className={`text-[15px] ${dark ? "text-white/80" : "text-[#57534E]"}`}>I'm a</span>
+        <div className={`inline-flex rounded-full p-1 ${dark ? "bg-white/10" : "bg-[#F4F1EC]"}`}>
           {ROLES.map(([v, label]) => (
-            <button key={v} type="button" aria-pressed={role === v} onClick={() => setRole(role === v ? "other" : v)} className={`rounded-full border px-4 py-2 text-[15px] transition-colors ${role === v ? "border-transparent bg-bone text-kohl" : "border-line-strong text-bone hover:bg-white/[0.06]"}`}>{label}</button>
+            <button key={v} type="button" aria-pressed={role === v} onClick={() => setRole(v)}
+              className={`rounded-full px-4 py-1.5 text-[15px] transition-colors ${role === v ? "bg-white text-[#141210] shadow-sm" : dark ? "text-white/80 hover:text-white" : "text-[#57534E] hover:text-[#141210]"}`}>
+              {label}
+            </button>
           ))}
         </div>
       </fieldset>
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row">
-        <label className="sr-only" htmlFor="wl-email">Email</label>
-        <input id="wl-email" type="email" required autoComplete="email" inputMode="email" placeholder="you@company.com" value={email} onChange={(e) => { setEmail(e.target.value); if (state === "error") setState("idle"); }} aria-invalid={state === "error"} aria-describedby={state === "error" ? "wl-error" : undefined} className="h-14 flex-1 rounded-full border border-line-strong bg-black/50 px-6 text-[17px] text-bone placeholder:text-smoke backdrop-blur-md focus:border-bone/60 focus:outline-none" />
-        <input tabIndex={-1} autoComplete="off" aria-hidden name="website" value={website} onChange={(e) => setWebsite(e.target.value)} className="absolute left-[-9999px] h-px w-px opacity-0" />
-        <button type="submit" disabled={state === "sending" || !email.trim()} className="h-14 rounded-full bg-[image:var(--eye)] px-7 text-[17px] font-medium text-kohl transition-transform hover:-translate-y-px disabled:opacity-60 disabled:hover:translate-y-0">{state === "sending" ? "Joining…" : "Join the waitlist"}</button>
-      </div>
-      {state === "error" && <p id="wl-error" role="alert" className="mt-3 text-[15px] text-[var(--bad)]">{error}</p>}
-      <p className="mt-4 text-[13px] text-smoke">We only use your email to send your invite.</p>
     </form>
+  );
+}
+
+/* ───────────────────────── How a film gets made: pinned; the mark fills step by step ───────────────────────── */
+
+function Making() {
+  const ref = useRef<HTMLElement>(null);
+  const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end end"] });
+  const [stage, setStage] = useState(0);
+  useMotionValueEvent(scrollYProgress, "change", (p) => setStage(Math.min(STAGES.length - 1, Math.max(0, Math.floor(p * STAGES.length)))));
+  const go = (i: number) => {
+    const el = ref.current;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top + window.scrollY;
+    const span = el.offsetHeight - window.innerHeight;
+    window.scrollTo({ top: top + span * ((i + 0.5) / STAGES.length), behavior: "smooth" });
+  };
+
+  return (
+    <section id="making" ref={ref} aria-label="How a film gets made" className="relative" style={{ height: `${STAGES.length * 100 + 40}svh` }}>
+      <div className="sticky top-0 h-[100svh] overflow-hidden bg-[radial-gradient(70%_60%_at_90%_100%,rgba(255,138,31,0.20),transparent_70%),radial-gradient(50%_45%_at_0%_10%,rgba(255,190,110,0.14),transparent_70%),#FBF9F6]">
+        <div className="mx-auto flex h-full max-w-[1280px] flex-col px-4 pb-6 pt-24 sm:px-8 sm:pb-8 sm:pt-28">
+          <div className="flex items-baseline justify-between gap-4 pr-6 sm:pr-10">
+            <h2 className={`${DISPLAY} text-[clamp(28px,3vw,46px)] font-semibold leading-[1.05] tracking-[-0.03em]`}>How a film gets made</h2>
+            <p className="whitespace-nowrap text-[15px] tabular-nums text-[#57534E]">Step {stage + 1} of {STAGES.length}</p>
+          </div>
+
+          <div className="flex min-h-0 flex-1 items-center pr-6 sm:pr-10">
+            <div className="grid w-full gap-4 lg:grid-cols-3 lg:gap-5">
+              {THAW_SHOTS.map((s, i) => <Lane key={s.n} shot={s} lane={i} stage={stage} className={i > 0 ? "hidden lg:block" : ""} />)}
+            </div>
+          </div>
+
+          {/* the mark builds itself as the film does, and narrates */}
+          <div className="flex items-center justify-center gap-4 pr-6 sm:gap-6 sm:pr-10" aria-live="polite">
+            <BurstFill progress={scrollYProgress} className="h-[76px] w-[76px] shrink-0 sm:h-[112px] sm:w-[112px]" />
+            <div className="relative min-h-[64px] w-full max-w-[760px] rounded-[22px] bg-white px-5 py-3.5 shadow-[0_12px_40px_-12px_rgba(60,30,0,0.25)] ring-1 ring-black/5 sm:px-6 sm:py-4">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.p key={stage} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.35, ease: EASE }} className="text-[16px] leading-[1.5] sm:text-[18px]">
+                  <span className="font-semibold">{STAGES[stage]!.title}.</span> <span className="text-[#57534E]">{STAGES[stage]!.body}</span>
+                </motion.p>
+              </AnimatePresence>
+            </div>
+          </div>
+        </div>
+
+        {/* vertical step rail */}
+        <nav aria-label="Steps" className="absolute right-3 top-1/2 flex -translate-y-1/2 flex-col items-center gap-2.5 sm:right-6">
+          {STAGES.map((s, i) => (
+            <button key={s.title} onClick={() => go(i)} aria-label={`Step ${i + 1}: ${s.title}`} aria-current={i === stage ? "step" : undefined} className="grid h-7 w-5 place-items-center rounded-full">
+              <motion.span layout transition={{ type: "spring", stiffness: 420, damping: 32 }} className={`block w-[6px] rounded-full ${i === stage ? "h-7 bg-[#141210]" : i < stage ? "h-[6px] bg-[#C2410C]" : "h-[6px] bg-[#141210]/25"}`} />
+            </button>
+          ))}
+        </nav>
+      </div>
+    </section>
+  );
+}
+
+/** One shot's card. On every step change the new layer arrives lane by lane (0, 140, 280 ms), then its details. */
+function Lane({ shot, lane, stage, className = "" }: { shot: ThawShot; lane: number; stage: number; className?: string }) {
+  const reduced = useReducedMotion();
+  const d = lane * 0.14;
+  const enter = reduced ? { initial: false as const } : { initial: { opacity: 0, y: 26, scale: 0.97, filter: "blur(10px)" } };
+  const caption = ["As written", `${shot.size}, ${shot.lens}`, `${shot.cast.map((c) => c.name).join(" and ")} at the ${shot.place.name.toLowerCase()}`, shot.action, `${shot.seconds} seconds of film`][stage];
+
+  return (
+    <figure className={className}>
+      <div className="mb-2 flex items-baseline justify-between text-[14px] text-[#57534E]">
+        <span>Shot {shot.n}</span>
+        <span className="tabular-nums">{shot.seconds} s</span>
+      </div>
+      <div className="relative aspect-[4/3] max-h-[44svh] w-full overflow-hidden rounded-[20px] bg-white shadow-[0_18px_50px_-20px_rgba(60,30,0,0.35)] ring-1 ring-black/5">
+        <AnimatePresence initial={false}>
+          <motion.div
+            key={stage}
+            className="absolute inset-0"
+            {...enter}
+            animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+            exit={{ opacity: 0, transition: { duration: 0.25 } }}
+            transition={{ duration: 0.7, ease: EASE, delay: d }}
+          >
+            {stage === 0 && (
+              <div className="flex h-full flex-col justify-center bg-[#FFFCF8] p-[7%]">
+                <p className="text-[12px] tracking-[0.02em] text-[#C2410C]">{shot.slug}</p>
+                <p className="mt-2 font-serif text-[clamp(16px,1.45vw,23px)] leading-[1.3] text-[#141210]">{shot.written}</p>
+              </div>
+            )}
+            {stage === 1 && (
+              <div className="flex h-full flex-col justify-between bg-white p-[7%]">
+                <p className={`${DISPLAY} whitespace-nowrap text-[clamp(48px,5.4vw,88px)] font-semibold leading-none tracking-[-0.04em]`}>{shot.lens}</p>
+                <dl className="grid gap-y-2 text-[clamp(13px,1vw,15px)]">
+                  {[["Size", shot.size], ["Camera", shot.camera], ["Length", `${shot.seconds} s`]].map(([k, v], j) => (
+                    <motion.div key={k} initial={reduced ? false : { opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: d + 0.35 + j * 0.1, duration: 0.4 }} className="grid grid-cols-[72px_1fr] border-t border-[#ECE7E0] pt-2">
+                      <dt className="text-[#57534E]">{k}</dt><dd>{v}</dd>
+                    </motion.div>
+                  ))}
+                </dl>
+              </div>
+            )}
+            {stage === 2 && (
+              <div className="relative h-full">
+                <img src={shot.place.src} alt="" className="h-full w-full object-cover" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/55 to-transparent" />
+                <div className="absolute bottom-[6%] right-[5%] flex gap-2">
+                  {shot.cast.map((c, j) => (
+                    <motion.div key={c.name} initial={reduced ? false : { opacity: 0, y: 30, rotate: j ? 6 : -6 }} animate={{ opacity: 1, y: 0, rotate: 0 }} transition={{ delay: d + 0.35 + j * 0.12, type: "spring", stiffness: 260, damping: 22 }} className="overflow-hidden rounded-xl bg-[#e9e8e4] shadow-lg ring-2 ring-white">
+                      <img src={c.src} alt={`${c.name}, cast sheet`} className="h-[clamp(90px,12vw,170px)] w-auto" />
+                    </motion.div>
+                  ))}
+                </div>
+                <p className="absolute bottom-[7%] left-[5%] text-[14px] font-medium text-white">{shot.place.name}</p>
+              </div>
+            )}
+            {stage === 3 && (
+              <div className="relative h-full">
+                <img src={shot.keyframe} alt={`First frame of shot ${shot.n}`} className="h-full w-full object-cover" />
+                <ul className="absolute bottom-[6%] left-[5%] flex flex-wrap gap-1.5 text-[13px]">
+                  {(shot.cast.length > 1 ? ["Same faces", "Same coat", "Right place"] : ["Same face", "Same coat", "Right place"]).map((c, j) => (
+                    <motion.li key={c} initial={reduced ? false : { opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: d + 0.45 + j * 0.15, type: "spring", stiffness: 400, damping: 24 }} className="flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[#141210] shadow-sm backdrop-blur-md">
+                      <svg aria-hidden width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 5.2 4 7.5 8.5 2.5" fill="none" stroke="#17784A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      {c}
+                    </motion.li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {stage === 4 && <Loop src={shot.clip} poster={shot.keyframe} className="h-full w-full object-cover" />}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+      <figcaption className="mt-2 min-h-[2.7em] text-[15px] leading-[1.35] text-[#57534E]">{caption}</figcaption>
+    </figure>
+  );
+}
+
+/* ───────────────────────── Gallery: two endless rows, scroll speeds them up ───────────────────────── */
+
+const wrap = (min: number, max: number, v: number) => { const r = max - min; return ((((v - min) % r) + r) % r) + min; };
+
+/** An endless row. Base speed in %/s of one copy; scrolling adds speed (and direction) through the scroll velocity. */
+function Marquee({ children, speed, className = "" }: { children: React.ReactNode; speed: number; className?: string }) {
+  const reduced = useReducedMotion();
+  const x = useMotionValue(0);
+  const { scrollY } = useScroll();
+  const vel = useSpring(useVelocity(scrollY), { damping: 50, stiffness: 400 });
+  const boost = useTransform(vel, [-2500, 0, 2500], [-5, 0, 5], { clamp: false });
+  const dir = useRef(1);
+  const tx = useTransform(x, (v) => `${wrap(-50, 0, v)}%`);
+  useAnimationFrame((_, delta) => {
+    if (reduced) return;
+    const b = boost.get();
+    if (b < -0.05) dir.current = -1; else if (b > 0.05) dir.current = 1;
+    x.set(x.get() + dir.current * speed * (delta / 1000) * (1 + Math.abs(b)));
+  });
+  return (
+    <div className={`overflow-hidden ${reduced ? "overflow-x-auto" : ""} ${className}`}>
+      <motion.div className="flex w-max gap-5 pr-5" style={{ x: reduced ? 0 : tx }}>
+        {children}
+        {!reduced && <div aria-hidden className="contents">{children}</div>}
+      </motion.div>
+    </div>
+  );
+}
+
+function Card({ src, look, tall, i }: { src: string; look: string; tall: boolean; i: number }) {
+  return (
+    <motion.figure
+      whileHover={{ y: -10, rotate: i % 2 ? 1.5 : -1.5, scale: 1.03 }}
+      transition={{ type: "spring", stiffness: 300, damping: 20 }}
+      className={`relative shrink-0 overflow-hidden rounded-[22px] bg-[#F4F1EC] shadow-[0_18px_40px_-22px_rgba(60,30,0,0.45)] ${tall ? "h-[clamp(320px,38vw,480px)] aspect-[9/16]" : "h-[clamp(200px,22vw,290px)] aspect-video"}`}
+    >
+      <img src={src} alt={look} decoding="async" draggable={false} className="h-full w-full object-cover" />
+      <figcaption className="absolute bottom-3 left-3 max-w-[calc(100%-24px)] truncate rounded-full bg-white/90 px-3 py-1 text-[13px] text-[#141210] shadow-sm backdrop-blur-md">{look}</figcaption>
+    </motion.figure>
+  );
+}
+
+function Gallery() {
+  const ref = useRef<HTMLElement>(null);
+  const { scrollYProgress } = useScroll({ target: ref, offset: ["start end", "end start"] });
+  const left = useTransform(scrollYProgress, [0, 1], ["8%", "-8%"]);
+  const right = useTransform(scrollYProgress, [0, 1], ["-8%", "8%"]);
+  const ads = GALLERY.find((g) => g.id === "ads")!.items;
+  const wide = [...GALLERY.find((g) => g.id === "film")!.items, ...GALLERY.find((g) => g.id === "brand")!.items];
+  return (
+    <section id="gallery" ref={ref} aria-labelledby="gallery-h" className="overflow-hidden py-28 sm:py-36">
+      <div className="mx-auto max-w-[1280px] px-4 sm:px-8">
+        <h2 id="gallery-h" className={`${DISPLAY} text-[clamp(40px,5vw,72px)] font-semibold leading-[1] tracking-[-0.035em]`}>Made with farsight</h2>
+        <p className="mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-[#57534E]">Recent frames from our test shoots: social ads, brand films and short films. Each one names the look it was made with.</p>
+      </div>
+      <motion.div style={{ x: left }} className="mt-14 -rotate-[1.5deg]">
+        <Marquee speed={2.2}>{ads.map((it, i) => <Card key={it.src} {...it} tall i={i} />)}</Marquee>
+      </motion.div>
+      <motion.div style={{ x: right }} className="mt-6 rotate-[1deg]">
+        <Marquee speed={-1.6}>{wide.map((it, i) => <Card key={it.src} {...it} tall={false} i={i} />)}</Marquee>
+      </motion.div>
+    </section>
+  );
+}
+
+/* ───────────────────────── Product shoot ───────────────────────── */
+
+const PROMPT: { t: string; chip?: "actor" | "product" }[] = [
+  { t: "@ava", chip: "actor" },
+  { t: " holds a cold " },
+  { t: "@northfield", chip: "product" },
+  { t: " at her kitchen counter and takes a first sip. End on the can. Call to action: Try it today." },
+];
+
+function ProductShoot() {
+  const steps = [
+    {
+      title: "Your product photo",
+      body: "One clear photo. Its shape and colours are kept in every shot.",
+      visual: <div className="grid h-full place-items-center bg-[#F1F0EE]"><img src="/launch/product.jpg" alt="The NORTHFIELD can: sage green with a cream label" className="h-[88%] w-auto object-contain" /></div>,
+    },
+    {
+      title: "Its exact label",
+      body: "Type what's printed on it. Every frame is checked against this text.",
+      visual: (
+        <div className="flex h-full flex-col justify-center gap-2 bg-[#FFFCF8] p-5">
+          <p className="text-[13px] text-[#57534E]">Label text</p>
+          <p className="rounded-xl bg-white px-3 py-2.5 text-[15px] font-semibold tracking-[0.02em] ring-1 ring-[#ECE7E0]">NORTHFIELD COLD BREW OAT LATTE</p>
+        </div>
+      ),
+    },
+    {
+      title: "Shots with your product",
+      body: "Real-looking people, your product in use, in the look you pick.",
+      visual: (
+        <div className="relative h-full bg-[#FBF5EE]">
+          {["/launch/ad-3.jpg", "/launch/ad-7.jpg", "/launch/ad-2.jpg"].map((s, i) => (
+            <img key={s} src={s} alt="" className="absolute top-1/2 h-[86%] w-auto rounded-xl shadow-lg ring-2 ring-white" style={{ left: `${14 + i * 22}%`, transform: `translateY(-50%) rotate(${(i - 1) * 7}deg)`, zIndex: i === 1 ? 2 : 1 }} />
+          ))}
+        </div>
+      ),
+    },
+    {
+      title: "Every label read back",
+      body: "A label that's covered or misspelled is caught, and the frame is redrawn.",
+      visual: (
+        <div className="relative h-full bg-[#141210]">
+          <img src="/launch/ad-caught.jpg" alt="A frame where her fingers cover part of the NORTHFIELD label" className="mx-auto h-full w-auto object-cover" />
+          <p className="absolute inset-x-3 bottom-3 rounded-xl bg-white/95 px-3 py-2 text-[13px] leading-[1.35] shadow-md">
+            <span className="font-semibold text-[#B3372B]">Caught:</span> fingers over “NORTH”. Redrawn with the whole label visible.
+          </p>
+        </div>
+      ),
+    },
+    {
+      title: "Packshot and every format",
+      body: "Ends on your real product photo and your call to action. 9:16, 1:1 and 16:9.",
+      visual: (
+        <div className="relative grid h-full place-items-center bg-[#ECEBE8]">
+          <Loop src="/launch/packshot.mp4" poster="/launch/packshot.jpg" className="h-full w-auto" />
+          <div className="absolute bottom-3 left-3 flex gap-1.5">
+            {["9:16", "1:1", "16:9"].map((f) => <span key={f} className="rounded-full bg-white px-2.5 py-1 text-[12px] font-medium shadow-sm">{f}</span>)}
+          </div>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <section id="brands" aria-labelledby="brands-h" className="bg-[#FBF9F6]">
+      <div className="mx-auto max-w-[1280px] px-4 py-28 sm:px-8 sm:py-36">
+        <h2 id="brands-h" className={`${DISPLAY} max-w-[18ch] text-[clamp(40px,5vw,72px)] font-semibold leading-[1] tracking-[-0.035em]`}>A product shoot, start to finish</h2>
+        <p className="mt-4 max-w-[52ch] text-[18px] leading-[1.5] text-[#57534E]">Save your people, products and logo once in your library, then type @ to use them. Real people need their consent, which you confirm when you add them.</p>
+
+        <div className="mt-10 max-w-[820px] rounded-[24px] bg-white p-5 shadow-[0_18px_50px_-24px_rgba(60,30,0,0.3)] ring-1 ring-black/5 sm:p-6">
+          <p className="text-[18px] leading-[1.7] sm:text-[21px]">
+            {PROMPT.map((p, i) => p.chip
+              ? <span key={i} className={`mx-0.5 inline-block rounded-md px-1.5 font-medium leading-[1.35] ${p.chip === "actor" ? "bg-[#FFEBD6] text-[#9A3412]" : "bg-[#E7F0E9] text-[#1F5131]"}`}>{p.t}</span>
+              : <span key={i}>{p.t}</span>)}
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#ECE7E0] pt-4 text-[14px] text-[#57534E]">
+            <span>Ad, phone look, 9:16, 15 seconds</span>
+            <span className="rounded-full bg-[#141210] px-4 py-2 text-white">Make the ad</span>
+          </div>
+        </div>
+
+        <ol className="-mx-4 mt-14 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-4 lg:mx-0 lg:grid lg:grid-cols-5 lg:overflow-visible lg:px-0">
+          {steps.map((s, i) => (
+            <li key={s.title} className="w-[76vw] max-w-[300px] shrink-0 snap-start lg:w-auto lg:max-w-none">
+              <div className="aspect-[4/5] overflow-hidden rounded-[20px] ring-1 ring-black/5">{s.visual}</div>
+              <p className="mt-4 flex gap-2 text-[17px] font-semibold tracking-[-0.01em]"><span className="tabular-nums text-[#C2410C]">{i + 1}</span>{s.title}</p>
+              <p className="mt-1.5 text-[15px] leading-[1.5] text-[#57534E]">{s.body}</p>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  );
+}
+
+/* ───────────────────────── Closing: the rider turns to dust ───────────────────────── */
+
+function Closing() {
+  return (
+    <footer>
+      <section id="waitlist" aria-labelledby="waitlist-h" className="relative min-h-[92svh] overflow-hidden bg-[#2a1a10] text-white">
+        <Dust className="absolute inset-0 h-full w-full" />
+        <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(20,10,4,0.62)_0%,rgba(20,10,4,0.25)_55%,rgba(20,10,4,0)_80%),linear-gradient(to_top,rgba(20,10,4,0.55),transparent_45%)]" />
+        <div className="relative mx-auto flex min-h-[92svh] max-w-[1280px] flex-col justify-center px-4 py-28 sm:px-8">
+          <h2 id="waitlist-h" className={`${DISPLAY} max-w-[11ch] text-[clamp(48px,7vw,112px)] font-semibold leading-[0.95] tracking-[-0.035em]`}>Your film starts with a sentence.</h2>
+          <p className="mt-6 max-w-[40ch] text-[19px] leading-[1.5] text-white/85">farsight is in private beta. Leave your email and we'll invite you as places open up.</p>
+          <div className="mt-10 max-w-[560px]"><Waitlist tone="dark" /></div>
+        </div>
+      </section>
+      <div className="mx-auto flex max-w-[1280px] flex-col gap-6 px-4 py-10 text-[15px] text-[#57534E] sm:flex-row sm:items-center sm:justify-between sm:px-8">
+        <BurstLockup className="text-[#141210]" />
+        <nav aria-label="Footer" className="flex gap-6">
+          <a href="#making" className="hover:text-[#141210]">How it works</a>
+          <a href="#gallery" className="hover:text-[#141210]">Gallery</a>
+          <a href="#brands" className="hover:text-[#141210]">For brands</a>
+        </nav>
+        <p>Films and ads made with farsight are labelled as made with AI.</p>
+      </div>
+    </footer>
   );
 }

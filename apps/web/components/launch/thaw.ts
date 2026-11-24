@@ -57,7 +57,7 @@ export const THAW_SHOTS: ThawShot[] = [
     size: "Wide",
     lens: "24 mm",
     camera: "Crane rising high above her",
-    seconds: 3.5,
+    seconds: 2.7,
     cast: [woman],
     place: { name: "River Valley", src: "/thaw/loc-3.jpg" },
     keyframe: "/thaw/kf-3.jpg",

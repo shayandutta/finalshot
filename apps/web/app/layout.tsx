@@ -3,6 +3,7 @@ import { Toaster } from "sonner";
 import { XrayKeys } from "@/components/XrayToggle";
 // farsight type (OFL-1.1, self-hosted via fontsource): Inter Tight UI, Instrument Serif display, JetBrains Mono data
 import "@fontsource-variable/inter-tight";
+import "@fontsource-variable/outfit";
 import "@fontsource-variable/jetbrains-mono";
 import "@fontsource/instrument-serif/400.css";
 import "@fontsource/instrument-serif/400-italic.css";
