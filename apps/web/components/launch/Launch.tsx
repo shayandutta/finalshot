@@ -426,10 +426,10 @@ type RingItem = { src: string; look: string; wide?: boolean; pos?: string };
 function RingCard({ it, centre, total, offset, R, h }: { it: RingItem; centre: number; total: number; offset: MotionValue<number>; R: number; h: number }) {
   const w = it.wide ? h * 1.5 : h * (9 / 16);
   const t = useTransform(offset, (o) => ((((centre - o) % total) + total * 1.5) % total - total / 2) / R);
-  const x = useTransform(t, (v) => R * (v + 0.04 * v * v * v));
-  const scale = useTransform(t, (v) => 1 + 0.12 * v * v);
+  const x = useTransform(t, (v) => R * (v + 0.07 * v * v * v));
+  const scale = useTransform(t, (v) => 1 + 0.22 * v * v);
   const rotateY = useTransform(t, (v) => -Math.sign(v) * Math.min(10, Math.abs(v) * 9));
-  const opacity = useTransform(t, (v) => (Math.abs(v) > 1.55 ? 0 : Math.abs(v) > 1.3 ? (1.55 - Math.abs(v)) / 0.25 : 1));
+  const opacity = useTransform(t, (v) => (Math.abs(v) > 2.6 ? 0 : Math.abs(v) > 2.3 ? (2.6 - Math.abs(v)) / 0.3 : 1)); // fades in well off-screen, so the edges never sit empty
   const zIndex = useTransform(t, (v) => Math.round(Math.abs(v) * 100));
   return (
     <motion.figure
