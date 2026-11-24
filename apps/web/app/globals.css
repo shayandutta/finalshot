@@ -240,8 +240,8 @@ html { scroll-behavior: smooth; }
 /* small accent: the progress line under the film progress steps */
 .progress-track { height: 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .progress-fill { height: 100%; border-radius: 2px; background: var(--eye); transition: width 400ms ease; }
-.lockup { display: inline-flex; align-items: flex-end; gap: 9px; }
+.lockup { display: inline-flex; align-items: flex-start; gap: 9px; }
 .lockup-mark { height: 26px; width: auto; }
-.lockup-word { height: 17px; width: auto; color: var(--bone); }
+.lockup-word { height: 17px; width: auto; margin-top: 6px; color: var(--bone); } /* x-height centred on the eye (almond centre, not the bindu) */
 /* light theme: the solid pill is ink on paper */
 [data-theme="light"] .pill-solid { background: var(--text); color: #fff; }

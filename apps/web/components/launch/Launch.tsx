@@ -63,7 +63,7 @@ function Nav() {
         <div className="flex items-center gap-1 sm:gap-2">
           <a href="#making" className="hidden rounded-full px-4 py-2 text-[15px] text-bone/80 hover:text-bone md:inline-block">How it works</a>
           <a href="#brands" className="hidden rounded-full px-4 py-2 text-[15px] text-bone/80 hover:text-bone md:inline-block">For brands</a>
-          <Link href="/quickstart" className="rounded-full bg-bone px-4 py-2 text-[15px] font-medium text-kohl transition-transform hover:-translate-y-px sm:px-5 sm:py-2.5">Start a film</Link>
+          <a href="#waitlist" className="rounded-full bg-bone px-4 py-2 text-[15px] font-medium text-kohl transition-transform hover:-translate-y-px sm:px-5 sm:py-2.5">Join the waitlist</a>
         </div>
       </div>
     </nav>
@@ -85,7 +85,7 @@ function Hero() {
             farsight plans every shot, casts your people, draws and checks each frame, then films it and cuts it together.
           </p>
           <div className="flex flex-wrap items-center gap-3">
-            <Link href="/quickstart" className="rounded-full bg-[image:var(--eye)] px-6 py-3.5 text-[16px] font-medium text-kohl transition-transform hover:-translate-y-px">Start a film</Link>
+            <a href="#waitlist" className="rounded-full bg-[image:var(--eye)] px-6 py-3.5 text-[16px] font-medium text-kohl transition-transform hover:-translate-y-px">Join the waitlist</a>
             <a href="#making" className="rounded-full border border-line-strong px-6 py-3.5 text-[16px] text-bone backdrop-blur-md hover:bg-white/[0.06]">See how this film was made</a>
           </div>
         </div>
@@ -305,15 +305,13 @@ function Brands() {
 
 function Closing() {
   return (
-    <footer className="relative overflow-hidden border-t border-line">
+    <footer id="waitlist" className="relative scroll-mt-10 overflow-hidden border-t border-line">
       <img src="/thaw/kf-3.jpg" alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" />
       <div className="absolute inset-0 bg-gradient-to-b from-kohl via-kohl/60 to-kohl" />
       <div className="relative mx-auto max-w-[1440px] px-4 pb-10 pt-40 sm:px-[5vw] sm:pt-56">
         <h2 className="max-w-[12ch] font-serif text-[clamp(56px,9vw,160px)] leading-[0.88] tracking-[-0.025em]">Your film starts with a sentence.</h2>
-        <div className="mt-10 flex flex-wrap gap-3">
-          <Link href="/quickstart" className="rounded-full bg-[image:var(--eye)] px-7 py-4 text-[17px] font-medium text-kohl transition-transform hover:-translate-y-px">Start a film</Link>
-          <Link href="/assets" className="rounded-full border border-line-strong px-7 py-4 text-[17px] text-bone hover:bg-white/[0.06]">Set up your library</Link>
-        </div>
+        <p className="mt-6 max-w-[46ch] text-[17px] leading-[1.6] text-bone/75">farsight is in early access. Leave your email and we'll invite you as places open up.</p>
+        <Waitlist />
         <div className="mt-40 flex flex-col gap-6 border-t border-line pt-8 text-[14px] text-smoke sm:flex-row sm:items-center sm:justify-between">
           <Lockup />
           <nav aria-label="Footer" className="flex gap-6">
@@ -325,5 +323,62 @@ function Closing() {
         </div>
       </div>
     </footer>
+  );
+}
+
+/* ───────────────────────── Waitlist form ───────────────────────── */
+
+const ROLES = [["brand", "A brand"], ["creator", "A creator"], ["filmmaker", "A filmmaker"]] as const;
+
+function Waitlist() {
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<"brand" | "creator" | "filmmaker" | "other">("other");
+  const [website, setWebsite] = useState(""); // honeypot
+  const [state, setState] = useState<"idle" | "sending" | "done" | "error">("idle");
+  const [error, setError] = useState("");
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setState("sending");
+    setError("");
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/public/waitlist`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, role, website }) });
+      if (res.ok) { setState("done"); return; }
+      const body = (await res.json().catch(() => null)) as { message?: string; issues?: { message: string }[] } | null;
+      setError(res.status === 429 ? (body?.message ?? "Too many sign-ups. Try again in a few minutes.") : body?.issues?.[0]?.message === "enter a valid email" ? "Enter a valid email address." : "Couldn't save your email. Try again.");
+      setState("error");
+    } catch {
+      setError("Couldn't reach farsight. Check your connection and try again.");
+      setState("error");
+    }
+  };
+
+  if (state === "done") {
+    return (
+      <div role="status" className="mt-10 max-w-[560px] rounded-[18px] border border-line-strong bg-black/50 p-6 backdrop-blur-md">
+        <p className="font-serif text-[32px] leading-none">You're on the list.</p>
+        <p className="mt-3 text-[15px] text-bone/75">We'll email {email} when your invite is ready.</p>
+      </div>
+    );
+  }
+  return (
+    <form onSubmit={(e) => void submit(e)} className="mt-10 max-w-[620px]" noValidate>
+      <fieldset>
+        <legend className="text-[15px] text-bone/75">I'm</legend>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {ROLES.map(([v, label]) => (
+            <button key={v} type="button" aria-pressed={role === v} onClick={() => setRole(role === v ? "other" : v)} className={`rounded-full border px-4 py-2 text-[15px] transition-colors ${role === v ? "border-transparent bg-bone text-kohl" : "border-line-strong text-bone hover:bg-white/[0.06]"}`}>{label}</button>
+          ))}
+        </div>
+      </fieldset>
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+        <label className="sr-only" htmlFor="wl-email">Email</label>
+        <input id="wl-email" type="email" required autoComplete="email" inputMode="email" placeholder="you@company.com" value={email} onChange={(e) => { setEmail(e.target.value); if (state === "error") setState("idle"); }} aria-invalid={state === "error"} aria-describedby={state === "error" ? "wl-error" : undefined} className="h-14 flex-1 rounded-full border border-line-strong bg-black/50 px-6 text-[17px] text-bone placeholder:text-smoke backdrop-blur-md focus:border-bone/60 focus:outline-none" />
+        <input tabIndex={-1} autoComplete="off" aria-hidden name="website" value={website} onChange={(e) => setWebsite(e.target.value)} className="absolute left-[-9999px] h-px w-px opacity-0" />
+        <button type="submit" disabled={state === "sending" || !email.trim()} className="h-14 rounded-full bg-[image:var(--eye)] px-7 text-[17px] font-medium text-kohl transition-transform hover:-translate-y-px disabled:opacity-60 disabled:hover:translate-y-0">{state === "sending" ? "Joining…" : "Join the waitlist"}</button>
+      </div>
+      {state === "error" && <p id="wl-error" role="alert" className="mt-3 text-[15px] text-[var(--bad)]">{error}</p>}
+      <p className="mt-4 text-[13px] text-smoke">We only use your email to send your invite.</p>
+    </form>
   );
 }

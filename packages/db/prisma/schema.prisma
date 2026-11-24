@@ -526,3 +526,16 @@ model LibraryItem {
   @@unique([userId, handle])
   @@index([userId, kind])
 }
+
+/// Early-access waitlist from the public landing page (/launch). Personal data: email only, never logged.
+model WaitlistEntry {
+  id        String   @id @default(cuid())
+  email     String   @unique // lowercased
+  role      String // brand | creator | filmmaker | other
+  note      String   @default("")
+  source    String   @default("launch")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+}

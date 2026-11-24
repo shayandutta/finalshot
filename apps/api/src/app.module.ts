@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { WaitlistModule } from "./waitlist/waitlist.controller";
 import { APP_GUARD } from "@nestjs/core";
 import { AdminModule } from "./admin/admin.module";
 import { PipelineModule } from "./pipeline/pipeline.module";
@@ -15,7 +16,7 @@ import { ReportModule } from "./report/report.controller";
 import { UsageModule } from "./usage/usage.controller";
 
 @Module({
-  imports: [PrismaModule, GraphModule, JobsModule, RealtimeModule, QuickstartModule, LibraryModule, FixModule, ReportModule, UsageModule, AdminModule, PipelineModule],
+  imports: [PrismaModule, GraphModule, JobsModule, RealtimeModule, QuickstartModule, LibraryModule, FixModule, ReportModule, UsageModule, AdminModule, PipelineModule, WaitlistModule],
   controllers: [HealthController],
   // every route needs the API token unless marked @Public()
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

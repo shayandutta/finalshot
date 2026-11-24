@@ -34,4 +34,5 @@ export * from "./shotMemory";
 export * from "./recipeMemory";
 export * from "./productCheck";
 export * from "./library";
+export * from "./waitlist";
 export * from "./adMode";
