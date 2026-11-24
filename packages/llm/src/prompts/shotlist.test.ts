@@ -6,7 +6,7 @@ import { agentPlanPrompt, SHOTLIST_PROMPT_VERSION, SHOTLIST_SYSTEM } from "./sho
 
 describe("planner prompt v14: PHASE 4 continuity rules", () => {
   it("is versioned and states the continuity fields and rules", () => {
-    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v30");
+    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v31");
     expect(SHOTLIST_SYSTEM).toMatch(/"life" \(optional/);
     expect(SHOTLIST_SYSTEM).toMatch(/Never invent emptiness/);
     expect(SHOTLIST_SYSTEM).toMatch(/three-quarter view or profile/);
@@ -79,5 +79,16 @@ describe("shotlist v30 (portal film)", () => {
     expect(SHOTLIST_SYSTEM).toContain('"world_swap": the anchor object and the person stay EXACTLY where they are in the frame');
     expect(SHOTLIST_SYSTEM).toContain('"turn_reveal": this shot ends with the person turning around');
     expect(SHOTLIST_SYSTEM).toMatch(/A recurring anchor object that appears in different worlds .* is ONE\s+subject/);
+  });
+});
+
+describe("E3 ad style block", () => {
+  it("only an ad session gets the ad rules, with its look", async () => {
+    const { agentPlanPrompt } = await import("./shotlist");
+    const ad = agentPlanPrompt({ text: "x", durationSec: 30, aspect: "9:16", references: [], style: "ad", adLook: "ugc-phone" });
+    expect(ad).toMatch(/<STYLE>\nAd \(a brand ad/);
+    expect(ad).toMatch(/PACKSHOT/);
+    expect(ad).toMatch(/phone video \(UGC\)/);
+    expect(agentPlanPrompt({ text: "x", durationSec: 30, aspect: "16:9", references: [] })).not.toMatch(/PACKSHOT/);
   });
 });

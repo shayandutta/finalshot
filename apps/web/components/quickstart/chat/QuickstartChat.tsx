@@ -11,7 +11,7 @@ import { api, type HeroFilm, type Session } from "@/lib/api";
 import { FLAGS } from "@/lib/flags";
 import { AgentStepCard } from "./AgentStepCard";
 import { ConceptCard } from "./ConceptCard";
-import { Composer, type ComposerHandle, type PlanStyleChoice } from "./Composer";
+import { Composer, type AdLookChoice, type ComposerHandle, type PlanStyleChoice } from "./Composer";
 import { DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, VIDEO_CHOICES, type VideoChoice } from "@frameloop/shared";
 import { MovieCard } from "./MovieCard";
 import { PlanCard } from "./PlanCard";
@@ -83,7 +83,9 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const [inputKind, setInputKind] = useState<"idea" | "script">("idea");
   const [planStyle, setPlanStyleState] = useState<PlanStyleChoice>("default");
   // Part 8: the social format is vertical and at most 35 s (the server enforces it too)
-  const setPlanStyle = (v: PlanStyleChoice) => { setPlanStyleState(v); if (v === "social") { setAspect("9:16"); setDuration((d) => Math.min(d, 30)); } };
+  const setPlanStyle = (v: PlanStyleChoice) => { setPlanStyleState(v); if (v === "social" || v === "ad") { setAspect("9:16"); setDuration((d) => Math.min(d, 30)); } };
+  // E3 Ad mode: the ad's look (UGC phone by default; the aspect stays changeable for 1:1 / 16:9 placements)
+  const [adLook, setAdLook] = useState<AdLookChoice>("ugc-phone");
   // Part 1: concepts first in Idea mode; in Script mode an optional layer, off unless picked
   const [concepts, setConcepts] = useState(true);
   const pickInputKind = (k: "idea" | "script") => { setInputKind(k); setConcepts(k === "idea"); };
@@ -159,7 +161,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, ...(planStyle !== "default" ? { style: planStyle } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, ...(planStyle !== "default" ? { style: planStyle } : {}), ...(planStyle === "ad" ? { adLook } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));
@@ -184,7 +186,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 <button onClick={() => setTutorials(true)} className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line-strong bg-ink-2"><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-smoke">Learn by making an example</span></span></button>
               </div>
               <div className="mx-auto mt-[21px] w-full max-w-[802px]">
-                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={pickInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} concepts={concepts} onConcepts={setConcepts} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
+                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={pickInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} adLook={adLook} onAdLook={setAdLook} concepts={concepts} onConcepts={setConcepts} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
               </div>
             </div>
           ) : (

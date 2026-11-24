@@ -1,3 +1,4 @@
+import { AD_LOOKS, checkAd } from "./adMode";
 import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
 import { isPublicPlace, saysAlone, verbInText } from "./words";
@@ -218,6 +219,8 @@ export const ShotListSchema = z.object({
   // Part B: the planner style the user picked (set by code); "calm_wide" = fewer, longer, mostly wide locked-off
   // shots with the subject small and exactly one close-up
   style: z.enum(PLAN_STYLES).optional(),
+  // E3 Ad mode: the look the user picked for the ad (set by code); every keyframe uses it instead of the film looks
+  adLook: z.enum(AD_LOOKS).optional(),
   // Part B: 1-2 continuity anchors (a character's wardrobe, a key object), compiled into every prompt they apply to
   anchors: z.array(AnchorSchema).max(2).optional(),
   // Part 2 structure options (off unless the user's text asks): a 0.5 s flash of a later shot before shot 1, and an
@@ -338,6 +341,8 @@ export function checkShotList(list: ShotList, opts: { story?: boolean; durations
   if (opts.durations !== false && total > MAX_FILM_SECONDS) errors.push(`total duration is ${total}s; it must be at most ${MAX_FILM_SECONDS}s`);
   // Part 8 social format: a hook in the first 2 s, overlays on real shots, <= 35 s
   errors.push(...checkSocial(list, opts));
+  // E3 Ad mode: the product within 3 s, the packshot last, the CTA end card
+  errors.push(...checkAd(list, opts));
   return errors;
 }
 

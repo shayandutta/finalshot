@@ -296,7 +296,7 @@ export function compileGeminiKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtra
     ...(spec.negatives.length ? [`No ${listOr(spec.negatives.map((n) => n.trim().replace(/^(a|an|the|any)\s+/i, "")))} in the frame`] : []),
     ...(spec.people > 0 ? [characterDetailLine(spec.size, spec.facing)] : []),
     ...(x.memory ?? []),
-    LOOK_PRESETS[lookFor(spec)],
+    LOOK_PRESETS[spec.look ?? lookFor(spec)], // E3: an ad uses its chosen look
     "No text, captions or watermarks",
   ];
   return lines.map(trim).filter(Boolean).join(". ") + ".";

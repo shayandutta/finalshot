@@ -37,6 +37,7 @@ export const DURATIONS = [15, 30, 60] as const;
  * sets the aspect and caps the length when a session is created with it. Pure.
  */
 export function withFormat<T extends { aspect: string; durationSec: number; style?: string }>(body: T): T {
+  if (body.style === "ad") return { ...body, durationSec: Math.min(body.durationSec, 60) }; // E3: the aspect is the brand's choice
   if (body.style !== "social") return body;
   return { ...body, aspect: "9:16", durationSec: Math.min(body.durationSec, 35) };
 }
@@ -78,7 +79,8 @@ export interface ChatMessage {
   inputKind?: "script"; // the first message is a full script (ViMax Script2Video), not an idea
   referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; // A2.5
   planner?: "claude"; // this session plans on Claude (the planner A/B); default = the server's planner
-  style?: "calm_wide" | "social"; // Part B / Part 8: the planner style picked for this session (default = none)
+  style?: "calm_wide" | "social" | "ad"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
+  adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; // E3: the ad's look
   concepts?: true; // Part 1: the Creative Director stage runs first (3 concepts, the user picks one)
   offer?: ConceptOffer; // kind "concepts": the 3 concepts, their scores, the pre-selected one and the user's pick
   steps?: StepState[];
@@ -117,7 +119,9 @@ export const SessionCreateBody = z.object({
   // Part B planner style (supervisor, 2026-11-22; off unless picked): "calm_wide" = fewer, longer, mostly wide
   // locked-off shots with the subject small and exactly one close-up as the emotional hero shot
   // Part 8: "social" = vertical 9:16, <= 35 s, a hook in the first 2 s, text overlays (withFormat)
-  style: z.enum(["default", "calm_wide", "social"]).optional(),
+  style: z.enum(["default", "calm_wide", "social", "ad"]).optional(),
+  // E3 Ad mode: the look (one of the presets Shayan's blind ratings backed)
+  adLook: z.enum(["ugc-phone", "brand-overcast", "brand-teal-orange", "brand-practical-dusk"]).optional(),
   // Part 1 Creative Director: 3 concepts first, the user picks one (the composer: on for Idea mode, an optional
   // layer for Script mode, off by default there); left out = off (API clients and golden runs plan straight away)
   concepts: z.boolean().optional(),

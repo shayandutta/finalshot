@@ -23,7 +23,8 @@ const ROLE_NOTE: Record<VideoRole, string> = {
 };
 
 /** The planner styles the composer offers (Part B calm wide, Part 8 social). */
-export type PlanStyleChoice = "default" | "calm_wide" | "social";
+export type PlanStyleChoice = "default" | "calm_wide" | "social" | "ad";
+export type AdLookChoice = "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk";
 
 export interface ComposerHandle { focus: () => void; fill: (text: string) => void }
 
@@ -51,10 +52,11 @@ export const Composer = forwardRef<ComposerHandle, {
   hero: boolean; disabled: boolean; aspect: string; duration: number; videoModel: string; lockSettings?: boolean;
   inputKind?: "idea" | "script"; onInputKind?: (k: "idea" | "script") => void;
   planStyle?: PlanStyleChoice; onPlanStyle?: (s: PlanStyleChoice) => void;
+  adLook?: AdLookChoice; onAdLook?: (l: AdLookChoice) => void;
   concepts?: boolean; onConcepts?: (on: boolean) => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
   onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }) => Promise<void>;
-}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
+}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, adLook = "ugc-phone", onAdLook, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
   const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
@@ -243,7 +245,12 @@ export const Composer = forwardRef<ComposerHandle, {
               // Part B planner style: calm wide = fewer, longer, mostly wide locked-off shots and one close-up
               // Part 8 social: vertical 9:16, at most 35 s, a hook in the first 2 s, text overlays
               <Pill icon={<Crop size={14} aria-hidden />} label="Style" value={planStyle} onChange={(v) => onPlanStyle(v as PlanStyleChoice)}
-                options={[{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }, { value: "social", label: "Social", title: "Vertical 9:16, up to 35 s, a hook in the first 2 s, text on screen" }]} />
+                options={[{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }, { value: "social", label: "Social", title: "Vertical 9:16, up to 35 s, a hook in the first 2 s, text on screen" }, { value: "ad", label: "Ad", title: "A brand ad: product in the first 3 s, ends on the packshot and your call to action. Mention your product with @" }]} />
+            )}
+            {hero && planStyle === "ad" && onAdLook && (
+              // E3: the ad looks Shayan's blind ratings backed (M1b, 2026-11-24)
+              <Pill icon={<Sparkles size={14} aria-hidden />} label="Ad look" value={adLook} onChange={(v) => onAdLook(v as AdLookChoice)}
+                options={[{ value: "ugc-phone", label: "Phone (UGC)", title: "Real phone footage: handheld, natural light, real skin" }, { value: "brand-overcast", label: "Brand · soft daylight", title: "Cinematic, flat overcast daylight" }, { value: "brand-teal-orange", label: "Brand · teal & orange", title: "Cinematic blockbuster grade" }, { value: "brand-practical-dusk", label: "Brand · dusk", title: "Cinematic low-key dusk, practical lamps" }]} />
             )}
             {hero && onConcepts && (
               // Part 1 Creative Director: 3 concepts first, you pick one (Idea: on by default; Script: an optional layer, off)

@@ -30,7 +30,7 @@ export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan
   // batch 2 (Shayan 2026-11-23): action-movie tracking through a lively place: follow from behind, beside, or leading in front
   "track_behind", "track_beside", "track_front"] as const;
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
-export const PLAN_STYLES = ["default", "calm_wide", "social"] as const;
+export const PLAN_STYLES = ["default", "calm_wide", "social", "ad"] as const; // E3: "ad" (adMode.ts)
 export type PlanStyle = (typeof PLAN_STYLES)[number];
 /**
  * Batch 2 (A2, Shayan 2026-11-23): what the place's background people do in this shot: none (as planned), passes (they
@@ -301,6 +301,7 @@ export const ResolvedSpecSchema = z.object({
   v: z.literal(2),
   shotId: z.string(),
   style: z.enum(PLAN_STYLES),
+  look: z.enum(["ugc-phone", "brand-overcast", "brand-teal-orange", "brand-practical-dusk"]).optional(), // E3: the ad's look (set only on ads)
   // A2: life = the place's everyday background life (placeLife), set only when the place has it
   place: z.object({ id: z.string(), name: z.string(), description: z.string(), interior: z.boolean().optional(), crowd: z.boolean().optional(), life: LifeSchema.optional(), extras: z.array(z.string()).optional() }).nullable(),
   era: z.string().optional(), // F: the period (the place's own, else the film's), set only when planned
@@ -568,7 +569,7 @@ export function splitStartAndChange(text: string): { start: string; later?: stri
 
 const TIME_OF_DAY = /\b(blue dusk|dawn|sunrise|morning|midday|noon|afternoon|golden hour|sunset|dusk|twilight|evening|night|midnight|blue hour)\b/i;
 
-type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era">> & Pick<ShotList, "shots">;
+type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era" | "adLook">> & Pick<ShotList, "shots">;
 
 /**
  * Every field of a shot's spec, set: the planner's value, else the script's words (Script mode: the script wins over
@@ -687,6 +688,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     v: 2,
     shotId: shot.id,
     style: list.style ?? "default",
+    ...(list.style === "ad" && list.adLook ? { look: list.adLook } : {}),
     place: loc ? { id: loc.id, name: loc.name, description: loc.description, ...(loc.interior !== undefined ? { interior: loc.interior } : {}), ...(loc.crowd ? { crowd: true } : {}), ...(() => { const life = placeLife(loc); return life ? { life } : {}; })(), ...(loc.extras?.length ? { extras: loc.extras } : {}) } : null,
     ...((loc?.era ?? list.era) ? { era: (loc?.era ?? list.era)! } : {}),
     ...(time ? { time } : {}),

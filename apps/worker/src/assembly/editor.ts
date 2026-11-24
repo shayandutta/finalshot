@@ -8,6 +8,7 @@ import { isBridged } from "@frameloop/shared";
 import { FILM } from "./assemble";
 import { AUDIO_XFADE_SEC, buildEdl, entryFrames, FILM_FPS, OVERLAP_CUTS, type Edl, type EdlOptions, type ShotPlan, type WipeStyle } from "./edl";
 import { BRAND, brandFontFile, rasterizeWordmark } from "./endCard";
+import { overlayTop } from "@frameloop/shared";
 import { loadFont, rasterizeLine, type Font } from "./textRaster";
 import { gradeLut, lutToCube, matchLut, MATCH_STRENGTH_MAX, type LabStats } from "./look";
 import { measureClip, windowLabStats } from "./measure";
@@ -237,6 +238,8 @@ async function overlayFilter(x: { dir: string; W: number; H: number; frames: num
   } else x.report?.(`overlay "${x.text}": brand font not found (END_CARD_FONT)`);
   if (!line || !shadow) { x.filters.push(`[${x.from}]null[${x.label}]`); return; }
   const off = Math.max(2, Math.round(x.H / 240));
+  // E3: inside the platform safe zone (9:16 used to sit at 74%, under the TikTok / Reels caption area)
+  const top = overlayTop(x.W, x.H, line.height).toFixed(4);
   const add = async (img: { width: number; height: number; rgba: Buffer }, name: string) => {
     const f = join(x.dir, `${name}-${x.label}.rgba`);
     await writeFile(f, img.rgba);
@@ -246,8 +249,8 @@ async function overlayFilter(x: { dir: string; W: number; H: number; frames: num
   };
   await add(shadow, "shadow");
   await add(line, "text");
-  x.filters.push(`[${x.from}][shadow${x.label}]overlay=x=(W-w)/2+${off}:y=H*0.74+${off}:shortest=1[sh${x.label}]`);
-  x.filters.push(`[sh${x.label}][text${x.label}]overlay=x=(W-w)/2:y=H*0.74:shortest=1,format=yuv420p,trim=end_frame=${x.frames},setpts=PTS-STARTPTS,settb=1/${FILM_FPS}[${x.label}]`);
+  x.filters.push(`[${x.from}][shadow${x.label}]overlay=x=(W-w)/2+${off}:y=H*${top}+${off}:shortest=1[sh${x.label}]`);
+  x.filters.push(`[sh${x.label}][text${x.label}]overlay=x=(W-w)/2:y=H*${top}:shortest=1,format=yuv420p,trim=end_frame=${x.frames},setpts=PTS-STARTPTS,settb=1/${FILM_FPS}[${x.label}]`);
 }
 
 /** The card's text colour (bone), as RGB. */
