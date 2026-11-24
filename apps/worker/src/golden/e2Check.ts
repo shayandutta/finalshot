@@ -18,12 +18,13 @@ async function main() {
   const product = { name: "NORTHFIELD can", labelText: "NORTHFIELD COLD BREW OAT LATTE", image: readFileSync(join(out, "img", "product.png")) };
   const key = JSON.parse(readFileSync(join(out, "KEY-do-not-open.json"), "utf8")) as Record<string, { id: string }>;
   const rows: unknown[] = [];
-  for (const [code, k] of Object.entries(key).filter(([c]) => c.startsWith("A")).sort()) {
+  const from = process.env.FROM ?? "A01"; // resume after a stop (codes before FROM are skipped)
+  for (const [code, k] of Object.entries(key).filter(([c]) => c.startsWith("A") && c >= from).sort()) {
     const c = await readProduct(llm, { frame: readFileSync(join(out, "img", `${k.id}.png`)), product });
     rows.push({ code, id: k.id, ...c });
     console.log(`${code} ${k.id.padEnd(12)} read "${c.reading.labelText}" covered=${c.reading.coveredBy} facing=${c.reading.labelFacing} -> ${c.problems.length ? c.problems.join(" | ") : "PASS"}`);
   }
-  writeFileSync(join(out, "e2-check.json"), JSON.stringify(rows, null, 1));
+  writeFileSync(join(out, `e2-check-${from}.json`), JSON.stringify(rows, null, 1));
   await prisma.$disconnect();
 }
 main().catch((e) => { console.error(`e2 check failed: ${String((e as Error).message).slice(0, 300)}`); process.exit(1); });
