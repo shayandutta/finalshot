@@ -1,23 +1,16 @@
-import { SECTION_TYPES, type LandingDoc } from "@frameloop/shared";
-import { LandingView } from "@/components/landing/LandingView";
-import { landing } from "@/content/landing";
+import type { Metadata } from "next";
+import { Launch } from "@/components/launch/Launch";
 
-// read published CMS content on every request, so Publish is visible immediately
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "finalshot: write the scene, get the film",
+  description: "finalshot plans every shot, casts your people, draws and checks each frame, then films it. Films and ads with your own faces and products.",
+};
 
-const fallback: LandingDoc = { ...landing, order: [...SECTION_TYPES] };
-
-/** Published CMS content if there is any, otherwise the built-in copy (content/landing.ts). */
-async function load(): Promise<LandingDoc> {
-  try {
-    const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/public/pages/home`, { cache: "no-store" });
-    if (res.ok) return { ...fallback, ...((await res.json()) as LandingDoc) };
-  } catch {
-    /* API down: show the built-in copy */
-  }
-  return fallback;
-}
-
-export default async function Home() {
-  return <LandingView doc={await load()} />;
+/**
+ * Home = the finalshot landing (same page as /launch and the public site). The previous CMS-driven landing
+ * (components/landing/LandingView, content/landing.ts) is kept for the admin CMS preview; restore it from git
+ * (commit before this one) if the CMS home page is wanted again.
+ */
+export default function Home() {
+  return <Launch />;
 }
