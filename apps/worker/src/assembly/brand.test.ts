@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appendPackshot, backdropFrom, c2paAvailable, c2paManifest, c2paSign, cropFor, overlayLogo, PACKSHOT_SEC, reframe, variantAspects } from "./brand";
+import { appendPackshot, edgeColour, textOn, c2paAvailable, c2paManifest, c2paSign, cropFor, overlayLogo, PACKSHOT_SEC, reframe, variantAspects } from "./brand";
 
 const dir = mkdtempSync(join(tmpdir(), "brand-test-"));
 const probe = (b: Buffer) => {
@@ -33,9 +33,15 @@ describe("pure parts", () => {
     expect(variantAspects(1080, 1920)).toEqual(["1:1"]);
     expect(variantAspects(1920, 1080)).toEqual(["1:1", "9:16"]);
   });
-  it("backdrop: a white photo gets a soft tone, a dark one a deep tone", () => {
-    expect(backdropFrom(250, 250, 250)).toBe("e1e1e1");
-    expect(backdropFrom(20, 40, 60)).toBe("0a141e");
+  it("backdrop = the photo's edge colour (the centre, e.g. the product, does not count)", () => {
+    const n = 4;
+    const img = Buffer.alloc(n * n * 3, 200);
+    for (const i of [5, 6, 9, 10]) img.fill(0, i * 3, i * 3 + 3); // dark product in the middle
+    expect(edgeColour(img, n)).toBe("c8c8c8");
+  });
+  it("CTA text stays readable: dark on a light backdrop, light on a dark one", () => {
+    expect(textOn("dcdcdc")).toEqual([0x1c, 0x1a, 0x17]);
+    expect(textOn("1e2a33")).toEqual([0xf2, 0xee, 0xe6]);
   });
   it("manifest says AI-made (IPTC trainedAlgorithmicMedia)", () => {
     expect(JSON.stringify(c2paManifest("ad"))).toContain("trainedAlgorithmicMedia");

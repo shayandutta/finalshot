@@ -33,22 +33,36 @@ async function probe(file: string): Promise<{ width: number; height: number; dur
   return { width: v.width!, height: v.height!, duration: Number(j.format.duration), audio: j.streams.some((s) => s.codec_type === "audio") };
 }
 
-/** The photo's average colour, darkened: the packshot's background (so a white-backdrop photo sits on its own tone). */
+/**
+ * The photo's EDGE colour (the average of its outer ring of pixels): a studio photo on a plain backdrop then blends into
+ * the card with no visible box (2026-11-24 sample: the whole-photo average, darkened, showed the photo as a grey box).
+ */
 export async function backdropColour(photo: Buffer): Promise<string> {
   return inTemp(async (dir) => {
     const f = join(dir, "p.png");
     await writeFile(f, photo);
-    const { stdout } = await run("ffmpeg", ["-v", "error", "-i", f, "-vf", "scale=1:1:flags=area,format=rgb24", "-f", "rawvideo", "-"], { encoding: "buffer", maxBuffer: 1 << 20 }) as unknown as { stdout: Buffer };
-    const [r, g, b] = [stdout[0] ?? 40, stdout[1] ?? 40, stdout[2] ?? 40];
-    return backdropFrom(r, g, b);
+    const { stdout } = await run("ffmpeg", ["-v", "error", "-i", f, "-vf", "scale=32:32:flags=area,format=rgb24", "-f", "rawvideo", "-"], { encoding: "buffer", maxBuffer: 1 << 20 }) as unknown as { stdout: Buffer };
+    return edgeColour(stdout, 32);
   });
 }
 
-/** Light photos get a soft tone of their own colour; dark ones a deep one (pure function, tested). */
-export function backdropFrom(r: number, g: number, b: number): string {
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  const k = lum > 200 ? 0.9 : lum > 120 ? 0.75 : 0.5;
-  return [r, g, b].map((c) => Math.round(c * k).toString(16).padStart(2, "0")).join("");
+/** Readable text on a background: near-black on light, bone on dark (WCAG relative luminance; pure, tested). */
+export function textOn(hex: string): [number, number, number] {
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.35 ? [0x1c, 0x1a, 0x17] : [0xf2, 0xee, 0xe6];
+}
+
+/** Average colour of the outer ring of an n x n rgb24 image, as hex (pure, tested). */
+export function edgeColour(rgb: Buffer, n: number): string {
+  const sum = [0, 0, 0];
+  let count = 0;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (x > 0 && y > 0 && x < n - 1 && y < n - 1) continue;
+    const i = (y * n + x) * 3;
+    sum[0]! += rgb[i] ?? 0; sum[1]! += rgb[i + 1] ?? 0; sum[2]! += rgb[i + 2] ?? 0;
+    count++;
+  }
+  return sum.map((c) => Math.round(c / Math.max(1, count)).toString(16).padStart(2, "0")).join("");
 }
 
 /**
@@ -71,7 +85,7 @@ export async function packshotCard(photo: Buffer, opts: { width: number; height:
     const font = brandFontFile();
     if (opts.cta && font) {
       const px = Math.round(Math.min(H / 14, W / 11));
-      const line = rasterizeLine(opts.cta, brandFonts(font), px, Math.round(W * 0.86), [0xf2, 0xee, 0xe6]);
+      const line = rasterizeLine(opts.cta, brandFonts(font), px, Math.round(W * 0.86), textOn(bg));
       if (line) {
         const f = join(dir, "cta.rgba");
         await writeFile(f, line.rgba);
