@@ -469,14 +469,14 @@ export class QuickstartChatService implements OnModuleDestroy {
           prompt: agentPlanPrompt({ ...(style ? { style } : {}), ...(adLook ? { adLook } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
-          check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous, adLook), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return waive([...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
+          check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous, adLook, mentioned), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return waive([...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
             // Script mode: code copies the script's own words onto each shot (applyScript), so the story checks (beats,
             // "change") and the copy-the-user's-words checks don't apply; checkScriptFidelity guards the script instead
             ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...checkEmptyPublicPlaces(full, text), ...checkSurreal(full, concept), ...checkPlaceFingerprints(full), ...scriptCheck(scenes, full)]); },
           maxRepairs: 4,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)
-        const full = { ...r, value: normalizePlan(withSpec(ShotListSchema.parse(r.value), style, previous, adLook)) };
+        const full = { ...r, value: normalizePlan(withSpec(ShotListSchema.parse(r.value), style, previous, adLook, mentioned)) };
         return { value: full, note: `${full.value.characters.length} characters · ${full.value.locations.length} locations · ${full.value.shots.length} shots` };
       });
       // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role
@@ -644,7 +644,15 @@ type PlanRef = { assetId: string; assetKey: string; role: "location" | "characte
 
 /** E1: mentioned library items as references with known roles (no classifier call). */
 export function mentionRefs(items: MentionedLibraryItem[]): PlanRef[] {
-  return items.map((i) => ({ assetId: i.assetId, assetKey: i.assetKey, role: mentionRole(i.kind), description: i.description || i.name, item: i }));
+  return items.flatMap((i) => { const role = mentionRole(i.kind); return role ? [{ assetId: i.assetId, assetKey: i.assetKey, role, description: i.description || i.name, item: i }] : []; });
+}
+
+/** E5: the ad's brand kit from the mentioned library items (the first product photo, the first logo) + the plan's CTA. */
+export function brandKit(items: MentionedLibraryItem[], endCardText?: string): ShotList["brand"] | undefined {
+  const product = items.find((i) => i.kind === "product");
+  const logo = items.find((i) => i.kind === "logo");
+  if (!product && !logo) return undefined;
+  return { ...(product ? { productKey: product.assetKey, productName: product.name } : {}), ...(logo ? { logoKey: logo.assetKey } : {}), ...(endCardText?.trim() ? { cta: endCardText.trim().slice(0, 80) } : {}) };
 }
 
 /**
@@ -685,11 +693,11 @@ function scriptCheck(scenes: ScriptScene[], list: ShotList, opts: { durations?: 
  * Part B: code sets the plan's style and its spec version (2 = prompts compiled from shot specs). A revision of an
  * older plan stays on the older prompts, so its nodes keep their hashes and nothing regenerates for this alone.
  */
-function withSpec(list: ShotList, style: ShotList["style"], previous: unknown, adLook?: ShotList["adLook"]): ShotList {
+function withSpec(list: ShotList, style: ShotList["style"], previous: unknown, adLook?: ShotList["adLook"], mentioned: MentionedLibraryItem[] = []): ShotList {
   const prev = previous as ShotList | undefined;
   const v2 = prev ? prev.specVersion === 2 : true;
   // the edit lock: a re-plan never changes what the user edited on a card (spec.userFields), it only fills the rest
-  return { ...mergeUserEdits(prev, list), ...(v2 ? { specVersion: 2 as const } : {}), ...(style && style !== "default" ? { style } : {}), ...(style === "ad" && adLook ? { adLook } : {}) };
+  return { ...mergeUserEdits(prev, list), ...(v2 ? { specVersion: 2 as const } : {}), ...(style && style !== "default" ? { style } : {}), ...(style === "ad" && adLook ? { adLook } : {}), ...(() => { const b = style === "ad" ? brandKit(mentioned, list.endCard?.text) ?? (prev?.brand ? { ...prev.brand, ...(list.endCard?.text ? { cta: list.endCard.text.slice(0, 80) } : {}) } : undefined) : undefined; return b ? { brand: b } : {}; })() };
 }
 
 /** Calm wide (Part 2): 4-5 s holds, 6-7 shots per 30 s (calmWideShotRange); a script's own range still wins. */
@@ -699,7 +707,7 @@ function calmRange(r: { min: number; max: number }, style: string | undefined, t
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, references: true, specVersion: true, style: true, adLook: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, references: true, specVersion: true, style: true, adLook: true, brand: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

@@ -221,6 +221,9 @@ export const ShotListSchema = z.object({
   style: z.enum(PLAN_STYLES).optional(),
   // E3 Ad mode: the look the user picked for the ad (set by code); every keyframe uses it instead of the film looks
   adLook: z.enum(AD_LOOKS).optional(),
+  // E5 brand kit (set by code from the mentioned library items, never by the LLM): the real product photo for the
+  // packshot, the logo, the call to action; the finished ad gets them (apps/worker/src/assembly/brand.ts)
+  brand: z.object({ productKey: z.string().max(300).optional(), productName: z.string().max(60).optional(), logoKey: z.string().max(300).optional(), cta: z.string().max(80).optional() }).optional(),
   // Part B: 1-2 continuity anchors (a character's wardrobe, a key object), compiled into every prompt they apply to
   anchors: z.array(AnchorSchema).max(2).optional(),
   // Part 2 structure options (off unless the user's text asks): a 0.5 s flash of a later shot before shot 1, and an

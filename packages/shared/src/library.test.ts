@@ -16,7 +16,7 @@ describe("resolveMentions", () => {
 
 describe("roles and notes", () => {
   it("each kind has a fixed role", () => {
-    expect([mentionRole("actor"), mentionRole("product"), mentionRole("location"), mentionRole("style")]).toEqual(["character", "subject", "location", "style"]);
+    expect([mentionRole("actor"), mentionRole("product"), mentionRole("location"), mentionRole("style"), mentionRole("logo")]).toEqual(["character", "subject", "location", "style", null]);
   });
   it("the product note carries the exact label text and the name to keep", () => {
     const n = mentionNote({ handle: "northfield", kind: "product", name: "Northfield can", description: "sage-green slim can", labelText: "NORTHFIELD COLD BREW" });

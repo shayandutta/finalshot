@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 
-export const LIBRARY_KINDS = ["actor", "product", "location", "style"] as const;
+export const LIBRARY_KINDS = ["actor", "product", "location", "style", "logo"] as const; // logo: E5 brand finishing only (never a planner reference)
 export type LibraryKind = (typeof LIBRARY_KINDS)[number];
 export type ReferenceRole = "character" | "subject" | "location" | "style";
 
@@ -36,8 +36,8 @@ export function parseMentions(text: string): string[] {
   return out;
 }
 
-export function mentionRole(kind: LibraryKind): ReferenceRole {
-  return kind === "actor" ? "character" : kind === "product" ? "subject" : kind;
+export function mentionRole(kind: LibraryKind): ReferenceRole | null {
+  return kind === "actor" ? "character" : kind === "product" ? "subject" : kind === "logo" ? null : kind;
 }
 
 export interface MentionedItem { handle: string; kind: LibraryKind; name: string; description: string; labelText?: string | null }
@@ -47,6 +47,7 @@ export function mentionNote(it: MentionedItem): string {
   const d = it.description ? `: ${it.description}` : "";
   if (it.kind === "actor") return `The user's cast member "${it.name}" (@${it.handle}), a real PERSON from their photo. Use exactly the name "${it.name}" for this character; their look comes from the photo${d}`;
   if (it.kind === "product") return `The user's PRODUCT "${it.name}" (@${it.handle}) must appear in the film as a subject of kind product named exactly "${it.name}"${it.labelText ? `; its printed label reads "${it.labelText}"` : ""}${d}`;
+  if (it.kind === "logo") return `The user's LOGO "${it.name}" (@${it.handle}) is added to the finished ad by code: do not draw it in any shot`;
   if (it.kind === "location") return `The user's PLACE "${it.name}" (@${it.handle}) from their photo: set the film in it${d}`;
   return `The user's LOOK "${it.name}" (@${it.handle}): copy its colours, light and mood only${d}`;
 }

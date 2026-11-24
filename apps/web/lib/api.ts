@@ -119,5 +119,5 @@ export interface RefVideoAnalysisView {
   thumbs: { index: number; url: string }[]; palette: string[]; look?: { palette: string; light: string; lens: string };
 }
 
-export type LibraryKindView = "actor" | "product" | "location" | "style";
+export type LibraryKindView = "actor" | "product" | "location" | "style" | "logo";
 export interface LibraryItemView { id: string; kind: LibraryKindView; handle: string; name: string; description: string; labelText: string | null; assetId: string; imageUrl: string | null; consent: boolean; hasFace: boolean | null }

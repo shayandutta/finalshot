@@ -168,7 +168,7 @@ export const hasDrawtext = () => (drawtextMemo ??= run("ffmpeg", ["-hide_banner"
 
 const fontMemo = new Map<string, Font[]>();
 /** The brand font (Instrument Serif latin) + its latin-ext sibling for accents, loaded once. */
-function brandFonts(file: string): Font[] {
+export function brandFonts(file: string): Font[] {
   let f = fontMemo.get(file);
   if (!f) {
     f = [file, file.replace("-latin-", "-latin-ext-")].filter((x, i, a) => a.indexOf(x) === i && existsSync(x)).map(loadFont);

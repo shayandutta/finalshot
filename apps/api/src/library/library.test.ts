@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { BadRequestException } from "@nestjs/common";
 import { LibraryController } from "./library.controller";
-import { attachReferences, mentionRefs } from "../quickstart/chat.service";
+import { attachReferences, brandKit, mentionRefs } from "../quickstart/chat.service";
 
 function fakePrisma(asset: Record<string, unknown> | null) {
   return {
@@ -42,5 +42,17 @@ describe("@mentions bind by name", () => {
     const r = (attachReferences(plan, refs) as unknown as { references: { targetId?: string; labelText?: string; role: string }[] }).references;
     expect(r.find((x) => x.role === "character")!.targetId).toBe("c2");
     expect(r.find((x) => x.role === "subject")).toMatchObject({ targetId: "s1", labelText: "NORTHFIELD" });
+  });
+});
+
+describe("E5 brand kit", () => {
+  const items = [
+    { handle: "northfield", kind: "product" as const, name: "Northfield can", description: "", assetId: "a2", assetKey: "k2" },
+    { handle: "nf-logo", kind: "logo" as const, name: "Northfield logo", description: "", assetId: "a3", assetKey: "k3" },
+  ];
+  it("product photo + logo + the plan's CTA; a logo is never a planner reference", () => {
+    expect(brandKit(items, " Try it today ")).toEqual({ productKey: "k2", productName: "Northfield can", logoKey: "k3", cta: "Try it today" });
+    expect(mentionRefs(items).map((r) => r.role)).toEqual(["subject"]);
+    expect(brandKit([], "x")).toBeUndefined();
   });
 });

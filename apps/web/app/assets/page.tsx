@@ -10,6 +10,7 @@ const KINDS: { kind: LibraryKindView; title: string; one: string; hint: string }
   { kind: "product", title: "Products", one: "product", hint: "Your products, with the exact label text. Every frame is checked against it." },
   { kind: "location", title: "Places", one: "place", hint: "Places from your photos. The film is set in them." },
   { kind: "style", title: "Looks", one: "look", hint: "Colours, light and mood to copy." },
+  { kind: "logo", title: "Logos", one: "logo", hint: "Your logo (a PNG with a transparent background works best). Mention it in an ad and it goes on the finished film." },
 ];
 
 const toHandle = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
@@ -138,7 +139,7 @@ function AddDialog({ kind, onClose, onSaved }: { kind: LibraryKindView; onClose:
         </button>
         <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void upload(e.target.files?.[0])} />
         <label className="mt-4 block text-[13px] text-smoke">Name
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "actor" ? "Maya" : kind === "product" ? "Northfield can" : kind === "location" ? "Lake house" : "Dawn film"} className="mt-1 w-full rounded-lg border border-line bg-ink-2 px-3 py-2 text-[15px] text-bone focus:border-saffron/60 focus:outline-none" />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "actor" ? "Maya" : kind === "product" ? "Northfield can" : kind === "location" ? "Lake house" : kind === "logo" ? "Northfield logo" : "Dawn film"} className="mt-1 w-full rounded-lg border border-line bg-ink-2 px-3 py-2 text-[15px] text-bone focus:border-saffron/60 focus:outline-none" />
         </label>
         <label className="mt-3 block text-[13px] text-smoke">Handle
           <div className="mt-1 flex items-center rounded-lg border border-line bg-ink-2 px-3 focus-within:border-saffron/60">

@@ -13,6 +13,7 @@ import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
 import { formatEdl, type Edl, type EdlOptions } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
+import { appendPackshot, c2paSign, overlayLogo, reframe, variantAspects } from "./brand";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { ambienceKeyFor, type AmbienceKey } from "./ambience";
 import { audioEnabled, composeAndSnap, soundMix, type SoundPlan, type SoundRecord } from "./sound";
@@ -158,7 +159,49 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
     const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, finish: finished.record } as object } });
   }
+  // E5 brand finishing (ads with a brand kit): real packshot, logo, aspect versions, C2PA; never fails the film
+  output = await brandFinishing(deps, job, output, log);
   await completeJob(deps, job.id, { bytes: output, ext: "mp4", contentType: "video/mp4" });
+}
+
+/** E5: what the brand finish did, on the job record (request.brand). */
+export interface BrandRecord { packshot?: boolean; logo?: boolean; variants?: Record<string, string>; c2pa?: "production" | "test" | null; problems: string[] }
+
+async function brandFinishing(deps: Deps, job: { id: string; projectId: string; nodeId: string; request: unknown }, film: Buffer, log: Deps["logger"]): Promise<Buffer> {
+  const session = await deps.prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
+  const plan = (session?.plan ?? null) as Pick<ShotList, "style" | "brand" | "shots"> | null;
+  if (plan?.style !== "ad") return film;
+  const rec: BrandRecord = { problems: [] };
+  const step = async (name: string, fn: () => Promise<Buffer>) => {
+    try { film = await fn(); return true; } catch (err) { rec.problems.push(`${name}: ${(err as Error).message.slice(0, 200)}`); return false; }
+  };
+  if (plan.brand?.productKey) rec.packshot = await step("packshot", async () => appendPackshot(film, await deps.storage.get(plan.brand!.productKey!), plan.brand!.cta));
+  if (plan.brand?.logoKey) rec.logo = await step("logo", async () => overlayLogo(film, await deps.storage.get(plan.brand!.logoKey!)));
+  // provenance last on the main film; each aspect version is signed too
+  const signed = await c2paSign(film, "farsight ad").catch((err: Error) => { rec.problems.push(`c2pa: ${err.message.slice(0, 200)}`); return null; });
+  rec.c2pa = signed?.signer ?? null;
+  const main = signed?.film ?? film;
+  try {
+    const { width, height } = await videoDims(main);
+    rec.variants = {};
+    for (const a of variantAspects(width, height)) {
+      const v = await reframe(film, a);
+      const s = await c2paSign(v, `farsight ad ${a}`).catch(() => null);
+      const key = outputKey(job.projectId, job.nodeId, job.id, "mp4").replace(/\.mp4$/, `.${a.replace(":", "x")}.mp4`);
+      await deps.storage.put(key, s?.film ?? v, "video/mp4");
+      rec.variants[a] = key;
+    }
+  } catch (err) { rec.problems.push(`aspects: ${(err as Error).message.slice(0, 200)}`); }
+  if (rec.problems.length) log.warn({ problems: rec.problems }, "brand finishing: some steps skipped");
+  const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
+  await deps.prisma.job.update({ where: { id: job.id }, data: { request: { ...request, brand: rec } as object } });
+  return main;
+}
+
+async function videoDims(film: Buffer): Promise<{ width: number; height: number }> {
+  const p = await probeVideo(film);
+  if (p.width && p.height) return { width: p.width, height: p.height };
+  throw new Error("could not read the film's size");
 }
 
 /** Same retry rules as generation: permanent or last attempt -> failed + credits released. */
@@ -186,7 +229,7 @@ export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }
 export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<{ shots: EditShot[]; structure: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays"> } | { skipped: string }> {
   const { prisma, storage } = deps;
   const session = await prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard" | "overlays"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
+  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
   const out: EditShot[] = [];
   for (const [i, v] of ordered.entries()) {
     const kf = (await prisma.edge.findFirst({ where: { toNodeId: v.id, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
@@ -230,12 +273,13 @@ export function editFields(spec: ShotSpecInput | undefined): Pick<EditShot, "cut
 }
 
 /** Part 2: the plan's cold open (only a shot that is in the film, never shot 1) and end card. Pure. */
-export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" | "overlays">> | null | undefined, ids: string[]): Pick<EdlOptions, "coldOpen" | "endCard" | "overlays"> {
+export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand">> | null | undefined, ids: string[]): Pick<EdlOptions, "coldOpen" | "endCard" | "overlays"> {
   const overlays = (plan?.overlays ?? []).filter((o) => ids.includes(o.shotId));
   return {
     ...(overlays.length ? { overlays } : {}),
     ...(plan?.coldOpen && ids.indexOf(plan.coldOpen.shotId) > 0 ? { coldOpen: { shotId: plan.coldOpen.shotId } } : {}),
-    ...(plan?.endCard ? { endCard: { ...(plan.endCard.text ? { text: plan.endCard.text } : {}) } } : {}),
+    // E5: an ad with the real product photo ends on its packshot card (brand.ts), not the farsight end card
+    ...(plan?.endCard && !plan.brand?.productKey ? { endCard: { ...(plan.endCard.text ? { text: plan.endCard.text } : {}) } } : {}),
   };
 }
 
