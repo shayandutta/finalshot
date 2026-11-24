@@ -387,83 +387,99 @@ function Lane({ shot, lane, stage, className = "" }: { shot: ThawShot; lane: num
 
 /* ───────────────────────── Gallery: two endless rows, scroll speeds them up ───────────────────────── */
 
+const SCENERY: RingItem[] = [
+  // approver's picks from the image review (2026-11-25): ST13, ST14, ST15, ST18, ST24
+  { src: "/launch/scn-1.jpg", look: "Teal and orange, misty lake", wide: true },
+  { src: "/launch/scn-2.jpg", look: "Soft overcast morning", wide: true },
+  { src: "/launch/scn-3.jpg", look: "Blue hour by the truck", wide: true },
+  { src: "/launch/scn-4.jpg", look: "Sunrise over the lake", wide: true },
+  { src: "/launch/scn-5.jpg", look: "Lakeside dawn, full face detail", wide: true },
+];
+
 function Gallery() {
   const ads = GALLERY.find((g) => g.id === "ads")!.items;
+  // one close-up, one scene, in turn
+  const mixed: RingItem[] = [];
+  for (let i = 0; i < Math.max(ads.length, SCENERY.length); i++) {
+    if (ads[i]) mixed.push(ads[i]!);
+    if (SCENERY[i]) mixed.push(SCENERY[i]!);
+  }
   return (
     <section id="gallery" aria-labelledby="gallery-h" className="overflow-hidden pb-20 pt-28 sm:pt-36">
       <div className="mx-auto max-w-[760px] px-4 text-center">
         <h2 id="gallery-h" className={`${DISPLAY} text-[clamp(40px,5.5vw,80px)] font-semibold leading-[1] tracking-[-0.035em]`}>Made with finalshot</h2>
-        <p className="mx-auto mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-[#57534E]">Social ad frames from our test shoots, all with the same product and the same face. Each one names the look it was made with. Drag to turn.</p>
+        <p className="mx-auto mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-[#57534E]">Close-ups and wide scenes from our test shoots, the same face and product in every one. Each names the look it was made with. Drag to turn.</p>
       </div>
-      <div className="mt-6"><Ring items={ads} /></div>
+      <div className="mt-6"><Ring items={mixed} /></div>
     </section>
   );
 }
 
 /* ───────────────────────── Ring: prints on a curve that always face you ───────────────────────── */
 
-const STEP = (20 * Math.PI) / 180;
-const wrapAngle = (t: number, span: number) => ((((t + span / 2) % span) + span) % span) - span / 2;
+const GAP = 24;
+type RingItem = { src: string; look: string; wide?: boolean };
 
 /**
- * One print on the curve. Its place comes from a single angle: further from the centre means further out, bigger and
- * slightly turned. Prints never skew more than a few degrees, so faces keep their true proportions.
+ * One print on the curve. Prints sit on a track (each takes its own width plus a gap) that scrolls by `offset`.
+ * A print's place t = (its track centre - offset) / R; screen x = R(t + 0.15t^3), scale 1 + 0.45t^2, so the gaps stay
+ * even while prints further out grow. Prints never skew more than a few degrees: faces keep their proportions.
  */
-function RingCard({ it, i, n, angle, w, alt }: { it: { src: string; look: string }; i: number; n: number; angle: MotionValue<number>; w: number; alt: string }) {
-  const theta = useTransform(angle, (a) => wrapAngle(a + i * STEP, n * STEP));
-  // even gaps: each step moves by the average width of the two neighbours (scale 1 + 0.45t^2 integrated) plus 24 px
-  const x = useTransform(theta, (t) => (w / STEP) * (t + 0.15 * t * t * t) + (24 / STEP) * t);
-  const scale = useTransform(theta, (t) => 1 + 0.45 * t * t);
-  const rotateY = useTransform(theta, (t) => -Math.sign(t) * Math.min(10, Math.abs(t) * 9));
-  const opacity = useTransform(theta, (t) => (Math.abs(t) > 1.55 ? 0 : Math.abs(t) > 1.3 ? (1.55 - Math.abs(t)) / 0.25 : 1));
-  const zIndex = useTransform(theta, (t) => Math.round(Math.abs(t) * 100));
+function RingCard({ it, centre, total, offset, R, h }: { it: RingItem; centre: number; total: number; offset: MotionValue<number>; R: number; h: number }) {
+  const w = it.wide ? h * 1.5 : h * (9 / 16);
+  const t = useTransform(offset, (o) => ((((centre - o) % total) + total * 1.5) % total - total / 2) / R);
+  const x = useTransform(t, (v) => R * (v + 0.15 * v * v * v));
+  const scale = useTransform(t, (v) => 1 + 0.45 * v * v);
+  const rotateY = useTransform(t, (v) => -Math.sign(v) * Math.min(10, Math.abs(v) * 9));
+  const opacity = useTransform(t, (v) => (Math.abs(v) > 1.55 ? 0 : Math.abs(v) > 1.3 ? (1.55 - Math.abs(v)) / 0.25 : 1));
+  const zIndex = useTransform(t, (v) => Math.round(Math.abs(v) * 100));
   return (
     <motion.figure
       className="absolute left-1/2 top-1/2 overflow-hidden rounded-[20px] bg-[#141210] shadow-[0_24px_50px_-24px_rgba(0,0,0,0.55)]"
-      style={{ width: w, height: w * (16 / 9), marginLeft: -w / 2, marginTop: -(w * (16 / 9)) / 2, x, scale, rotateY, opacity, zIndex }}
+      style={{ width: w, height: h, marginLeft: -w / 2, marginTop: -h / 2, x, scale, rotateY, opacity, zIndex }}
     >
-      <img src={it.src} alt={alt} draggable={false} decoding="async" className="h-full w-full object-cover" />
+      <img src={it.src} alt={it.look} draggable={false} decoding="async" className="h-full w-full object-cover" />
       <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-10 text-[13px] leading-[1.3] text-white">{it.look}</figcaption>
     </motion.figure>
   );
 }
 
-/** The ad frames on a curve that turns on its own, faster while you scroll; drag to turn. Reduced motion: still. */
-function Ring({ items }: { items: { src: string; look: string }[] }) {
+/** Close-ups and wide scenes on one curve that turns on its own, faster while you scroll; drag to turn. Reduced motion: still. */
+function Ring({ items }: { items: RingItem[] }) {
   const reduced = useReducedMotion();
-  const all = [...items, ...items]; // 16 prints, 20 degrees apart: a full lap
-  const n = all.length;
-  const [dims, setDims] = useState({ w: 200, k: 520 });
+  const [h, setH] = useState(360);
   useEffect(() => {
-    const on = () => {
-      const vw = window.innerWidth;
-      setDims({ w: Math.max(120, Math.min(220, vw * 0.14)), k: Math.max(250, Math.min(560, vw * 0.37)) });
-    };
+    const on = () => setH(Math.max(220, Math.min(380, window.innerWidth * 0.25)));
     on();
     window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
   }, []);
+  const centres: number[] = [];
+  let acc = 0;
+  for (const it of items) { const w = it.wide ? h * 1.5 : h * (9 / 16); centres.push(acc + w / 2); acc += w + GAP; }
+  const total = acc;
+  const R = h * 1.1;
 
-  const angle = useMotionValue(0);
+  const offset = useMotionValue(0);
   const { scrollY } = useScroll();
   const vel = useSpring(useVelocity(scrollY), { damping: 50, stiffness: 300 });
-  const drag = useRef<{ x: number; a: number } | null>(null);
+  const drag = useRef<{ x: number; o: number } | null>(null);
   useAnimationFrame((_, delta) => {
     if (reduced || drag.current) return;
     const boost = Math.min(6, Math.abs(vel.get()) / 500);
-    angle.set(angle.get() - (delta / 1000) * 0.09 * (1 + boost));
+    offset.set(offset.get() + (delta / 1000) * 55 * (1 + boost));
   });
 
   return (
     <div
       className="relative cursor-grab touch-pan-y select-none overflow-hidden active:cursor-grabbing"
-      style={{ height: dims.w * (16 / 9) * 1.55, perspective: "2400px" }}
-      onPointerDown={(e) => { drag.current = { x: e.clientX, a: angle.get() }; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }}
-      onPointerMove={(e) => { if (drag.current) angle.set(drag.current.a + (e.clientX - drag.current.x) / (dims.k * 1.4)); }}
+      style={{ height: h * 1.7, perspective: "2400px" }}
+      onPointerDown={(e) => { drag.current = { x: e.clientX, o: offset.get() }; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }}
+      onPointerMove={(e) => { if (drag.current) offset.set(drag.current.o - (e.clientX - drag.current.x)); }}
       onPointerUp={() => { drag.current = null; }}
       onPointerCancel={() => { drag.current = null; }}
     >
-      {all.map((it, i) => <RingCard key={`${it.src}-${i}`} it={it} i={i} n={n} angle={angle} w={dims.w} alt={i < items.length ? it.look : ""} />)}
+      {items.map((it, i) => <RingCard key={`${it.src}-${i}`} it={it} centre={centres[i]!} total={total} offset={offset} R={R} h={h} />)}
     </div>
   );
 }
