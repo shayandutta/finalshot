@@ -3,6 +3,7 @@
 import { AnimatePresence, motion, useAnimationFrame, useMotionValue, useMotionValueEvent, useReducedMotion, useScroll, useSpring, useTransform, useVelocity, type MotionValue } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Burst, BurstFill, BurstLockup } from "../brand/Burst";
+import { Dust } from "./Dust";
 import { GALLERY } from "./gallery";
 import { STAGES, THAW_SHOTS, type ThawShot } from "./thaw";
 
@@ -368,7 +369,7 @@ function Lane({ shot, lane, stage, className = "" }: { shot: ThawShot; lane: num
                 <img src={shot.keyframe} alt={`First frame of shot ${shot.n}`} className="h-full w-full object-cover" />
                 <ul className="absolute bottom-[6%] left-[5%] flex flex-wrap gap-1.5 text-[13px]">
                   {(shot.cast.length > 1 ? ["Same faces", "Same coat", "Right place"] : ["Same face", "Same coat", "Right place"]).map((c, j) => (
-                    <motion.li key={c} initial={reduced ? false : { opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: d + 0.45 + j * 0.15, type: "spring", stiffness: 400, damping: 24 }} className="flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[#141210] shadow-sm backdrop-blur-md">
+                    <motion.li key={c} initial={reduced ? false : { opacity: 0, scale: 0.8 }} animate={reduced ? { opacity: 1 } : { opacity: [0, 1, 1, 0], scale: [0.8, 1, 1, 0.96] }} transition={{ delay: d + 0.45 + j * 0.15, duration: 3.2, times: [0, 0.12, 0.8, 1], ease: "easeOut" }} className="flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[#141210] shadow-sm backdrop-blur-md">
                       <svg aria-hidden width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 5.2 4 7.5 8.5 2.5" fill="none" stroke="#17784A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
                       {c}
                     </motion.li>
@@ -470,6 +471,38 @@ function Ring({ items }: { items: { src: string; look: string }[] }) {
 
 /* ───────────────────────── Product shoot ───────────────────────── */
 
+/**
+ * A note that floats in over a picture, stays ~2 s and fades, every `every` seconds while the picture is in view,
+ * so it never sits on the details for long. Reduced motion: not shown (the text under the picture says the same).
+ */
+function Blink({ children, className = "", every = 6 }: { children: React.ReactNode; className?: string; every?: number }) {
+  const reduced = useReducedMotion();
+  const ref = useRef<HTMLDivElement>(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || reduced) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    let i: ReturnType<typeof setInterval> | undefined;
+    const pulse = () => { setOn(true); t = setTimeout(() => setOn(false), 2200); };
+    const io = new IntersectionObserver(([e]) => {
+      clearInterval(i); clearTimeout(t); setOn(false);
+      if (e?.isIntersecting) { t = setTimeout(pulse, 700); i = setInterval(pulse, every * 1000); }
+    }, { threshold: 0.5 });
+    io.observe(el);
+    return () => { io.disconnect(); clearInterval(i); clearTimeout(t); };
+  }, [every, reduced]);
+  return (
+    <div ref={ref} className={`pointer-events-none ${className}`} aria-hidden>
+      <AnimatePresence>
+        {on && <motion.div initial={{ opacity: 0, y: 10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8 }} transition={{ type: "spring", stiffness: 380, damping: 26 }}>{children}</motion.div>}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+
+
 const PROMPT: { t: string; chip?: "actor" | "product" }[] = [
   { t: "@ava", chip: "actor" },
   { t: " holds a cold " },
@@ -511,9 +544,9 @@ function ProductShoot() {
       visual: (
         <div className="relative h-full bg-[#141210]">
           <img src="/launch/ad-caught.jpg" alt="A frame where her fingers cover part of the NORTHFIELD label" className="mx-auto h-full w-auto object-cover" />
-          <p className="absolute inset-x-3 bottom-3 rounded-xl bg-white/95 px-3 py-2 text-[13px] leading-[1.35] shadow-md">
-            <span className="font-semibold text-[#B3372B]">Caught:</span> fingers over “NORTH”. Redrawn with the whole label visible.
-          </p>
+          <Blink className="absolute left-1/2 top-3 -translate-x-1/2">
+            <span className="whitespace-nowrap rounded-full bg-white px-3 py-1.5 text-[13px] shadow-lg"><span className="font-semibold text-[#B3372B]">Caught:</span> label covered. Redrawn.</span>
+          </Blink>
         </div>
       ),
     },
@@ -523,9 +556,6 @@ function ProductShoot() {
       visual: (
         <div className="relative grid h-full place-items-center bg-[#ECEBE8]">
           <Loop src="/launch/packshot.mp4" poster="/launch/packshot.jpg" className="h-full w-auto" />
-          <div className="absolute bottom-3 left-3 flex gap-1.5">
-            {["9:16", "1:1", "16:9"].map((f) => <span key={f} className="rounded-full bg-white px-2.5 py-1 text-[12px] font-medium shadow-sm">{f}</span>)}
-          </div>
         </div>
       ),
     },
@@ -563,13 +593,13 @@ function ProductShoot() {
   );
 }
 
-/* ───────────────────────── Closing: the rider turns to dust (Veo 3.1, footerDust.ts) ───────────────────────── */
+/* ───────────────────────── Closing: the rider turns to dust (canvas; the Veo take was rejected 2026-11-24) ───────────────────────── */
 
 function Closing() {
   return (
     <footer>
       <section id="waitlist" aria-labelledby="waitlist-h" className="relative min-h-[100svh] overflow-hidden bg-[#2a1a10] text-white">
-        <Loop src="/launch/footer-dust.mp4" poster="/launch/footer-dust.jpg" className="absolute inset-0 h-full w-full object-cover" />
+        <Dust className="absolute inset-0 h-full w-full" />
         <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(20,10,4,0.62)_0%,rgba(20,10,4,0.25)_55%,rgba(20,10,4,0)_80%),linear-gradient(to_top,rgba(20,10,4,0.55),transparent_45%)]" />
         <div className="relative mx-auto flex min-h-[100svh] max-w-[1280px] flex-col justify-center px-4 pb-44 pt-28 sm:px-8 sm:pb-36">
           <h2 id="waitlist-h" className={`${DISPLAY} max-w-[11ch] text-[clamp(48px,7vw,112px)] font-semibold leading-[0.95] tracking-[-0.035em]`}>Your film starts with a sentence.</h2>
