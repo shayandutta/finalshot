@@ -130,12 +130,12 @@ function Hero() {
 /* ───────────────────────── Hero shot grid: tiles spawn one after another and fill the block ───────────────────────── */
 
 const TILES: { src: string; poster: string; label: string; area: string; still?: boolean; pos?: string }[] = [
-  // the big tile is a high-resolution still (1400 px wide): our clips are 720p and blur when stretched this large
-  { src: "/launch/ad-hero.jpg", poster: "/launch/ad-hero.jpg", label: "Social ad, phone look", area: "lg:col-span-3 lg:row-span-2", still: true },
-  { src: "/launch/desert-sh1.mp4", poster: "/launch/desert-sh1.jpg", label: "Desert Sunset", area: "lg:col-span-3" },
-  { src: "/thaw/clip-1.mp4", poster: "/thaw/kf-1.jpg", label: "The boat", area: "lg:col-span-1", pos: "object-[72%_50%]" },
-  { src: "/thaw/clip-2.mp4", poster: "/thaw/kf-2.jpg", label: "The birch clearing", area: "lg:col-span-1" },
-  { src: "/thaw/clip-3.mp4", poster: "/thaw/kf-3.jpg", label: "The river valley", area: "lg:col-span-1" },
+  // tiles stay small enough that every source is sharp (clips are 720p); ad frames are tall stills shown whole
+  { src: "/launch/ad-7.jpg", poster: "/launch/ad-7.jpg", label: "Social ad", area: "aspect-[3/4] lg:aspect-auto lg:row-span-2", still: true },
+  { src: "/launch/desert-sh1.mp4", poster: "/launch/desert-sh1.jpg", label: "Desert Sunset", area: "col-span-2 aspect-video lg:aspect-auto lg:col-span-2" },
+  { src: "/launch/ad-3.jpg", poster: "/launch/ad-3.jpg", label: "Social ad, street", area: "aspect-[3/4] lg:aspect-auto lg:row-span-2", still: true },
+  { src: "/thaw/clip-1.mp4", poster: "/thaw/kf-1.jpg", label: "The boat", area: "aspect-[4/3] lg:aspect-auto", pos: "object-[72%_50%]" },
+  { src: "/thaw/clip-2.mp4", poster: "/thaw/kf-2.jpg", label: "The birch clearing", area: "aspect-[4/3] lg:aspect-auto" },
 ];
 
 /**
@@ -155,13 +155,13 @@ function ShotGrid() {
   }, []);
   const on = shown || !!reduced;
   return (
-    <div ref={ref} className="relative mx-auto mt-20 max-w-[1180px]">
+    <div ref={ref} className="relative mx-auto mt-20 max-w-[1080px]">
       <div aria-hidden className="absolute -inset-x-10 -inset-y-8 rounded-[48px] bg-[radial-gradient(60%_60%_at_50%_50%,rgba(255,138,31,0.16),transparent_70%)] blur-2xl" />
-      <div className="relative grid grid-cols-2 gap-2.5 sm:gap-3 lg:h-[min(620px,52vw)] lg:grid-cols-6 lg:grid-rows-2">
+      <div className="relative grid grid-cols-2 gap-2.5 sm:gap-3 lg:h-[min(480px,38vw)] lg:grid-cols-4 lg:grid-rows-2">
         {TILES.map((t, i) => (
           <motion.figure
             key={t.src}
-            className={`relative overflow-hidden rounded-[18px] bg-[#FF8A1F] ${i === 0 ? "col-span-2 aspect-[4/3] lg:aspect-auto" : "aspect-[4/3] lg:aspect-auto"} ${i === 1 ? "col-span-2" : ""} ${t.area}`}
+            className={`relative overflow-hidden rounded-[18px] bg-[#FF8A1F] ${t.area}`}
             initial={reduced ? false : { scale: 0.6, opacity: 0, borderRadius: 60 }}
             animate={on ? { scale: 1, opacity: 1, borderRadius: 18 } : {}}
             transition={{ type: "spring", stiffness: 260, damping: 24, delay: i * 0.18 }}
@@ -173,7 +173,7 @@ function ShotGrid() {
               transition={{ duration: 0.8, ease: EASE, delay: i * 0.18 + 0.3 }}
             >
               {t.still
-                ? <motion.img src={t.src} alt="" className="h-full w-full object-cover object-[50%_30%]" animate={reduced ? {} : { scale: [1, 1.08] }} transition={{ duration: 9, repeat: Infinity, repeatType: "reverse", ease: "linear" }} />
+                ? <motion.img src={t.src} alt="" className="h-full w-full object-cover" animate={reduced ? {} : { scale: [1, 1.08] }} transition={{ duration: 9, repeat: Infinity, repeatType: "reverse", ease: "linear" }} />
                 : <Loop src={t.src} poster={t.poster} active={on} className={`h-full w-full object-cover ${t.pos ?? ""}`} />}
             </motion.div>
             <figcaption className="absolute bottom-2.5 left-2.5 rounded-full bg-white/90 px-2.5 py-1 text-[12px] text-[#141210] shadow-sm backdrop-blur-md sm:text-[13px]">{t.label}</figcaption>
