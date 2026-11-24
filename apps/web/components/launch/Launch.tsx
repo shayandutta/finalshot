@@ -1,6 +1,6 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
-import { AnimatePresence, motion, useAnimationFrame, useMotionValue, useMotionValueEvent, useReducedMotion, useScroll, useSpring, useTransform, useVelocity } from "motion/react";
+import { AnimatePresence, motion, useAnimationFrame, useMotionValue, useMotionValueEvent, useReducedMotion, useScroll, useSpring, useTransform, useVelocity, type MotionValue } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Burst, BurstFill, BurstLockup } from "../brand/Burst";
 import { Dust } from "./Dust";
@@ -35,6 +35,7 @@ export function Launch() {
       <Hero />
       <Making />
       <Gallery />
+      <Stills />
       <ProductShoot />
       <Closing />
     </main>
@@ -56,7 +57,7 @@ function Nav() {
       <div className="mx-auto flex h-[72px] max-w-[1280px] items-center justify-between px-4 sm:px-8">
         <a href="#top" aria-label="farsight, back to top" className="rounded-md"><BurstLockup /></a>
         <div className="flex items-center gap-1 sm:gap-2">
-          {[["#making", "How it works"], ["#gallery", "Gallery"], ["#brands", "For brands"]].map(([h, l]) => (
+          {[["#making", "How it works"], ["#gallery", "Gallery"], ["#stills", "Stills"], ["#brands", "For brands"]].map(([h, l]) => (
             <a key={h} href={h} className="hidden rounded-full px-4 py-2 text-[16px] text-[#57534E] hover:text-[#141210] md:inline-block">{l}</a>
           ))}
           <a href="#waitlist" className="rounded-full bg-[#141210] px-5 py-2.5 text-[15px] font-medium text-white ring-4 ring-[#F4F1EC] transition-transform hover:-translate-y-px">Join waitlist</a>
@@ -380,21 +381,53 @@ function Gallery() {
   const ref = useRef<HTMLElement>(null);
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start end", "end start"] });
   const left = useTransform(scrollYProgress, [0, 1], ["8%", "-8%"]);
-  const right = useTransform(scrollYProgress, [0, 1], ["-8%", "8%"]);
   const ads = GALLERY.find((g) => g.id === "ads")!.items;
-  const wide = [...GALLERY.find((g) => g.id === "film")!.items, ...GALLERY.find((g) => g.id === "brand")!.items];
   return (
     <section id="gallery" ref={ref} aria-labelledby="gallery-h" className="overflow-hidden py-28 sm:py-36">
       <div className="mx-auto max-w-[1280px] px-4 sm:px-8">
         <h2 id="gallery-h" className={`${DISPLAY} text-[clamp(40px,5vw,72px)] font-semibold leading-[1] tracking-[-0.035em]`}>Made with farsight</h2>
-        <p className="mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-[#57534E]">Recent frames from our test shoots: social ads, brand films and short films. Each one names the look it was made with.</p>
+        <p className="mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-[#57534E]">Social ad frames from our test shoots, all with the same product and the same face. Each one names the look it was made with.</p>
       </div>
       <motion.div style={{ x: left }} className="mt-14 -rotate-[1.5deg]">
         <Marquee speed={2.2}>{ads.map((it, i) => <Card key={it.src} {...it} tall i={i} />)}</Marquee>
       </motion.div>
-      <motion.div style={{ x: right }} className="mt-6 rotate-[1deg]">
-        <Marquee speed={-1.6}>{wide.map((it, i) => <Card key={it.src} {...it} tall={false} i={i} />)}</Marquee>
-      </motion.div>
+    </section>
+  );
+}
+
+/* ───────────────────────── Stills: frames stack like prints as you scroll ───────────────────────── */
+
+function Still({ src, look, i, n, progress }: { src: string; look: string; i: number; n: number; progress: MotionValue<number> }) {
+  // once the next print lands on top, this one shrinks back and dims
+  const scale = useTransform(progress, [i / n, 1], [1, 1 - (n - i) * 0.035]);
+  const dim = useTransform(progress, [i / n, Math.min(1, (i + 1) / n)], [0, i === n - 1 ? 0 : 0.45]);
+  return (
+    <div className="sticky h-[78svh]" style={{ top: `calc(12svh + ${i * 14}px)` }}>
+      <motion.figure style={{ scale }} className="relative mx-auto aspect-[2.2/1] max-h-[66svh] w-full max-w-[1120px] origin-top overflow-hidden rounded-[26px] bg-black shadow-[0_-30px_60px_-30px_rgba(0,0,0,0.7)]">
+        <img src={src} alt={look} decoding="async" className="h-full w-full object-cover" />
+        <motion.div aria-hidden style={{ opacity: dim }} className="absolute inset-0 bg-black" />
+        <figcaption className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 bg-gradient-to-t from-black/70 to-transparent px-6 pb-5 pt-16 text-white sm:px-8 sm:pb-7">
+          <span className="text-[clamp(16px,1.6vw,22px)] font-medium">{look}</span>
+          <span className="shrink-0 text-[14px] tabular-nums text-white/70">{String(i + 1).padStart(2, "0")} / {String(n).padStart(2, "0")}</span>
+        </figcaption>
+      </motion.figure>
+    </div>
+  );
+}
+
+function Stills() {
+  const ref = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end end"] });
+  const items = [...GALLERY.find((g) => g.id === "film")!.items, ...GALLERY.find((g) => g.id === "brand")!.items];
+  return (
+    <section id="stills" aria-labelledby="stills-h" className="bg-[#141210] px-4 pt-28 text-white sm:px-8 sm:pt-36">
+      <div className="mx-auto max-w-[1120px]">
+        <h2 id="stills-h" className={`${DISPLAY} text-[clamp(40px,5vw,72px)] font-semibold leading-[1] tracking-[-0.035em]`}>Stills</h2>
+        <p className="mt-4 max-w-[46ch] text-[18px] leading-[1.5] text-white/70">Frames from our short films and brand films, as they came out of farsight.</p>
+      </div>
+      <div ref={ref} className="mt-12 pb-[10svh]">
+        {items.map((it, i) => <Still key={it.src} {...it} i={i} n={items.length} progress={scrollYProgress} />)}
+      </div>
     </section>
   );
 }
@@ -499,24 +532,27 @@ function ProductShoot() {
 function Closing() {
   return (
     <footer>
-      <section id="waitlist" aria-labelledby="waitlist-h" className="relative min-h-[92svh] overflow-hidden bg-[#2a1a10] text-white">
+      <section id="waitlist" aria-labelledby="waitlist-h" className="relative min-h-[100svh] overflow-hidden bg-[#2a1a10] text-white">
         <Dust className="absolute inset-0 h-full w-full" />
         <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(20,10,4,0.62)_0%,rgba(20,10,4,0.25)_55%,rgba(20,10,4,0)_80%),linear-gradient(to_top,rgba(20,10,4,0.55),transparent_45%)]" />
-        <div className="relative mx-auto flex min-h-[92svh] max-w-[1280px] flex-col justify-center px-4 py-28 sm:px-8">
+        <div className="relative mx-auto flex min-h-[100svh] max-w-[1280px] flex-col justify-center px-4 pb-44 pt-28 sm:px-8 sm:pb-36">
           <h2 id="waitlist-h" className={`${DISPLAY} max-w-[11ch] text-[clamp(48px,7vw,112px)] font-semibold leading-[0.95] tracking-[-0.035em]`}>Your film starts with a sentence.</h2>
           <p className="mt-6 max-w-[40ch] text-[19px] leading-[1.5] text-white/85">farsight is in private beta. Leave your email and we'll invite you as places open up.</p>
           <div className="mt-10 max-w-[560px]"><Waitlist tone="dark" /></div>
         </div>
+        <div className="absolute inset-x-0 bottom-0">
+          <div className="mx-auto flex max-w-[1280px] flex-col gap-5 border-t border-white/15 px-4 py-7 text-[15px] text-white/80 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+            <BurstLockup className="text-white" />
+            <nav aria-label="Footer" className="flex gap-6">
+              <a href="#making" className="hover:text-white">How it works</a>
+              <a href="#gallery" className="hover:text-white">Gallery</a>
+              <a href="#stills" className="hover:text-white">Stills</a>
+              <a href="#brands" className="hover:text-white">For brands</a>
+            </nav>
+            <p>Films and ads made with farsight are labelled as made with AI.</p>
+          </div>
+        </div>
       </section>
-      <div className="mx-auto flex max-w-[1280px] flex-col gap-6 px-4 py-10 text-[15px] text-[#57534E] sm:flex-row sm:items-center sm:justify-between sm:px-8">
-        <BurstLockup className="text-[#141210]" />
-        <nav aria-label="Footer" className="flex gap-6">
-          <a href="#making" className="hover:text-[#141210]">How it works</a>
-          <a href="#gallery" className="hover:text-[#141210]">Gallery</a>
-          <a href="#brands" className="hover:text-[#141210]">For brands</a>
-        </nav>
-        <p>Films and ads made with farsight are labelled as made with AI.</p>
-      </div>
     </footer>
   );
 }
