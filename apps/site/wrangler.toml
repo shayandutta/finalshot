@@ -8,5 +8,5 @@ compatibility_date = "2026-11-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "onlytake-waitlist"
-database_id = "REPLACE_AFTER_d1_create"
+database_id = "3fa651e5-5686-4df9-9118-a34e7e1f2ce7"
 migrations_dir = "migrations"
