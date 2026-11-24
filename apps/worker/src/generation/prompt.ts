@@ -30,6 +30,15 @@ const lifeOf = (n: NodeLike): Life | undefined => { const l = (n.params as { lif
  * written into the prompt, and parent images are passed as references, so
  * the character looks the same in every shot.
  */
+/**
+ * E2 (prevention, the gate is the check): a product reference keeps its exact shape, colours and printed label, and
+ * its label stays readable (M1b: fingers covered the brand name).
+ */
+export function productImageLine(n: number, name: string, labelText?: string): string {
+  const label = labelText?.trim() ? `its printed label reads exactly "${labelText.trim()}"` : "its printed label stays exactly as in the photo";
+  return `Image ${n} is the product (${name}): keep its exact shape, proportions and colours; ${label}; the label faces the camera, fully readable, with no fingers, hands or objects over it; its position comes from the description below`;
+}
+
 export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptContext = {}): string {
   const params = p(node);
   const desc = (n: NodeLike) => String(p(n).description ?? "").replace(/\.+$/, "");
@@ -113,6 +122,8 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
           ? `Image ${n++} is ${desc(x).split(":")[0]}${view === "side" ? " in profile" : ""}: keep this person's face, hair, build and clothes exactly; their pose and place in the frame come from the description below`
           : kind === "person"
           ? `Image ${n++} is a ${view === "side" ? "profile " : ""}face reference for identity only: ${desc(x).split(":")[0]}'s face and hair; their pose, clothes and place in the frame come from the description below`
+          : kind === "product"
+          ? productImageLine(n++, desc(x).split(":")[0]!, p(x).labelText as string | undefined)
           : `Image ${n++} shows the ${kind} (${desc(x).split(":")[0]}): keep its exact look; its position comes from the description below`);
       }
       if (loc && !(loc as { textOnly?: boolean }).textOnly) {

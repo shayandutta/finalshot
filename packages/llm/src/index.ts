@@ -17,3 +17,4 @@ export * from "./refVideo";
 export * from "./claude";
 export * from "./quota";
 export * from "./embed";
+export * from "./prompts/productCheck";

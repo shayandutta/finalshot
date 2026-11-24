@@ -1,6 +1,7 @@
 import { QuotaExceededError } from "@frameloop/llm";
+import { checkProducts, type ProductCheck } from "./productGate";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, identityLockFor, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, identityLockFor, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, productExpectation, type ProductReading, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -28,6 +29,8 @@ export interface GateResult {
   planned: number;
   verdict: Pick<ShotVerdict, "score" | "medium" | "people" | "samePersonRepeated" | "reason" | "checks" | "accessories" | "objects" | "model" | "shotMatch" | "interior" | "subjectHeightPct">;
   duplicateOf?: { nodeId: string; similarity: number };
+  /** E2: one reading per product reference of the shot */
+  products?: { name: string; reading: ProductReading; problems: string[]; model: string }[];
   /** a hard fail (wrong medium, people count, indoor/outdoor, duplicate): never picked */
   hard: boolean;
 }
@@ -216,14 +219,26 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   // R3 distinctness (programmatic): never the same picture as another shot of this film
   const duplicateOf = await duplicateOfOther(deps, args.node, args.image, anchorNode?.id);
   if (duplicateOf) problems.push(`the same picture as another shot (composition ${duplicateOf.similarity.toFixed(2)}): change size, angle or placement`);
+  // E2: every product reference of the shot is read against its photo; label, shape, colour, count problems = retake
+  const productSheets = sheets.filter((n) => (n.params as { kind?: string }).kind === "product" && n.outputKey);
+  let products: ProductCheck[] | undefined;
+  if (productSheets.length) {
+    try {
+      products = await checkProducts(deps.llm, args.image, await Promise.all(productSheets.map(async (n) => ({ ...productExpectation(n.params as { description: string; labelText?: string }), image: await get(n) }))), { projectId: args.projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}) });
+      problems.push(...products.flatMap((c) => c.problems));
+    } catch (err) {
+      if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`product check waiting for judge quota: ${err.message}`, err.retryAfterMs);
+      throw err;
+    }
+  }
   const r = result(problems, planned, verdict, await hueWarnings(args.image));
   logJudged(deps, args, "keyframe", r);
-  return { ...r, hard: r.hard || !!duplicateOf, ...(duplicateOf ? { duplicateOf } : {}) };
+  return { ...r, hard: r.hard || !!duplicateOf, ...(duplicateOf ? { duplicateOf } : {}), ...(products ? { products: products.map((c) => ({ name: c.name, reading: c.reading, problems: c.problems, model: c.model })) } : {}) };
 }
 
 /** One gate try as the job record keeps it (request.gate[]): the verdict, its problems and who judged it (item 8). */
 export function gateRecord(t: GateResult) {
-  return { ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict, judgedBy: judgedBy(t.verdict.model) };
+  return { ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict, judgedBy: judgedBy(t.verdict.model), ...(t.products ? { products: t.products } : {}) };
 }
 
 /** Item 8: one log line per judged image saying which model judged it (the job record keeps it in request.gate). */

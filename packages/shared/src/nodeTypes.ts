@@ -24,6 +24,8 @@ export const ParamsSchemas = {
     kind: z.enum(["person", "animal", "product", "vehicle", "object"]).optional(),
     referenceAssetKey: z.string().max(300).optional(), // made from the user's photo (role character/subject)
     view: z.enum(["front", "side", "back"]).optional(), // ViMax portraits: side/back are made from the front one
+    // E2: a product's exact printed label text (brand name, line); every keyframe showing it is checked against it
+    labelText: z.string().max(300).optional(),
   }),
   location_ref: z.object({
     description: z.string().min(1).max(2000),
