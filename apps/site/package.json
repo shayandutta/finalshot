@@ -7,7 +7,7 @@
     "copy-media": "rm -rf public && mkdir -p public && cp -R ../web/public/thaw ../web/public/launch public/",
     "build:site": "pnpm copy-media && next build",
     "preview:site": "pnpm build:site && wrangler pages dev out",
-    "deploy:site": "pnpm build:site && wrangler pages deploy out --project-name farsight-site",
+    "deploy:site": "pnpm build:site && wrangler pages deploy out --project-name onlytake-site",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

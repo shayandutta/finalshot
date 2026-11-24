@@ -1,12 +1,12 @@
 # Cloudflare Pages project for the public landing page. Create the D1 database once:
-#   npx wrangler d1 create farsight-waitlist   -> paste its database_id below
-#   npx wrangler d1 migrations apply farsight-waitlist --remote
-name = "farsight-site"
+#   npx wrangler d1 create onlytake-waitlist   -> paste its database_id below
+#   npx wrangler d1 migrations apply onlytake-waitlist --remote
+name = "onlytake-site"
 pages_build_output_dir = "out"
 compatibility_date = "2026-11-01"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "farsight-waitlist"
+database_name = "onlytake-waitlist"
 database_id = "REPLACE_AFTER_d1_create"
 migrations_dir = "migrations"

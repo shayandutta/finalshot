@@ -20,7 +20,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   let body: Record<string, unknown>;
   try { body = (await request.json()) as Record<string, unknown>; } catch { return json({ message: "invalid input" }, 400); }
 
-  const ipHash = await sha256(`${env.IP_SALT ?? "farsight"}:${request.headers.get("cf-connecting-ip") ?? "unknown"}`);
+  const ipHash = await sha256(`${env.IP_SALT ?? "onlytake"}:${request.headers.get("cf-connecting-ip") ?? "unknown"}`);
   const now = Date.now();
   await env.DB.prepare("DELETE FROM waitlist_hits WHERE at < ?").bind(now - 10 * 60_000).run();
   const hits = await env.DB.prepare("SELECT COUNT(*) AS n FROM waitlist_hits WHERE ip_hash = ?").bind(ipHash).first<{ n: number }>();

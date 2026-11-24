@@ -5,8 +5,8 @@ import "@fontsource/instrument-serif/400.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "farsight: write it, film it",
-  description: "farsight turns a few written lines into a finished film: it plans every shot, keeps your people looking the same, and checks each frame. Films and ads with your own faces and products. Private beta.",
+  title: "onlytake: write it, film it",
+  description: "onlytake turns a few written lines into a finished film: it plans every shot, keeps your people looking the same, and checks each frame. Films and ads with your own faces and products. Private beta.",
 };
 export const viewport: Viewport = { themeColor: "#ffffff", width: "device-width", initialScale: 1 };
 
