@@ -203,7 +203,7 @@ function Waitlist({ tone }: { tone: "light" | "dark" }) {
     setState("sending");
     setError("");
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/public/waitlist`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, role, website }) });
+      const res = await fetch(process.env.NEXT_PUBLIC_WAITLIST_URL || `${process.env.NEXT_PUBLIC_API_URL}/public/waitlist`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, role, website }) });
       if (res.ok) { setState("done"); return; }
       const body = (await res.json().catch(() => null)) as { message?: string; issues?: { message: string }[] } | null;
       setError(res.status === 429 ? (body?.message ?? "Too many sign-ups. Try again in a few minutes.") : body?.issues?.[0]?.message === "enter a valid email" ? "Enter a valid email address." : "Couldn't save your email. Try again.");

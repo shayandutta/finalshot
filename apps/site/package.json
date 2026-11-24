@@ -1,0 +1,32 @@
+{
+  "name": "@frameloop/site",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The public landing page (/launch) as a static site on Cloudflare Pages, with the waitlist as a Pages Function + D1. The app itself is never deployed from here.",
+  "scripts": {
+    "copy-media": "rm -rf public && mkdir -p public && cp -R ../web/public/thaw ../web/public/launch public/",
+    "build:site": "pnpm copy-media && next build",
+    "preview:site": "pnpm build:site && wrangler pages dev out",
+    "deploy:site": "pnpm build:site && wrangler pages deploy out --project-name farsight-site",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter-tight": "5.3.0",
+    "@fontsource-variable/outfit": "^5.3.0",
+    "@fontsource/instrument-serif": "5.3.0",
+    "motion": "12.23.24",
+    "next": "15.5.6",
+    "react": "19.1.1",
+    "react-dom": "19.1.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251120.0",
+    "@tailwindcss/postcss": "4.1.16",
+    "@types/node": "20.19.25",
+    "@types/react": "19.1.17",
+    "@types/react-dom": "19.1.11",
+    "tailwindcss": "4.1.16",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.50.0"
+  }
+}

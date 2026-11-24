@@ -1,0 +1,21 @@
+@import "tailwindcss";
+/* the landing components live in apps/web; Tailwind must scan them */
+@source "../../web/components/launch";
+@source "../../web/components/brand";
+
+:root {
+  --sans: "Inter Tight Variable", "Inter Tight", system-ui, sans-serif;
+  --serif: "Instrument Serif", Georgia, serif;
+  --display: "Outfit Variable", "Inter Tight Variable", system-ui, sans-serif;
+  --ok: #5fd39a;
+  color-scheme: light;
+}
+@theme inline {
+  --font-sans: var(--sans);
+  --font-serif: var(--serif);
+}
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+body { margin: 0; background: #fff; }
+:focus-visible { outline: 2px solid #c2410c; outline-offset: 2px; }
+.composer-input:focus-visible { outline: none; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
