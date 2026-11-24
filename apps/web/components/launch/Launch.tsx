@@ -55,7 +55,7 @@ function Nav() {
       <div className="mx-auto flex h-[72px] max-w-[1280px] items-center justify-between px-4 sm:px-8">
         <a href="#top" aria-label="farsight, back to top" className="rounded-md"><BurstLockup /></a>
         <div className="flex items-center gap-1 sm:gap-2">
-          {[["#making", "How it works"], ["#gallery", "Gallery"], ["#brands", "For brands"]].map(([h, l]) => (
+          {[["#making", "How it works"], ["#brands", "For brands"]].map(([h, l]) => (
             <a key={h} href={h} className="hidden rounded-full px-4 py-2 text-[16px] text-[#57534E] hover:text-[#141210] md:inline-block">{l}</a>
           ))}
           <a href="#waitlist" className="rounded-full bg-[#141210] px-5 py-2.5 text-[15px] font-medium text-white ring-4 ring-[#F4F1EC] transition-transform hover:-translate-y-px">Join waitlist</a>
@@ -681,7 +681,6 @@ function Closing() {
             <BurstLockup className="text-white" />
             <nav aria-label="Footer" className="flex gap-6">
               <a href="#making" className="hover:text-white">How it works</a>
-              <a href="#gallery" className="hover:text-white">Gallery</a>
               <a href="#brands" className="hover:text-white">For brands</a>
             </nav>
             <p>Films and ads made with farsight are labelled as made with AI.</p>
