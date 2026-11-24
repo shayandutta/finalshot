@@ -7,7 +7,7 @@ import { anchorEditLine, asksForCameraLook, compileKeyframePrompt, compileGemini
  * input image is the previous shot's keyframe, which this keyframe EDITS (portal film: the shot after a world swap).
  */
 /** engine "gemini" (parity P1): Gemini image keyframes get the whole portrait and the Gemini prompt compiler */
-export type PromptContext = { priorState?: string; lastFrame?: boolean; anchor?: boolean; engine?: "gemini" };
+export type PromptContext = { priorState?: string; lastFrame?: boolean; anchor?: boolean; engine?: "gemini"; memory?: string[] };
 
 /** The prompt line for the previous shot's last frame (ViMax "Image N" addressing, as the other reference lines). */
 export const lastFrameLine = (n: number) => `Image ${n} is the last frame of the previous shot: continue from this exact moment, same place, same light, same person`;
@@ -124,7 +124,7 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       if (params.styleAssetKey) images.push(`Image ${n++} sets the colour grade, light and mood to match`);
       // Part B: a v2 plan's keyframe prompt is COMPILED from the shot's resolved spec (packages/shared compilePrompt.ts)
       const spec = (node.params as { spec?: ResolvedSpec }).spec;
-      if (spec) return (ctx.engine === "gemini" ? compileGeminiKeyframePrompt : compileKeyframePrompt)(spec, { images, ...(ctx.priorState ? { priorState: ctx.priorState } : {}), ...(params.firstFrame && (spec.sources?.actionStart !== "plan" && !(spec.actionStart && spec.actionStart !== params.firstFrame)) ? { firstFrame: String(params.firstFrame) } : {}) });
+      if (spec) return (ctx.engine === "gemini" ? compileGeminiKeyframePrompt : compileKeyframePrompt)(spec, { images, ...(ctx.priorState ? { priorState: ctx.priorState } : {}), ...(ctx.memory?.length ? { memory: ctx.memory } : {}), ...(params.firstFrame && (spec.sources?.actionStart !== "plan" && !(spec.actionStart && spec.actionStart !== params.firstFrame)) ? { firstFrame: String(params.firstFrame) } : {}) });
       const frame = String(params.firstFrame ?? `${camera.replace("_", " ")} shot. ${String(params.action ?? "")}`);
       // Part C Script mode: the user's script for this shot, word for word, before the planner's first frame
       const scripted = params.scriptText ? [`The script for this shot, word for word: ${String(params.scriptText).replace(/[.\s]+$/, "")}`, `The first instant of it: ${frame.replace(/[.\s]+$/, "")}`] : [frame];

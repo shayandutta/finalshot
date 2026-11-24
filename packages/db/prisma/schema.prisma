@@ -492,3 +492,19 @@ model ShotRating {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+/// Memory M3: a craft rule distilled from the approver's ratings and complaints. Only `approved` rules reach prompts.
+/// Tenant-scoped (userId); `kind` = keyframe | clip; `useCase` = social | brand_hero | film | null (all).
+model CraftRule {
+  id        String   @id @default(cuid())
+  userId    String
+  kind      String
+  useCase   String?
+  text      String
+  source    String   @default("") // the approver's own words / the study it came from
+  status    String   @default("proposed") // proposed | approved | retired
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, kind, status])
+}

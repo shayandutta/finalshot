@@ -1,0 +1,30 @@
+# Deterministic eval gate (free tier, no paid model calls): typecheck + the pure unit/eval tests of the prompt
+# compiler, shot specs, continuity rules, memory retrieval and the LLM clients (fixture mode). Runs on every push and PR.
+# Paid / judge evals stay manual (CLAUDE.md: no live Gemini judge suites unless Shayan asks).
+name: evals
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  deterministic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LLM_PROVIDER: fixture
+      PROVIDER_MODE: mock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @frameloop/db exec prisma generate
+      - run: pnpm -r --filter "./packages/*" build
+      - run: pnpm typecheck
+      - name: shared (prompt compiler, specs, continuity, memory)
+        run: pnpm --filter @frameloop/shared test
+      - name: llm clients (fixtures)
+        run: pnpm --filter @frameloop/llm test

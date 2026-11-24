@@ -89,3 +89,12 @@ export function memoryLines(r: Retrieved, kind: "keyframe" | "clip" = "keyframe"
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+/** M3: an approved craft rule (DB CraftRule), as the prompt needs it. */
+export interface CraftRuleLite { kind: string; useCase: string | null; text: string; status: string }
+
+/** The approver's approved rules for this kind (and use case, when given) as one prompt line; nothing when none. */
+export function ruleLines(rules: readonly CraftRuleLite[], kind: "keyframe" | "clip", useCase?: string | null): string[] {
+  const keep = rules.filter((r) => r.status === "approved" && r.kind === kind && (!r.useCase || r.useCase === useCase)).map((r) => r.text.trim().replace(/\.$/, "")).filter(Boolean);
+  return keep.length ? [`House rules from the approver: ${[...new Set(keep)].slice(0, 6).join("; ")}`] : [];
+}

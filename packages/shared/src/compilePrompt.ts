@@ -153,6 +153,7 @@ export interface KeyframeExtras {
   images?: string[]; // the "Image N is ..." lines, in the order the images are sent
   priorState?: string; // what earlier shots at this place left behind
   firstFrame?: string; // the node's own first frame (an edit on the canvas wins over the plan's)
+  memory?: string[]; // M2/M3 (MEMORY_PROMPTS=1): craft from similar approved shots, the approver's rejections and rules
 }
 
 /**
@@ -294,6 +295,7 @@ export function compileGeminiKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtra
     ...(spec.negatives.includes("people") && !spec.people ? ["Nobody else is in the frame"] : []),
     ...(spec.negatives.length ? [`No ${listOr(spec.negatives.map((n) => n.trim().replace(/^(a|an|the|any)\s+/i, "")))} in the frame`] : []),
     ...(spec.people > 0 ? [characterDetailLine(spec.size, spec.facing)] : []),
+    ...(x.memory ?? []),
     LOOK_PRESETS[lookFor(spec)],
     "No text, captions or watermarks",
   ];

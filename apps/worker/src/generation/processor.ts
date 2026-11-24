@@ -9,6 +9,7 @@ import { publish } from "../events";
 import { completeJob, failJob } from "./finalize";
 import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
+import { memoryFor, memoryPromptsOn } from "../memory/retrieve";
 import { gateKeyframe, gateRecord, JudgeQuotaError, keyframeGateOn, priorStateFor } from "./keyframeGate";
 import { gateTries, parentState, referenceRetryLine, stateConflictRefs, thirdTry, whenAllTriesFail } from "./referencePolicy";
 import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
@@ -146,7 +147,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const images = lastFrame ? [lastFrame.png, ...own] : anchorPng ? [anchorPng, ...own] : own;
     // a failed location image still gives its description (text only, no "Image N" line)
     const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
-    const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
+    // M2/M3: memory lines (Gemini keyframes only, MEMORY_PROMPTS=1); never blocks the shot
+    const memory = keyframe && onGemini && memoryPromptsOn() ? await memoryFor(deps, job.node) : undefined;
+    const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
     return useCam && camRoute.route === "wancam" ? { ...built, params: { ...built.params, wanCamMove: camRoute.move } } : built;
   };

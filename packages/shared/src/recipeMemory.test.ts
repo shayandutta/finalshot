@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cosine, memoryLines, recipeText, retrieve, type MemoryCandidate } from "./recipeMemory";
+import { cosine, memoryLines, recipeText, retrieve, ruleLines, type MemoryCandidate } from "./recipeMemory";
 
 const look = { size: "close", lensMm: 85, angle: "eye_level", move: "static", time: "morning", interior: false, place: "Birch wood", light: "soft daylight", mood: "quiet", intensity: null, people: 1, style: null };
 const cand = (id: string, projectId: string, vector: number[], extra: Partial<MemoryCandidate["record"]> = {}): MemoryCandidate => ({
@@ -42,4 +42,13 @@ describe("memoryLines", () => {
   });
   it("nothing similar -> no lines", () => expect(memoryLines({ good: [], bad: [] })).toEqual([]));
   it("cosine of orthogonal vectors is 0", () => expect(cosine([1, 0], [0, 1])).toBe(0));
+});
+
+describe("ruleLines (M3)", () => {
+  const r = (text: string, extra: Partial<{ kind: string; useCase: string | null; status: string }> = {}) => ({ kind: "keyframe", useCase: null, status: "approved", text, ...extra });
+  it("only approved rules of this kind and use case, deduped, one line", () => {
+    const lines = ruleLines([r("no on-camera flash."), r("no on-camera flash"), r("faces fully detailed", { useCase: "brand_hero" }), r("x", { status: "proposed" }), r("y", { kind: "clip" })], "keyframe", "social");
+    expect(lines).toEqual(["House rules from the approver: no on-camera flash"]);
+  });
+  it("none -> no line", () => expect(ruleLines([], "keyframe")).toEqual([]));
 });
