@@ -42,5 +42,27 @@
       "reason": "hands and faces correct"
     }
   },
-  "reason": "three copies of the same man stand side by side"
+  "reason": "three copies of the same man stand side by side",
+  "bySystem": [
+    {
+      "match": "You count the living bodies in ONE photograph",
+      "reply": {
+        "people": 3,
+        "animals": []
+      }
+    }
+  ],
+  "animals": 0,
+  "creatures": [
+    {
+      "item": "the person",
+      "count": 3,
+      "heads": 1,
+      "bodies": 1,
+      "legs": 2,
+      "expectedLegs": 2,
+      "whole": true,
+      "reason": "one whole body per person"
+    }
+  ]
 }

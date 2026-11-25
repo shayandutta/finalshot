@@ -76,6 +76,11 @@ export const ParamsSchemas = {
   final_film: z.object({
     // ordered shot_video node ids; empty means "use edge order"
     shotOrder: z.array(z.string()).default([]),
+    // read by the assembly worker; without them here, parseParams stripped them on every save (bug: "final_film drops audio")
+    onlyOrdered: z.boolean().optional(), // assemble only the shots in shotOrder
+    finish: z.boolean().optional(), // per-film FINISH_ENABLED override
+    editorPass: z.boolean().optional(), // per-film EDITOR_PASS override
+    audio: z.boolean().optional(), // per-film AUDIO_ENABLED override
   }),
 } satisfies Record<NodeType, z.ZodType>;
 

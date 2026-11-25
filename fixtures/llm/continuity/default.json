@@ -77,5 +77,27 @@
   "bodiesIntact": {
     "answer": "yes",
     "reason": "one whole body in every frame"
-  }
+  },
+  "bySystem": [
+    {
+      "match": "You count the living bodies in ONE photograph",
+      "reply": {
+        "people": 1,
+        "animals": []
+      }
+    }
+  ],
+  "animals": 0,
+  "creatures": [
+    {
+      "item": "the person",
+      "count": 1,
+      "heads": 1,
+      "bodies": 1,
+      "legs": 2,
+      "expectedLegs": 2,
+      "whole": true,
+      "reason": "one whole body per person"
+    }
+  ]
 }

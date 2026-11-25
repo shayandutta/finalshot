@@ -25,6 +25,12 @@ export class FixtureTransport implements LlmTransport {
     } catch {
       throw new Error(`no LLM fixture at ${file}`);
     }
+    // one fixture can answer several system prompts of the same purpose (e.g. the continuity judge and its body
+    // count, which share purpose "continuity" but have different reply schemas): "bySystem" entries win when their
+    // "match" text is in the system prompt
+    const bySystem = (raw as { bySystem?: { match: string; reply: unknown }[] })?.bySystem;
+    const hit = Array.isArray(bySystem) ? bySystem.find((b) => req.system.includes(b.match)) : undefined;
+    if (hit) raw = hit.reply;
     const seq = (raw as { sequence?: unknown[] })?.sequence;
     const value = Array.isArray(seq) ? seq[Math.min(req.attempt, seq.length - 1)] : raw;
     return {

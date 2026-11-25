@@ -148,7 +148,7 @@ describe("reference check (§5.10 item 1: a drawn reference makes every keyframe
   it("a drawn (anime) character reference is rejected, so no keyframe can copy its style", async () => {
     const job = await ref("character_sheet", "[fixture:anime] Leo: slim, glasses");
     expect(job.status).toBe("failed");
-    expect(job.error).toBe("Reference rejected after 2 tries: looks like anime, not a photograph");
+    expect(job.error).toBe("Reference rejected after 3 tries: looks like anime, not a photograph"); // references retry up to 3x since 5511700 (judge v16)
   });
   it("a place reference must show nobody: a plate with a person FAILS its check, 3 attempts, kept only as the flagged last resort", async () => {
     const job = await ref("location_ref", "[fixture:default] Bedroom: wooden walls"); // fixture judge sees 1 person every time
