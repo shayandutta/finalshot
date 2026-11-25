@@ -10,6 +10,7 @@ import { CreativeSchema } from "./creative";
 import { BlockingSchema, checkBlocking } from "./blocking";
 import { checkPlannedText } from "./inPictureText";
 import { TitleCardSchema } from "./titleCard";
+import { PlanGraphics } from "./motionGraphics";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 import { checksFor } from "./workflows/index";
@@ -263,6 +264,8 @@ export const ShotListSchema = z.object({
   // ads gap #14: an opening title card (the planner sets it only when the user's text asks for a title; assembly joins it
   // before the first shot only when the session's user text asks, titleCardFor in titleCard.ts)
   titleCard: TitleCardSchema.optional(),
+  // ads gap #9: motion-graphics segments (headline, glass card, split, logo sting) cut into the film (assembly/motionPlan.ts)
+  graphics: PlanGraphics.optional(),
   // Part 8 social format: short text overlays on shots (a hook line, a beat), drawn by the editor with the end card's
   // text rasteriser; only when the style is "social" or the user's text asks for on-screen text
   overlays: z.array(z.object({ shotId: z.string().min(1).max(40), text: z.string().min(1).max(48) })).max(4).optional(),
