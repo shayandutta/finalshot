@@ -572,7 +572,21 @@ export function splitStartAndChange(text: string): { start: string; later?: stri
 
 const TIME_OF_DAY = /\b(blue dusk|dawn|sunrise|morning|midday|noon|afternoon|golden hour|sunset|dusk|twilight|evening|night|midnight|blue hour)\b/i;
 
-type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era" | "adLook">> & Pick<ShotList, "shots">;
+type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era" | "adLook" | "costumes" | "dialogue">> & Pick<ShotList, "shots">;
+
+/**
+ * WORKFLOWS_PLAN §4g-6 (Phase 6c): a costume per world. From its first shot on (in film order), the character wears the
+ * costume instead of their outfit; face, hair, build never change. Pure.
+ */
+export function costumeFor(list: PlanLike, shot: Shot, characterId: string): { outfit: string; footwear?: string } | undefined {
+  const at = (id: string) => list.shots.find((s) => s.id === id)?.order ?? Infinity;
+  const c = (list.costumes ?? []).filter((x) => x.characterId === characterId && at(x.fromShotId) <= shot.order).sort((a, b) => at(b.fromShotId) - at(a.fromShotId))[0];
+  return c ? { outfit: c.outfit, ...(c.footwear ? { footwear: c.footwear } : {}) } : undefined;
+}
+/** §4g-5: the expression a talking shot's line is said with (from the real clip), as the shot's emotion. */
+export function lineExpression(list: PlanLike, shot: Shot): string | undefined {
+  return (list.dialogue ?? []).find((l) => l.shotId === shot.id && !l.voiceOver && l.expression)?.expression;
+}
 
 /**
  * Every field of a shot's spec, set: the planner's value, else the script's words (Script mode: the script wins over
@@ -698,7 +712,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     ...(time ? { time } : {}),
     ...(loc?.light ? { light: loc.light } : {}),
     ...(lightChange ? { lightChange } : {}),
-    wardrobe: chars.map((c) => { const st = wardrobeStateFor(list, shot, c); return { characterId: c.id, name: c.name, outfit: [c.appearance.outfit, c.appearance.footwear, ...(c.appearance.accessories ?? [])].join("; "), look: `${c.name}: ${c.description} Face: ${c.appearance.face}. Hair: ${c.appearance.hair}. Build: ${c.appearance.build}.`, ...(st ? { state: st } : {}) }; }),
+    wardrobe: chars.map((c) => { const st = wardrobeStateFor(list, shot, c); const cos = costumeFor(list, shot, c.id); return { characterId: c.id, name: c.name, outfit: [cos?.outfit ?? c.appearance.outfit, cos?.footwear ?? c.appearance.footwear, ...(c.appearance.accessories ?? [])].join("; "), look: `${c.name}: ${c.description} Face: ${c.appearance.face}. Hair: ${c.appearance.hair}. Build: ${c.appearance.build}.`, ...(st ? { state: st } : {}) }; }),
     subjects: subjects.map((x) => ({ id: x.id, name: x.name, description: x.description })),
     anchors,
     size,
@@ -722,7 +736,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     ...(eyeLine ? { eyeLine } : {}),
     cameraLook,
     ...((s.mood ?? shot.emotion) ? { mood: (s.mood ?? shot.emotion)! } : {}),
-    ...(shot.emotion ? { emotion: shot.emotion } : {}),
+    ...(shot.emotion ? { emotion: shot.emotion } : (() => { const e = lineExpression(list, shot); return e ? { emotion: e } : {}; })()),
     negatives: [...new Set(negatives)],
     ...(shot.scriptText ? { scriptText: shot.scriptText } : {}),
     people,

@@ -1,0 +1,35 @@
+{
+  "id": "moroccan-souk",
+  "name": "a Moroccan souk",
+  "keywords": ["souk", "medina", "marrakech", "fez", "morocco", "moroccan"],
+  "medium": "photo",
+  "placeTypes": [
+    {
+      "id": "spice_lane", "name": "Spice lane in the medina", "keywords": ["spice", "lane", "market", "souk"],
+      "fingerprint": "a narrow covered lane in a Moroccan medina: cones of spices in red, ochre and yellow on wooden stalls, hanging brass lanterns, slatted reed roofing casting stripes of light, worn terracotta walls, shopkeepers on low stools",
+      "light": "midday sun cut into stripes by the reed roof, warm dust in the air",
+      "revealShot": "a wide down the lane at eye level, 24 mm, the stalls receding"
+    },
+    {
+      "id": "leather_square", "name": "Small square with a fountain", "keywords": ["square", "fountain", "plaza"],
+      "fingerprint": "a small medina square: a tiled fountain with green zellige, leather goods hanging on doorframes, handcarts, cats on the steps, carved cedar doors",
+      "light": "late afternoon, warm light on one wall, the rest in soft shade",
+      "revealShot": "a wide from a doorway into the square, 28 mm"
+    },
+    {
+      "id": "rug_alley", "name": "Rug sellers' alley", "keywords": ["rug", "carpet", "textile", "alley"],
+      "fingerprint": "an alley lined with stacked and hanging hand-woven rugs in deep reds and blues, sellers unrolling one for a customer, a donkey cart squeezing past",
+      "light": "soft bounced daylight between high walls",
+      "revealShot": "a wide along the alley at eye level, 28 mm"
+    }
+  ],
+  "traffic": { "side": null, "vehicles": ["handcarts", "donkey carts", "an occasional moped"], "rules": ["no cars inside the medina lanes"] },
+  "signage": { "script": "Arabic and Latin (French)", "words": ["epices", "tapis", "cuir", "the", "artisanat"], "rules": ["generic shop words only, never a real brand", "painted or carved wooden signs, small"] },
+  "crowd": { "who": "locals shopping, shopkeepers, porters with handcarts, a few tourists", "movement": "people weave slowly in both directions, stop at stalls, step aside for carts", "clothing": "djellabas, headscarves, light layers; tourists in summer clothes" },
+  "light": ["hard sun striped by reed roofing", "warm bounce off terracotta walls", "brass lanterns glowing in shade"],
+  "streetFurniture": ["wooden stalls", "brass lanterns", "carved doors", "zellige fountains", "handcarts"],
+  "weatherVariants": [{ "id": "dusty_heat", "text": "hot and dry, dust in the light" }],
+  "camera": ["eye level, never high above the lanes", "24 to 35 mm for wides, 50 mm beside the hero", "handheld at walking pace"],
+  "negatives": ["cars in the lanes", "real brand logos", "an empty lane", "modern glass shop fronts", "neon signs"],
+  "source": "generated"
+}

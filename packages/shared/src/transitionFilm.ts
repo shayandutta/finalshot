@@ -84,6 +84,11 @@ export function checkTransition(list: Plan, opts: { durations?: boolean } = {}):
   if (!end) errors.push(`${P} the switch shot ${sw.id} ends on the trigger: write it in its "spec.actionEnd" (e.g. "he snaps his fingers, hand raised")`);
   const trig = TRIGGER[style];
   if (trig && !trig.test(words)) errors.push(`${P} the ${style.replace("_", " ")} switch needs its trigger in ${sw.id}'s "action" and "spec.actionEnd": ${style === "snap_flash" ? "the person snaps their fingers" : style === "blink" ? "the person blinks (eyes closing)" : "the camera pushes into the phone's screen, which shows the new world"}`);
+  // §4g-6: a costume change lands on the switch; an anchor-locked switch (world_swap, blink) keeps the person exactly
+  // as in world A's frame, clothes included, so a costume needs a cut switch (snap_flash, whip_pan, phone_portal)
+  const costumes = (list as { costumes?: { characterId: string; fromShotId: string }[] }).costumes ?? [];
+  if (costumes.length && (style === "world_swap" || style === "blink")) errors.push(`${P} a costume change across a ${style.replace("_", " ")} is impossible (the person stays exactly as in world A): use snap_flash, whip_pan or phone_portal`);
+  for (const c of costumes) if (c.fromShotId !== B[0]!.id && !B.some((s) => s.id === c.fromShotId)) errors.push(`${P} the costume for ${c.characterId} starts on ${c.fromShotId}, which is not in world B: start it on ${B[0]!.id} (the first shot after the switch)`);
   // the switch style fits the shot
   const rs = resolveSpec(list, sw);
   if (style === "blink" && !CLOSE.has(rs.size)) errors.push(`${P} a blink switch is an eye close-up: make ${sw.id} "spec.size": "close" or "extreme_close" on the eyes, and ${B[0]!.id} opens on the same eyes in world B`);

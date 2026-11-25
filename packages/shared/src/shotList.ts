@@ -9,6 +9,7 @@ import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkS
 import { checksFor } from "./workflows/index";
 import { checkTransition } from "./transitionFilm";
 import { DialogueSchema } from "./voice/dialogue";
+import { PlacePackSchema } from "./places/types";
 import { WORKFLOW_IDS } from "./workflows/types";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
@@ -231,6 +232,11 @@ export const ShotListSchema = z.object({
   // WORKFLOWS_PLAN §4e-2 (Phase 6b, set by code): the transcript timed from the voice track, one line per sentence, and
   // the voice track itself (laid once, unbroken, under the whole film; never generated per shot)
   dialogue: DialogueSchema.optional(),
+  // WORKFLOWS_PLAN §4g-6 (Phase 6c): a costume per world (the planner sets it when the text names one: "in a samurai
+  // outfit in Tokyo"): from fromShotId on, the character wears it; face, hair, build never change
+  costumes: z.array(z.object({ characterId: z.string().min(1).max(40), fromShotId: z.string().min(1).max(40), outfit: z.string().min(1).max(300), footwear: z.string().max(120).optional() })).max(4).optional(),
+  // WORKFLOWS_PLAN §4d (Phase 6c, set by code): the place pack of world B when no hand-written pack fits (placeResearch)
+  placePack: PlacePackSchema.optional(),
   voiceTrack: z.object({ assetId: z.string().min(1).max(80), source: z.enum(["world_a", "audio", "tts"]), offsetSec: z.number().min(0).default(0) }).optional(),
   // E5 brand kit (set by code from the mentioned library items, never by the LLM): the real product photo for the
   // packshot, the logo, the call to action; the finished ad gets them (apps/worker/src/assembly/brand.ts)

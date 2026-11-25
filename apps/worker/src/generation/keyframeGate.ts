@@ -2,7 +2,7 @@ import { QuotaExceededError } from "@frameloop/llm";
 import { checkProducts, type ProductCheck } from "./productGate";
 import { checkRealism, type RealismResult } from "./realismGate";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, findPlacePack, realismChecksForShot, workflowPresetFor, identityLockFor, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, productExpectation, type ProductReading, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, findPlacePack, PlacePackSchema, realismChecksForShot, workflowPresetFor, type PlacePack, identityLockFor, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, productExpectation, type ProductReading, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -240,8 +240,10 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   let realism: RealismResult[] | undefined;
   if (spec) {
     const place = spec.place;
-    const pack = place ? findPlacePack(`${place.name} ${place.description}`) : undefined;
-    const checks = realismChecksForShot(workflowPresetFor(spec).frameChecks, { interior: place?.interior, crowd: place?.crowd, people: planned, ...(pack ? { pack } : {}) });
+    const listed = workflowPresetFor(spec).frameChecks;
+    // a hand-written pack wins; else the plan's generated one (placeResearch, Phase 6c), read only when checks are listed
+    const pack = !place ? undefined : findPlacePack(`${place.name} ${place.description}`) ?? (listed.some((c) => c === "trafficSide" || c === "signageText") ? await planPlacePack(deps, args.projectId) : undefined);
+    const checks = realismChecksForShot(listed, { interior: place?.interior, crowd: place?.crowd, people: planned, ...(pack ? { pack } : {}) });
     if (checks.length) {
       try {
         realism = await checkRealism(deps.llm, checks, { frame: args.image, ...(pack ? { pack } : {}), projectId: args.projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}) });
@@ -255,6 +257,13 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
   const r = result(problems, planned, verdict, await hueWarnings(args.image));
   logJudged(deps, args, "keyframe", r);
   return { ...r, hard: r.hard || !!duplicateOf, ...(duplicateOf ? { duplicateOf } : {}), ...(products ? { products: products.map((c) => ({ name: c.name, reading: c.reading, problems: c.problems, model: c.model })) } : {}), ...(realism ? { realism } : {}) };
+}
+
+/** WORKFLOWS_PLAN Phase 6c: the plan's generated place pack (ShotList.placePack), if it has one. */
+async function planPlacePack(deps: Pick<Deps, "prisma">, projectId: string): Promise<PlacePack | undefined> {
+  const s = await deps.prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
+  const p = PlacePackSchema.safeParse((s?.plan as { placePack?: unknown } | null)?.placePack);
+  return p.success ? p.data : undefined;
 }
 
 /** One gate try as the job record keeps it (request.gate[]): the verdict, its problems and who judged it (item 8). */

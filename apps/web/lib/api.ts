@@ -105,6 +105,9 @@ export const api = {
   library: () => request<LibraryItemView[]>("GET", "/library"),
   addLibraryItem: (b: { kind: LibraryKindView; handle: string; name: string; description?: string; labelText?: string; assetId: string; consent?: boolean }) => request<LibraryItemView>("POST", "/library", b),
   updateLibraryItem: (id: string, b: Partial<{ handle: string; name: string; description: string; labelText: string; consent: boolean }>) => request<LibraryItemView>("PATCH", `/library/${id}`, b),
+  // WORKFLOWS_PLAN Phase 6c: an actor's extra reference photos (angle + expression)
+  addActorPhoto: (id: string, b: { assetId: string; angle: string; expression: string; consent?: boolean }) => request<LibraryItemView>("POST", `/library/${id}/photos`, b),
+  removeActorPhoto: (id: string, assetId: string) => request<LibraryItemView>("DELETE", `/library/${id}/photos/${assetId}`),
   removeLibraryItem: async (id: string) => { await fetch(`${API_URL}/library/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${API_TOKEN}` } }); },
   creditEntries: () => request<{ available: number; entries: { id: string; type: string; amount: number; createdAt: string; jobId: string | null }[] }>("GET", "/credits"),
   credits: () => request<{ available: number }>("GET", "/credits"),
@@ -121,4 +124,4 @@ export interface RefVideoAnalysisView {
 }
 
 export type LibraryKindView = "actor" | "product" | "location" | "style" | "logo";
-export interface LibraryItemView { id: string; kind: LibraryKindView; handle: string; name: string; description: string; labelText: string | null; assetId: string; imageUrl: string | null; consent: boolean; hasFace: boolean | null }
+export interface LibraryItemView { photos?: { assetId: string; angle: string; expression: string; url: string | null }[]; id: string; kind: LibraryKindView; handle: string; name: string; description: string; labelText: string | null; assetId: string; imageUrl: string | null; consent: boolean; hasFace: boolean | null }

@@ -19,3 +19,4 @@ export * from "./quota";
 export * from "./embed";
 export * from "./prompts/productCheck";
 export * from "./prompts/realismCheck";
+export * from "./prompts/placeResearch";

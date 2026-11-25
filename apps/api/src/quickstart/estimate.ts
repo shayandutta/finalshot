@@ -122,7 +122,7 @@ export function realismJudgeCalls(plan: ShotList): number {
   let calls = 0;
   for (const s of plan.shots) {
     const loc = plan.locations.find((l) => l.id === s.locationId);
-    const pack = loc ? findPlacePack(`${loc.name} ${loc.description}`) : undefined;
+    const pack = loc ? findPlacePack(`${loc.name} ${loc.description}`) ?? plan.placePack : undefined;
     calls += realismChecksForShot(listed, { ...(loc?.interior !== undefined ? { interior: loc.interior } : {}), ...(loc?.crowd ? { crowd: true } : {}), people: s.characterIds.length, ...(pack ? { pack } : {}) }).length;
   }
   return calls * REALISM_TRIES;

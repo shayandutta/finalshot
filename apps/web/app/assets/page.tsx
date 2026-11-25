@@ -68,6 +68,60 @@ export default function Library() {
   );
 }
 
+const ANGLE_LABEL: Record<string, string> = { front: "Front", three_quarter_left: "3/4 left", three_quarter_right: "3/4 right", profile_left: "Left profile", profile_right: "Right profile" };
+const EXPRESSION_LABEL: Record<string, string> = { neutral: "Neutral", smiling: "Smiling", talking: "Talking" };
+
+/**
+ * WORKFLOWS_PLAN Phase 6c (§4g-1): an actor's extra reference photos, each tagged by angle and expression. 5-10 photos
+ * (front, both three-quarters, a profile, smiling, talking) keep the face the same in every frame.
+ */
+function ActorPhotos({ item, onChanged }: { item: LibraryItemView; onChanged: () => void }) {
+  const [angle, setAngle] = useState("three_quarter_left");
+  const [expression, setExpression] = useState("neutral");
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  const photos = item.photos ?? [];
+  const add = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true);
+    try {
+      const a = await api.uploadReference(f);
+      await api.addActorPhoto(item.id, { assetId: a.id, angle, expression, ...(consent ? { consent: true } : {}) });
+      onChanged();
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); if (file.current) file.current.value = ""; }
+  };
+  return (
+    <div className="mt-2 border-t border-line pt-2">
+      <p className="text-[12px] text-smoke">{photos.length + 1} photo{photos.length ? "s" : ""} · 5 to 10 keep the face the same</p>
+      {photos.length > 0 && (
+        <ul className="mt-1.5 flex flex-wrap gap-1.5">{photos.map((p) => (
+          <li key={p.assetId} className="relative" title={`${ANGLE_LABEL[p.angle] ?? p.angle}, ${EXPRESSION_LABEL[p.expression] ?? p.expression}`}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {p.url ? <img src={p.url} alt={ANGLE_LABEL[p.angle] ?? p.angle} className="h-10 w-10 rounded-md object-cover" /> : <span className="block h-10 w-10 rounded-md bg-ink-2" />}
+            <button aria-label="Remove photo" onClick={() => void api.removeActorPhoto(item.id, p.assetId).then(onChanged, () => undefined)} className="absolute -right-1 -top-1 rounded-full bg-kohl p-0.5 text-bone"><Trash2 size={10} aria-hidden /></button>
+          </li>
+        ))}</ul>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <select aria-label="Angle" value={angle} onChange={(e) => setAngle(e.target.value)} className="h-7 rounded-md border border-line bg-ink-2 px-1.5 text-[12px] text-bone">
+          {Object.entries(ANGLE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <select aria-label="Expression" value={expression} onChange={(e) => setExpression(e.target.value)} className="h-7 rounded-md border border-line bg-ink-2 px-1.5 text-[12px] text-bone">
+          {Object.entries(EXPRESSION_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <button disabled={busy || (!item.consent && !consent)} onClick={() => file.current?.click()} className="h-7 rounded-md bg-bone px-2.5 text-[12px] font-medium text-kohl disabled:opacity-50">{busy ? "Adding…" : "Add a photo"}</button>
+        <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void add(e.target.files?.[0])} />
+      </div>
+      {!item.consent && (
+        <label className="mt-1.5 flex items-start gap-1.5 text-[12px] text-smoke">
+          <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5" /> This is me, or I have this person's permission
+        </label>
+      )}
+    </div>
+  );
+}
+
 function ItemCard({ item, onChanged }: { item: LibraryItemView; onChanged: () => void }) {
   const remove = async () => {
     if (!window.confirm(`Remove @${item.handle} from your library? Films already made keep it.`)) return;
@@ -83,6 +137,7 @@ function ItemCard({ item, onChanged }: { item: LibraryItemView; onChanged: () =>
         <p className="truncate text-[13px] text-saffron">@{item.handle}</p>
         {item.labelText && <p className="mt-1 truncate text-[12px] text-smoke" title={item.labelText}>Label: “{item.labelText}”</p>}
         {item.kind === "actor" && <p className="mt-1 text-[12px] text-smoke">{item.consent ? "Consent confirmed" : "Consent needed"}</p>}
+        {item.kind === "actor" && <ActorPhotos item={item} onChanged={onChanged} />}
       </div>
       <button aria-label={`Remove ${item.name}`} onClick={() => void remove()} className="absolute right-2 top-2 rounded-full bg-kohl/80 p-1.5 text-bone opacity-0 transition-opacity hover:bg-kohl group-hover:opacity-100 focus:opacity-100">
         <Trash2 size={14} aria-hidden />

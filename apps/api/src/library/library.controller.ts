@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch, Post } from "@nestjs/common";
-import { LibraryItemBody, LibraryItemPatch } from "@frameloop/shared";
+import { ActorPhotoBody, ActorPhotosSchema, LibraryItemBody, LibraryItemPatch, MAX_ACTOR_PHOTOS, type ActorPhoto } from "@frameloop/shared";
 import { UserId } from "../common/user-id.decorator";
 import { validate } from "../common/validate";
 import { PrismaService } from "../prisma.service";
@@ -17,10 +17,15 @@ export class LibraryController {
   @Get()
   async list(@UserId() userId: string) {
     const items = await this.prisma.db.libraryItem.findMany({ where: { userId }, orderBy: [{ kind: "asc" }, { name: "asc" }] });
-    const assets = new Map((await this.prisma.db.userAsset.findMany({ where: { userId, id: { in: items.map((i) => i.assetId) } } })).map((a) => [a.id, a]));
+    const photosOf = (i: { photos: unknown }) => { const p = ActorPhotosSchema.safeParse(i.photos); return p.success ? p.data : []; };
+    const ids = items.flatMap((i) => [i.assetId, ...photosOf(i).map((p) => p.assetId)]);
+    const assets = new Map((await this.prisma.db.userAsset.findMany({ where: { userId, id: { in: ids } } })).map((a) => [a.id, a]));
+    const url = async (id: string) => { const a = assets.get(id); return a ? await this.storage.storage.presignedUrl(a.storageKey, 3600) : null; };
     return Promise.all(items.map(async (i) => {
       const a = assets.get(i.assetId);
-      return { ...i, imageUrl: a ? await this.storage.storage.presignedUrl(a.storageKey, 3600) : null, consent: !!a?.consentAt, hasFace: a?.hasFace ?? null };
+      // WORKFLOWS_PLAN Phase 6c: an actor's extra reference photos, tagged by angle and expression
+      const photos = await Promise.all(photosOf(i).map(async (p) => ({ ...p, url: await url(p.assetId) })));
+      return { ...i, photos, imageUrl: a ? await url(i.assetId) : null, consent: !!a?.consentAt, hasFace: a?.hasFace ?? null };
     }));
   }
 
@@ -47,6 +52,31 @@ export class LibraryController {
       where: { id },
       data: { ...(b.handle ? { handle: b.handle } : {}), ...(b.name ? { name: b.name } : {}), ...(b.description !== undefined ? { description: b.description } : {}), ...(b.labelText !== undefined && item.kind === "product" ? { labelText: b.labelText || null } : {}) },
     });
+  }
+
+  /** WORKFLOWS_PLAN §4g-1: add a reference photo to an actor (angle + expression); a face needs consent, as the main photo. */
+  @Post(":id/photos")
+  async addPhoto(@UserId() userId: string, @Param("id") id: string, @Body() body: unknown) {
+    const b = validate(ActorPhotoBody, body);
+    const item = await this.prisma.db.libraryItem.findFirst({ where: { id, userId } });
+    if (!item) throw new NotFoundException("library item not found");
+    if (item.kind !== "actor") throw new BadRequestException("only actors have extra reference photos");
+    const photos = (ActorPhotosSchema.safeParse(item.photos).data ?? []) as ActorPhoto[];
+    if (photos.length >= MAX_ACTOR_PHOTOS) throw new BadRequestException(`at most ${MAX_ACTOR_PHOTOS} extra photos per actor`);
+    if (photos.some((p) => p.assetId === b.assetId) || item.assetId === b.assetId) throw new BadRequestException("this photo is already on the actor");
+    const asset = await this.prisma.db.userAsset.findFirst({ where: { id: b.assetId, userId, status: "ready", kind: "image" } });
+    if (!asset) throw new BadRequestException("photo not found or not uploaded yet");
+    await this.requireConsent(asset, "actor", b.consent);
+    const next = [...photos, { assetId: b.assetId, angle: b.angle, expression: b.expression }];
+    return this.prisma.db.libraryItem.update({ where: { id }, data: { photos: next } });
+  }
+
+  @Delete(":id/photos/:assetId")
+  async removePhoto(@UserId() userId: string, @Param("id") id: string, @Param("assetId") assetId: string) {
+    const item = await this.prisma.db.libraryItem.findFirst({ where: { id, userId } });
+    if (!item) throw new NotFoundException("library item not found");
+    const photos = (ActorPhotosSchema.safeParse(item.photos).data ?? []).filter((p) => p.assetId !== assetId);
+    return this.prisma.db.libraryItem.update({ where: { id }, data: { photos } });
   }
 
   @Delete(":id")

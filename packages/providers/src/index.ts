@@ -21,3 +21,4 @@ export { ModalAudioAdapter, MODAL_AUDIO_USD_PER_SEC, type MusicComposer, type Mu
 export { CloudflareVideoAdapter, CF_VIDEO, type CfVideoModel, type CfVideoOptions } from "./cloudflare/cfVideo";
 export * from "./media/videoAnalysis";
 export * from "./speech";
+export * from "./identity";

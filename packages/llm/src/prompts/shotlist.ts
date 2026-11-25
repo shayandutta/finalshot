@@ -1,4 +1,4 @@
-import { adBlock, findPlacePack, placePackBrief, plannerBlocksFor, type AdLook, type PlannerBlockId, type WorkflowId } from "@frameloop/shared";
+import { adBlock, findPlacePack, placePackBrief, plannerBlocksFor, type AdLook, type PlacePack, type PlannerBlockId, type WorkflowId } from "@frameloop/shared";
 import type { ScriptScene } from "@frameloop/shared";
 
 /**
@@ -286,12 +286,12 @@ export function shotlistPrompt(script: string): string {
 }
 
 /** The text of one STYLE block (a preset lists block ids; WORKFLOWS_PLAN §3). */
-export function plannerBlockText(id: PlannerBlockId, input: { adLook?: AdLook; text?: string }): string {
+export function plannerBlockText(id: PlannerBlockId, input: { adLook?: AdLook; text?: string; placePack?: PlacePack }): string {
   switch (id) {
     case "calm_wide": return CALM_WIDE;
     case "social": return SOCIAL;
     case "ad": return adBlock(input.adLook);
-    case "transition": return transitionBlock(input.text ?? "");
+    case "transition": return transitionBlock(input.text ?? "", input.placePack);
   }
 }
 
@@ -300,12 +300,13 @@ export function plannerBlockText(id: PlannerBlockId, input: { adLook?: AdLook; t
  * the user names gets its pack's realism rules (Tokyo: the hand-written gold pack); any other place is described by the
  * planner with the same fields (Phase 6c generates packs for those). checkTransition checks the result.
  */
-export function transitionBlock(text: string): string {
-  const pack = findPlacePack(text);
+export function transitionBlock(text: string, generated?: PlacePack): string {
+  // a hand-written pack wins; else the plan's generated one (placeResearch, Phase 6c); else the planner writes it
+  const pack = findPlacePack(text) ?? generated;
   return [
     "Room to anywhere (a transition film): TWO WORLDS. World A is ordinary, real and small: the person's own room, desk or kitchen, lived-in, lit by practical lamps, 1 to 3 shots. World B is big, vivid and real: the place the text names, 3 to 5 shots. Every world-A shot is in world A's location, every world-B shot in world B's; the two never mix.",
     `THE SWITCH (exactly one): the LAST world-A shot gets "spec.transitionOut": "snap_flash" (the default: the person snaps their fingers, a short flash of light, the new world), "whip_pan" (a whip out of the room, a whip into the new world), "phone_portal" (the camera pushes into the phone's screen, which shows the new world: "move": "push_in"), "blink" (an eye close-up blinks and opens in the new world) or "world_swap" (only when the text asks for the world transforming around them: camera locked off, the next shot keeps the same framing). Pick the one the text's words suggest, else snap_flash. The trigger is planned in that shot's "action" and "spec.actionEnd" ("he snaps his fingers, hand raised"). Never a slow cross-dissolve.`,
-    "THE SAME PERSON: the hero (the person in the switch shot) is in every world-A shot and in the first world-B shot, and every world-B shot with people shows them. Their face, hair and build never change; they keep their clothes and props across the switch (the wardrobe state carries over).",
+    "THE SAME PERSON: the hero (the person in the switch shot) is in every world-A shot and in the first world-B shot, and every world-B shot with people shows them. Their face, hair and build never change; they keep their clothes and props across the switch (the wardrobe state carries over), UNLESS the text names an outfit for the new world (\"in a samurai outfit\", \"in a spacesuit\"): then add \"costumes\": [{\"characterId\": \"c1\", \"fromShotId\": \"<the first world-B shot>\", \"outfit\": \"<every garment with colours>\", \"footwear\": \"...\"}] and use snap_flash, whip_pan or phone_portal (never world_swap or blink: they keep the clothes).",
     `WORLD B IN ORDER: first the REVEAL, a wide shot ("spec.size": "wide", 24 mm, eye level or low, the hero standing still while the new world fills the frame; after a world_swap the reveal is the second world-B shot); then life around them (medium, 50 mm, "track_beside" as they start walking, "spec.crowd": "passes"); a detail insert (85 mm: a sign, a taxi door, a crossing signal); last, the hero close-up (85 mm, their face lit by the new world, wonder).`,
     `World B's location is a full place fingerprint with "crowd": true and a busy "life" (at least 5 items, density "busy"); signs never show a real brand or logo; nobody in the crowd is a real public figure.`,
     pack ? placePackBrief(pack, text) : "WORLD B PLACE: write its fingerprint from the text yourself: the city or region, the architecture and era, 3 specific details, the side of the road traffic drives on and its typical vehicles, the script of the signs (generic shop words, no brands), who is in the crowd and how they move, and the light.",
@@ -313,7 +314,7 @@ export function transitionBlock(text: string): string {
 }
 
 /** Quickstart chat: plan (or re-plan) with the user's settings, reference notes and the previous plan. */
-export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string; scriptScenes?: ScriptScene[]; style?: "calm_wide" | "social" | "ad" | "transition" | "default"; adLook?: AdLook; workflow?: WorkflowId; concept?: string; avoidPlaces?: string[] }): string {
+export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string; scriptScenes?: ScriptScene[]; style?: "calm_wide" | "social" | "ad" | "transition" | "default"; adLook?: AdLook; workflow?: WorkflowId; concept?: string; avoidPlaces?: string[]; placePack?: PlacePack }): string {
   // the workflow preset decides the STYLE blocks (WORKFLOWS_PLAN Phase 2); old sessions map by style + adLook
   const blocks = plannerBlocksFor({ workflow: input.workflow, style: input.style, adLook: input.adLook }).map((b) => plannerBlockText(b, input));
   const count = input.shots ? (input.shots.min === input.shots.max ? `exactly ${input.shots.min}` : `${input.shots.min} to ${input.shots.max}`) : "1 to 20";

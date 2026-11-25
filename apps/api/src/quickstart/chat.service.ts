@@ -11,7 +11,8 @@ import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
 import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
-import type { WorkflowId } from "@frameloop/shared";
+import { findPlacePack, PlacePackSchema, workflowPresetFor, type WorkflowId } from "@frameloop/shared";
+import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
 import { defaultModel } from "../graph/defaults";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 
@@ -465,6 +466,10 @@ export class QuickstartChatService implements OnModuleDestroy {
       });
       // G: anti-repeat across films: the places of the owner's last films (new plans only)
       const avoidPlaces = previous ? [] : await this.recentPlaces(projectId);
+      // WORKFLOWS_PLAN §4d (Phase 6c): a transition film into a place with no hand-written pack gets a generated one
+      // (one cheap text call, cached on the plan; a revision keeps it). A failure is not fatal: the planner writes it.
+      const placePack = workflowPresetFor({ workflow, style }).id !== "transition" ? undefined
+        : (previous as ShotList | undefined)?.placePack ?? (findPlacePack(text) ? undefined : await plannerLlm.structured(PlacePackSchema, { purpose: "place_research", system: PLACE_RESEARCH_SYSTEM, prompt: placeResearchPrompt(text), projectId }).then((r) => r.value, (err: Error) => { Logger.warn(`place research failed (the planner writes the place itself): ${err.message.slice(0, 300)}`, "Chat"); return undefined; }));
       // Script mode: the script decides framing/camera; variety + world-swap camera rules never block a scripted plan
       const waive = (e: string[]) => (scenes.length ? scriptModeWaivers(e) : e);
       const { value: planned, repairs } = await step("plan", async () => {
@@ -475,7 +480,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           purpose: "shotlist",
           planMode: scenes.length ? "script" : "idea",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ ...(style ? { style } : {}), ...(adLook ? { adLook } : {}), ...(workflow ? { workflow } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
+          prompt: agentPlanPrompt({ ...(style ? { style } : {}), ...(adLook ? { adLook } : {}), ...(workflow ? { workflow } : {}), ...(placePack ? { placePack } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
           check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous, adLook, mentioned, workflow), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return waive([...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
@@ -496,6 +501,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       if (video && refVideo && refVideo.role !== "world_a") timed = copyReferenceVideo(timed, video, refVideo.role, s.durationSec, clipSec ?? 5);
       // WORKFLOWS_PLAN §4e-2: the user's real world-A clip: its audio is the film's ONE voice track (laid by the editor)
       if (refVideo?.role === "world_a") timed = { ...timed, voiceTrack: { assetId: refVideo.assetId, source: "world_a" as const, offsetSec: 0 } };
+      if (placePack) timed = { ...timed, placePack };
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
@@ -718,7 +724,7 @@ function calmRange(r: { min: number; max: number }, style: string | undefined, t
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, brand: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, placePack: true, brand: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

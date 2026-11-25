@@ -520,6 +520,8 @@ model LibraryItem {
   description String   @default("")
   labelText   String? // products: the exact printed label
   assetId     String
+  /// WORKFLOWS_PLAN Phase 6c: actors: extra reference photos [{ assetId, angle, expression }] (ActorPhotosSchema)
+  photos      Json     @default("[]")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

@@ -97,3 +97,26 @@ describe("the repair loop (fake LLM): a malformed first reply is repaired with c
     expect(planChecks(r.value)).toEqual([]);
   });
 });
+
+describe("placeResearch (Phase 6c): a pack for any place, in the Tokyo pack's shape", () => {
+  it("the system prompt carries the Tokyo gold pack as its example; the fake LLM's reply is a valid generated pack", async () => {
+    const { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } = await import("./placeResearch");
+    const { PlacePackSchema } = await import("@frameloop/shared");
+    expect(PLACE_RESEARCH_SYSTEM).toMatch(/"id":"tokyo"/);
+    const llm = new LlmClient(new FixtureTransport(fixtures));
+    const r = await llm.structured(PlacePackSchema, { purpose: "place_research", system: PLACE_RESEARCH_SYSTEM, prompt: placeResearchPrompt("she snaps her fingers and she's in a Moroccan souk") });
+    expect(r.value.source).toBe("generated");
+    expect(r.value.traffic.side).toBeNull();
+  });
+  it("transitionBlock uses the generated pack when no hand-written one fits; a hand-written one still wins", async () => {
+    const { PlacePackSchema } = await import("@frameloop/shared");
+    const souk = PlacePackSchema.parse(JSON.parse(readFileSync(join(fixtures, "place_research/default.json"), "utf8")));
+    const b = transitionBlock("she snaps her fingers and she's in a Moroccan souk", souk);
+    expect(b).toMatch(/PLACE PACK: a Moroccan souk/);
+    expect(b).toMatch(/No road traffic here/);
+    expect(transitionBlock(CANON, souk)).toMatch(/PLACE PACK: Tokyo/);
+  });
+  it("the costume rule is in the block (a named outfit for the new world, never across world_swap or blink)", () => {
+    expect(transitionBlock(CANON)).toMatch(/"costumes"/);
+  });
+});
