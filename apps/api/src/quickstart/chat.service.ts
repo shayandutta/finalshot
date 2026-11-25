@@ -61,7 +61,7 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; concepts?: boolean }) {
+  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; concepts?: boolean }) {
     // Part 8: the social format is vertical and at most 35 s, whatever the composer sent
     const body = withFormat(input);
     if (body.planner === "claude" && !this.llm.claude) throw new UnprocessableEntityException("planner \"claude\" needs ANTHROPIC_API_KEY on the server (see the .env line in the report)");
@@ -493,7 +493,9 @@ export class QuickstartChatService implements OnModuleDestroy {
       // the concept stays on the plan (a revision keeps the one it had)
       const keptConcept = concept ?? (previous as ShotList | undefined)?.concept;
       let timed = { ...applyScript(assignDurations(planned, filmSec, clipSec), scenes), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}), ...(keptConcept ? { concept: keptConcept } : {}) };
-      if (video && refVideo) timed = copyReferenceVideo(timed, video, refVideo.role, s.durationSec, clipSec ?? 5);
+      if (video && refVideo && refVideo.role !== "world_a") timed = copyReferenceVideo(timed, video, refVideo.role, s.durationSec, clipSec ?? 5);
+      // WORKFLOWS_PLAN §4e-2: the user's real world-A clip: its audio is the film's ONE voice track (laid by the editor)
+      if (refVideo?.role === "world_a") timed = { ...timed, voiceTrack: { assetId: refVideo.assetId, source: "world_a" as const, offsetSec: 0 } };
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
@@ -716,7 +718,7 @@ function calmRange(r: { min: number; max: number }, style: string | undefined, t
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, brand: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, brand: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

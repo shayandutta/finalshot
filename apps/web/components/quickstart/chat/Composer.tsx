@@ -15,12 +15,14 @@ const onlyImages = (list: FileList | null): File[] => {
   if (all.length > ok.length) toast.error("Attach PNG, JPG or WebP images, or an MP4 / MOV video");
   return ok;
 };
-type VideoRole = "structure" | "style" | "motion";
+type VideoRole = "structure" | "style" | "motion" | "world_a";
 const ROLE_NOTE: Record<VideoRole, string> = {
   structure: "Copies its shot count, shot sizes, lengths, pacing and camera moves onto your idea",
   style: "Copies its look: palette, light and lens feel",
   motion: "Copies the camera move of each shot",
+  world_a: "Your real clip of your room: it opens the film, and your voice keeps going after the switch",
 };
+const ROLE_LABEL: Record<VideoRole, string> = { structure: "structure", style: "style", motion: "motion", world_a: "my room clip" };
 
 /** The planner styles the composer offers (Part B calm wide, Part 8 social). */
 export type PlanStyleChoice = "default" | "calm_wide" | "social" | "ad" | "transition";
@@ -163,7 +165,7 @@ export const Composer = forwardRef<ComposerHandle, {
           if (f.size > 200 * 1024 * 1024) { toast.error("Reference videos can be at most 200 MB"); continue; }
           toast.message("Uploading the reference video…");
           const v = await api.uploadReference(f);
-          setVideo({ id: v.id, role: "structure", view: null });
+          setVideo({ id: v.id, role: workflow === "transition" ? "world_a" : "structure", view: null });
           continue;
         }
         const a = await api.uploadReference(f);
@@ -231,7 +233,7 @@ export const Composer = forwardRef<ComposerHandle, {
         onPaste={(e) => { const imgs = onlyImages(e.clipboardData.files); if (imgs.length) { e.preventDefault(); void attach(imgs); } }}
         className={`border bg-ink/95 transition-colors focus-within:border-saffron/60 ${dragging ? "border-line-strong bg-ink-2" : "border-line"} ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
         {dragging && <p className="mb-2 px-2 text-[13px] text-bone/80">Drop the image or video to attach it</p>}
-        {video && <VideoStrip video={video} onRole={(role) => setVideo((v) => (v ? { ...v, role } : v))} onRemove={() => { void api.deleteAsset(video.id).catch(() => undefined); setVideo(null); }} />}
+        {video && <VideoStrip video={video} roles={workflow === "transition" ? ["world_a", "structure", "style", "motion"] : ["structure", "style", "motion"]} onRole={(role) => setVideo((v) => (v ? { ...v, role } : v))} onRemove={() => { void api.deleteAsset(video.id).catch(() => undefined); setVideo(null); }} />}
         {files.length > 0 && (
           <div className="mb-3 flex gap-2">{files.map((f) => (
             <div key={f.id} className="relative">
@@ -332,15 +334,15 @@ export const Composer = forwardRef<ComposerHandle, {
 });
 
 /** A2.5: the reference video's shots as thumbnails, so the user sees what will be copied. */
-function VideoStrip({ video, onRole, onRemove }: { video: { id: string; role: VideoRole; view: RefVideoAnalysisView | null }; onRole: (r: VideoRole) => void; onRemove: () => void }) {
+function VideoStrip({ video, roles, onRole, onRemove }: { video: { id: string; role: VideoRole; view: RefVideoAnalysisView | null }; roles: VideoRole[]; onRole: (r: VideoRole) => void; onRemove: () => void }) {
   const v = video.view;
   return (
     <div className="mb-3 rounded-[12px] border border-line bg-ink p-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[13px] text-bone/80">Reference video</span>
-        {(["structure", "style", "motion"] as const).map((r) => (
+        {roles.map((r) => (
           <button key={r} title={ROLE_NOTE[r]} aria-pressed={video.role === r} onClick={() => onRole(r)}
-            className={`h-7 rounded-full px-3 text-[12px] capitalize ${video.role === r ? "bg-bone text-kohl" : "bg-ink-2 text-bone/80 hover:bg-ink-3"}`}>{r}</button>
+            className={`h-7 rounded-full px-3 text-[12px] capitalize ${video.role === r ? "bg-bone text-kohl" : "bg-ink-2 text-bone/80 hover:bg-ink-3"}`}>{ROLE_LABEL[r]}</button>
         ))}
         <span className="text-[12px] text-smoke">{ROLE_NOTE[video.role]}</span>
         <button aria-label="Remove reference video" onClick={onRemove} className="ml-auto rounded-full p-1 text-smoke hover:text-bone"><X size={14} /></button>

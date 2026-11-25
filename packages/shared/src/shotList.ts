@@ -8,6 +8,7 @@ import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 import { checksFor } from "./workflows/index";
 import { checkTransition } from "./transitionFilm";
+import { DialogueSchema } from "./voice/dialogue";
 import { WORKFLOW_IDS } from "./workflows/types";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
@@ -227,6 +228,10 @@ export const ShotListSchema = z.object({
   // WORKFLOWS_PLAN Phase 2: the workflow preset the plan was made with (set by code, never by the LLM). Old plans have
   // none: their preset comes from style + adLook (workflowFor)
   workflow: z.enum(WORKFLOW_IDS).optional(),
+  // WORKFLOWS_PLAN §4e-2 (Phase 6b, set by code): the transcript timed from the voice track, one line per sentence, and
+  // the voice track itself (laid once, unbroken, under the whole film; never generated per shot)
+  dialogue: DialogueSchema.optional(),
+  voiceTrack: z.object({ assetId: z.string().min(1).max(80), source: z.enum(["world_a", "audio", "tts"]), offsetSec: z.number().min(0).default(0) }).optional(),
   // E5 brand kit (set by code from the mentioned library items, never by the LLM): the real product photo for the
   // packshot, the logo, the call to action; the finished ad gets them (apps/worker/src/assembly/brand.ts)
   brand: z.object({ productKey: z.string().max(300).optional(), productName: z.string().max(60).optional(), logoKey: z.string().max(300).optional(), cta: z.string().max(80).optional() }).optional(),

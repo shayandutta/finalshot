@@ -10,6 +10,7 @@
  */
 import { resolveSpec, type Transition } from "./shotSpec";
 import type { Shot, ShotList } from "./shotList";
+import { checkDialogue, type DialogueLine } from "./voice/dialogue";
 
 /** The ways world A hands over to world B (§4c). Edit-side: snap_flash, whip_pan, blink; push: phone_portal; bridge: world_swap. */
 export const SWITCH_STYLES = ["snap_flash", "whip_pan", "phone_portal", "blink", "world_swap"] as const satisfies readonly Transition[];
@@ -36,7 +37,7 @@ const TRIGGER: Record<SwitchStyle, RegExp | null> = {
 const WIDE = new Set(["extreme_wide", "wide"]);
 const CLOSE = new Set(["close", "extreme_close"]);
 
-type Plan = Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era" | "adLook">>;
+type Plan = Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era" | "adLook">> & { dialogue?: DialogueLine[] };
 
 export function checkTransition(list: Plan, opts: { durations?: boolean } = {}): string[] {
   const shots = [...list.shots].sort((a, b) => a.order - b.order);
@@ -87,6 +88,8 @@ export function checkTransition(list: Plan, opts: { durations?: boolean } = {}):
   const rs = resolveSpec(list, sw);
   if (style === "blink" && !CLOSE.has(rs.size)) errors.push(`${P} a blink switch is an eye close-up: make ${sw.id} "spec.size": "close" or "extreme_close" on the eyes, and ${B[0]!.id} opens on the same eyes in world B`);
   if (style === "phone_portal" && rs.move !== "push_in" && !rs.moveText) errors.push(`${P} a phone portal pushes into the phone: ${sw.id} "spec.move": "push_in", ending on the screen filling the frame`);
+  // §4e-2: the voice across the switch (every line on a talking shot or voice-over, talking shots >= 1.2 s)
+  errors.push(...checkDialogue(list, opts).map((e) => `${P} ${e}`));
   // the film's length (only once code has set the lengths)
   if (opts.durations !== false) {
     const total = shots.reduce((t, s) => t + (s.spec?.cutSec ?? s.durationSec), 0);

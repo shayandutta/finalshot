@@ -20,3 +20,4 @@ export { ModalWanCamAdapter, MODAL_WANCAM_MODEL_ID, WANCAM_GEN_SEC_PER_CLIP_SEC,
 export { ModalAudioAdapter, MODAL_AUDIO_USD_PER_SEC, type MusicComposer, type MusicRequest, type MusicResult, type MusicStatus } from "./modal/modalAudio";
 export { CloudflareVideoAdapter, CF_VIDEO, type CfVideoModel, type CfVideoOptions } from "./cloudflare/cfVideo";
 export * from "./media/videoAnalysis";
+export * from "./speech";

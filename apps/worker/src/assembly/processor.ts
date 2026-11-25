@@ -107,9 +107,11 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
     if (edit && "edl" in edit) {
       const keyOf = ambienceKeys(sound.plan);
       try {
-        const m = await soundMix(film, edit.edl, { music: sound.music, plan: sound.plan, keyOf, env: process.env });
+        // WORKFLOWS_PLAN §4e-2: the plan's ONE voice track (the world-A clip's audio or the user's recording), unbroken
+        const voice = await voiceTrackFor(deps, job.projectId);
+        const m = await soundMix(film, edit.edl, { music: sound.music, plan: sound.plan, keyOf, env: process.env, ...(voice ? { voice } : {}) });
         film = m.film;
-        Object.assign(sound.record, { applied: true, lufs: m.lufs, truePeak: m.truePeak, ambience: m.ambience, sfx: m.sfx, silence: m.silence });
+        Object.assign(sound.record, { applied: true, lufs: m.lufs, truePeak: m.truePeak, ambience: m.ambience, sfx: m.sfx, silence: m.silence, ...(voice ? { voice: { source: voice.source, offsetSec: voice.offsetSec ?? 0 } } : {}) });
         log.info({ lufs: m.lufs, truePeak: m.truePeak, music: !!sound.music, cues: m.ambience.length, sfx: m.sfx.length, silence: m.silence }, "sound mixed");
       } catch (err) {
         sound.record.reason = `sound mix failed: ${(err as Error).message.slice(0, 300)}`;
@@ -162,6 +164,16 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   // E5 brand finishing (ads with a brand kit): real packshot, logo, aspect versions, C2PA; never fails the film
   output = await brandFinishing(deps, job, output, log);
   await completeJob(deps, job.id, { bytes: output, ext: "mp4", contentType: "video/mp4" });
+}
+
+/** WORKFLOWS_PLAN §4e-2: the plan's voice track as audio bytes (the asset's file; ffmpeg reads the audio of a video). */
+export async function voiceTrackFor(deps: Pick<Deps, "prisma" | "storage">, projectId: string): Promise<{ audio: Buffer; offsetSec?: number; source: string } | undefined> {
+  const session = await deps.prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
+  const vt = (session?.plan as { voiceTrack?: { assetId: string; source: string; offsetSec?: number } } | null)?.voiceTrack;
+  if (!vt) return undefined;
+  const asset = await deps.prisma.userAsset.findUnique({ where: { id: vt.assetId }, select: { storageKey: true } });
+  if (!asset) return undefined;
+  return { audio: await deps.storage.get(asset.storageKey), source: vt.source, ...(vt.offsetSec ? { offsetSec: vt.offsetSec } : {}) };
 }
 
 /** E5: what the brand finish did, on the job record (request.brand). */

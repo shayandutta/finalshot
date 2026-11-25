@@ -168,7 +168,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     return () => window.removeEventListener("keydown", k);
   }, []);
 
-  const send = async (text: string, attachmentIds: string[], _fictional?: boolean, referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }) => {
+  const send = async (text: string, attachmentIds: string[], _fictional?: boolean, referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }) => {
     try {
       nearBottom.current = true;
       if (!session) {

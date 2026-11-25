@@ -87,7 +87,7 @@ export interface ChatMessage {
   text?: string;
   attachments?: { id: string; url?: string }[];
   inputKind?: "script"; // the first message is a full script (ViMax Script2Video), not an idea
-  referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; // A2.5
+  referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; // A2.5; world_a: WORKFLOWS_PLAN §4e-2
   planner?: "claude"; // this session plans on Claude (the planner A/B); default = the server's planner
   workflow?: WorkflowId; // WORKFLOWS_PLAN Phase 3: the preset picked in the composer ("What are you making?")
   style?: "calm_wide" | "social" | "ad" | "transition"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
@@ -123,7 +123,7 @@ export const SessionCreateBody = z.object({
   // ViMax's two ways in: a short idea (story -> script -> shots) or a full script the user pastes (script -> shots)
   inputKind: z.enum(["idea", "script"]).default("idea"),
   // A2.5: an uploaded reference video and what to copy from it (never people's likeness, logos or text)
-  referenceVideo: z.object({ assetId: z.string(), role: z.enum(["structure", "style", "motion"]) }).optional(),
+  referenceVideo: z.object({ assetId: z.string(), role: z.enum(["structure", "style", "motion", "world_a"]) }).optional(),
   attachmentIds: z.array(z.string()).max(4).default([]),
   // the planner A/B (2026-11-22): plan this session on Claude; needs ANTHROPIC_API_KEY on the server
   planner: z.enum(["claude"]).optional(),

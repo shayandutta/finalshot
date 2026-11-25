@@ -220,7 +220,15 @@ export interface MixInput {
   sfx?: { cue: SfxCue; source: SfxSource }[];
   /** C6: the whole mix goes silent here (just before the payoff beat) */
   silence?: { startSec: number; endSec: number } | null;
+  /**
+   * WORKFLOWS_PLAN §4e-2: the ONE voice track (the user's recording, or their real world-A clip's audio), laid once and
+   * unbroken from the film's start (offsetSec into the recording). With it the clips' own audio is muted and the music
+   * ducks under the voice; ambience still crossfades at the switch underneath. The voice stays dry and constant.
+   */
+  voice?: { audio: Buffer; offsetSec?: number; gainDb?: number };
 }
+/** The music under a voice: a sidechain duck (fast attack, slow release) so words stay clear over the bed. */
+export const VOICE_DUCK = { threshold: 0.03, ratio: 6, attackMs: 20, releaseMs: 400 } as const;
 /** The pre-payoff silence ramps in and out this fast (a breath, not a click). */
 export const SILENCE_RAMP_SEC = 0.06;
 
@@ -258,13 +266,23 @@ export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buf
     const labels: string[] = [];
     let n = 1;
     const fmt = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo";
-    filters.push(`[0:a]${fmt},apad,atrim=end=${T.toFixed(6)},asetpts=PTS-STARTPTS[dia]`);
+    // §4e-2: with a voice track the clips' own sound is muted (the voice is the film's only dialogue)
+    filters.push(`[0:a]${fmt},apad,atrim=end=${T.toFixed(6)},asetpts=PTS-STARTPTS${mix.voice ? ",volume=0" : ""}[dia]`);
     labels.push("[dia]");
+    if (mix.voice?.audio.length) {
+      const v = join(dir, "voice.bin");
+      await writeFile(v, mix.voice.audio);
+      inputs.push("-i", v);
+      const off = mix.voice.offsetSec ?? 0;
+      filters.push(`[${n++}:a]${fmt},atrim=start=${off.toFixed(4)},asetpts=PTS-STARTPTS,apad,atrim=end=${T.toFixed(6)},volume=${(mix.voice.gainDb ?? 0).toFixed(2)}dB${mix.music?.length ? ",asplit=2[voice][vsc]" : "[voice]"}`);
+      labels.push("[voice]");
+    }
     if (mix.music?.length) {
       const m = join(dir, "music.bin");
       await writeFile(m, mix.music);
       inputs.push("-i", m);
-      filters.push(`[${n++}:a]${fmt},apad,atrim=end=${T.toFixed(6)},asetpts=PTS-STARTPTS,volume=${MUSIC_GAIN_DB}dB,volume='${gainExpr(mix.gains)}':eval=frame[mus]`);
+      const duck = mix.voice?.audio.length ? `[mus0];[mus0][vsc]sidechaincompress=threshold=${VOICE_DUCK.threshold}:ratio=${VOICE_DUCK.ratio}:attack=${VOICE_DUCK.attackMs}:release=${VOICE_DUCK.releaseMs}[mus]` : "[mus]";
+      filters.push(`[${n++}:a]${fmt},apad,atrim=end=${T.toFixed(6)},asetpts=PTS-STARTPTS,volume=${MUSIC_GAIN_DB}dB,volume='${gainExpr(mix.gains)}':eval=frame${duck}`);
       labels.push("[mus]");
     }
     for (const [k, c] of mix.cues.entries()) {
@@ -343,7 +361,7 @@ export async function composeAndSnap(edl: Edl, limits: Map<string, SnapLimit>, a
 }
 
 /** The ambience + mix half, on the cut film. Every place's bed is resolved (CC0 file or fallback) and recorded. */
-export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"] }> {
+export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv; voice?: MixInput["voice"] }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"] }> {
   const cues = ambienceCues(edl, args.keyOf);
   const sources = new Map<AmbienceKey, AmbienceSource>();
   for (const c of cues) if (!sources.has(c.key)) sources.set(c.key, resolveAmbience(c.key, args.env));
@@ -352,7 +370,7 @@ export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResu
   const sfx = sfxCues(edl, args.plan?.shots ?? []).map((cue) => ({ cue, source: resolveSfx(cue.key, cue.durSec, args.env) }));
   const silence = prePayoffSilence(edl);
   const gains = [...musicGainRanges(edl), ...(args.music ? musicHitRanges(edl) : [])];
-  const r = await mixSound(film, { ...(args.music ? { music: args.music.bytes } : {}), cues, gains, sources, sfx, silence, fadeInSec: first?.cutIn === "fade_in" ? first.cutInSec ?? 0 : 0, fadeOutSec: edl.fadeOutSec });
+  const r = await mixSound(film, { ...(args.music ? { music: args.music.bytes } : {}), ...(args.voice ? { voice: args.voice } : {}), cues, gains, sources, sfx, silence, fadeInSec: first?.cutIn === "fade_in" ? first.cutInSec ?? 0 : 0, fadeOutSec: edl.fadeOutSec });
   const from = (s: AmbienceSource | undefined) => (!s ? "none" : s.kind === "file" ? s.path : `${s.kind} (${s.reason})`);
   return {
     ...r, ambience: cues.map((c) => ({ key: c.key, from: from(sources.get(c.key)), startSec: c.startSec, endSec: c.endSec })),
