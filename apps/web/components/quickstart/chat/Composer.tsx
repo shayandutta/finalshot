@@ -6,7 +6,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Portal } from "@/components/shell/Portal";
-import { FilmStrip } from "./FilmStrip";
+import { ViewfinderPicker } from "./ViewfinderPicker";
 import { RoomSteps, roomInputs, type FilmInputs, type RoomState } from "./RoomSteps";
 
 /** Drag-and-drop and paste accept the same files as the Upload button: images, and one reference video. */
@@ -236,7 +236,8 @@ export const Composer = forwardRef<ComposerHandle, {
           </button>
         </div>
       )}
-      {hero && onWorkflow && <FilmStrip presets={listWorkflows()} value={workflow} onChange={onWorkflow} />}
+      {/* the preset picker: ViewfinderPicker (stills + viewfinder brackets); FilmStrip is the film-strip alternative */}
+      {hero && onWorkflow && <ViewfinderPicker presets={listWorkflows()} value={workflow} onChange={onWorkflow} />}
       {roomFlow && <RoomSteps library={library} state={room} onState={setRoom} text={text} />}
       {showSuggestion && onWorkflow && (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-[12px] border border-line bg-ink-2 px-3 py-2 text-[13px] text-bone/85">
