@@ -49,3 +49,4 @@ export * from "./brandKit";
 export * from "./creative";
 export * from "./blocking";
 export * from "./inPictureText";
+export * from "./titleCard";

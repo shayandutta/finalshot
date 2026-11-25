@@ -320,3 +320,39 @@ export async function brandKitFor(prisma: KitPrisma, projectId: string): Promise
     return null;
   }
 }
+
+// ---- ads gap #14: the opening title card ----
+
+/** The title card's length (s): the brand card's. */
+export const TITLE_CARD_SEC = BRAND_CARD_SEC;
+
+/** The edge colour of a film's first frame (hex): the title card's fallback background without a brand kit. */
+export async function firstFrameEdgeColour(film: Buffer): Promise<string> {
+  return inTemp(async (dir) => {
+    const f = join(dir, "film.mp4");
+    await writeFile(f, film);
+    const { stdout } = await run("ffmpeg", ["-v", "error", "-i", f, "-frames:v", "1", "-vf", "scale=32:32:flags=area,format=rgb24", "-f", "rawvideo", "-"], { encoding: "buffer", maxBuffer: 1 << 20 }) as unknown as { stdout: Buffer };
+    return edgeColour(stdout, 32);
+  });
+}
+
+/**
+ * The look of a title card: the kit's font and colours; without a kit, Instrument Serif on the first frame's edge colour
+ * (the text colour then contrast-checked: near-black or bone). Pure.
+ */
+export function titleCardLook(edge: string, kit?: Pick<BrandKit, "colours" | "font">): { kit: Pick<BrandKit, "colours" | "font">; source: "kit" | "first-frame" } {
+  if (kit) return { kit, source: "kit" };
+  return { kit: { colours: { bg: edge, text: edge, primary: edge, secondary: edge }, font: "instrument-serif" }, source: "first-frame" };
+}
+
+export interface TitleCardRecord { text: string; style: "serif" | "sans"; source: "kit" | "first-frame"; font: BrandFontId; sec: number; note?: string }
+
+/**
+ * The film with its title card joined at the start. "sans" draws in the serif for now: the only bundled sans fonts are
+ * WOFF2, which the worker's rasteriser can't read (recorded as a note).
+ */
+export async function joinTitleCard(film: Buffer, card: { text: string; style: "serif" | "sans" }, kit?: Pick<BrandKit, "colours" | "font">): Promise<{ film: Buffer; record: TitleCardRecord }> {
+  const look = titleCardLook(kit ? "000000" : await firstFrameEdgeColour(film), kit);
+  const out = await joinBrandCard(film, look.kit, "start", { line: card.text, sec: TITLE_CARD_SEC });
+  return { film: out, record: { text: card.text, style: card.style, source: look.source, font: look.kit.font, sec: TITLE_CARD_SEC, ...(card.style === "sans" ? { note: "sans asked; no drawable sans font bundled (WOFF2 only): drawn in the serif" } : {}) } };
+}

@@ -47,6 +47,7 @@ export function creativeBlock(brief: string): string[] {
     "<CREATIVE>",
     brief,
     "Plan the shots from this creative: every beat gets its shots, in order; each dialogue line is spoken in a shot of its beat, word for word (put the speaker in that shot); the payoff lands on the last story shot; the tagline and the call to action go on the \"endCard\".",
+    "Only when the user's text asks for a title (a title card, an opening title): \"titleCard\": {\"text\": \"<the title, at most 6 words>\", \"style\": \"serif\" | \"sans\"}; otherwise leave it out.",
     "</CREATIVE>",
   ];
 }

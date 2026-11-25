@@ -7,14 +7,14 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, filmFpsOf, filmSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf, contactOf } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, filmFpsOf, filmSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf, contactOf, sessionUserText, titleCardFor } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
 import { formatEdl, type Edl, type EdlOptions } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import type { PhotosensitivityRecord } from "./impactFx";
-import { appendPackshot, brandKitFor, c2paSign, joinBrandCard, kitEndLine, overlayLogo, reframe, variantAspects, type KitPrisma } from "./brand";
+import { appendPackshot, brandKitFor, c2paSign, joinBrandCard, joinTitleCard, kitEndLine, overlayLogo, reframe, variantAspects, type KitPrisma, type TitleCardRecord } from "./brand";
 import { conformFps } from "./format";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { ambienceKeyFor, type AmbienceKey } from "./ambience";
@@ -195,6 +195,9 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   // Before brand finishing, so the packshot card and the aspect versions are made at the film's own rate.
   const fps = filmFpsOf((await prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { messages: true } }))?.messages);
   if (fps !== 24) output = await conformFps(output, fps).catch((err: Error) => { log.warn({ fps, err: err.message.slice(0, 200) }, "fps conform failed: the film stays at 24 fps"); return output; });
+  // ads gap #14: the opening title card (only when the user's text asks for a title); before brand finishing, so the
+  // aspect versions and the C2PA signature include it; never fails the film
+  output = await titleCardFinishing(deps, job, output, log);
   // E5 brand finishing (ads with a brand kit): real packshot, logo, aspect versions, C2PA; never fails the film
   output = await brandFinishing(deps, job, output, log);
   await completeJob(deps, job.id, { bytes: output, ext: "mp4", contentType: "video/mp4" });
@@ -208,6 +211,32 @@ export async function voiceTrackFor(deps: Pick<Deps, "prisma" | "storage">, proj
   const asset = await deps.prisma.userAsset.findUnique({ where: { id: vt.assetId }, select: { storageKey: true } });
   if (!asset) return undefined;
   return { audio: await deps.storage.get(asset.storageKey), source: vt.source, ...(vt.offsetSec ? { offsetSec: vt.offsetSec } : {}) };
+}
+
+/**
+ * Ads gap #14: the title card before the first shot, when the session's user text asks for a title (titleCardFor), in
+ * the brand kit's font + colours (fallback: Instrument Serif on the first frame's edge colour). Recorded on
+ * request.titleCard; a failure is recorded and the film goes on without the card.
+ */
+async function titleCardFinishing(deps: Deps, job: { id: string; projectId: string; request: unknown }, film: Buffer, log: Deps["logger"]): Promise<Buffer> {
+  const session = await deps.prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { plan: true, messages: true } });
+  const card = titleCardFor(sessionUserText(session?.messages), (session?.plan ?? null) as Pick<ShotList, "title" | "titleCard"> | null);
+  if (!card) return film;
+  let rec: TitleCardRecord | { text: string; problem: string };
+  try {
+    const brand = await brandKitFor(deps.prisma as unknown as KitPrisma, job.projectId);
+    const r = await joinTitleCard(film, card, brand?.kit);
+    film = r.film;
+    rec = r.record;
+    log.info({ titleCard: rec }, "title card joined at the start");
+  } catch (err) {
+    rec = { text: card.text, problem: `title card: ${(err as Error).message.slice(0, 200)}` };
+    log.warn(rec, "title card skipped");
+  }
+  const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
+  await deps.prisma.job.update({ where: { id: job.id }, data: { request: { ...request, titleCard: rec } as object } });
+  job.request = { ...request, titleCard: rec };
+  return film;
 }
 
 /** E5: what the brand finish did, on the job record (request.brand). */
