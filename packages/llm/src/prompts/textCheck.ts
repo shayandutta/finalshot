@@ -1,7 +1,7 @@
 /**
  * Ads gap #8: the read-back judge for planned in-picture text. Like E2's product check it only READS the frame and is
  * never told the expected words (so it cannot "read" what it expects); code compares (textProblems in
- * packages/shared/src/inPictureText.ts, labelMatch / editDistance). No live call is wired yet. Changing the text? Bump.
+ * packages/shared/src/inPictureText.ts, labelMatch / editDistance). Wired into the keyframe gate (apps/worker/src/generation/textGate.ts, purpose "text_read", minimal thinking). Changing the text? Bump.
  */
 export const TEXT_READ_VERSION = "textread-v1";
 

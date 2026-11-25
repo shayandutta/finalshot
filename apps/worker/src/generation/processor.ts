@@ -11,6 +11,7 @@ import { fetchOutput, pollUntilDone } from "./poll";
 import { buildGenInput } from "./prompt";
 import { memoryFor, memoryPromptsOn } from "../memory/retrieve";
 import { gateKeyframe, gateRecord, JudgeQuotaError, keyframeGateOn, priorStateFor } from "./keyframeGate";
+import { isTextProblem, keepTextFlagged, textRetryLine } from "./textGate";
 import { gateTries, parentState, referenceRetryLine, stateConflictRefs, thirdTry, whenAllTriesFail } from "./referencePolicy";
 import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
 import { pickBetter } from "../continuity/judge";
@@ -273,6 +274,8 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const what = job.node.type === "shot_keyframe" ? "keyframe" : "reference";
   /** The retry prompt after a failed check: another seed + the planned head count spelled out. */
   let lastGazeFail = false;
+  let lastTextFail = false;
+  const textFailed = (g?: Gate) => !!g?.problems.some(isTextProblem);
   const gazeFailed = (g?: Gate) => !!g?.problems.some((p) => /^gaze /.test(p));
   const retryInput = async (planned: number, attempt = 1) => {
     const base = await buildInput();
@@ -285,7 +288,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const sheet = job.node.type === "character_sheet" ? referenceRetryLine(job.node.params as { kind?: string }) : "";
     // Part 2: a keyframe planned small says the size in numbers on its retry
     const small = job.node.type === "shot_keyframe" && (job.node.params as { spec?: ResolvedSpec }).spec?.subjectMaxPct ? " The subject is small in the frame: at most one fifth of the frame's height, the place filling the rest." : "";
-    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place}${sheet}${gaze}${small} A real photograph taken with a camera, one single image, not several views.` };
+    // ads gap #8: the planned must-read words failed the read-back: the redraw spells them out again
+    const words = job.node.type === "shot_keyframe" && lastTextFail ? textRetryLine((job.node.params as { spec?: ResolvedSpec }).spec?.text) : "";
+    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place}${sheet}${gaze}${small}${words} A real photograph taken with a camera, one single image, not several views.` };
   };
   /** best-of-2, pairwise (ViMax): neither passed, but neither is a hard fail -> the judge picks the closer one (amber). */
   const pickOfTwo = async (first: Generated, second: Generated, tries: Gate[]): Promise<{ out: Generated; gate: Gate }> => {
@@ -415,7 +420,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     let state = b!;
     if (state.phase === "gen") {
       // crashed while generating the retry: the provider job (if any) is polled again, not paid twice
-      const second = job.providerJobId && job.providerJobId !== state.candidates[0]?.id ? await fetchFinished(job.providerJobId) : await generate(await ((lastGazeFail = gazeFailed(state.gates[0])), retryInput(state.gates[0]?.planned ?? 1)), { gateRetry: true });
+      const second = job.providerJobId && job.providerJobId !== state.candidates[0]?.id ? await fetchFinished(job.providerJobId) : await generate(await ((lastGazeFail = gazeFailed(state.gates[0])), (lastTextFail = textFailed(state.gates[0])), retryInput(state.gates[0]?.planned ?? 1)), { gateRetry: true });
       await wait({ ...state, phase: "wait", since: Date.now(), candidates: [...state.candidates, await keep(1, second)] });
     }
     if (state.phase === "wait") {
@@ -433,6 +438,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
         await writeBatch(prisma, job.id, next);
         await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${what[0]!.toUpperCase()}${what.slice(1)} check: ${gate.problems[0]}. Trying again.` });
         lastGazeFail = gazeFailed(gate);
+        lastTextFail = textFailed(gate);
         const second = await generate(await retryInput(gate.planned), { gateRetry: true });
         await wait({ ...next, phase: "wait", since: Date.now(), candidates: [...state.candidates, await keep(1, second)] });
       }
@@ -443,6 +449,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       let picked = await pickOfTwo(cands[0]!, cands[1]!, tries);
       if (thirdTry(job.node.type, picked.gate.ok)) picked = await refLastTry(cands, tries);
       else if (job.node.type === "shot_keyframe" && gazeFailed(picked.gate)) picked = await gazeLastTry(picked, tries);
+      if (job.node.type === "shot_keyframe") picked = { ...picked, gate: keepTextFlagged(picked.gate, tries.length) };
       await saveGates(tries);
       if (!picked.gate.ok && whenAllTriesFail(job.node.type) === "fail") throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after ${tries.length} tries: ${picked.gate.problems.join("; ")}`);
       out = picked.out;
@@ -469,6 +476,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${what[0]!.toUpperCase()}${what.slice(1)} check: ${gate.problems[0]}. Trying again.` });
       const first = out;
       lastGazeFail = gazeFailed(gate);
+      lastTextFail = textFailed(gate);
       out = await generate(await retryInput(gate.planned), { gateRetry: true });
       tries.push(await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId, attempt: 2 }));
       const second = out;
@@ -476,6 +484,8 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       if (thirdTry(job.node.type, gate.ok)) ({ out, gate } = await refLastTry([first, second], tries));
       else if (job.node.type === "shot_keyframe" && gazeFailed(gate)) ({ out, gate } = await gazeLastTry({ out, gate }, tries));
     }
+    // ads gap #8: only the in-picture text is still wrong after the last try: keep the frame, flagged (never a failed film)
+    if (job.node.type === "shot_keyframe") gate = keepTextFlagged(gate, tries.length);
     await saveGates(tries);
     // WORKFLOWS_PLAN §4i: the face still drifts after the redraws: stop this shot (no more spend) and ask for the photo
     if (!gate.ok && job.node.type === "shot_keyframe") {

@@ -35,6 +35,7 @@ describe("judge thinking (cost)", () => {
   it("E2 product reads run with minimal thinking, like the other judges", async () => {
     const { isJudgePurpose } = await import("./gemini");
     expect(isJudgePurpose("product_check")).toBe(true);
+    expect(isJudgePurpose("text_read")).toBe(true); // ads gap #8: the in-picture text read-back
     expect(isJudgePurpose("shotlist")).toBe(false);
   });
 });
