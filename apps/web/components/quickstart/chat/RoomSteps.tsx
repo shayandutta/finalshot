@@ -8,7 +8,7 @@
  */
 import { ArrowLeft, Check, Clapperboard, Mic, PenLine, Plus, Video, X } from "lucide-react";
 import Link from "next/link";
-import { motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { inputsFromDrops, needsFromShots, photoCoach, type CoachPhoto, type Dropped, type FilmInputs, type VideoUseChoice } from "@frameloop/shared";
@@ -28,15 +28,6 @@ function Tile({ on, onClick, children, label, dashed, as = "button", href }: { o
   const cls = `relative flex aspect-square h-full shrink-0 flex-col items-center justify-center gap-2 rounded-[14px] border-2 p-2 text-center text-[13px] font-medium leading-tight transition-colors ${dashed ? "border-dashed" : ""} ${on ? "border-[#FF8A1F] bg-[#FF8A1F]/12 text-bone" : "border-[#FF8A1F]/70 bg-white text-bone hover:bg-[#FF8A1F]/8"}`;
   if (as === "link" && href) return <Link href={href} aria-label={label} className={cls}>{children}</Link>;
   return <button type="button" aria-pressed={on} aria-label={label} onClick={onClick} className={cls}>{children}{on && <Check size={14} aria-hidden className="absolute right-2 top-2 text-[#C2410C]" />}</button>;
-}
-
-/** One page of the row: a step title on the left edge, then its tiles. */
-function Page({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section aria-label={title} className="flex h-full w-full shrink-0 items-stretch gap-3 overflow-x-auto px-[7px] py-[7px] [scrollbar-width:none]">
-      {children}
-    </section>
-  );
 }
 
 export function RoomCarousel({ picker, library, state, onState, text }: { picker: ReactNode; library: LibraryItemView[]; state: RoomState; onState: (s: RoomState) => void; text: string }) {
@@ -68,52 +59,48 @@ export function RoomCarousel({ picker, library, state, onState, text }: { picker
       setBusy(false); if (file.current) file.current.value = "";
     }
   };
-  const back = (to: number) => <Tile label="Back" onClick={() => setPage(to)}><ArrowLeft size={18} aria-hidden /><span>Back</span></Tile>;
-  const titles = ["What are you making?", "Who's in it?", "What do you have?"];
+  const titles = ["", "Who's in it?", "What do you have?"];
+  // the step's tiles pop in one by one, to the right of the presets (motion answering the pick; reduced: they appear)
+  const pop = (i: number) => ({ initial: reduced ? false : { opacity: 0, x: 18, scale: 0.94 }, animate: { opacity: 1, x: 0, scale: 1 }, exit: reduced ? { opacity: 0 } : { opacity: 0, x: -12, scale: 0.96 }, transition: { duration: 0.32, ease: [0.16, 1, 0.3, 1] as const, delay: reduced ? 0 : i * 0.07 } });
+  const tiles: { key: string; node: ReactNode }[] = page === 1 ? [
+    ...actors.map((a) => ({ key: "a" + a.id, node: (
+      <Tile label={a.name} on={a.id === state.actorId} onClick={() => { onState({ ...state, actorId: a.id }); setPage(2); }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {a.imageUrl ? <img src={a.imageUrl} alt="" className="h-12 w-12 rounded-full object-cover" /> : <span className="h-12 w-12 rounded-full bg-ink-2" />}
+        <span className="line-clamp-1">{a.name}</span>
+      </Tile>) })),
+    { key: "add", node: <Tile as="link" href="/assets" label="Add yourself" dashed><Plus size={18} aria-hidden /><span>Add yourself</span></Tile> },
+    ...(coach && coach.level !== "ok" ? [{ key: "coach", node: (
+      <Link href="/assets" className="flex aspect-square h-full shrink-0 flex-col justify-center rounded-[14px] border-2 border-[#FF8A1F]/70 bg-white p-2.5 text-left text-[12px] leading-snug hover:bg-[#FF8A1F]/8">
+        <span className="font-medium text-bone">{coach.message}</span>
+        <span className="mt-1 font-medium text-[#C2410C]">Add photos</span>
+      </Link>) }] : []),
+  ] : [
+    { key: "back", node: <Tile label="Back" onClick={() => setPage(1)}><ArrowLeft size={18} aria-hidden /><span>Back</span></Tile> },
+    { key: "video", node: <Tile label="A video of me" on={state.drops.some((d) => d.kind === "video")} onClick={() => pick("video/mp4,video/quicktime")}><Video size={20} aria-hidden /><span>A video of me</span></Tile> },
+    { key: "voice", node: <Tile label="My voice" on={state.drops.some((d) => d.kind === "audio")} onClick={() => pick("audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac")}><Mic size={20} aria-hidden /><span>My voice</span></Tile> },
+    { key: "nothing", node: <Tile label="Nothing, I'll write it" on={!!state.nothing && !state.drops.length} onClick={() => onState({ ...state, nothing: true, drops: [], videoUse: undefined })}><PenLine size={20} aria-hidden /><span>Nothing, I&apos;ll write it</span></Tile> },
+    ...("ask" in pending ? pending.ask.options.map((o) => ({ key: "ask" + o.id, node: <Tile label={o.label} on={state.videoUse === o.id} onClick={() => onState({ ...state, videoUse: o.id as VideoUseChoice })}><Clapperboard size={18} aria-hidden /><span>{o.label}</span></Tile> })) : []),
+    ...state.drops.map((d) => ({ key: "d" + d.assetId, node: (
+      <div className="relative flex aspect-square h-full shrink-0 flex-col items-center justify-center gap-1.5 rounded-[14px] border-2 border-[#FF8A1F] bg-[#FF8A1F]/12 p-2 text-center text-[12px] text-bone">
+        {d.kind === "video" ? <Video size={18} aria-hidden /> : <Mic size={18} aria-hidden />}
+        <span className="line-clamp-2 break-all">{d.name}</span>
+        {d.durationSec ? <span className="text-smoke">{Math.round(d.durationSec)} s</span> : null}
+        <button aria-label={`Remove ${d.name}`} onClick={() => onState({ ...state, drops: state.drops.filter((x) => x.assetId !== d.assetId), ...(d.kind === "video" ? { videoUse: undefined } : {}) })} className="absolute right-1.5 top-1.5 rounded-full p-0.5 text-smoke hover:text-bone"><X size={13} /></button>
+      </div>) })),
+    ...(busy ? [{ key: "busy", node: <div className="flex aspect-square h-full shrink-0 items-center justify-center rounded-[14px] border-2 border-dashed border-[#FF8A1F]/70 text-[13px] text-smoke">Uploading…</div> }] : []),
+  ];
   return (
-    <div className="mb-5">
-      <p aria-live="polite" className="mb-2 px-[7px] text-[13px] text-smoke">{page === 0 ? "" : `Step ${page} of 3: ${titles[page]}`}</p>
-      <div className="overflow-hidden">
-        <motion.div className="flex h-[134px] w-full" animate={{ x: `-${page * 100}%` }} transition={reduced ? { duration: 0 } : { duration: 0.45, ease: [0.16, 1, 0.3, 1] }}>
-          <div className="h-full w-full shrink-0" onClickCapture={() => setTimeout(() => setPage(1), 0)}>{picker}</div>
-          <Page title="Who's in it?">
-            {back(0)}
-            {actors.map((a) => (
-              <Tile key={a.id} label={a.name} on={a.id === state.actorId} onClick={() => { onState({ ...state, actorId: a.id }); setPage(2); }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {a.imageUrl ? <img src={a.imageUrl} alt="" className="h-12 w-12 rounded-full object-cover" /> : <span className="h-12 w-12 rounded-full bg-ink-2" />}
-                <span className="line-clamp-1">{a.name}</span>
-              </Tile>
-            ))}
-            <Tile as="link" href="/assets" label="Add yourself" dashed><Plus size={18} aria-hidden /><span>Add yourself</span></Tile>
-            {coach && coach.level !== "ok" && (
-              <Link href="/assets" className="flex h-full min-w-0 flex-1 flex-col justify-center rounded-[14px] border-2 border-[#FF8A1F]/70 bg-white px-3.5 text-[12px] hover:bg-[#FF8A1F]/8">
-                <span className="text-[13px] font-medium text-bone">{coach.message}</span>
-                <span className="mt-1 truncate text-smoke">{coach.checklist.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}`).join("   ")}</span>
-                <span className="mt-1 font-medium text-[#C2410C]">Add photos</span>
-              </Link>
-            )}
-          </Page>
-          <Page title="What do you have?">
-            {back(1)}
-            <Tile label="A video of me" on={state.drops.some((d) => d.kind === "video")} onClick={() => pick("video/mp4,video/quicktime")}><Video size={20} aria-hidden /><span>A video of me</span></Tile>
-            <Tile label="My voice" on={state.drops.some((d) => d.kind === "audio")} onClick={() => pick("audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac")}><Mic size={20} aria-hidden /><span>My voice</span></Tile>
-            <Tile label="Nothing, I'll write it" on={!!state.nothing && !state.drops.length} onClick={() => onState({ ...state, nothing: true, drops: [], videoUse: undefined })}><PenLine size={20} aria-hidden /><span>Nothing, I&apos;ll write it</span></Tile>
-            {"ask" in pending && pending.ask.options.map((o) => (
-              <Tile key={o.id} label={o.label} on={state.videoUse === o.id} onClick={() => onState({ ...state, videoUse: o.id as VideoUseChoice })}><Clapperboard size={18} aria-hidden /><span>{o.label}</span></Tile>
-            ))}
-            {state.drops.map((d) => (
-              <div key={d.assetId} className="relative flex aspect-square h-full shrink-0 flex-col items-center justify-center gap-1.5 rounded-[14px] border-2 border-[#FF8A1F] bg-[#FF8A1F]/12 p-2 text-center text-[12px] text-bone">
-                {d.kind === "video" ? <Video size={18} aria-hidden /> : <Mic size={18} aria-hidden />}
-                <span className="line-clamp-2 break-all">{d.name}</span>
-                {d.durationSec ? <span className="text-smoke">{Math.round(d.durationSec)} s</span> : null}
-                <button aria-label={`Remove ${d.name}`} onClick={() => onState({ ...state, drops: state.drops.filter((x) => x.assetId !== d.assetId), ...(d.kind === "video" ? { videoUse: undefined } : {}) })} className="absolute right-1.5 top-1.5 rounded-full p-0.5 text-smoke hover:text-bone"><X size={13} /></button>
-              </div>
-            ))}
-            {busy && <div className="flex aspect-square h-full shrink-0 items-center justify-center rounded-[14px] border-2 border-dashed border-[#FF8A1F]/70 text-[13px] text-smoke">Uploading…</div>}
-            {"ask" in pending && <p className="self-center text-[13px] text-bone">{pending.ask.question}</p>}
-          </Page>
-        </motion.div>
+    // the presets stay; the row widens into the page's side space so the step's tiles sit to their right
+    <div className="relative left-1/2 mb-5 w-[min(1480px,96vw)] -translate-x-1/2">
+      <div className="flex items-stretch gap-3">
+        <div className="min-w-0 flex-1">{picker}</div>
+        <div className="relative flex shrink-0 items-stretch gap-3 py-[7px] pr-[7px]">
+          <p aria-live="polite" className="absolute -top-5 left-0 whitespace-nowrap text-[13px] text-smoke">Step {page} of 3: {titles[page]}{"ask" in pending && page === 2 ? ` ${pending.ask.question}` : ""}</p>
+          <AnimatePresence mode="popLayout" initial={true}>
+            {tiles.map((x, i) => <motion.div key={x.key + page} className="h-full" {...pop(i)}>{x.node}</motion.div>)}
+          </AnimatePresence>
+        </div>
       </div>
       <input ref={file} type="file" multiple accept={accept.current} className="sr-only" tabIndex={-1} onChange={(e) => void drop(e.target.files)} />
     </div>

@@ -116,7 +116,8 @@ export const Composer = forwardRef<ComposerHandle, {
   const roomFlow = hero && !!onWorkflow && workflow === "transition";
   const [room, setRoom] = useState<RoomState>({ drops: [] });
   const [more, setMore] = useState(false);
-  const showPills = !roomFlow || more;
+  // every preset: the options live behind More options, so the box keeps one size (Shayan 2026-11-25)
+  const showPills = !hero || more;
   const [menu, setMenu] = useState(false);
   // E1: @mentions from the user's library (loaded once; the list pops up while typing "@...")
   const [library, setLibrary] = useState<LibraryItemView[]>([]);
@@ -311,7 +312,7 @@ export const Composer = forwardRef<ComposerHandle, {
             className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-line bg-ink-2 text-bone hover:bg-ink-3"><Plus size={17} /></button>
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            {roomFlow && (
+            {hero && (
               <button type="button" aria-expanded={more} onClick={() => setMore((m) => !m)} className="inline-flex h-9 items-center rounded-full border border-line bg-ink-2 px-3 text-[13px] text-bone/85 hover:bg-ink-3">{more ? "Fewer options" : "More options"}</button>
             )}
             {showPills && hero && onInputKind && (
