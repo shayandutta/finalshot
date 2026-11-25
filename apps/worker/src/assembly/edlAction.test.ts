@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { ACTION_TUNING } from "@frameloop/shared";
-import { buildEdl, contactLimits, contactWindow, entryStarts, filmContacts, FILM_FPS, formatEdl, handleSec, isActionShot, payoffMaxSec, shotLengths, shotWindow, type ClipMeasure, type ShotPlan } from "./edl";
+import { buildEdl, CONTACT_MOTION_FLOOR, contactLimits, contactWindow, entryStarts, filmContacts, FILM_FPS, formatEdl, handleSec, isActionShot, payoffMaxSec, shotLengths, shotWindow, type ClipMeasure, type ShotPlan } from "./edl";
 
 /** A clip measure: n frames at fps, SSIM falling linearly s0 -> s1, motion 1 % per step plus spikes {frame: value}. */
 const clip = (o: { n?: number; fps?: number; s0?: number; s1?: number; spikes?: Record<number, number>; ssim?: (i: number) => number } = {}): ClipMeasure => {
@@ -78,6 +78,12 @@ describe("contact-aware windows (the Jackie Chan rule: let the hit land)", () =>
     const edl = buildEdl([shot("a", clip(), { contact: { what: "boots hit the roof", at: 0.5 } }), shot("b", clip(), { plannedSec: 5, payoff: true })]);
     expect(own(edl, "a").reason).toMatch(/contact 2\.53 s \(plan\)/);
     expect(own(edl, "a").contactSec).toBeCloseTo(81 / 16 / 2, 4);
+  });
+  it("a near-still clip (median motion ~0) never reads a tiny wobble as a hit: the noise floor gives source plan", () => {
+    const still: ClipMeasure = { ...clip(), motion: Array.from({ length: 81 }, (_, i) => (i === 0 ? 0 : i === 50 ? 0.12 : 0.01)) };
+    const edl = buildEdl([shot("a", still, { intensity: "fast" }), shot("b", clip(), { plannedSec: 5, payoff: true })]);
+    expect(own(edl, "a").reason).toMatch(/contact 2\.78 s \(plan\)/);
+    expect(CONTACT_MOTION_FLOOR).toBe(0.15);
   });
   it("the SSIM floor wins: a window that would keep the contact breaks the rules -> the best window, the contact is not recorded", () => {
     const m = clip({ spikes: { 70: 8 }, ssim: (i) => (i >= 60 ? 0.2 : 0.9) });

@@ -13,6 +13,7 @@ import { loadFont, rasterizeLine, type Font } from "./textRaster";
 import { gradeLut, lutToCube, matchLut, MATCH_STRENGTH_MAX, type LabStats } from "./look";
 import { measureClip, windowLabStats } from "./measure";
 import { cameraFilter, cameraSource } from "./camera";
+import { actionFxEnabled, checkPhotosensitivity, entryImpacts, impactFilter, type PhotosensitivityRecord } from "./impactFx";
 
 const run = promisify(execFile);
 
@@ -42,6 +43,8 @@ export interface CutOptions {
   cardText?: (skipped?: string) => void;
   /** told when a text overlay could not be drawn (no brand font) */
   overlayText?: (skipped: string) => void;
+  /** action motion item 5 (ACTION_FX=1): the impact effects on each contact (impactFx.ts); off = the cut is unchanged */
+  impacts?: boolean;
 }
 
 /**
@@ -60,6 +63,7 @@ export async function cutFilm(clips: Buffer[], edl: Edl, opts: CutOptions = {}):
   const clipOf = (e: Edl["entries"][number], i: number) => e.clip ?? i;
   if (edl.entries.length === 0 || edl.entries.some((e, i) => e.kind !== "end_card" && !clips[clipOf(e, i)])) throw new Error(`EDL has ${edl.entries.length} entries for ${clips.length} clips`);
   const { frames, overlap, total } = entryFrames(edl);
+  const impacts = opts.impacts ? entryImpacts(edl) : [];
   const dir = await mkdtemp(join(tmpdir(), "frameloop-edit-"));
   try {
     const inputs: string[] = [];
@@ -100,6 +104,8 @@ export async function cutFilm(clips: Buffer[], edl: Edl, opts: CutOptions = {}):
       // Part 8: an editor camera move works on a larger frame (2x for a zoom, overscan for handheld), then lands on W x H
       const src = cameraSource(e.camera, W, H);
       const move = e.camera ? `${cameraFilter(e.camera, W, H, FILM_FPS)},setsar=1,format=yuv420p,setpts=PTS-STARTPTS,` : "";
+      // action motion item 5: shake + zoom punch + flash + chromatic split + vignette pulse on the entry's contact
+      const impact = impacts[i] ? impactFilter(impacts[i]!, W, H, FILM_FPS) : "";
       const label = e.overlay ? `v${i}o` : `v${i}`;
       // WORKFLOWS_PLAN §4c: a switch cut (flash / dip) ramps out of this entry and into the next one
       const fx = [
@@ -107,7 +113,7 @@ export async function cutFilm(clips: Buffer[], edl: Edl, opts: CutOptions = {}):
         ...(next && SWITCH_CUTS.includes(next.cutIn) ? [`fade=t=out:st=${((F - SWITCH_CUT_FRAMES.out) / FILM_FPS).toFixed(6)}:d=${(SWITCH_CUT_FRAMES.out / FILM_FPS).toFixed(6)}:color=${switchCutColour(next.cutIn)}`] : []),
       ].map((f) => `${f},`).join("");
       filters.push(
-        `[${v}:v]trim=start=${e.inSec.toFixed(4)}:end=${(e.outSec + 0.5).toFixed(4)},setpts=PTS-STARTPTS,${speed}deflicker=mode=pm:size=5,scale=${src.width}:${src.height}:force_original_aspect_ratio=increase,crop=${src.width}:${src.height},setsar=1,fps=${FILM_FPS},${look}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${F},setpts=PTS-STARTPTS,${move}${fx}settb=1/${FILM_FPS}[${label}]`,
+        `[${v}:v]trim=start=${e.inSec.toFixed(4)}:end=${(e.outSec + 0.5).toFixed(4)},setpts=PTS-STARTPTS,${speed}deflicker=mode=pm:size=5,scale=${src.width}:${src.height}:force_original_aspect_ratio=increase,crop=${src.width}:${src.height},setsar=1,fps=${FILM_FPS},${look}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${F},setpts=PTS-STARTPTS,${move}${impact}${fx}settb=1/${FILM_FPS}[${label}]`,
       );
       // Part 8 social: a text line over the entry (the end card's rasteriser, brand font, with a soft shadow)
       if (e.overlay) await overlayFilter({ dir, W, H, frames: F, text: e.overlay.text, from: label, label: `v${i}`, inputs, filters, next: () => n++, ...(opts.overlayText ? { report: opts.overlayText } : {}) });
@@ -291,7 +297,9 @@ async function probeDuration(clip: Buffer): Promise<number> {
  */
 export async function editFilm(shots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean; structure?: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec">;
   /** Part 5: runs on the EDL before the cut (the music bed + beat snapping); gets each shot's planned length, clip length and planned cutSec */
-  beforeCut?: (edl: Edl, limits: Map<string, { plannedSec: number; clipSec: number; cutSec?: number }>) => Promise<Edl> } = {}): Promise<{ film: Buffer; edl: Edl; cardTextSkipped?: string; overlaySkipped?: string[] }> {
+  beforeCut?: (edl: Edl, limits: Map<string, { plannedSec: number; clipSec: number; cutSec?: number }>) => Promise<Edl>;
+  /** action motion item 5: the impact effects on each contact; default ACTION_FX=1 (off) */
+  actionFx?: boolean } = {}): Promise<{ film: Buffer; edl: Edl; cardTextSkipped?: string; overlaySkipped?: string[]; photosensitivity?: PhotosensitivityRecord }> {
   const measures = await Promise.all(shots.map((s) => measureClip(s.clip, s.keyframe, s.clipFlaggedDrift)));
   const grade = opts.grade ?? true, doMatch = opts.match ?? true;
   // bridge clips go after the shot clips (clip index = shots.length + k)
@@ -324,6 +332,7 @@ export async function editFilm(shots: EditShot[], opts: { size?: { width: number
   const stats = doMatch ? await Promise.all(shots.map((s, i) => windowLabStats(s.clip, own(i).inSec, Math.min(own(i).outSec, measures[i]!.ssim.length / measures[i]!.fps)))) : [];
   let cardTextSkipped: string | undefined;
   const overlaySkipped: string[] = [];
+  const fx = (opts.actionFx ?? actionFxEnabled(process.env)) && !!edl.contacts?.length;
   const film = await cutFilm([...shots.map((s) => s.clip), ...bridgeClips], edl, {
     size: opts.size,
     hasAudio: [...shots.map((s) => s.hasAudio), ...bridgeClips.map(() => false)],
@@ -331,6 +340,9 @@ export async function editFilm(shots: EditShot[], opts: { size?: { width: number
     ...(doMatch ? { match: { stats, heroIndex } } : {}),
     cardText: (skipped) => { cardTextSkipped = skipped; },
     overlayText: (skipped) => { overlaySkipped.push(skipped); },
+    ...(fx ? { impacts: true } : {}),
   });
-  return { film, edl, ...(cardTextSkipped ? { cardTextSkipped } : {}), ...(overlaySkipped.length ? { overlaySkipped } : {}) };
+  // item 5: the flashes are checked by ffmpeg's photosensitivity filter (read only; recorded, never fails the film)
+  const photosensitivity = fx ? await checkPhotosensitivity(film, edl.contacts!.map((c) => c.filmSec)) : undefined;
+  return { film, edl, ...(cardTextSkipped ? { cardTextSkipped } : {}), ...(overlaySkipped.length ? { overlaySkipped } : {}), ...(photosensitivity ? { photosensitivity } : {}) };
 }

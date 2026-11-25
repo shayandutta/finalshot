@@ -215,6 +215,14 @@ export function lastSourceFrame(outSec: number, fps: number): number {
   return Math.max(0, Math.ceil(outSec * fps - 1e-6) - 1);
 }
 
+/**
+ * Action motion: the noise floor under the motion series before findContact (luma % per frame step). Every step below
+ * it is raised to it, so a near-frozen clip (median ~0) never reads a tiny wobble as a perfect hit (strength 1): stream
+ * A measured exactly that on a 0.1 px/s clip with raw flow. The floor is MOTION_BAND's lower edge, the measured frozen
+ * edge (0.15 %, out/streamB/motion.json).
+ */
+export const CONTACT_MOTION_FLOOR = MOTION_BAND[0];
+
 /** Action motion: a shot is an action shot when the plan gives it a contact or its intensity is fast. Pure. */
 export function isActionShot(s: Pick<ShotPlan, "contact" | "intensity">): boolean {
   return !!s.contact || s.intensity === "fast";
@@ -389,7 +397,7 @@ export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: P
     const atEnd = s.transitionOut === "world_swap" && !!shots[i + 1] && !anchoredIn;
     // action motion: an action shot's contact moment (the motion peak near the planned point, else the plan's point);
     // an anchored start / a world-swap end fixes the window, so the contact is only recorded there
-    const contact = isActionShot(s) ? findContact(s.measure.motion.slice(1), s.measure.fps, { shotId: s.id, ...(s.contact ? { plan: s.contact } : {}), clipSec: s.measure.ssim.length / s.measure.fps }) : undefined;
+    const contact = isActionShot(s) ? findContact(s.measure.motion.slice(1).map((v) => Math.max(CONTACT_MOTION_FLOOR, v)), s.measure.fps, { shotId: s.id, ...(s.contact ? { plan: s.contact } : {}), clipSec: s.measure.ssim.length / s.measure.fps }) : undefined;
     const w = shotWindow(s.measure, sec, { cutOnAction: shots[i + 1]?.continues === true || (s.transitionOut === "turn_reveal" && !!shots[i + 1]), fromStart: anchoredIn, atEnd,
       ...(contact && !anchoredIn && !atEnd ? { contactSec: contact.clipSec, ...(speed ? { speed } : {}) } : {}) });
     const { inSec } = w;
