@@ -39,7 +39,8 @@
     "auto-resume": "scripts/auto-resume.sh",
     "spend": "node scripts/spend.mjs",
     "busy": "node scripts/busy.mjs",
-    "build:safe": "node scripts/busy.mjs --build"
+    "build:safe": "node scripts/busy.mjs --build",
+    "action:recut": "pnpm --filter @frameloop/worker action:recut --"
   },
   "devDependencies": {
     "@prisma/client": "6.19.3",

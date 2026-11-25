@@ -19,7 +19,8 @@
     "kaggle:bench": "tsx src/kaggle/bench.ts",
     "golden": "tsx src/golden/golden.ts",
     "golden:calibrate": "tsx src/golden/calibrate.ts",
-    "golden:calibrate-pairs": "tsx src/golden/calibratePairs.ts"
+    "golden:calibrate-pairs": "tsx src/golden/calibratePairs.ts",
+    "action:recut": "tsx src/evals/actionRecut.ts"
   },
   "dependencies": {
     "@frameloop/db": "workspace:*",
