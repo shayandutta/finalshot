@@ -19,8 +19,11 @@ export const ActorPhotoSchema = z.object({
   expression: z.enum(ACTOR_EXPRESSIONS).default("neutral"),
 });
 export type ActorPhoto = z.infer<typeof ActorPhotoSchema>;
-/** 5-10 photos is the target (§4g-1); the main photo + up to 10 more. */
-export const MAX_ACTOR_PHOTOS = 10;
+/**
+ * 5-10 photos is the target for references (§4g-1); a trained face model wants 10-20 (FACE_MIN_PHOTOS..FACE_MAX_PHOTOS,
+ * 2026-11-26), so an actor holds the main photo + up to 19 more.
+ */
+export const MAX_ACTOR_PHOTOS = 19;
 export const ActorPhotosSchema = z.array(ActorPhotoSchema).max(MAX_ACTOR_PHOTOS);
 export const ActorPhotoBody = ActorPhotoSchema.extend({ consent: z.boolean().optional() });
 

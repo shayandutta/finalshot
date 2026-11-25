@@ -1,7 +1,7 @@
 import { appendFalSpend, KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { clipFrameAt, probeVideo } from "../media/frames";
-import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
+import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
 import { bestOfTwo, retakeOnce } from "../continuity/retake";
 import { DelayedError, type Job as BullJob } from "bullmq";
@@ -24,6 +24,7 @@ import { env } from "../env";
 import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
 import { filmHasRoom } from "./filmBudget";
+import { applyFaceModel } from "./faceModel";
 import { premiumVideoRoute, veoFallbackRecord, veoScopeForJob, veoFallsBack } from "./veoAdapter";
 import { realFrame, realSegment } from "../media/realFootage";
 import { needsPhoto } from "./identityGate";
@@ -526,6 +527,27 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   if (clipPath && !bridge && !room.ok) log.warn({ filmUsd: room.filmUsd, cap: env.FILM_BUDGET_USD }, "no retake / second take: the film would pass FILM_BUDGET_USD");
   if (clipPath && !bridge && room.ok && bestOfShot(process.env, (job.node.params as { spec?: ResolvedSpec }).spec)) out = await bestOfClips(out);
   else if (clipPath && !bridge && room.ok && clipRetakeOn(process.env)) out = await clipRetake(out); // a bridge has no plan to check against
+  }
+
+  // trained face model (FACE_MODEL=1, off by default): the person's face repainted with their own LoRA (face box only),
+  // checked against their photos; the original keyframe is kept in storage and named in the job record. A judge or
+  // refine error never fails the shot: the Gemini keyframe is kept as it is.
+  if (job.node.type === "shot_keyframe" && faceModelOn(process.env) && deps.faceRefine) {
+    try {
+      // the keyframe's own cost stays counted when refine passes are added to the attempts
+      if (!attemptCost.size) attemptCost.set(out.id, out.status.costUsd ?? Number(job.estimateUsd ?? 0));
+      const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { judgeModel: true } });
+      const fm = await applyFaceModel(deps, { jobId: job.id, projectId: job.projectId, planKey: job.node.planKey, sheets: parents.filter((p) => p.type === "character_sheet"), frame: out.bytes, seed: job.node.seed, ...(project?.judgeModel ? { judgeModel: project.judgeModel } : {}), onCost: (id, usd) => attemptCost.set(id, usd) });
+      if (fm.record) {
+        out = { ...out, bytes: fm.frame };
+        const cur = (await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as Record<string, unknown> | null;
+        await prisma.job.update({ where: { id: job.id }, data: { request: { ...(cur ?? {}), faceRefine: fm.record } as never } });
+        log.info({ kept: fm.record.kept, similarity: fm.record.similarity, flagged: fm.record.flagged }, `face model: ${fm.record.why}`);
+        if (fm.record.flagged) await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Face check: ${fm.record.why}` });
+      }
+    } catch (err) {
+      log.warn({ err: (err as Error).message }, "face model pass skipped: the keyframe is kept as made");
+    }
   }
 
   const { status, bytes } = out;

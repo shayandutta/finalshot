@@ -1,6 +1,6 @@
 import type { PrismaClient, Storage, Transfer } from "@frameloop/db";
 import type { LlmClient } from "@frameloop/llm";
-import type { IdentityScoreProvider, ProviderAdapter, ProviderRegistry } from "@frameloop/providers";
+import type { FalLoraFaceRefine, IdentityScoreProvider, ProviderAdapter, ProviderRegistry } from "@frameloop/providers";
 import type { Redis } from "ioredis";
 import type { Logger } from "pino";
 
@@ -20,4 +20,6 @@ export interface Deps {
   gimage?: ProviderAdapter;
   /** WORKFLOWS_PLAN §4g-2: the face-similarity score in the keyframe gate (none until a commercial-OK provider + Shayan's yes) */
   identity?: IdentityScoreProvider;
+  /** trained face model (FACE_MODEL=1 + FAL_KEY): the LoRA face-refine pass on fal (apps/worker/src/generation/faceModel.ts) */
+  faceRefine?: Pick<FalLoraFaceRefine, "refine">;
 }

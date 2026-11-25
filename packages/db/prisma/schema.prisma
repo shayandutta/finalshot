@@ -554,3 +554,26 @@ model BrandKit {
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 }
+
+/// Trained face model (2026-11-26): a LoRA of one actor's face (fal-ai/flux-lora-fast-training, ~$2), used to repaint the
+/// face in that actor's keyframes (FACE_MODEL=1). Consent is required to train. Tenant-scoped: every query is by userId.
+model FaceModel {
+  id            String   @id @default(cuid())
+  userId        String
+  libraryItemId String // the actor (LibraryItem kind "actor")
+  mainAssetKey  String // the actor's main photo storage key: a character sheet's params.referenceAssetKey links a film to it
+  triggerWord   String
+  status        String   @default("training") // training | ready | failed
+  providerJobId String? // "<request_id>@fal-ai/flux-lora-fast-training"
+  loraUrl       String?
+  photoAssetIds Json     @default("[]") // the UserAsset ids it was trained on
+  request       Json? // the trainer request (zip URL redacted)
+  costUsd       Decimal  @default(0) @db.Decimal(10, 4)
+  error         String?
+  consentAt     DateTime
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId, libraryItemId])
+  @@index([mainAssetKey, status])
+}
