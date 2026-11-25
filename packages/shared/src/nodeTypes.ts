@@ -81,6 +81,7 @@ export const ParamsSchemas = {
     finish: z.boolean().optional(), // per-film FINISH_ENABLED override
     editorPass: z.boolean().optional(), // per-film EDITOR_PASS override
     audio: z.boolean().optional(), // per-film AUDIO_ENABLED override
+    loudness: z.enum(["social", "broadcast", "default"]).optional(), // per-film LOUDNESS_TARGET (assembly/loudness.ts)
   }),
 } satisfies Record<NodeType, z.ZodType>;
 

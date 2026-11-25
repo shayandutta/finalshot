@@ -12,7 +12,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
 import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
-import { checkInputs, creativeBrief, creativeOn, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
+import { stylePlannerBlock, checkInputs, creativeBrief, creativeOn, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
 import { defaultModel } from "../graph/defaults";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
@@ -441,6 +441,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       const style = (previous as ShotList | undefined)?.style ?? (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.style;
       // WORKFLOWS_PLAN Phase 3: the preset the user picked (a revision keeps the plan's own); old sessions have none
       const workflow = (previous as ShotList | undefined)?.workflow ?? (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.workflow;
+      const styleBible = (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.styleBible; // gap #7
       const adLook = style === "ad" ? ((previous as ShotList | undefined)?.adLook ?? (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.adLook) : undefined;
       const scenes: ScriptScene[] = inputKind === "script" && !previous ? parseScript(text) : [];
       const filmSec = scriptedSeconds(scenes) ?? s.durationSec;
@@ -498,17 +499,17 @@ export class QuickstartChatService implements OnModuleDestroy {
           purpose: "shotlist",
           planMode: scenes.length ? "script" : "idea",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ ...(style ? { style } : {}), ...(adLook ? { adLook } : {}), ...(workflow ? { workflow } : {}), ...(placePack ? { placePack } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(creativeText ? { creative: creativeText } : {}), ...(blocking ? { blocking: true } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
+          prompt: agentPlanPrompt({ ...(style ? { style } : {}), ...(adLook ? { adLook } : {}), ...(workflow ? { workflow } : {}), ...(placePack ? { placePack } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(creativeText ? { creative: creativeText } : {}), ...(styleBible ? { styleBlock: stylePlannerBlock(styleBible) } : {}), ...(blocking ? { blocking: true } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
-          check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous, adLook, mentioned, workflow), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return waive([...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
+          check: (l) => { const full = applyScript({ ...withSpec(ShotListSchema.parse(l), style, previous, adLook, mentioned, workflow), ...(styleBible ? { styleBible } : {}) }, scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return waive([...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
             // Script mode: code copies the script's own words onto each shot (applyScript), so the story checks (beats,
             // "change") and the copy-the-user's-words checks don't apply; checkScriptFidelity guards the script instead
             ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...checkEmptyPublicPlaces(full, text), ...checkSurreal(full, concept), ...checkPlaceFingerprints(full), ...scriptCheck(scenes, full)]); },
           maxRepairs: 4,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)
-        const full = { ...r, value: normalizePlan(withSpec(ShotListSchema.parse(r.value), style, previous, adLook, mentioned, workflow)) };
+        const full = { ...r, value: normalizePlan({ ...withSpec(ShotListSchema.parse(r.value), style, previous, adLook, mentioned, workflow), ...(styleBible ? { styleBible } : {}) }) };
         return { value: full, note: `${full.value.characters.length} characters · ${full.value.locations.length} locations · ${full.value.shots.length} shots` };
       });
       // code, not the LLM, assigns every length (R7), and wires the user's photos into the plan by role
@@ -760,7 +761,7 @@ function calmRange(r: { min: number; max: number }, style: string | undefined, t
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, creative: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, placePack: true, brand: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, creative: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, placePack: true, brand: true, styleBible: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

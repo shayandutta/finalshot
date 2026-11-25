@@ -1,3 +1,4 @@
+import { STYLE_BIBLE_IDS } from "./style/bibles";
 import { AD_LOOKS, checkAd } from "./adMode";
 import { checkAction } from "./action";
 import { z } from "zod";
@@ -236,6 +237,7 @@ export const ShotListSchema = z.object({
   style: z.enum(PLAN_STYLES).optional(),
   // E3 Ad mode: the look the user picked for the ad (set by code); every keyframe uses it instead of the film looks
   adLook: z.enum(AD_LOOKS).optional(),
+  styleBible: z.enum(STYLE_BIBLE_IDS).optional(), // gap #7: the session's style bible (set by code, never by the LLM)
   // WORKFLOWS_PLAN Phase 2: the workflow preset the plan was made with (set by code, never by the LLM). Old plans have
   // none: their preset comes from style + adLook (workflowFor)
   workflow: z.enum(WORKFLOW_IDS).optional(),

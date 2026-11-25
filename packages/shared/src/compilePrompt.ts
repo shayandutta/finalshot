@@ -1,3 +1,4 @@
+import { styleKeyframeLines, styleVideoLines } from "./style/prompts";
 import { filterTriggers, realisticPrompt } from "./realism";
 import { characterDetailLine, LOOK_PRESETS, type LookPreset } from "./shortPrompt";
 import { eraLine, extrasLine, extrasMotion, lifeLine, lifeMotion, surrealLine, surrealMotion } from "./world";
@@ -308,6 +309,7 @@ export function compileGeminiKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtra
     ...(spec.people > 0 ? [characterDetailLine(spec.size, spec.facing)] : []),
     ...(x.memory ?? []),
     LOOK_PRESETS[spec.look ?? lookFor(spec)], // E3: an ad uses its chosen look
+    ...(spec.styleBible ? styleKeyframeLines(spec.styleBible) : []), // gap #7: the film's style bible
     spec.text?.length ? "No other text, captions or watermarks" : "No text, captions or watermarks",
   ];
   return lines.map(trim).filter(Boolean).join(". ") + ".";
@@ -354,6 +356,7 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
     ...(spec.actionLater && !(x.action ?? spec.action).toLowerCase().includes(trim(spec.actionLater).toLowerCase()) ? [`Then: ${trim(spec.actionLater)}`] : []),
     ...(spec.actionEnd ? [`It ends with: ${trim(spec.actionEnd)}`] : []),
     ...(fast && impactLine(spec) ? [impactLine(spec)!] : []),
+    ...(spec.styleBible ? styleVideoLines(spec.styleBible) : []), // gap #7
     `${spec.people || spec.subjects.length ? "Around them" : "In the scene"}: ${environmentMotions(spec).join("; ")}`,
     // A2: the place's everyday life moves in the background (people walking past, cars passing)
     ...(spec.place?.life ? [lifeMotion(spec.place.life)] : []),

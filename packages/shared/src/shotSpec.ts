@@ -1,3 +1,4 @@
+import { STYLE_BIBLE_IDS } from "./style/bibles";
 import { ACTION_BEATS, ContactPlanSchema } from "./action";
 import { blockingLines, COVERAGE_ROLES } from "./blocking";
 import { PlannedTextListSchema } from "./inPictureText";
@@ -319,6 +320,7 @@ export const ResolvedSpecSchema = z.object({
   shotId: z.string(),
   style: z.enum(PLAN_STYLES),
   look: z.enum(["ugc-phone", "brand-overcast", "brand-teal-orange", "brand-practical-dusk"]).optional(), // E3: the ad's look (set only on ads)
+  styleBible: z.enum(STYLE_BIBLE_IDS).optional(), // gap #7: the film's style bible (plan.styleBible)
   // A2: life = the place's everyday background life (placeLife), set only when the place has it
   place: z.object({ id: z.string(), name: z.string(), description: z.string(), interior: z.boolean().optional(), crowd: z.boolean().optional(), life: LifeSchema.optional(), extras: z.array(z.string()).optional() }).nullable(),
   era: z.string().optional(), // F: the period (the place's own, else the film's), set only when planned
@@ -590,7 +592,7 @@ export function splitStartAndChange(text: string): { start: string; later?: stri
 
 const TIME_OF_DAY = /\b(blue dusk|dawn|sunrise|morning|midday|noon|afternoon|golden hour|sunset|dusk|twilight|evening|night|midnight|blue hour)\b/i;
 
-type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era" | "adLook" | "costumes" | "dialogue" | "blocking">> & Pick<ShotList, "shots">;
+type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era" | "adLook" | "costumes" | "dialogue" | "blocking" | "styleBible">> & Pick<ShotList, "shots">;
 
 /**
  * WORKFLOWS_PLAN §4g-6 (Phase 6c): a costume per world. From its first shot on (in film order), the character wears the
@@ -725,6 +727,7 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     style: list.style ?? "default",
     // the preset's look (WORKFLOWS_PLAN Phase 2): the user's pick when the preset allows it (today: the ad looks)
     ...(() => { const look = workflowLook(list) as ResolvedSpec["look"]; return look ? { look } : {}; })(),
+    ...(list.styleBible ? { styleBible: list.styleBible } : {}),
     place: loc ? { id: loc.id, name: loc.name, description: loc.description, ...(loc.interior !== undefined ? { interior: loc.interior } : {}), ...(loc.crowd ? { crowd: true } : {}), ...(() => { const life = placeLife(loc); return life ? { life } : {}; })(), ...(loc.extras?.length ? { extras: loc.extras } : {}) } : null,
     ...((loc?.era ?? list.era) ? { era: (loc?.era ?? list.era)! } : {}),
     ...(time ? { time } : {}),

@@ -44,8 +44,8 @@ export const ASL_PROFILES: Record<EditProfile, { aslSec: number; sigma: number; 
 };
 
 /** The edit role a plan shot asks for, read defensively (no schema field): a shot `role`, or spec.beat / spec.role. Pure. */
-export function roleOf(shot: { role?: unknown; spec?: { beat?: unknown; role?: unknown } | null } | null | undefined): EditRole | undefined {
-  for (const v of [shot?.role, shot?.spec?.role, shot?.spec?.beat]) if (v === "reaction" || v === "insert") return v;
+export function roleOf(shot: { role?: unknown; spec?: { beat?: unknown; role?: unknown; coverage?: unknown } | null } | null | undefined): EditRole | undefined {
+  for (const v of [shot?.role, shot?.spec?.role, shot?.spec?.coverage, shot?.spec?.beat]) if (v === "reaction" || v === "insert") return v;
   return undefined;
 }
 

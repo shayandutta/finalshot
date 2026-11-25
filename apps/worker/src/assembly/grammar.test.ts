@@ -145,3 +145,12 @@ describe("grammar: reaction shots and the payoff hold", () => {
     expect(g.grammar!.payoffHoldSec).toBeCloseTo(add / FILM_FPS, 4);
   });
 });
+
+describe("roleOf reads the planner's coverage role", () => {
+  it("spec.coverage reaction / insert become edit roles; master / medium / close do not", async () => {
+    const { roleOf } = await import("./grammar");
+    expect(roleOf({ spec: { coverage: "reaction" } })).toBe("reaction");
+    expect(roleOf({ spec: { coverage: "insert" } })).toBe("insert");
+    expect(roleOf({ spec: { coverage: "master" } })).toBeUndefined();
+  });
+});
