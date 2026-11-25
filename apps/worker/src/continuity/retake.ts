@@ -1,4 +1,5 @@
 import type { ContinuityScore } from "@frameloop/shared";
+import { MOTION_SCORE_TIE } from "./motionJudge";
 
 /** One take's clip check, as the retake rule needs it. null = the judge could not answer (quota, outage). */
 export interface TakeCheck {
@@ -13,7 +14,10 @@ export interface TakeCheck {
   nearStill?: "fail" | "flag";
   /** B4: the five things best-of-2 compares (true = fine): motion, artifacts, identity, start state, action match */
   axes?: TakeAxes;
+  /** item 1 (ACTION_MOTION_PLAN): the motion judge's summary; score breaks best-of ties (a dynamic take beats a floaty one) */
+  motion?: TakeMotion;
 }
+export interface TakeMotion { score: number; energy: number; slowMo: boolean; camera: string; cameraFits: boolean | null; contactStrength?: number }
 export type TakeAxes = Record<"motion" | "artifacts" | "identity" | "startState" | "action", boolean>;
 const axesFailed = (c: TakeCheck) => (c.axes ? Object.values(c.axes).filter((ok) => !ok).length : 0);
 
@@ -29,12 +33,18 @@ export interface RetakeResult<T> {
 const RANK: Record<ContinuityScore, number> = { green: 0, amber: 1, red: 2 };
 /**
  * The better of two takes: fewer hard problems, then the better score, then fewer failed axes (motion, artifacts,
- * identity, start state, action: B4), then fewer soft ones; a tie keeps the first.
+ * identity, start state, action: B4), then fewer soft ones, then (item 1) the motion judge: a take that is not slow-mo,
+ * then the higher motion score (closer than MOTION_SCORE_TIE = a tie); a tie keeps the first. A take without a motion
+ * reading never loses on motion alone.
  */
 export function betterTake(a: TakeCheck, b: TakeCheck): 1 | 2 {
   const key = (c: TakeCheck) => [c.hard, RANK[c.score], axesFailed(c), c.soft];
   const ka = key(a), kb = key(b);
   for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i]! <= kb[i]! ? 1 : 2;
+  if (a.motion && b.motion) {
+    if (a.motion.slowMo !== b.motion.slowMo) return a.motion.slowMo ? 2 : 1;
+    if (Math.abs(a.motion.score - b.motion.score) >= MOTION_SCORE_TIE) return a.motion.score > b.motion.score ? 1 : 2;
+  }
   return 1;
 }
 

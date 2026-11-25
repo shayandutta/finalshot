@@ -12,6 +12,7 @@ import type { TakeAxes, TakeCheck } from "./retake";
 import { fullError } from "../generation/finalize";
 import { clipMotion } from "../media/motion";
 import { nearStillRule, type MotionPlanParams, type NearStillResult } from "./nearStill";
+import { judgeClipMotion, type MotionJudgePlan, type MotionJudgeResult } from "./motionJudge";
 
 /** How long to wait before retrying when the free LLM quota is used up. */
 export const QUOTA_RETRY_MS = 30 * 60_000;
@@ -27,6 +28,8 @@ export interface ClipCheck {
   judgedBy: string;
   /** the near-still check (free, ffmpeg): null when it could not run (it never blocks a clip) */
   motion: NearStillResult | null;
+  /** item 1 (ACTION_MOTION_PLAN): the motion judge (free, ffmpeg): energy vs intensity, slow-mo, camera fit, contact; null = could not run */
+  motionJudge?: MotionJudgeResult | null;
 }
 
 /**
@@ -94,9 +97,11 @@ export async function checkClip(deps: Deps, args: { projectId: string; videoNode
     if (sim) verdict = { ...applyKeyframeCheck(verdict, sim), ...(verdict.clip ? { clip: verdict.clip } : {}) };
   }
   // near-still check (Shayan 2026-11-23): free (ffmpeg + CPU), not part of the judge cache; fail only when the shot plans motion
-  const node = await prisma.node.findUnique({ where: { id: args.videoNodeId }, select: { params: true } });
+  const node = await prisma.node.findUnique({ where: { id: args.videoNodeId }, select: { params: true, planKey: true } });
   const motion = await clipMotion(args.video).then((m) => nearStillRule(m, (node?.params ?? {}) as MotionPlanParams)).catch(() => null);
-  return { verdict, cacheKey, framesKeys, cached: !!cached, judgedBy: judgedBy(verdict.model), motion };
+  // item 1: the motion judge (free; never blocks a clip: an error is null)
+  const motionJudge = await judgeClipMotion(args.video, { ...((node?.params ?? {}) as MotionJudgePlan), shotId: node?.planKey ?? args.videoNodeId }).catch(() => null);
+  return { verdict, cacheKey, framesKeys, cached: !!cached, judgedBy: judgedBy(verdict.model), motion, motionJudge };
 }
 
 /** The ContinuityResult row of one clip check (the verdict, which model judged it, which prompt versions). */
@@ -111,6 +116,8 @@ export function clipJudgeRecord(c: ClipCheck) {
     score: c.verdict.score, reason: c.verdict.reason, ...(c.verdict.clip ? { clipProblems: c.verdict.clip.hard } : {}),
     // near-still: fail -> counted by takeCheckOf (retake); flag only -> recorded here
     ...(c.motion ? { motion: c.motion } : {}),
+    // item 1: the motion judge, next to the near-still record
+    ...(c.motionJudge ? { motionJudge: c.motionJudge } : {}),
   };
 }
 
@@ -142,6 +149,8 @@ export function takeCheckOf(c: ClipCheck): TakeCheck {
     failed, score: still ? "red" : v.score, hard: clipHard + (v.score === "red" && clipHard === 0 ? 1 : 0) + still, soft: (v.clip?.soft.length ?? 0) + (c.motion?.flag ? 1 : 0), reason, judgedBy: c.judgedBy,
     axes: takeAxes(c),
     ...(c.motion ? { flowMean: c.motion.flowMean, ...(c.motion.nearStill ? { nearStill: c.motion.fail ? "fail" as const : "flag" as const } : {}) } : {}),
+    // item 1: best-of-2 tie-break (betterTake) and the clipTakes record
+    ...(c.motionJudge ? { motion: { score: c.motionJudge.score, energy: c.motionJudge.energy, slowMo: c.motionJudge.slowMo, camera: c.motionJudge.camera.measured, cameraFits: c.motionJudge.camera.fits, ...(c.motionJudge.contact ? { contactStrength: c.motionJudge.contact.strength } : {}) } } : {}),
   };
 }
 
