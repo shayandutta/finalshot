@@ -1,0 +1,36 @@
+{
+  "candidates": [
+    {
+      "formula": "comedic_reversal",
+      "premise": "A woman returns a boxed 'BAD MORNINGS' to a deadpan shop clerk, who swaps it for a Northfield coffee tin without a word.",
+      "beats": [
+        { "kind": "hook", "text": "A woman slams a cardboard box labelled BAD MORNINGS on a pastel shop counter." },
+        { "kind": "setup", "text": "The deadpan clerk inspects the box, then her tired face, and nods once." },
+        { "kind": "turn", "text": "From under the counter he slides out a Northfield coffee tin and pushes it across." },
+        { "kind": "payoff", "text": "She sips outside in the sun, awake for the first time; the clerk stamps her box RETURNED." }
+      ],
+      "lines": [
+        { "speaker": "Woman", "text": "I'd like to return my mornings.", "beat": 1 },
+        { "speaker": "Clerk", "text": "Receipt?", "beat": 2 }
+      ],
+      "tagline": "Exchange your mornings.",
+      "cta": "Try Northfield today",
+      "scores": { "hook": 5, "clarity": 4, "brandFit": 4, "memorability": 5, "feasibility": 4 },
+      "why": "a one-set deadpan joke, readable in 3 s, two people"
+    },
+    {
+      "formula": "problem_agitation_solution",
+      "premise": "A man fights a stubborn morning: alarm, cold shower, spilt instant coffee, until a Northfield brew fixes it.",
+      "beats": [
+        { "kind": "hook", "text": "An alarm rings next to a man buried under a duvet." },
+        { "kind": "setup", "text": "He spills instant coffee across the counter." },
+        { "kind": "payoff", "text": "A Northfield brew steams in his hands; he smiles at the window." }
+      ],
+      "lines": [],
+      "tagline": "Mornings, fixed.",
+      "cta": "Try it today",
+      "scores": { "hook": 3, "clarity": 5, "brandFit": 4, "memorability": 2, "feasibility": 5 },
+      "why": "clear but familiar"
+    }
+  ]
+}

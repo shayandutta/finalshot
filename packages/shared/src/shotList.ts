@@ -5,6 +5,7 @@ import { asksForCameraLook } from "./continuity";
 import { isPublicPlace, saysAlone, verbInText } from "./words";
 import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
 import { ConceptSchema } from "./concept";
+import { CreativeSchema } from "./creative";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 import { checksFor } from "./workflows/index";
@@ -211,6 +212,9 @@ export const ShotListSchema = z.object({
   script: z.array(z.string().max(2000)).max(20).optional(),
   // Part 1: the concept the user picked (set by code, never by the shot-list LLM; later parts read its transitions)
   concept: ConceptSchema.optional(),
+  // ads gap #1 (creative director step, set by code before the shot list; never by the shot-list LLM): the ad's chosen
+  // creative (formula, premise, beats, dialogue lines, tagline, CTA) and its scored alternatives
+  creative: CreativeSchema.optional(),
   // the user's reference photos and what each is for (set by code after planning, never by the LLM)
   references: z.array(z.object({
     assetId: z.string(), assetKey: z.string(), role: z.enum(["location", "character", "subject", "style"]),

@@ -1,5 +1,6 @@
 import { adBlock, findPlacePack, placePackBrief, plannerBlocksFor, type AdLook, type PlacePack, type PlannerBlockId, type WorkflowId } from "@frameloop/shared";
 import type { ScriptScene } from "@frameloop/shared";
+import { creativeBlock } from "./creative";
 
 /**
  * Quickstart prompt (SPEC §6.2). Changing the text? Bump PROMPT_VERSION.
@@ -330,7 +331,7 @@ export function transitionBlock(text: string, generated?: PlacePack): string {
 }
 
 /** Quickstart chat: plan (or re-plan) with the user's settings, reference notes and the previous plan. */
-export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string; scriptScenes?: ScriptScene[]; style?: "calm_wide" | "social" | "ad" | "transition" | "action" | "default"; adLook?: AdLook; workflow?: WorkflowId; concept?: string; avoidPlaces?: string[]; placePack?: PlacePack }): string {
+export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string; scriptScenes?: ScriptScene[]; style?: "calm_wide" | "social" | "ad" | "transition" | "action" | "default"; adLook?: AdLook; workflow?: WorkflowId; concept?: string; avoidPlaces?: string[]; placePack?: PlacePack; creative?: string }): string {
   // the workflow preset decides the STYLE blocks (WORKFLOWS_PLAN Phase 2); old sessions map by style + adLook
   const blocks = plannerBlocksFor({ workflow: input.workflow, style: input.style, adLook: input.adLook }).map((b) => plannerBlockText(b, input));
   const count = input.shots ? (input.shots.min === input.shots.max ? `exactly ${input.shots.min}` : `${input.shots.min} to ${input.shots.max}`) : "1 to 20";
@@ -347,6 +348,8 @@ export function agentPlanPrompt(input: { text: string; durationSec: number; aspe
     // G: anti-repeat across films: the places of the owner's recent films (new films only)
     ...(input.avoidPlaces?.length && !input.previousPlan ? ["<PLACES_USED_BEFORE>", ...input.avoidPlaces.map((p) => `- ${p}`), "Make new places visibly different from these (another city or region, architecture, colours and details), unless the user's text asks for one of them.", "</PLACES_USED_BEFORE>"] : []),
     ...(input.concept ? ["<CONCEPT>", input.concept, "Plan the shots so the world rule is visible, the anchor object is in the first and the last shot, and the cuts follow the transition language.", "</CONCEPT>"] : []),
+    // ads gap #1: the creative director's chosen creative (creativeBrief); only when the step ran
+    ...(input.creative ? creativeBlock(input.creative) : []),
   ];
   if (input.previousPlan) {
     parts.push("", "Current plan (JSON):", JSON.stringify(input.previousPlan), "", `Revise the plan according to this instruction, keeping everything else the same: ${input.text}`, "Keep every character's appearance exactly as it is unless the instruction explicitly changes their look; if a character has no appearance yet, add one.", "Keep the id of every shot, character and location that still exists, even if its order changes; give anything new a new id that was never used before. Never reuse an id for something different.");

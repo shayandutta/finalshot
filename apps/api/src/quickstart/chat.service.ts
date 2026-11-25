@@ -7,11 +7,12 @@ import {
   durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, checkEmptyPublicPlaces, checkSurreal, checkPlaceFingerprints, pastPlaceNotes, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
   parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptModeWaivers, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat, bindByName, mentionNote, mentionRole, parseMentions, resolveMentions, type LibraryKind, type MentionedItem } from "@frameloop/shared";
 import { conceptsOn, developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
+import { creativeNote, directCreative } from "./creative";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
 import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
-import { checkInputs, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type WorkflowId } from "@frameloop/shared";
+import { checkInputs, creativeBrief, creativeOn, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
 import { defaultModel } from "../graph/defaults";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
@@ -62,7 +63,7 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; inputs?: FilmInputs; concepts?: boolean }) {
+  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; inputs?: FilmInputs; concepts?: boolean; creative?: boolean }) {
     // Part 8: the social format is vertical and at most 35 s, whatever the composer sent
     const body = withFormat(input);
     // WORKFLOWS_PLAN §4h-7 (Phase 6d): an unclear combination of inputs is asked about before anything runs
@@ -76,7 +77,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" || body.style === "ad" || body.style === "transition" || body.style === "action" ? { style: body.style } : {}), ...(body.style === "ad" && body.adLook ? { adLook: body.adLook } : {}), ...(body.workflow ? { workflow: body.workflow } : {}), ...(body.inputs ? { inputs: body.inputs } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" || body.style === "ad" || body.style === "transition" || body.style === "action" ? { style: body.style } : {}), ...(body.style === "ad" && body.adLook ? { adLook: body.adLook } : {}), ...(body.workflow ? { workflow: body.workflow } : {}), ...(body.inputs ? { inputs: body.inputs } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}), ...(typeof body.creative === "boolean" ? { creative: body.creative } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -366,8 +367,10 @@ export class QuickstartChatService implements OnModuleDestroy {
     const offerCard = previous ? undefined : latestOffer(messages);
     const concept: Concept | undefined = offerCard?.offer?.chosen !== undefined ? offerCard.offer.concepts[offerCard.offer.chosen] : undefined;
     const wantConcepts = !previous && first?.concepts === true && !concept && !offerCard?.offer?.skipped;
+    // ads gap #1: the creative director step (ad presets, or asked for); a revision keeps the plan's own creative
+    const wantCreative = !previous && !wantConcepts && creativeOn({ workflow: first?.workflow, style: first?.style, adLook: first?.adLook, ...(typeof first?.creative === "boolean" ? { creative: first.creative } : {}) });
     const steps: StepState[] = AGENT_STEPS.filter((x) => wantConcepts ? x.id === "read" || x.id === "concept"
-      : x.id !== "concept" && (x.id !== "video" || hasVideo) && (x.id !== "story" || !previous)).map((x) => ({ id: x.id, status: "pending" }));
+      : x.id !== "concept" && (x.id !== "creative" || wantCreative) && (x.id !== "video" || hasVideo) && (x.id !== "story" || !previous)).map((x) => ({ id: x.id, status: "pending" }));
     const card: ChatMessage = { id: msgId(), role: "assistant", kind: "steps", ts: now(), steps };
     messages.push(card);
     await this.save(sessionId, { messages, status: "planning" });
@@ -456,6 +459,11 @@ export class QuickstartChatService implements OnModuleDestroy {
       // revise the plan directly.
       // Part 1: the chosen concept as constraints (Script mode: a layer for the planner only; the script is never rewritten)
       const brief = concept ? conceptBrief(concept, scenes.length ? "script" : "idea") : undefined;
+      // ads gap #1: premise -> beats -> lines -> tagline / CTA, scored on ad formulas, before any shot (never fatal)
+      const creative = previous ? (previous as ShotList | undefined)?.creative : wantCreative
+        ? await step("creative", async () => { const c = await directCreative(plannerLlm, { text, durationSec: filmSec, aspect: s.aspect, projectId }); return { value: c, note: creativeNote(c) }; })
+        : undefined;
+      const creativeText = creative ? creativeBrief(creative) : undefined;
       const screen = previous ? null : scenes.length ? await step("story", async () => ({
         value: { story: undefined, script: scenes.map((sc) => (sc.heading ? `${sc.heading}. ${sc.text}` : sc.text)) },
         note: `your script, word for word: ${scenes.length} scene${scenes.length > 1 ? "s" : ""}, ${new Set(scenes.map((sc) => sc.place).filter(Boolean)).size} places`,
@@ -464,11 +472,11 @@ export class QuickstartChatService implements OnModuleDestroy {
         // a short idea gets a story first; a pasted script, or an idea that already is a full story
         // (FULL_STORY_WORDS+), goes straight to the script. The A2.5 rules apply to the shot list either way.
         const story = inputKind === "idea" && words(text) < FULL_STORY_WORDS
-          ? (await plannerLlm.structured(StorySchema, { purpose: "story", system: DEVELOP_STORY_SYSTEM, prompt: developStoryPrompt(text, requirement, brief), projectId })).value
+          ? (await plannerLlm.structured(StorySchema, { purpose: "story", system: DEVELOP_STORY_SYSTEM, prompt: developStoryPrompt(text, requirement, brief, creativeText), projectId })).value
           : undefined;
         const storyText = story ? `${story.title}\n${story.logline}\nSetting: ${story.setting}\nGoal: ${story.goal}\nCharacters: ${story.characters.map((c) => `${c.name} (${c.traits}; wants: ${c.motivation})`).join("; ") || "none"}\n\n${story.narrative}` : text;
         // the scene count scales with the film's length (a 60 s film may need more than 6 scenes)
-        const script = (await plannerLlm.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement, brief), projectId, check: (v) => checkScript(v.scenes, s.durationSec) })).value.scenes;
+        const script = (await plannerLlm.structured(ScriptSchema, { purpose: "script", system: WRITE_SCRIPT_SYSTEM, prompt: writeScriptPrompt(storyText, requirement, brief, creativeText), projectId, check: (v) => checkScript(v.scenes, s.durationSec) })).value.scenes;
         return { value: { story, script }, note: `${concept ? `concept "${concept.title}" · ` : ""}${story ? `"${story.title}" · ` : inputKind === "idea" ? "full story: no story step · " : ""}${script.length} scene${script.length > 1 ? "s" : ""}` };
       });
       // G: anti-repeat across films: the places of the owner's last films (new plans only)
@@ -487,7 +495,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           purpose: "shotlist",
           planMode: scenes.length ? "script" : "idea",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ ...(style ? { style } : {}), ...(adLook ? { adLook } : {}), ...(workflow ? { workflow } : {}), ...(placePack ? { placePack } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
+          prompt: agentPlanPrompt({ ...(style ? { style } : {}), ...(adLook ? { adLook } : {}), ...(workflow ? { workflow } : {}), ...(placePack ? { placePack } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(creativeText ? { creative: creativeText } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
           check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous, adLook, mentioned, workflow), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return waive([...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),
@@ -504,7 +512,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       // Script mode: the script's own words, views, sizes and durations go onto its shots (code, after the repair loop)
       // the concept stays on the plan (a revision keeps the one it had)
       const keptConcept = concept ?? (previous as ShotList | undefined)?.concept;
-      let timed = { ...applyScript(assignDurations(planned, filmSec, clipSec), scenes), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}), ...(keptConcept ? { concept: keptConcept } : {}) };
+      let timed = { ...applyScript(assignDurations(planned, filmSec, clipSec), scenes), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}), ...(keptConcept ? { concept: keptConcept } : {}), ...(creative ? { creative } : {}) };
       if (video && refVideo && refVideo.role !== "world_a") timed = copyReferenceVideo(timed, video, refVideo.role, s.durationSec, clipSec ?? 5);
       // WORKFLOWS_PLAN §4e-2: the user's real world-A clip: its audio is the film's ONE voice track (laid by the editor)
       if (refVideo?.role === "world_a") timed = { ...timed, voiceTrack: { assetId: refVideo.assetId, source: "world_a" as const, offsetSec: 0 } };
@@ -749,7 +757,7 @@ function calmRange(r: { min: number; max: number }, style: string | undefined, t
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, placePack: true, brand: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, creative: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, placePack: true, brand: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

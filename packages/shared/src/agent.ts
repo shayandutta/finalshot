@@ -61,6 +61,7 @@ export const AGENT_STEPS = [
   { id: "read", label: "Reading your script", phase: "Understanding request" },
   { id: "understand", label: "Understanding the request", phase: "Understanding request" },
   { id: "concept", label: "Developing 3 concepts", phase: "Creative direction" },
+  { id: "creative", label: "Writing the ad's idea and script", phase: "Creative direction" },
   { id: "video", label: "Reading the reference video", phase: "Understanding request" },
   { id: "story", label: "Writing the story and script", phase: "Planning the film" },
   { id: "plan", label: "Planning the storyboard", phase: "Planning the film" },
@@ -94,6 +95,7 @@ export interface ChatMessage {
   workflow?: WorkflowId; // WORKFLOWS_PLAN Phase 3: the preset picked in the composer ("What are you making?")
   style?: "calm_wide" | "social" | "ad" | "transition" | "action"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
   adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; // E3: the ad's look
+  creative?: boolean; // ads gap #1: the creative director step (premise, beats, lines, tagline) on (true) / off (false); unset = on for ad presets
   concepts?: true; // Part 1: the Creative Director stage runs first (3 concepts, the user picks one)
   offer?: ConceptOffer; // kind "concepts": the 3 concepts, their scores, the pre-selected one and the user's pick
   steps?: StepState[];
@@ -142,12 +144,15 @@ export const SessionCreateBody = z.object({
   // Part 1 Creative Director: 3 concepts first, the user picks one (the composer: on for Idea mode, an optional
   // layer for Script mode, off by default there); left out = off (API clients and golden runs plan straight away)
   concepts: z.boolean().optional(),
+  // ads gap #1: the creative director step before the shot list (premise -> beats -> lines -> tagline / CTA); left out =
+  // on for the ad presets (ad-ugc, ad-brand), off otherwise; true / false forces it
+  creative: z.boolean().optional(),
   videoModel: z.enum(["modal:wan22", "modal:ltx2", "kaggle:wan2.2-ti2v-5b"]).optional(), // the picker; empty = the default
   // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true, creative: true }).partial({ fictional: true });
 
 /** Part 1: the user's pick on the concepts card (or a new set of 3, optionally steered by a note). */
 export const ConceptChooseBody = z.union([z.object({ index: z.number().int().min(0).max(2) }), z.object({ skip: z.literal(true) })]);
