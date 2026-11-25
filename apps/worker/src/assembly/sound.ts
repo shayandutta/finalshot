@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import type { Logger } from "pino";
 import { PINK_NOISE, resolveAmbience, type AmbienceKey, type AmbienceSource } from "./ambience";
 import { entryFrames, FILM_FPS, MAX_HOLD_SEC, PACING_FLOOR_SEC, TOTAL_TOLERANCE_SEC, type Edl } from "./edl";
-import { musicHitRanges, prePayoffSilence, resolveSfx, sfxCues, type SfxCue, type SfxSource } from "./sfx";
+import { CONTACT_SOUND, contactCues, filmSoundSeed, heroDips, hitPlacement, musicHitRanges, prePayoffSilence, resolveHit, resolveSfx, sfxCues, type HitCue, type HitSource, type SfxCue, type SfxSource } from "./sfx";
 
 const run = promisify(execFile);
 
@@ -142,8 +142,25 @@ export function snapToBeats(edl: Edl, beats: number[], limits: Map<string, SnapL
     e.reason = `${e.reason}; cut snapped ${df > 0 ? "+" : ""}${(df / FILM_FPS).toFixed(3)} s to the beat at ${beat.toFixed(3)} s`;
     moves.push({ shotId: e.shotId, fromSec: Math.round(cut * 1e3) / 1e3, toSec: beat, frames: df });
   }
-  if (moves.length) out.filmSec = entryFrames(out).total / FILM_FPS;
+  if (moves.length) {
+    out.filmSec = entryFrames(out).total / FILM_FPS;
+    if (edl.contacts?.length) out.contacts = shiftContacts(edl, out);
+  }
   return { edl: out, moves };
+}
+
+/**
+ * Action motion: a re-timed cut moves every later shot, so each contact keeps its offset inside its own entry (found
+ * by shot id in the old cut; a contact matching no entry stays put). Pure.
+ */
+export function shiftContacts(before: Edl, after: Edl): NonNullable<Edl["contacts"]> {
+  const a = entrySpans(before), b = entrySpans(after);
+  return (before.contacts ?? []).map((c) => {
+    let i = before.entries.findIndex((e, k) => !e.kind && e.shotId === c.shotId && c.filmSec >= a[k]!.start - 1e-6 && c.filmSec <= a[k]!.end + 1e-6);
+    if (i < 0) i = before.entries.findIndex((e) => !e.kind && e.shotId === c.shotId);
+    if (i < 0 || !b[i]) return { ...c };
+    return { ...c, filmSec: Math.round((b[i]!.start + (c.filmSec - a[i]!.start)) * 1e4) / 1e4 };
+  });
 }
 
 export interface AmbienceCue { key: AmbienceKey; startSec: number; endSec: number; fadeInSec: number; fadeOutSec: number }
@@ -220,6 +237,10 @@ export interface MixInput {
   sfx?: { cue: SfxCue; source: SfxSource }[];
   /** C6: the whole mix goes silent here (just before the payoff beat) */
   silence?: { startSec: number; endSec: number } | null;
+  /** action motion: the layered hit of every contact (whoosh pre-roll + impact stack), each with its bank file or synth */
+  hits?: { cue: HitCue; source: HitSource }[];
+  /** action motion: music and ambience go silent here (just before a hero hit); the hits and the clip sound stay */
+  dips?: { startSec: number; endSec: number }[];
   /**
    * WORKFLOWS_PLAN §4e-2: the ONE voice track (the user's recording, or their real world-A clip's audio), laid once and
    * unbroken from the film's start (offsetSec into the recording). With it the clips' own audio is muted and the music
@@ -277,12 +298,14 @@ export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buf
       filters.push(`[${n++}:a]${fmt},atrim=start=${off.toFixed(4)},asetpts=PTS-STARTPTS,apad,atrim=end=${T.toFixed(6)},volume=${(mix.voice.gainDb ?? 0).toFixed(2)}dB${mix.music?.length ? ",asplit=2[voice][vsc]" : "[voice]"}`);
       labels.push("[voice]");
     }
+    // action motion: the beat of silence before a hero hit, on the music and the ambience (film time: after adelay)
+    const dip = mix.dips?.length ? `,volume='${gainExpr(mix.dips.map((d) => ({ ...d, db: null, why: "hero dip" })), CONTACT_SOUND.dipRampSec)}':eval=frame` : "";
     if (mix.music?.length) {
       const m = join(dir, "music.bin");
       await writeFile(m, mix.music);
       inputs.push("-i", m);
       const duck = mix.voice?.audio.length ? `[mus0];[mus0][vsc]sidechaincompress=threshold=${VOICE_DUCK.threshold}:ratio=${VOICE_DUCK.ratio}:attack=${VOICE_DUCK.attackMs}:release=${VOICE_DUCK.releaseMs}[mus]` : "[mus]";
-      filters.push(`[${n++}:a]${fmt},apad,atrim=end=${T.toFixed(6)},asetpts=PTS-STARTPTS,volume=${MUSIC_GAIN_DB}dB,volume='${gainExpr(mix.gains)}':eval=frame${duck}`);
+      filters.push(`[${n++}:a]${fmt},apad,atrim=end=${T.toFixed(6)},asetpts=PTS-STARTPTS,volume=${MUSIC_GAIN_DB}dB,volume='${gainExpr(mix.gains)}':eval=frame${dip}${duck}`);
       labels.push("[mus]");
     }
     for (const [k, c] of mix.cues.entries()) {
@@ -292,7 +315,7 @@ export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buf
       if (src.kind === "file") inputs.push("-stream_loop", "-1", "-i", src.path);
       else inputs.push("-f", "lavfi", "-t", (len + 0.1).toFixed(4), "-i", PINK_NOISE);
       const fades = [c.fadeInSec ? `afade=t=in:st=0:d=${c.fadeInSec.toFixed(4)}` : "", c.fadeOutSec ? `afade=t=out:st=${(len - c.fadeOutSec).toFixed(4)}:d=${c.fadeOutSec.toFixed(4)}` : ""].filter(Boolean);
-      filters.push(`[${n++}:a]${fmt},atrim=end=${len.toFixed(4)},asetpts=PTS-STARTPTS,volume=${src.gainDb}dB${fades.length ? `,${fades.join(",")}` : ""},adelay=${Math.round(c.startSec * 1000)}:all=1[amb${k}]`);
+      filters.push(`[${n++}:a]${fmt},atrim=end=${len.toFixed(4)},asetpts=PTS-STARTPTS,volume=${src.gainDb}dB${fades.length ? `,${fades.join(",")}` : ""},adelay=${Math.round(c.startSec * 1000)}:all=1${dip}[amb${k}]`);
       labels.push(`[amb${k}]`);
     }
     for (const [k, { cue, source }] of (mix.sfx ?? []).entries()) {
@@ -301,6 +324,16 @@ export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buf
       else inputs.push("-f", "lavfi", "-i", source.lavfi);
       filters.push(`[${n++}:a]${fmt},atrim=end=${cue.durSec.toFixed(4)},asetpts=PTS-STARTPTS,volume=${source.gainDb}dB,adelay=${Math.round(cue.startSec * 1000)}:all=1[sfx${k}]`);
       labels.push(`[sfx${k}]`);
+    }
+    for (const [k, { cue, source }] of (mix.hits ?? []).entries()) {
+      const p = hitPlacement(cue, source);
+      if (p.startSec >= T || p.durSec <= 0.01) continue;
+      if (source.kind === "file") inputs.push("-i", source.path);
+      else inputs.push("-f", "lavfi", "-i", source.lavfi);
+      const fade = p.fadeOutSec ? `,afade=t=out:st=${Math.max(0, p.durSec - p.fadeOutSec).toFixed(4)}:d=${p.fadeOutSec.toFixed(4)}` : "";
+      // adelay in samples (48 kHz): the transient lands on the contact to the sample, not the millisecond
+      filters.push(`[${n++}:a]${fmt},atrim=end=${p.durSec.toFixed(4)},asetpts=PTS-STARTPTS${fade},volume=${source.gainDb}dB,adelay=${Math.round(p.startSec * 48000)}S:all=1[hit${k}]`);
+      labels.push(`[hit${k}]`);
     }
     const tail = [
       mix.silence ? `volume='${gainExpr([{ ...mix.silence, db: null, why: "pre-payoff silence" }], SILENCE_RAMP_SEC)}':eval=frame` : "",
@@ -334,6 +367,10 @@ export interface SoundRecord {
   /** C6: every SFX accent (what, when, why, from which file or synth) and the pre-payoff silence */
   sfx?: { key: string; atSec: number; why: string; from: string }[];
   silence?: { startSec: number; endSec: number } | null;
+  /** action motion: every contact layer (layer:kind, when it starts, the contact it is aimed at, from which file or synth) */
+  hits?: { key: string; startSec: number; contactSec: number; gainDb: number; why: string; from: string }[];
+  /** action motion: the music / ambience dips before the hero hits */
+  dips?: { startSec: number; endSec: number; why: string }[];
   lufs?: number;
   truePeak?: number;
 }
@@ -361,7 +398,7 @@ export async function composeAndSnap(edl: Edl, limits: Map<string, SnapLimit>, a
 }
 
 /** The ambience + mix half, on the cut film. Every place's bed is resolved (CC0 file or fallback) and recorded. */
-export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv; voice?: MixInput["voice"] }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"] }> {
+export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv; voice?: MixInput["voice"]; seed?: string }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"]; hits?: SoundRecord["hits"]; dips?: SoundRecord["dips"] }> {
   const cues = ambienceCues(edl, args.keyOf);
   const sources = new Map<AmbienceKey, AmbienceSource>();
   for (const c of cues) if (!sources.has(c.key)) sources.set(c.key, resolveAmbience(c.key, args.env));
@@ -370,10 +407,17 @@ export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResu
   const sfx = sfxCues(edl, args.plan?.shots ?? []).map((cue) => ({ cue, source: resolveSfx(cue.key, cue.durSec, args.env) }));
   const silence = prePayoffSilence(edl);
   const gains = [...musicGainRanges(edl), ...(args.music ? musicHitRanges(edl) : [])];
-  const r = await mixSound(film, { ...(args.music ? { music: args.music.bytes } : {}), ...(args.voice ? { voice: args.voice } : {}), cues, gains, sources, sfx, silence, fadeInSec: first?.cutIn === "fade_in" ? first.cutInSec ?? 0 : 0, fadeOutSec: edl.fadeOutSec });
+  // action motion: a layered hit on every contact (edl.contacts), the beat of silence before the hero hit
+  const hitCues = contactCues(edl);
+  const seed = args.seed ?? filmSoundSeed(edl);
+  const hits = hitCues.map((cue) => ({ cue, source: resolveHit(cue, seed, args.env) }));
+  const dips = heroDips(edl, hitCues);
+  const r = await mixSound(film, { ...(args.music ? { music: args.music.bytes } : {}), ...(args.voice ? { voice: args.voice } : {}), cues, gains, sources, sfx, silence, ...(hits.length ? { hits } : {}), ...(dips.length ? { dips } : {}), fadeInSec: first?.cutIn === "fade_in" ? first.cutInSec ?? 0 : 0, fadeOutSec: edl.fadeOutSec });
   const from = (s: AmbienceSource | undefined) => (!s ? "none" : s.kind === "file" ? s.path : `${s.kind} (${s.reason})`);
   return {
     ...r, ambience: cues.map((c) => ({ key: c.key, from: from(sources.get(c.key)), startSec: c.startSec, endSec: c.endSec })),
     sfx: sfx.map(({ cue, source }) => ({ key: cue.key, atSec: cue.peakSec, why: cue.why, from: source.kind === "file" ? source.path : `synth (${source.reason})` })), silence,
+    ...(hits.length ? { hits: hits.map(({ cue, source }) => ({ key: `${cue.layer}:${cue.kind}`, startSec: hitPlacement(cue, source).startSec, contactSec: cue.contactSec, gainDb: source.gainDb, why: cue.why, from: source.kind === "file" ? source.path : `synth (${source.reason})` })) } : {}),
+    ...(dips.length ? { dips } : {}),
   };
 }
