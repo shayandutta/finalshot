@@ -270,7 +270,7 @@ async function brandFinishing(deps: Deps, job: { id: string; projectId: string; 
   // gap #14: an ad without a product photo ends on the kit's brand card (the editor left out the farsight end card)
   if (kitEndCardOn(plan, !!brand) && brand) rec.endCard = await step("brand end card", async () => joinBrandCard(film, brand.kit, "end", { line: kitEndLine(brand.kit, plan.endCard?.text), ...(logoKey ? { logo: await deps.storage.get(logoKey) } : {}) }));
   // provenance last on the main film; each aspect version is signed too
-  const signed = !steps.c2pa ? null : await c2paSign(film, "farsight ad").catch((err: Error) => { rec.problems.push(`c2pa: ${err.message.slice(0, 200)}`); return null; });
+  const signed = !steps.c2pa ? null : await c2paSign(film, "finalshot ad").catch((err: Error) => { rec.problems.push(`c2pa: ${err.message.slice(0, 200)}`); return null; });
   rec.c2pa = signed?.signer ?? null;
   const main = signed?.film ?? film;
   if (steps.variants) try {
@@ -278,7 +278,7 @@ async function brandFinishing(deps: Deps, job: { id: string; projectId: string; 
     rec.variants = {};
     for (const a of variantAspects(width, height)) {
       const v = await reframe(film, a);
-      const s = steps.c2pa ? await c2paSign(v, `farsight ad ${a}`).catch(() => null) : null;
+      const s = steps.c2pa ? await c2paSign(v, `finalshot ad ${a}`).catch(() => null) : null;
       const key = outputKey(job.projectId, job.nodeId, job.id, "mp4").replace(/\.mp4$/, `.${a.replace(":", "x")}.mp4`);
       await deps.storage.put(key, s?.film ?? v, "video/mp4");
       rec.variants[a] = key;

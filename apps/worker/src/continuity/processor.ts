@@ -214,8 +214,10 @@ export async function handleContinuity(deps: Deps, bull: BullJob<{ jobId: string
 
 /** The verdict fields that have columns (people counts only matter to the keyframe gate). */
 export function stored(v: ShotVerdict & { clip?: ClipResult }) {
-  // only real columns go to Prisma: accessories, objects, the clip check (and any other verdict extra) live in the
-  // criteria JSON. (Ridge at Dawn, 2026-11-21: "Unknown argument `accessories`" lost 2 of 3 clip checks)
-  const { people: _p, samePersonRepeated: _s, model, checks, interior: _i, shotMatch: _m, accessories, objects, clip, identityDrift, ...rest } = v;
-  return { ...rest, criteria: { ...rest.criteria, ...(checks ? { checks } : {}), ...(accessories ? { accessories } : {}), ...(objects ? { objects } : {}), ...(clip ? { clip } : {}), ...(identityDrift ? { identityDrift } : {}) } as never, judgeModel: model ?? null };
+  // only real ContinuityResult columns go to Prisma (an ALLOW list): every other verdict field (checks, accessories,
+  // objects, the clip check, identity drift, bodies, animals, anything a later judge adds) lives in the criteria JSON.
+  // A deny list broke twice: "Unknown argument `accessories`" (Ridge at Dawn, 2026-11-21) and `animals` (2026-11-26).
+  const { score, sameFace, outfitMatches, settingConsistent, reason, medium, criteria, model, people: _p, samePersonRepeated: _s, interior: _i, shotMatch: _m, ...extra } = v as typeof v & Record<string, unknown>;
+  const kept = Object.fromEntries(Object.entries(extra).filter(([, x]) => x !== undefined));
+  return { score, sameFace, outfitMatches, settingConsistent, reason, ...(medium !== undefined ? { medium } : {}), criteria: { ...(criteria as object | undefined), ...kept } as never, judgeModel: model ?? null };
 }
