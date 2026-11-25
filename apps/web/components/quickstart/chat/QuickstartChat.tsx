@@ -203,7 +203,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
       <div className="relative h-full">
         <div ref={thread} onScroll={onScroll} className="h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {empty ? (
-            <div className="relative mx-auto flex min-h-full max-w-[1100px] flex-col px-4 pb-16 pt-2">
+            <div className="relative mx-auto flex min-h-full max-w-[1100px] flex-col justify-center px-4 py-12">
               <HeroStrip films={shown} />
               <h1 className="mt-9 text-center font-[family-name:var(--display)] text-[clamp(34px,4.2vw,52px)] font-semibold leading-[1.05] tracking-[-0.035em] text-bone">What&apos;s your film about?</h1>
               <div className="mx-auto mt-6 flex flex-wrap justify-center gap-2.5">
