@@ -23,7 +23,7 @@ export interface SfxEntry {
   /** mix level under the film, dB (tune after listening: NOT MEASURED) */
   gainDb: number;
   /** CC0 provenance, filled by hand: null = not cleared, the file is not used */
-  source: { url: string; licence: "CC0-1.0"; checkedOn: string } | null;
+  source: { url?: string; pack?: string; licence: "CC0-1.0" | "sonniss-gdc"; checkedOn: string } | null; // sonniss-gdc: via the manifest (sfxLibrary.ts)
 }
 
 export const SFX: readonly SfxEntry[] = [
@@ -168,7 +168,7 @@ export interface HitBankEntry {
   /** extra level for this file, dB, on top of the layer's level (NOT MEASURED) */
   gainDb?: number;
   /** provenance, filled by hand: the pack's name, its licence (read on the pack's page), the date. null = not used. */
-  source: { pack: string; licence: "sonniss-gdc" | "CC0-1.0"; checkedOn: string } | null;
+  source: { pack: string; licence: "sonniss-gdc" | "CC0-1.0"; checkedOn: string; url?: string } | null;
 }
 
 /** The hit banks. EMPTY until Shayan drops files in by hand (docs/SOUND.md "Hit banks"); every layer is synthesised meanwhile. */

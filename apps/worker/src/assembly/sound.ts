@@ -8,7 +8,9 @@ import { promisify } from "node:util";
 import type { Logger } from "pino";
 import { PINK_NOISE, resolveAmbience, type AmbienceKey, type AmbienceSource } from "./ambience";
 import { entryFrames, FILM_FPS, MAX_HOLD_SEC, PACING_FLOOR_SEC, TOTAL_TOLERANCE_SEC, type Edl } from "./edl";
-import { CONTACT_SOUND, contactCues, filmSoundSeed, heroDips, hitPlacement, musicHitRanges, prePayoffSilence, resolveHit, resolveSfx, sfxCues, type HitCue, type HitSource, type SfxCue, type SfxSource } from "./sfx";
+import { existsSync } from "node:fs";
+import { loadSfxLibrary, withAccents } from "./sfxLibrary";
+import { CONTACT_SOUND, HIT_BANK, contactCues, filmSoundSeed, heroDips, hitPlacement, musicHitRanges, prePayoffSilence, resolveHit, resolveSfx, sfxCues, type HitCue, type HitSource, type SfxCue, type SfxSource } from "./sfx";
 
 const run = promisify(execFile);
 
@@ -55,6 +57,8 @@ export interface SoundPlan {
   concept?: { sound?: string; device?: string } | null;
   shots?: { id: string; locationId?: string | null; action?: string; spec?: { mood?: string; intensity?: string; transitionOut?: string; action?: string } }[];
   locations?: { id: string; name?: string; description?: string; interior?: boolean }[];
+  /** WORKFLOWS_PLAN §4e-2: the voice lane's timed lines (film timeline); with a voice track they drive the speech duck */
+  dialogue?: { startSec: number; endSec: number }[];
 }
 
 /**
@@ -247,9 +251,36 @@ export interface MixInput {
    * ducks under the voice; ambience still crossfades at the switch underneath. The voice stays dry and constant.
    */
   voice?: { audio: Buffer; offsetSec?: number; gainDb?: number };
+  /**
+   * VO lane ducking: the voice lane's lines (film timeline, merged). With them the music and the ambience duck by level
+   * automation that is fully down when the first word starts (a look-ahead a sidechain cannot do); without them (a voice
+   * track with no timed lines) both duck by sidechain from the voice.
+   */
+  speech?: GainRange[];
 }
 /** The music under a voice: a sidechain duck (fast attack, slow release) so words stay clear over the bed. */
 export const VOICE_DUCK = { threshold: 0.03, ratio: 6, attackMs: 20, releaseMs: 400 } as const;
+/** The ambience under a voice (no timed lines): a gentler sidechain duck, so the place stays audible. TUNING. */
+export const AMB_VOICE_DUCK = { threshold: 0.03, ratio: 3, attackMs: 20, releaseMs: 500 } as const;
+/**
+ * VO lane ducking by level (timed lines): music -10 dB, ambience -6 dB under speech, ramping down over the 0.15 s
+ * before the first word and back up 0.15 s after the last; lines closer than 0.4 s share one duck (no pumping between
+ * words). Every number is TUNING, NOT MEASURED (by ear).
+ */
+export const SPEECH_DUCK = { musicDb: -10, ambienceDb: -6, rampSec: 0.15, mergeGapSec: 0.4 } as const;
+
+/** The duck ranges under the voice lane's lines (merged across short gaps), for the music (or, with db, any bed). Pure. */
+export function speechDuckRanges(lines: readonly { startSec: number; endSec: number }[], db: number = SPEECH_DUCK.musicDb): GainRange[] {
+  const sorted = lines.filter((l) => l.endSec > l.startSec).map((l) => ({ startSec: l.startSec, endSec: l.endSec })).sort((a, b) => a.startSec - b.startSec);
+  const out: { startSec: number; endSec: number }[] = [];
+  for (const l of sorted) {
+    const prev = out.at(-1);
+    if (prev && l.startSec - prev.endSec < SPEECH_DUCK.mergeGapSec) prev.endSec = Math.max(prev.endSec, l.endSec);
+    else out.push({ ...l });
+  }
+  // gainExpr ramps over [start - ramp, start]: the duck is fully down when the first word starts
+  return out.map((r) => ({ ...r, db, why: "speech" }));
+}
 /** The pre-payoff silence ramps in and out this fast (a breath, not a click). */
 export const SILENCE_RAMP_SEC = 0.06;
 
@@ -290,12 +321,17 @@ export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buf
     // §4e-2: with a voice track the clips' own sound is muted (the voice is the film's only dialogue)
     filters.push(`[0:a]${fmt},apad,atrim=end=${T.toFixed(6)},asetpts=PTS-STARTPTS${mix.voice ? ",volume=0" : ""}[dia]`);
     labels.push("[dia]");
+    // VO lane ducking: by level when the lines are timed, else by sidechain from the voice (music always; ambience too)
+    const speech = mix.voice?.audio.length && mix.speech?.length ? mix.speech : null;
+    const ambOn = mix.cues.some((c) => { const src = mix.sources.get(c.key); return !!src && src.kind !== "silence" && c.endSec - c.startSec > 0.01; });
+    const scMusic = !!mix.voice?.audio.length && !speech && !!mix.music?.length;
+    const scAmb = !!mix.voice?.audio.length && !speech && ambOn;
     if (mix.voice?.audio.length) {
       const v = join(dir, "voice.bin");
       await writeFile(v, mix.voice.audio);
       inputs.push("-i", v);
       const off = mix.voice.offsetSec ?? 0;
-      filters.push(`[${n++}:a]${fmt},atrim=start=${off.toFixed(4)},asetpts=PTS-STARTPTS,apad,atrim=end=${T.toFixed(6)},volume=${(mix.voice.gainDb ?? 0).toFixed(2)}dB${mix.music?.length ? ",asplit=2[voice][vsc]" : "[voice]"}`);
+      filters.push(`[${n++}:a]${fmt},atrim=start=${off.toFixed(4)},asetpts=PTS-STARTPTS,apad,atrim=end=${T.toFixed(6)},volume=${(mix.voice.gainDb ?? 0).toFixed(2)}dB${scMusic || scAmb ? `,asplit=${1 + Number(scMusic) + Number(scAmb)}[voice]${scMusic ? "[vsc]" : ""}${scAmb ? "[vsc2]" : ""}` : "[voice]"}`);
       labels.push("[voice]");
     }
     // action motion: the beat of silence before a hero hit, on the music and the ambience (film time: after adelay)
@@ -304,10 +340,12 @@ export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buf
       const m = join(dir, "music.bin");
       await writeFile(m, mix.music);
       inputs.push("-i", m);
-      const duck = mix.voice?.audio.length ? `[mus0];[mus0][vsc]sidechaincompress=threshold=${VOICE_DUCK.threshold}:ratio=${VOICE_DUCK.ratio}:attack=${VOICE_DUCK.attackMs}:release=${VOICE_DUCK.releaseMs}[mus]` : "[mus]";
+      const duck = speech ? `,volume='${gainExpr(speech.map((r) => ({ ...r, db: SPEECH_DUCK.musicDb })), SPEECH_DUCK.rampSec)}':eval=frame[mus]` : scMusic ? `[mus0];[mus0][vsc]sidechaincompress=threshold=${VOICE_DUCK.threshold}:ratio=${VOICE_DUCK.ratio}:attack=${VOICE_DUCK.attackMs}:release=${VOICE_DUCK.releaseMs}[mus]` : "[mus]";
       filters.push(`[${n++}:a]${fmt},apad,atrim=end=${T.toFixed(6)},asetpts=PTS-STARTPTS,volume=${MUSIC_GAIN_DB}dB,volume='${gainExpr(mix.gains)}':eval=frame${dip}${duck}`);
       labels.push("[mus]");
     }
+    const ambDuck = speech ? `,volume='${gainExpr(speech.map((r) => ({ ...r, db: SPEECH_DUCK.ambienceDb })), SPEECH_DUCK.rampSec)}':eval=frame` : "";
+    const ambLabels: string[] = [];
     for (const [k, c] of mix.cues.entries()) {
       const src = mix.sources.get(c.key);
       const len = c.endSec - c.startSec;
@@ -315,9 +353,14 @@ export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buf
       if (src.kind === "file") inputs.push("-stream_loop", "-1", "-i", src.path);
       else inputs.push("-f", "lavfi", "-t", (len + 0.1).toFixed(4), "-i", PINK_NOISE);
       const fades = [c.fadeInSec ? `afade=t=in:st=0:d=${c.fadeInSec.toFixed(4)}` : "", c.fadeOutSec ? `afade=t=out:st=${(len - c.fadeOutSec).toFixed(4)}:d=${c.fadeOutSec.toFixed(4)}` : ""].filter(Boolean);
-      filters.push(`[${n++}:a]${fmt},atrim=end=${len.toFixed(4)},asetpts=PTS-STARTPTS,volume=${src.gainDb}dB${fades.length ? `,${fades.join(",")}` : ""},adelay=${Math.round(c.startSec * 1000)}:all=1${dip}[amb${k}]`);
-      labels.push(`[amb${k}]`);
+      filters.push(`[${n++}:a]${fmt},atrim=end=${len.toFixed(4)},asetpts=PTS-STARTPTS,volume=${src.gainDb}dB${fades.length ? `,${fades.join(",")}` : ""},adelay=${Math.round(c.startSec * 1000)}:all=1${dip}${ambDuck}[amb${k}]`);
+      ambLabels.push(`[amb${k}]`);
     }
+    if (scAmb && ambLabels.length) {
+      // the beds summed on one bus (as the final amix would), then ducked under the voice
+      filters.push(`${ambLabels.join("")}amix=inputs=${ambLabels.length}:duration=longest:normalize=0,apad,atrim=end=${T.toFixed(6)}[ambsum];[ambsum][vsc2]sidechaincompress=threshold=${AMB_VOICE_DUCK.threshold}:ratio=${AMB_VOICE_DUCK.ratio}:attack=${AMB_VOICE_DUCK.attackMs}:release=${AMB_VOICE_DUCK.releaseMs}[ambbus]`);
+      labels.push("[ambbus]");
+    } else labels.push(...ambLabels);
     for (const [k, { cue, source }] of (mix.sfx ?? []).entries()) {
       if (cue.startSec >= T) continue;
       if (source.kind === "file") inputs.push("-i", source.path);
@@ -371,6 +414,10 @@ export interface SoundRecord {
   hits?: { key: string; startSec: number; contactSec: number; gainDb: number; why: string; from: string }[];
   /** action motion: the music / ambience dips before the hero hits */
   dips?: { startSec: number; endSec: number; why: string }[];
+  /** the hand-dropped SFX library (sfxLibrary.ts): how many entries were used, which were rejected and why */
+  sfxLibrary?: { manifest: string; accents: number; hits: number; rejected: { file: string; why: string }[] };
+  /** VO lane ducking of the music + ambience under the voice: by the timed lines (level) or by sidechain */
+  ducking?: { mode: "speech"; ranges: { startSec: number; endSec: number }[]; musicDb: number; ambienceDb: number } | { mode: "sidechain" };
   lufs?: number;
   truePeak?: number;
 }
@@ -398,26 +445,34 @@ export async function composeAndSnap(edl: Edl, limits: Map<string, SnapLimit>, a
 }
 
 /** The ambience + mix half, on the cut film. Every place's bed is resolved (CC0 file or fallback) and recorded. */
-export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv; voice?: MixInput["voice"]; seed?: string }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"]; hits?: SoundRecord["hits"]; dips?: SoundRecord["dips"] }> {
+export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv; voice?: MixInput["voice"]; seed?: string }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"]; hits?: SoundRecord["hits"]; dips?: SoundRecord["dips"]; ducking?: SoundRecord["ducking"]; sfxLibrary?: SoundRecord["sfxLibrary"] }> {
   const cues = ambienceCues(edl, args.keyOf);
   const sources = new Map<AmbienceKey, AmbienceSource>();
   for (const c of cues) if (!sources.has(c.key)) sources.set(c.key, resolveAmbience(c.key, args.env));
   const first = edl.entries[0];
   // C6 sound design: SFX accents on the big moves, music hits (a lift) on the big-move peaks, silence before the payoff
-  const sfx = sfxCues(edl, args.plan?.shots ?? []).map((cue) => ({ cue, source: resolveSfx(cue.key, cue.durSec, args.env) }));
+  // the hand-dropped SFX library (manifest; empty or missing = the synths, as before)
+  const lib = loadSfxLibrary(args.env);
+  const accents = withAccents(lib);
+  const bank = lib.hits.length ? [...HIT_BANK, ...lib.hits] : HIT_BANK;
+  const sfx = sfxCues(edl, args.plan?.shots ?? []).map((cue) => ({ cue, source: resolveSfx(cue.key, cue.durSec, args.env, existsSync, accents) }));
   const silence = prePayoffSilence(edl);
   const gains = [...musicGainRanges(edl), ...(args.music ? musicHitRanges(edl) : [])];
   // action motion: a layered hit on every contact (edl.contacts), the beat of silence before the hero hit
   const hitCues = contactCues(edl);
   const seed = args.seed ?? filmSoundSeed(edl);
-  const hits = hitCues.map((cue) => ({ cue, source: resolveHit(cue, seed, args.env) }));
+  const hits = hitCues.map((cue) => ({ cue, source: resolveHit(cue, seed, args.env, existsSync, bank) }));
   const dips = heroDips(edl, hitCues);
-  const r = await mixSound(film, { ...(args.music ? { music: args.music.bytes } : {}), ...(args.voice ? { voice: args.voice } : {}), cues, gains, sources, sfx, silence, ...(hits.length ? { hits } : {}), ...(dips.length ? { dips } : {}), fadeInSec: first?.cutIn === "fade_in" ? first.cutInSec ?? 0 : 0, fadeOutSec: edl.fadeOutSec });
+  // VO lane ducking: with a voice track and its timed lines, level automation under the lines (else sidechain)
+  const speech = args.voice && args.plan?.dialogue?.length ? speechDuckRanges(args.plan.dialogue) : [];
+  const r = await mixSound(film, { ...(args.music ? { music: args.music.bytes } : {}), ...(args.voice ? { voice: args.voice } : {}), ...(speech.length ? { speech } : {}), cues, gains, sources, sfx, silence, ...(hits.length ? { hits } : {}), ...(dips.length ? { dips } : {}), fadeInSec: first?.cutIn === "fade_in" ? first.cutInSec ?? 0 : 0, fadeOutSec: edl.fadeOutSec });
   const from = (s: AmbienceSource | undefined) => (!s ? "none" : s.kind === "file" ? s.path : `${s.kind} (${s.reason})`);
   return {
     ...r, ambience: cues.map((c) => ({ key: c.key, from: from(sources.get(c.key)), startSec: c.startSec, endSec: c.endSec })),
     sfx: sfx.map(({ cue, source }) => ({ key: cue.key, atSec: cue.peakSec, why: cue.why, from: source.kind === "file" ? source.path : `synth (${source.reason})` })), silence,
     ...(hits.length ? { hits: hits.map(({ cue, source }) => ({ key: `${cue.layer}:${cue.kind}`, startSec: hitPlacement(cue, source).startSec, contactSec: cue.contactSec, gainDb: source.gainDb, why: cue.why, from: source.kind === "file" ? source.path : `synth (${source.reason})` })) } : {}),
     ...(dips.length ? { dips } : {}),
+    ...(lib.accents.length || lib.hits.length || lib.rejected.length ? { sfxLibrary: { manifest: lib.manifest, accents: lib.accents.length, hits: lib.hits.length, rejected: lib.rejected } } : {}),
+    ...(args.voice ? { ducking: speech.length ? { mode: "speech" as const, ranges: speech.map((x) => ({ startSec: x.startSec, endSec: x.endSec })), musicDb: SPEECH_DUCK.musicDb, ambienceDb: SPEECH_DUCK.ambienceDb } : { mode: "sidechain" as const } } : {}),
   };
 }

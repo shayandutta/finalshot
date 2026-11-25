@@ -119,7 +119,7 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
         const voice = await voiceTrackFor(deps, job.projectId);
         const m = await soundMix(film, edit.edl, { music: sound.music, plan: sound.plan, keyOf, env: process.env, ...(voice ? { voice } : {}) });
         film = m.film;
-        Object.assign(sound.record, { applied: true, lufs: m.lufs, truePeak: m.truePeak, ambience: m.ambience, sfx: m.sfx, silence: m.silence, hits: m.hits, dips: m.dips, ...(voice ? { voice: { source: voice.source, offsetSec: voice.offsetSec ?? 0 } } : {}) });
+        Object.assign(sound.record, { applied: true, lufs: m.lufs, truePeak: m.truePeak, ambience: m.ambience, sfx: m.sfx, silence: m.silence, hits: m.hits, dips: m.dips, ...(m.ducking ? { ducking: m.ducking } : {}), ...(m.sfxLibrary ? { sfxLibrary: m.sfxLibrary } : {}), ...(voice ? { voice: { source: voice.source, offsetSec: voice.offsetSec ?? 0 } } : {}) });
         log.info({ lufs: m.lufs, truePeak: m.truePeak, music: !!sound.music, cues: m.ambience.length, sfx: m.sfx.length, silence: m.silence }, "sound mixed");
       } catch (err) {
         sound.record.reason = `sound mix failed: ${(err as Error).message.slice(0, 300)}`;
