@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { env } from "./env";
 import { createPrisma, createStorage, createTransfer, transferConfigured } from "@frameloop/db";
-import { createKaggleBudget, createNeuronBudget, FalLoraFaceRefine, falSpentUsd, KAGGLE_MODEL_ID, kaggleConfigFromEnv, ProviderRegistry, type KaggleVideoAdapter } from "@frameloop/providers";
+import { createKaggleBudget, createNeuronBudget, FalLoraFaceRefine, falSpentUsd, KAGGLE_MODEL_ID, kaggleConfigFromEnv, KlingLipSync, ProviderRegistry, SyncLipSync, type KaggleVideoAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { join } from "node:path";
 import { faceModelOn, QUEUES } from "@frameloop/shared";
@@ -31,6 +31,8 @@ async function main() {
   const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null }); // BullMQ requires null
   const prisma = createPrisma();
   const transfer = transferConfigured(env) ? createTransfer(env) : undefined;
+  // the fal cap (FAL_MAX_USD) covers clips and lip sync alike, from the ledger's "fal" lines
+  const falCap = { capUsd: env.FAL_MAX_USD, spentUsd: () => falSpentUsd(ledgerPath()) };
   const deps: Deps = {
     prisma,
     redis,
@@ -52,7 +54,7 @@ async function main() {
         draftModel: env.SEEDANCE_DRAFT_MODEL,
         finalModel: env.SEEDANCE_FINAL_MODEL,
         openai: { apiKey: env.OPENAI_API_KEY, model: env.OPENAI_IMAGE_MODEL, quality: env.OPENAI_IMAGE_QUALITY },
-        falBudget: { capUsd: env.FAL_MAX_USD, spentUsd: () => falSpentUsd(ledgerPath()) },
+        falBudget: falCap,
       },
     }),
     llm: createWorkerLlm(prisma, env, logger, redis), // the shared quota registry lives in Redis
@@ -62,6 +64,8 @@ async function main() {
     veo: veoAdapterFromEnv(), // A1/Part 6: PREMIUM_VIDEO=all|hero (PREMIUM_HERO=1 = hero) + Vertex -> Veo 3.1 Fast
     // trained face model (FACE_MODEL=1 + FAL_KEY): the LoRA face-refine pass, under the same FAL_MAX_USD cap
     ...(faceModelOn(process.env) && env.FAL_KEY ? { faceRefine: new FalLoraFaceRefine({ key: env.FAL_KEY }, { capUsd: env.FAL_MAX_USD, spentUsd: () => falSpentUsd(ledgerPath()) }) } : {}),
+    // lip-sync stream: speaking shots synced to the user's own voice (fal Kling lipsync, Sync lipsync-2 outside 2-10 s)
+    ...(env.FAL_KEY ? { lipSync: { kling: new KlingLipSync({ key: env.FAL_KEY }, falCap), sync: new SyncLipSync({ key: env.FAL_KEY }, falCap) } } : {}),
   };
   await deps.prisma.$queryRaw`SELECT 1`;
   recordEventsWith(prisma);

@@ -10,6 +10,7 @@ import { StorageService } from "../storage.service";
 import { QuickstartChatService } from "./chat.service";
 import { analyzeReferenceVideoAsset, referenceVideoDuration, type StoredRefVideo } from "./referenceVideo";
 
+const SpeechBody = z.object({ assetId: z.string().min(1).max(40), inSec: z.number().min(0).optional(), outSec: z.number().positive().optional(), text: z.string().max(500).optional() });
 const IdempotencyKey = z.string({ error: "Idempotency-Key header is required" }).min(8).max(200);
 
 /** Chat-style Quickstart sessions (dev-token auth, like the rest of the studio API). */
@@ -40,6 +41,16 @@ export class QuickstartChatController {
   @Put("quickstart/sessions/:id/plan")
   editPlan(@UserId() u: string, @Param("id") id: string, @Body() body: unknown) {
     return this.chat.editPlan(u, id, (body as { plan?: unknown })?.plan);
+  }
+
+  /** Lip-sync stream: "Add your voice" on a shot (your own recording; in / out optional = the whole recording). */
+  @Put("quickstart/sessions/:id/shots/:shotId/speech")
+  setSpeech(@UserId() u: string, @Param("id") id: string, @Param("shotId") shotId: string, @Body() body: unknown) {
+    return this.chat.setShotSpeech(u, id, shotId, validate(SpeechBody, body));
+  }
+  @Delete("quickstart/sessions/:id/shots/:shotId/speech")
+  removeSpeech(@UserId() u: string, @Param("id") id: string, @Param("shotId") shotId: string) {
+    return this.chat.setShotSpeech(u, id, shotId, null);
   }
 
   /** Part D: "Animate approved shots" (the only path to video) and "Cancel film". */

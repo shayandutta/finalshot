@@ -445,7 +445,7 @@ export async function composeAndSnap(edl: Edl, limits: Map<string, SnapLimit>, a
 }
 
 /** The ambience + mix half, on the cut film. Every place's bed is resolved (CC0 file or fallback) and recorded. */
-export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv; voice?: MixInput["voice"]; seed?: string }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"]; hits?: SoundRecord["hits"]; dips?: SoundRecord["dips"]; ducking?: SoundRecord["ducking"]; sfxLibrary?: SoundRecord["sfxLibrary"] }> {
+export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv; voice?: MixInput["voice"]; seed?: string; speechLines?: readonly { startSec: number; endSec: number }[] }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"]; hits?: SoundRecord["hits"]; dips?: SoundRecord["dips"]; ducking?: SoundRecord["ducking"]; sfxLibrary?: SoundRecord["sfxLibrary"] }> {
   const cues = ambienceCues(edl, args.keyOf);
   const sources = new Map<AmbienceKey, AmbienceSource>();
   for (const c of cues) if (!sources.has(c.key)) sources.set(c.key, resolveAmbience(c.key, args.env));
@@ -464,7 +464,9 @@ export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResu
   const hits = hitCues.map((cue) => ({ cue, source: resolveHit(cue, seed, args.env, existsSync, bank) }));
   const dips = heroDips(edl, hitCues);
   // VO lane ducking: with a voice track and its timed lines, level automation under the lines (else sidechain)
-  const speech = args.voice && args.plan?.dialogue?.length ? speechDuckRanges(args.plan.dialogue) : [];
+  // lip-sync stream: per-shot recordings give their own timed lines (film time) when the plan has no dialogue
+  const lines = args.speechLines?.length ? args.speechLines : args.plan?.dialogue;
+  const speech = args.voice && lines?.length ? speechDuckRanges(lines) : [];
   const r = await mixSound(film, { ...(args.music ? { music: args.music.bytes } : {}), ...(args.voice ? { voice: args.voice } : {}), ...(speech.length ? { speech } : {}), cues, gains, sources, sfx, silence, ...(hits.length ? { hits } : {}), ...(dips.length ? { dips } : {}), fadeInSec: first?.cutIn === "fade_in" ? first.cutInSec ?? 0 : 0, fadeOutSec: edl.fadeOutSec });
   const from = (s: AmbienceSource | undefined) => (!s ? "none" : s.kind === "file" ? s.path : `${s.kind} (${s.reason})`);
   return {

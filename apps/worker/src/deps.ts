@@ -3,6 +3,7 @@ import type { LlmClient } from "@frameloop/llm";
 import type { FalLoraFaceRefine, IdentityScoreProvider, ProviderAdapter, ProviderRegistry } from "@frameloop/providers";
 import type { Redis } from "ioredis";
 import type { Logger } from "pino";
+import type { LipSyncVendors } from "./generation/lipSyncStep";
 
 /** Everything the worker's functions need, passed explicitly (easy to fake in tests). */
 export interface Deps {
@@ -22,4 +23,6 @@ export interface Deps {
   identity?: IdentityScoreProvider;
   /** trained face model (FACE_MODEL=1 + FAL_KEY): the LoRA face-refine pass on fal (apps/worker/src/generation/faceModel.ts) */
   faceRefine?: Pick<FalLoraFaceRefine, "refine">;
+  /** lip-sync stream: fal Kling lipsync + Sync lipsync-2 (FAL_KEY set), else unset (speaking shots play as voice-over) */
+  lipSync?: LipSyncVendors;
 }

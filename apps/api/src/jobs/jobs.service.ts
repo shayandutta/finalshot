@@ -1,7 +1,7 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, releaseCredits, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
-import { CANCELLED_BY_USER, canApproveKeyframe, clipTakes, retakeBlockReason, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, parentsOf, QUEUES, round4, videoSizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
+import { CANCELLED_BY_USER, canApproveKeyframe, clipTakes, retakeBlockReason, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, lipSyncEstimateUsd, parentsOf, QUEUES, round4, videoSizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import { randomInt } from "node:crypto";
@@ -166,7 +166,9 @@ export class JobsService implements OnModuleDestroy {
       refImages: Array.from({ length: refCount }, () => Buffer.alloc(0)),
       durationSec: typeof params.durationSec === "number" ? params.durationSec : undefined,
     };
-    return { credits: adapter.estimateCost(input), usd: adapter.estimateUsd?.(input) ?? 0 };
+    // lip-sync stream: a speaking shot's clip is lip-synced on fal after it is made (counted in the film budget)
+    const lipSync = node.type === "shot_video" && params.speech && env.FAL_KEY ? lipSyncEstimateUsd(Math.max(Number(params.durationSec ?? 5), 2)) : 0;
+    return { credits: adapter.estimateCost(input), usd: round4((adapter.estimateUsd?.(input) ?? 0) + lipSync) };
   }
 
   /** The model "final" tier videos use: Seedance Standard 720p when paid, else the node's own model. */

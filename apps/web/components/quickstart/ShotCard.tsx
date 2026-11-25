@@ -5,6 +5,7 @@ import {
 } from "@frameloop/shared";
 import { ArrowDown, ArrowUp, ChevronDown, Lock, MapPinPlus, Trash2, Unlock } from "lucide-react";
 import { useState } from "react";
+import { VoiceRow } from "./VoiceRow";
 
 type Shot = ShotList["shots"][number];
 const input = "rounded-chip border border-border bg-surface-2 px-2.5 py-1.5 text-sm text-text focus:border-accent focus:outline-none disabled:opacity-60";
@@ -150,6 +151,8 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
           );
         })}
       </div>
+
+      {onListChange && shot.characterIds.length > 0 && <VoiceRow shot={shot} list={list} onListChange={onListChange} />}
 
       <button onClick={() => setSpecOpen((o) => !o)} aria-expanded={specOpen} className="mt-3 flex items-center gap-1 text-xs text-text-muted hover:text-text">
         <ChevronDown size={13} className={`transition-transform ${specOpen ? "" : "-rotate-90"}`} aria-hidden /> Director fields

@@ -18,6 +18,7 @@ export * from "./fal/storage";
 export * from "./fal/face";
 export { faceMaskPng, pngSize, type NormBox } from "./fal/png";
 export { zipFiles } from "./fal/zip";
+export * from "./fal/lipsync";
 export { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";
 export { ModalImageAdapter, MODAL_IMAGE_MODEL_ID, MODAL_L4_USD_PER_SEC, MODAL_KLEIN_GEN_SEC, MODAL_KLEIN_OVERHEAD_SEC, MODAL_L40S_USD_PER_SEC, MODAL_KLEIN_BASE_GEN_SEC, keyframeEngine, engineSize } from "./modal/modalImage";
 export { ModalVideoAdapter, modalCall, modalCancel, MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_H100_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalOptions, type ModalVideoModel } from "./modal/modalVideo";

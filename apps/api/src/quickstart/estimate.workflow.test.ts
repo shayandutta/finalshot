@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ShotListSchema, type ShotList } from "@frameloop/shared";
+import { setShotSpeech, ShotListSchema, type ShotList } from "@frameloop/shared";
 import { geminiImageEstimateUsd } from "@frameloop/llm";
-import { bestOfShots, falClipsUsd, GEMINI_KEYFRAME_REDRAWS, geminiImagesUsd, presetCapProblem, veoEstimate } from "./estimate";
+import { bestOfShots, falClipsUsd, lipSyncPlanUsd, GEMINI_KEYFRAME_REDRAWS, geminiImagesUsd, presetCapProblem, veoEstimate } from "./estimate";
 import { computeRates, filmUsdFromRates } from "./spendRates";
 
 /** WORKFLOWS_PLAN Phase 2: the estimate follows the same route as the worker (preset + env overrides). */
@@ -117,4 +117,16 @@ describe("falClipsUsd: best value (fal:mix)", () => {
   });
 });
 const round = (n: number) => Math.round(n * 100) / 100;
+
+/** Lip-sync stream: every speaking shot adds its lip sync (Kling, 5 s blocks) to the film's estimate, with FAL_KEY. */
+describe("lipSyncPlanUsd", () => {
+  it("one speaking 5 s shot = $0.07; a 7 s one = $0.14; none without FAL_KEY", () => {
+    const plan = setShotSpeech(base(), "sh2", { assetId: "a1", inSec: 0, outSec: 3 });
+    expect(lipSyncPlanUsd(plan, { FAL_KEY: "k" })).toBeCloseTo(0.07, 4);
+    expect(lipSyncPlanUsd(plan, {})).toBe(0);
+    const long = setShotSpeech(base(), "sh1", { assetId: "a1", inSec: 0, outSec: 6.5 });
+    expect(lipSyncPlanUsd(long, { FAL_KEY: "k" })).toBeCloseTo(0.14, 4);
+    expect(lipSyncPlanUsd(base(), { FAL_KEY: "k" })).toBe(0);
+  });
+});
 

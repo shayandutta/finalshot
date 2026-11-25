@@ -25,6 +25,7 @@ import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
 import { filmHasRoom } from "./filmBudget";
 import { applyFaceModel } from "./faceModel";
+import { lipSyncClip } from "./lipSyncStep";
 import { premiumVideoRoute, veoFallbackRecord, veoScopeForJob, veoFallsBack } from "./veoAdapter";
 import { realFrame, realSegment } from "../media/realFootage";
 import { needsPhoto } from "./identityGate";
@@ -550,7 +551,8 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     }
   }
 
-  const { status, bytes } = out;
+  const { status } = out;
+  let { bytes } = out;
   const providerJobId = out.id;
   const video = adapter.capabilities.kind === "video";
   // actual cost: provider-reported (OpenAI usage) > computed from the real clip (fal) > estimate
@@ -558,6 +560,19 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   if (status.costUsd != null) attemptCost.set(providerJobId, status.costUsd);
   let costUsd = attemptCost.size ? [...attemptCost.values()].reduce((a, b) => a + b, 0) : status.costUsd;
   costUsd ??= Number(job.estimateUsd);
+  // lip-sync stream: a speaking shot's mouth is synced to the user's own recording (a failure keeps this clip)
+  if (job.node.type === "shot_video" && video && !bridge) {
+    const ls = await lipSyncClip(deps, { id: job.id, projectId: job.projectId, nodeId: job.nodeId, planKey: job.node.planKey, params: job.node.params }, bytes, (item, usd) => appendFalSpend(ledgerPath(), { item, costUsd: usd }));
+    if (ls.record) {
+      bytes = ls.bytes;
+      costUsd += ls.costUsd;
+      const req = (await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request;
+      const base = req && typeof req === "object" && !Array.isArray(req) ? (req as Record<string, unknown>) : {};
+      await prisma.job.update({ where: { id: job.id }, data: { request: { ...base, lipSync: ls.record } as object } });
+      if (ls.record.synced) log.info({ lipSync: ls.record }, "clip lip-synced to the user's voice");
+      else log.warn({ lipSync: ls.record }, "clip kept unsynced");
+    }
+  }
   await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png", costUsd });
   if (job.node.type === "shot_keyframe") {
     await renderPreviews(deps, job.nodeId, bytes); // watch the film as stills right away

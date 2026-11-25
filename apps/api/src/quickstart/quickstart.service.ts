@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { anchorLockedPairs, bridgePrompt, morphBridges, renderRouteFor, TRANSITION_BRIDGE_NEGATIVE, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
+import { anchorLockedPairs, bridgePrompt, morphBridges, renderRouteFor, TRANSITION_BRIDGE_NEGATIVE, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, speechForShot, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -126,6 +126,8 @@ function keyframeParams(shot: ShotList["shots"][number], list: ShotList) {
     ...(others.length ? { others } : {}), ...(style ? { styleAssetKey: style.assetKey } : {}),
     // Part B: a v2 plan's keyframe prompt is compiled from this resolved spec (absent on older plans: hashes unchanged)
     ...(usesSpec(list) ? { spec: resolveSpec(list, shot) } : {}),
+    // lip-sync stream: a speaking shot's first frame shows a readable mouth (undefined = removed on an update)
+    speaking: speechForShot(list, shot.id) ? true : undefined,
   };
 }
 
@@ -151,6 +153,8 @@ const videoParams = (shot: ShotList["shots"][number], list: ShotList) => ({
   ...(shot.framingText ? { framingText: shot.framingText } : {}),
   // Part B: a v2 plan's Wan prompt is compiled from this resolved spec
   ...(usesSpec(list) ? { spec: resolveSpec(list, shot) } : {}),
+  // lip-sync stream: the slice of the user's recording this clip is lip-synced to after it is made (worker)
+  ...(() => { const sp = speechForShot(list, shot.id); return sp ? { speech: { assetId: sp.assetId, ...(sp.assetKey ? { assetKey: sp.assetKey } : {}), inSec: sp.inSec, outSec: sp.outSec, source: sp.source } } : {}; })(),
 });
 /** A place: description + its own light + indoor/outdoor (ROADMAP R2: no fixed lighting phrase). */
 const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
@@ -173,7 +177,7 @@ const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
 async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number], list: ShotList) {
   const next: Record<string, unknown> = { ...(node.params as Record<string, unknown>), motionPrompt: shot.action, durationSec: shot.durationSec };
   if (shot.motion === "ambient") next.motion = "ambient"; else delete next.motion;
-  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera", "eyeLine", "spec"] as const) delete next[k];
+  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera", "eyeLine", "spec", "speech"] as const) delete next[k];
   Object.assign(next, videoParams(shot, list));
   if (stableJson(next) !== stableJson(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
   const live = defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId);

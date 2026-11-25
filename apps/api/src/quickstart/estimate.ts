@@ -2,7 +2,7 @@ import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
 import { faceRefineUsd, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, type KlingModel } from "@frameloop/providers";
-import { faceModelOn, faceRefineEstimateUsd, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
@@ -106,7 +106,10 @@ export function modalUsd(plan: ShotList, model: ModalVideoModel): number {
 
 /** `videoModelId`: the model the shot videos will use (defaultModel("shot_video", project pick)). */
 export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode: string, draftModel: string, videoModelId: string, env: Record<string, string | undefined> = process.env): Promise<PlanEstimate> {
-  const base = await planEstimateBase(db, plan, aspect, mode, draftModel, videoModelId, env);
+  const est = await planEstimateClips(db, plan, aspect, mode, draftModel, videoModelId, env);
+  // lip-sync stream: every speaking shot is lip-synced on fal (only with FAL_KEY: without it the line is voice-over)
+  const lips = mode === "mock" ? 0 : lipSyncPlanUsd(plan, env);
+  const base = lips ? { ...est, usd: round4(est.usd + lips), free: false } : est;
   // trained face model (FACE_MODEL=1): the face-refine passes + face-match judge calls on each linked person's keyframes
   const face = mode === "mock" ? 0 : await faceModelUsd(db, plan, env);
   return face > 0 ? { ...base, usd: round4(base.usd + face), free: false } : base;
@@ -128,7 +131,13 @@ export async function faceModelUsd(db: Pick<Db, "faceModel">, plan: Pick<ShotLis
   return round4(shots * faceRefineEstimateUsd(faceRefineUsd(2048, 1152)));
 }
 
-async function planEstimateBase(db: Db, plan: ShotList, aspect: string, mode: string, draftModel: string, videoModelId: string, env: Record<string, string | undefined>): Promise<PlanEstimate> {
+/** Lip sync $ for a plan: each speaking shot's clip (>= its length) at the vendor pickLipSync would choose. */
+export function lipSyncPlanUsd(plan: ShotList, env: Record<string, string | undefined> = process.env): number {
+  if (!env.FAL_KEY) return 0;
+  return round4(speakingShots(plan).reduce((t, x) => t + lipSyncEstimateUsd(Math.max(plan.shots.find((s) => s.id === x.shotId)?.durationSec ?? 5, 2)), 0));
+}
+
+async function planEstimateClips(db: Db, plan: ShotList, aspect: string, mode: string, draftModel: string, videoModelId: string, env: Record<string, string | undefined>): Promise<PlanEstimate> {
   const live = plan.shots.length; // every shot is a video clip (ambient included)
   const family = mode === "mock" ? "other" : familyOf(videoModelId);
   const eta = await etaMinutes(db, family, live);
