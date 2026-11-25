@@ -285,6 +285,9 @@ export const ShotSpecSchema = z.object({
   surreal: SurrealListSchema.optional(),
   // Part 3: how this shot hands over to the next one (default "cut")
   transitionOut: z.enum(TRANSITIONS).optional(),
+  // WORKFLOWS_PLAN §4h (Phase 6d, set by code): this shot IS a segment of the user's real video (M1/M2, world A): its
+  // keyframe is the segment's last frame and its clip the segment itself, cut by ffmpeg at $0; never generated
+  realFootage: z.object({ assetId: z.string().min(1).max(40), assetKey: z.string().min(1).max(300), inSec: z.number().min(0), outSec: z.number().positive() }).optional(),
   wipe: z.enum(WIPE_STYLES).optional(), // object_wipe only: which template sweeps across
   // the edit lock: the spec fields the user edited on the card; they win over the script and the planner and a
   // re-plan never changes them (mergeUserEdits)

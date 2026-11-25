@@ -268,6 +268,8 @@ export interface EditShot extends Omit<ShotPlan, "clipSec"> {
   hasAudio?: boolean;
   /** Part 3 morph: the generated bridge clip from this shot's last frame to the next shot's first (none yet: Wan FLF NOT deployed) */
   bridgeAfter?: Buffer;
+  /** WORKFLOWS_PLAN §4h: this clip is the user's real footage: the generated shots are graded toward it */
+  real?: boolean;
 }
 
 async function probeDuration(clip: Buffer): Promise<number> {
@@ -307,7 +309,10 @@ export async function editFilm(shots: EditShot[], opts: { size?: { width: number
     { ...opts.structure, ...(bridges.size ? { bridges } : {}) },
   );
   if (opts.beforeCut) edl = await opts.beforeCut(edl, new Map(shots.map((s, i) => [s.id, { plannedSec: s.plannedSec, clipSec: measures[i]!.ssim.length / measures[i]!.fps, ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}) }])));
-  const heroIndex = shots.findIndex((s) => s.id === edl.look.heroShotId);
+  // WORKFLOWS_PLAN §4h-4: with real footage in the film, every generated shot is graded toward the REAL clip (colour,
+  // contrast), so the switch from reality is seamless; otherwise toward the hero shot
+  const realIndex = shots.findIndex((s) => s.real);
+  const heroIndex = realIndex >= 0 ? realIndex : shots.findIndex((s) => s.id === edl.look.heroShotId);
   const own = (i: number) => edl.entries.find((e) => e.shotId === shots[i]!.id && !e.kind)!;
   const stats = doMatch ? await Promise.all(shots.map((s, i) => windowLabStats(s.clip, own(i).inSec, Math.min(own(i).outSec, measures[i]!.ssim.length / measures[i]!.fps)))) : [];
   let cardTextSkipped: string | undefined;

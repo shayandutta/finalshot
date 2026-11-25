@@ -22,6 +22,7 @@ import { env } from "../env";
 import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
 import { premiumVideoRoute, veoScopeForJob, veoFallsBack } from "./veoAdapter";
+import { realFrame, realSegment } from "../media/realFootage";
 import { geminiImageRoute } from "./geminiImageAdapter";
 
 const PARENT_WAIT_MS = 2_000;
@@ -63,6 +64,17 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   const gate = keyframeGateReason(job.node.type, allParents);
   if (gate) throw new StoryboardGateError(gate);
 
+  // WORKFLOWS_PLAN §4h (Phase 6d): a segment of the user's real video: the keyframe is its last frame, the clip the
+  // segment itself (ffmpeg, $0, no model, no judge: it is real footage)
+  if (job.node.modelId === "real:frame" || job.node.modelId === "real:clip") {
+    const rf = (job.node.params as { realFootage?: { assetKey: string; inSec: number; outSec: number } }).realFootage;
+    if (!rf) throw new PermanentError("real footage shot without its segment (params.realFootage)");
+    await prisma.job.update({ where: { id: job.id }, data: { status: "running", startedAt: new Date(), attempts: { increment: 1 }, request: { modelId: job.node.modelId, realFootage: rf } } });
+    const source = await deps.storage.get(rf.assetKey);
+    if (job.node.modelId === "real:frame") await completeJob(deps, job.id, { bytes: await realFrame(source, rf.outSec), ext: "png", contentType: "image/png", costUsd: 0 });
+    else await completeJob(deps, job.id, { bytes: await realSegment(source, rf.inSec, rf.outSec), ext: "mp4", contentType: "video/mp4", costUsd: 0 });
+    return;
+  }
   // the user's own photo as the location plate (role "location"): copied as it is, $0, no judge
   if (job.node.modelId === "upload:reference") {
     const key = String((job.node.params as { assetKey?: string }).assetKey ?? "");

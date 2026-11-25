@@ -11,7 +11,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
 import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
-import { findPlacePack, PlacePackSchema, workflowPresetFor, type WorkflowId } from "@frameloop/shared";
+import { checkInputs, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
 import { defaultModel } from "../graph/defaults";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
@@ -62,9 +62,13 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; concepts?: boolean }) {
+  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; inputs?: FilmInputs; concepts?: boolean }) {
     // Part 8: the social format is vertical and at most 35 s, whatever the composer sent
     const body = withFormat(input);
+    // WORKFLOWS_PLAN §4h-7 (Phase 6d): an unclear combination of inputs is asked about before anything runs
+    if (body.inputs) { const q = checkInputs(body.inputs); if (q.length) throw new UnprocessableEntityException(q[0]); }
+    // a real video that opens the transition film = the world-A room clip (its audio is the voice track)
+    if (body.inputs?.video && body.inputs.video.use !== "reference" && workflowPresetFor(body).id === "transition" && !body.referenceVideo) body.referenceVideo = { assetId: body.inputs.video.assetId, role: "world_a" };
     if (body.planner === "claude" && !this.llm.claude) throw new UnprocessableEntityException("planner \"claude\" needs ANTHROPIC_API_KEY on the server (see the .env line in the report)");
     if (body.referenceVideo) {
       const v = await this.prisma.db.userAsset.findFirst({ where: { id: body.referenceVideo.assetId, userId, kind: "video" } });
@@ -72,7 +76,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" || body.style === "ad" || body.style === "transition" ? { style: body.style } : {}), ...(body.style === "ad" && body.adLook ? { adLook: body.adLook } : {}), ...(body.workflow ? { workflow: body.workflow } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" || body.style === "ad" || body.style === "transition" ? { style: body.style } : {}), ...(body.style === "ad" && body.adLook ? { adLook: body.adLook } : {}), ...(body.workflow ? { workflow: body.workflow } : {}), ...(body.inputs ? { inputs: body.inputs } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -437,7 +441,10 @@ export class QuickstartChatService implements OnModuleDestroy {
       const adLook = style === "ad" ? ((previous as ShotList | undefined)?.adLook ?? (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.adLook) : undefined;
       const scenes: ScriptScene[] = inputKind === "script" && !previous ? parseScript(text) : [];
       const filmSec = scriptedSeconds(scenes) ?? s.durationSec;
-      const shotRange = scenes.length && !structure ? scriptShotRange(scenes) : structure
+      // §4h-2 (M3): one recording per shot: the shot count and each length come from the recordings
+      const inputs = (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.inputs;
+      const perShot = !previous && inputs?.audio?.mode === "per_shot" ? perShotDurations(inputs.audio.clips) : null;
+      const shotRange = perShot ? { min: perShot.length, max: perShot.length } : scenes.length && !structure ? scriptShotRange(scenes) : structure
         ? (() => { const n = structureShotCount(structure.shots.length, s.durationSec, clipSec ?? 5); return { min: n, max: n }; })()
         : calmRange(shotCountRange(s.durationSec, clipSec), style, s.durationSec, clipSec);
       const refNotes = references.map((r: PlanRef) => r.item ? mentionNote(r.item) : r.role === "location" ? `The user's photo of the PLACE (it becomes the location; set the film in it${r.interior === false ? ", outdoors" : ""}): ${r.description}`
@@ -501,7 +508,13 @@ export class QuickstartChatService implements OnModuleDestroy {
       if (video && refVideo && refVideo.role !== "world_a") timed = copyReferenceVideo(timed, video, refVideo.role, s.durationSec, clipSec ?? 5);
       // WORKFLOWS_PLAN §4e-2: the user's real world-A clip: its audio is the film's ONE voice track (laid by the editor)
       if (refVideo?.role === "world_a") timed = { ...timed, voiceTrack: { assetId: refVideo.assetId, source: "world_a" as const, offsetSec: 0 } };
+      // WORKFLOWS_PLAN §4h (Phase 6d): world A IS the real clip: its first shot is the opening segment (cut at a scene cut
+      // near the planned length; never generated, $0); the switch starts from reality
+      if (refVideo?.role === "world_a" && video) timed = await realOpening(this.prisma, timed, refVideo.assetId, video);
       if (placePack) timed = { ...timed, placePack };
+      // §4h (Phase 6d): the voice track from the user's recording (M4); per-shot recordings set every shot's length (M3)
+      if (inputs?.audio?.mode === "continuous" && !timed.voiceTrack) timed = { ...timed, voiceTrack: { assetId: inputs.audio.assetId, source: "audio" as const, offsetSec: 0 } };
+      if (perShot && perShot.length === timed.shots.length) { const order = [...timed.shots].sort((a, b) => a.order - b.order).map((s) => s.id); timed = { ...timed, shots: timed.shots.map((s) => ({ ...s, durationSec: perShot[order.indexOf(s.id)]!.durationSec })) }; }
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {
@@ -715,6 +728,18 @@ function withSpec(list: ShotList, style: ShotList["style"], previous: unknown, a
   const v2 = prev ? prev.specVersion === 2 : true;
   // the edit lock: a re-plan never changes what the user edited on a card (spec.userFields), it only fills the rest
   return { ...mergeUserEdits(prev, list), ...(v2 ? { specVersion: 2 as const } : {}), ...(style && style !== "default" ? { style } : {}), ...(style === "ad" && adLook ? { adLook } : {}), ...(workflow ? { workflow } : {}), ...(() => { const b = style === "ad" ? brandKit(mentioned, list.endCard?.text) ?? (prev?.brand ? { ...prev.brand, ...(list.endCard?.text ? { cta: list.endCard.text.slice(0, 80) } : {}) } : undefined) : undefined; return b ? { brand: b } : {}; })() };
+}
+
+/** The first world-A shot of a transition plan becomes the user's real opening segment (spec.realFootage). */
+async function realOpening(prisma: PrismaService, plan: ShotList, assetId: string, video: { durationSec: number; shots: { durationSec: number }[] }): Promise<ShotList> {
+  const w = worldsOf(plan);
+  const first = w?.a[0];
+  const asset = await prisma.db.userAsset.findUnique({ where: { id: assetId }, select: { storageKey: true } });
+  if (!first || !asset) return plan;
+  const seg = pickSegments({ durationSec: video.durationSec, sceneCuts: sceneCutsFromShots(video.shots), silences: [] }, { openingSec: Math.min(first.durationSec, video.durationSec) }).opening;
+  if (!seg) return plan;
+  const realFootage = { assetId, assetKey: asset.storageKey, inSec: seg.inSec, outSec: seg.outSec };
+  return { ...plan, shots: plan.shots.map((s) => (s.id === first.id ? { ...s, durationSec: Math.max(1, Math.round(seg.outSec - seg.inSec)), spec: { ...s.spec, realFootage } } : s)) };
 }
 
 /** Calm wide (Part 2): 4-5 s holds, 6-7 shots per 30 s (calmWideShotRange); a script's own range still wins. */

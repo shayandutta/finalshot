@@ -253,6 +253,7 @@ export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectI
     const check = await prisma.continuityResult.findFirst({ where: { nodeId: v.id }, orderBy: { createdAt: "desc" }, select: { criteria: true } });
     const last = (check?.criteria as { lastFrame?: number } | null)?.lastFrame;
     out.push({
+      ...((v as { modelId?: string }).modelId === "real:clip" ? { real: true } : {}),
       id: v.planKey ?? v.id,
       plannedSec: Number((v.params as { durationSec?: number }).durationSec ?? 5),
       payoff: beat ? beat.kind === "payoff" || beat.importance === 3 : false,

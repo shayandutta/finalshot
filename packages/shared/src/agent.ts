@@ -4,6 +4,7 @@ import type { ShotList } from "./shotList";
 import type { ConceptOffer } from "./concept";
 import { getWorkflow, isWorkflowId, planStyleFor, workflowLook } from "./workflows/index";
 import { WORKFLOW_IDS, type WorkflowId } from "./workflows/types";
+import { FilmInputsSchema, type FilmInputs } from "./inputs/filmInputs";
 
 /** Film aspect ratios -> generation size (images, video clips and the assembled film). */
 export const ASPECTS = {
@@ -89,6 +90,7 @@ export interface ChatMessage {
   inputKind?: "script"; // the first message is a full script (ViMax Script2Video), not an idea
   referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; // A2.5; world_a: WORKFLOWS_PLAN §4e-2
   planner?: "claude"; // this session plans on Claude (the planner A/B); default = the server's planner
+  inputs?: FilmInputs; // WORKFLOWS_PLAN §4h (Phase 6d): what the user brought (photos, video, audio, script, voice)
   workflow?: WorkflowId; // WORKFLOWS_PLAN Phase 3: the preset picked in the composer ("What are you making?")
   style?: "calm_wide" | "social" | "ad" | "transition"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
   adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; // E3: the ad's look
@@ -135,6 +137,8 @@ export const SessionCreateBody = z.object({
   adLook: z.enum(["ugc-phone", "brand-overcast", "brand-teal-orange", "brand-practical-dusk"]).optional(),
   // WORKFLOWS_PLAN Phase 3: what the user is making (the preset); old clients send only style + adLook
   workflow: z.enum(WORKFLOW_IDS).optional(),
+  // WORKFLOWS_PLAN §4h (Phase 6d): what the user brought; the mode (M1-M5) is worked out in code
+  inputs: FilmInputsSchema.optional(),
   // Part 1 Creative Director: 3 concepts first, the user picks one (the composer: on for Idea mode, an optional
   // layer for Script mode, off by default there); left out = off (API clients and golden runs plan straight away)
   concepts: z.boolean().optional(),
@@ -143,7 +147,7 @@ export const SessionCreateBody = z.object({
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, concepts: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true }).partial({ fictional: true });
 
 /** Part 1: the user's pick on the concepts card (or a new set of 3, optionally steered by a note). */
 export const ConceptChooseBody = z.union([z.object({ index: z.number().int().min(0).max(2) }), z.object({ skip: z.literal(true) })]);

@@ -42,3 +42,4 @@ export * from "./transitionFilm";
 export * from "./realismCheck";
 export * from "./voice";
 export * from "./identity";
+export * from "./inputs";

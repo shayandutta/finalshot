@@ -135,6 +135,9 @@ type Tx = Prisma.TransactionClient;
 const LIVING_STILL = "still:ffmpeg";
 /** A location whose image is the user's own photo (role "location"): copied, not generated. */
 const UPLOAD = "upload:reference";
+/** WORKFLOWS_PLAN §4h: a real-footage shot's keyframe (its last frame) and clip (the segment), cut by ffmpeg at $0 */
+export const REAL_FRAME = "real:frame";
+export const REAL_CLIP = "real:clip";
 const videoParams = (shot: ShotList["shots"][number], list: ShotList) => ({
   motionPrompt: shot.action, durationSec: shot.durationSec,
   // light lock: the scene's light line, word for word as in the keyframe; and the shot size for the lens
@@ -328,6 +331,15 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     const stale = into.filter((e) => (e.from.type === "character_sheet" || e.from.type === "location_ref") && !want.some((w) => w.id === e.fromNodeId));
     if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale.map((e) => e.id) } } });
     for (const w of want) if (!into.some((e) => e.fromNodeId === w.id)) await connectIn(tx, projectId, w, kf);
+    // WORKFLOWS_PLAN §4h (Phase 6d): a real-footage shot is cut from the user's own video ($0): never generated
+    const real = shot.spec?.realFootage;
+    if (real) {
+      for (const [n, model] of [[kf, REAL_FRAME], [video, REAL_CLIP]] as const) {
+        const row = await tx.node.findUniqueOrThrow({ where: { id: n.id } });
+        await setParams(tx, row, { realFootage: real });
+        if (row.modelId !== model) await tx.node.update({ where: { id: n.id }, data: { modelId: model, provider: "real" } });
+      }
+    }
     videos.push(video);
     keyframes.push(kf);
   }
