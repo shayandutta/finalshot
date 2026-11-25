@@ -104,6 +104,7 @@ export const AGENT_STEPS = [
   { id: "read", label: "Reading your script", phase: "Understanding request" },
   { id: "understand", label: "Understanding the request", phase: "Understanding request" },
   { id: "concept", label: "Developing 3 concepts", phase: "Creative direction" },
+  { id: "creative", label: "Writing the ad's idea and script", phase: "Creative direction" },
   { id: "video", label: "Reading the reference video", phase: "Understanding request" },
   { id: "story", label: "Writing the story and script", phase: "Planning the film" },
   { id: "plan", label: "Planning the storyboard", phase: "Planning the film" },
@@ -135,10 +136,12 @@ export interface ChatMessage {
   planner?: "claude"; // this session plans on Claude (the planner A/B); default = the server's planner
   inputs?: FilmInputs; // WORKFLOWS_PLAN §4h (Phase 6d): what the user brought (photos, video, audio, script, voice)
   workflow?: WorkflowId; // WORKFLOWS_PLAN Phase 3: the preset picked in the composer ("What are you making?")
-  style?: "calm_wide" | "social" | "ad" | "transition"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
+  style?: "calm_wide" | "social" | "ad" | "transition" | "action"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
   adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; // E3: the ad's look
   fps?: 25 | 30; // gap #13: the film's output frame rate (absent = 24)
   styleBible?: StyleBibleId; // gap #7: the style bible picked in the composer (packages/shared/src/style)
+  coverage?: boolean; // ads gaps #2/#3: plan scene blocking maps + coverage (master, mediums, close-ups, reactions, inserts)
+  creative?: boolean; // ads gap #1: the creative director step (premise, beats, lines, tagline) on (true) / off (false); unset = on for ad presets
   concepts?: true; // Part 1: the Creative Director stage runs first (3 concepts, the user picks one)
   offer?: ConceptOffer; // kind "concepts": the 3 concepts, their scores, the pre-selected one and the user's pick
   steps?: StepState[];
@@ -181,7 +184,7 @@ export const SessionCreateBody = z.object({
   // Part B planner style (supervisor, 2026-11-22; off unless picked): "calm_wide" = fewer, longer, mostly wide
   // locked-off shots with the subject small and exactly one close-up as the emotional hero shot
   // Part 8: "social" = vertical 9:16, <= 35 s, a hook in the first 2 s, text overlays (withFormat)
-  style: z.enum(["default", "calm_wide", "social", "ad", "transition"]).optional(),
+  style: z.enum(["default", "calm_wide", "social", "ad", "transition", "action"]).optional(),
   // E3 Ad mode: the look (one of the presets Shayan's blind ratings backed)
   adLook: z.enum(["ugc-phone", "brand-overcast", "brand-teal-orange", "brand-practical-dusk"]).optional(),
   // WORKFLOWS_PLAN Phase 3: what the user is making (the preset); old clients send only style + adLook
@@ -191,12 +194,18 @@ export const SessionCreateBody = z.object({
   // Part 1 Creative Director: 3 concepts first, the user picks one (the composer: on for Idea mode, an optional
   // layer for Script mode, off by default there); left out = off (API clients and golden runs plan straight away)
   concepts: z.boolean().optional(),
+  // ads gap #1: the creative director step before the shot list (premise -> beats -> lines -> tagline / CTA); left out =
+  // on for the ad presets (ad-ugc, ad-brand), off otherwise; true / false forces it
+  creative: z.boolean().optional(),
+  // ads gaps #2/#3: plan a blocking map per scene and cover it from many angles (on by default for the action preset
+  // and whenever the creative step ran)
+  coverage: z.boolean().optional(),
   videoModel: z.enum(["modal:wan22", "modal:ltx2", "kaggle:wan2.2-ti2v-5b"]).optional(), // the picker; empty = the default
   // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, fps: true, styleBible: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, fps: true, styleBible: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true, creative: true, coverage: true }).partial({ fictional: true });
 
 /** Part 1: the user's pick on the concepts card (or a new set of 3, optionally steered by a note). */
 export const ConceptChooseBody = z.union([z.object({ index: z.number().int().min(0).max(2) }), z.object({ skip: z.literal(true) })]);

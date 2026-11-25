@@ -4,6 +4,7 @@
  */
 import type { PlanStyle } from "../shotSpec";
 import type { LookPreset } from "../shortPrompt";
+import { action } from "./action";
 import { adBrand } from "./adBrand";
 import { adUgc } from "./adUgc";
 import { cinematic } from "./cinematic";
@@ -19,6 +20,7 @@ export const WORKFLOWS: Record<WorkflowId, WorkflowPreset> = {
   "ad-brand": adBrand,
   social,
   transition,
+  action,
 };
 
 export const isWorkflowId = (v: unknown): v is WorkflowId => typeof v === "string" && (WORKFLOW_IDS as readonly string[]).includes(v) && !!WORKFLOWS[v as WorkflowId];
@@ -46,7 +48,7 @@ export interface WorkflowSelection {
 /**
  * Which preset a session / plan / resolved spec belongs to. An explicit workflow wins; else the old fields map:
  * ad + the UGC look -> ad-ugc, any other ad -> ad-brand (adBlock(undefined) is the brand-film text), social -> social,
- * transition -> transition, everything else (none, default, calm_wide) -> cinematic.
+ * transition -> transition, action -> action, everything else (none, default, calm_wide) -> cinematic.
  */
 export function workflowFor(sel: WorkflowSelection | null | undefined): WorkflowId {
   if (sel?.workflow && isWorkflowId(sel.workflow)) return sel.workflow;
@@ -54,6 +56,7 @@ export function workflowFor(sel: WorkflowSelection | null | undefined): Workflow
     case "ad": return (sel.adLook ?? sel.look) === "ugc-phone" ? "ad-ugc" : "ad-brand";
     case "social": return "social";
     case "transition": return isWorkflowId("transition") ? "transition" : "cinematic";
+    case "action": return "action";
     default: return "cinematic";
   }
 }

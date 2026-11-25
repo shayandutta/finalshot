@@ -172,9 +172,12 @@ export function clipRetakeOn(env: Record<string, string | undefined>): boolean {
 export function bestOfTakes(env: Record<string, string | undefined>): 1 | 2 {
   return (env.BEST_OF ?? "").trim() === "2" ? 2 : 1;
 }
-/** Only the film's hero shot and the big-move shots (Part 8: whip pan, crash zoom, push-through ...) get two takes. */
+/**
+ * Only the film's hero shot, the big-move shots (crash zoom, dolly zoom, FPV, bullet time) and the whip pans get two
+ * takes (research item 8: whip_pan was excluded although this comment named it; it is not a "big" move for restraint).
+ */
 export function bestOfApplies(spec: { hero?: boolean; move?: CameraPreset; move2?: CameraPreset } | undefined): boolean {
-  return !!spec && (!!spec.hero || isBigMove(spec.move) || isBigMove(spec.move2));
+  return !!spec && (!!spec.hero || isBigMove(spec.move) || isBigMove(spec.move2) || spec.move === "whip_pan" || spec.move2 === "whip_pan");
 }
 /**
  * The shot videos that get a second take: the route's takes (BEST_OF set = it wins; else the shot's workflow preset,

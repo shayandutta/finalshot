@@ -69,12 +69,15 @@ export function screenwriterRequirement(input: { durationSec: number; shots: { m
 /** Part 1: the concept the user picked (conceptBrief), as constraints for both screenwriter steps. */
 const conceptBlock = (concept?: string) => (concept ? `\n\n<CONCEPT>\n${concept}\nBuild the story on this concept: show the world rule from the first scenes, use the device for the structure, put the anchor object in the opening and the ending, and land the payoff.\n</CONCEPT>` : "");
 
-export function developStoryPrompt(idea: string, requirement: string, concept?: string): string {
-  return `<IDEA>\n${idea}\n</IDEA>\n\n<USER_REQUIREMENT>\n${requirement}\n</USER_REQUIREMENT>${conceptBlock(concept)}`;
+/** Ads gap #1: the creative director's chosen creative (creativeBrief), for both screenwriter steps. */
+const creativeStoryBlock = (creative?: string) => (creative ? `\n\n<CREATIVE>\n${creative}\nTell exactly this ad: its beats in order, its dialogue lines word for word, ending on the payoff.\n</CREATIVE>` : "");
+
+export function developStoryPrompt(idea: string, requirement: string, concept?: string, creative?: string): string {
+  return `<IDEA>\n${idea}\n</IDEA>\n\n<USER_REQUIREMENT>\n${requirement}\n</USER_REQUIREMENT>${conceptBlock(concept)}${creativeStoryBlock(creative)}`;
 }
 
-export function writeScriptPrompt(story: string, requirement: string, concept?: string): string {
-  return `<STORY>\n${story}\n</STORY>\n\n<USER_REQUIREMENT>\n${requirement}\n</USER_REQUIREMENT>${conceptBlock(concept)}`;
+export function writeScriptPrompt(story: string, requirement: string, concept?: string, creative?: string): string {
+  return `<STORY>\n${story}\n</STORY>\n\n<USER_REQUIREMENT>\n${requirement}\n</USER_REQUIREMENT>${conceptBlock(concept)}${creativeStoryBlock(creative)}`;
 }
 
 /**

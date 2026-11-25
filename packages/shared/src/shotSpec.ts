@@ -1,4 +1,6 @@
 import { ACTION_BEATS, ContactPlanSchema } from "./action";
+import { blockingLines, COVERAGE_ROLES } from "./blocking";
+import { PlannedTextListSchema } from "./inPictureText";
 import { heldObjects, mergeStates, poseKey, wardrobeStatesIn } from "./shotStates";
 import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
@@ -32,7 +34,7 @@ export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan
   // batch 2 (Shayan 2026-11-23): action-movie tracking through a lively place: follow from behind, beside, or leading in front
   "track_behind", "track_beside", "track_front"] as const;
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
-export const PLAN_STYLES = ["default", "calm_wide", "social", "ad", "transition"] as const; // E3: "ad" (adMode.ts); WORKFLOWS_PLAN: "transition"
+export const PLAN_STYLES = ["default", "calm_wide", "social", "ad", "transition", "action"] as const; // E3: "ad" (adMode.ts); WORKFLOWS_PLAN: "transition"; action motion item 7: "action" (action.ts checkAction)
 export type PlanStyle = (typeof PLAN_STYLES)[number];
 /**
  * Batch 2 (A2, Shayan 2026-11-23): what the place's background people do in this shot: none (as planned), passes (they
@@ -281,6 +283,10 @@ export const ShotSpecSchema = z.object({
   // roughly when); the editor measures the real contact moment and cuts, ramps, effects and hit sound key off it
   beat: z.enum(ACTION_BEATS).optional(),
   contact: ContactPlanSchema.optional(),
+  // ads gaps #2/#3: what this shot is in its scene's coverage (master, medium, close, reaction, insert; blocking.ts)
+  coverage: z.enum(COVERAGE_ROLES).optional(),
+  // ads gap #8: readable writing the story needs in this frame (a sign, a label, a screen, a title), exact words
+  text: PlannedTextListSchema.optional(),
   // batch 2: what the place's background people do (none / passes / reacts to the main person); off unless planned
   crowd: z.enum(CROWD_MODES).optional(),
   // G (batch 2): what is behind the subject in this shot ("the bakery's striped awning and the tram stop"); consecutive
@@ -334,6 +340,8 @@ export const ResolvedSpecSchema = z.object({
   intensity: z.enum(INTENSITIES), // C7: compiled into the Wan and Veo prompts (INTENSITY_WORDS)
   beat: z.enum(ACTION_BEATS).optional(), // action motion: set only when planned (older specs keep their hashes)
   contact: ContactPlanSchema.optional(),
+  text: PlannedTextListSchema.optional(), // ads gap #8: the planned in-picture text (set only when planned)
+  blocking: z.array(z.string()).optional(), // ads gaps #2/#3: the scene's blocking restated for this shot (set only when planned)
   crowd: z.enum(["passes", "reacts"]).optional(), // batch 2: the background people pass / react (set only when planned)
   background: z.string().optional(), // G: what is behind the subject (set only when planned)
   surreal: z.array(SurrealSchema).optional(), // E: declared surreal elements (set only when planned)
@@ -582,7 +590,7 @@ export function splitStartAndChange(text: string): { start: string; later?: stri
 
 const TIME_OF_DAY = /\b(blue dusk|dawn|sunrise|morning|midday|noon|afternoon|golden hour|sunset|dusk|twilight|evening|night|midnight|blue hour)\b/i;
 
-type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era" | "adLook" | "costumes" | "dialogue">> & Pick<ShotList, "shots">;
+type PlanLike = Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "beats" | "era" | "adLook" | "costumes" | "dialogue" | "blocking">> & Pick<ShotList, "shots">;
 
 /**
  * WORKFLOWS_PLAN §4g-6 (Phase 6c): a costume per world. From its first shot on (in film order), the character wears the
@@ -761,6 +769,8 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     ...(s.pose ? { pose: pick("pose", undefined, s.pose, s.pose) } : {}),
     ...(s.beat ? { beat: s.beat } : {}),
     ...(s.contact ? { contact: s.contact } : {}),
+    ...(() => { const b = blockingLines(list, shot); return b.length ? { blocking: b } : {}; })(),
+    ...(s.text?.length ? { text: s.text } : {}),
     ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}),
     ...(s.speed !== undefined && s.speed !== 1 ? { speed: s.speed } : {}),
     ...(s.silence ? { silence: true } : {}),
