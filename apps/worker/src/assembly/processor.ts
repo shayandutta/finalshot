@@ -16,6 +16,7 @@ import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import type { PhotosensitivityRecord } from "./impactFx";
 import { appendPackshot, brandKitFor, c2paSign, joinBrandCard, kitEndLine, overlayLogo, reframe, variantAspects, type KitPrisma } from "./brand";
 import { conformFps } from "./format";
+import { planGraphicsStep } from "./motionPlan";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { ambienceKeyFor, type AmbienceKey } from "./ambience";
 import { audioEnabled, composeAndSnap, soundMix, type SoundPlan, type SoundRecord } from "./sound";
@@ -195,6 +196,8 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   // Before brand finishing, so the packshot card and the aspect versions are made at the film's own rate.
   const fps = filmFpsOf((await prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { messages: true } }))?.messages);
   if (fps !== 24) output = await conformFps(output, fps).catch((err: Error) => { log.warn({ fps, err: err.message.slice(0, 200) }, "fps conform failed: the film stays at 24 fps"); return output; });
+  // ads gap #9: plan.graphics (motion-graphics segments) into the cut; a plan without graphics -> the film untouched
+  output = await planGraphicsStep(deps, job, output, edit && "edl" in edit ? edit.edl : undefined, log);
   // E5 brand finishing (ads with a brand kit): real packshot, logo, aspect versions, C2PA; never fails the film
   output = await brandFinishing(deps, job, output, log);
   await completeJob(deps, job.id, { bytes: output, ext: "mp4", contentType: "video/mp4" });
