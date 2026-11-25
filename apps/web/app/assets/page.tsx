@@ -4,7 +4,7 @@ import { Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/shell/AppShell";
 import { BrandKitPanel } from "@/components/library/BrandKitPanel";
-import { api, type LibraryItemView, type LibraryKindView } from "@/lib/api";
+import { api, type FaceModelInfo, type LibraryItemView, type LibraryKindView } from "@/lib/api";
 
 const KINDS: { kind: LibraryKindView; title: string; one: string; hint: string }[] = [
   { kind: "actor", title: "Actors", one: "actor", hint: "Real people from your photos. Use them as @name in any film." },
@@ -96,7 +96,7 @@ function ActorPhotos({ item, onChanged }: { item: LibraryItemView; onChanged: ()
   };
   return (
     <div className="mt-2 border-t border-line pt-2">
-      <p className="text-[12px] text-smoke">{photos.length + 1} photo{photos.length ? "s" : ""} · 5 to 10 keep the face the same</p>
+      <p className="text-[12px] text-smoke">{photos.length + 1} photo{photos.length ? "s" : ""} · 5 to 10 keep the face the same · 10 to 20 for a face model</p>
       {photos.length > 0 && (
         <ul className="mt-1.5 flex flex-wrap gap-1.5">{photos.map((p) => (
           <li key={p.assetId} className="relative" title={`${ANGLE_LABEL[p.angle] ?? p.angle}, ${EXPRESSION_LABEL[p.expression] ?? p.expression}`}>
@@ -125,6 +125,52 @@ function ActorPhotos({ item, onChanged }: { item: LibraryItemView; onChanged: ()
   );
 }
 
+/**
+ * Trained face model (2026-11-26): 10-20 photos of the actor -> a model of their face that repaints it in every keyframe
+ * (checked against their photos). Paid (the price is shown and confirmed) and needs consent; refreshes while training.
+ */
+function FacePanel({ item }: { item: LibraryItemView }) {
+  const [info, setInfo] = useState<FaceModelInfo | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const photoCount = (item.photos?.length ?? 0) + 1;
+  const load = () => api.faceModel(item.id).then(setInfo, () => setInfo(null));
+  useEffect(() => { void load(); }, [item.id, photoCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  const training = info?.model?.status === "training";
+  useEffect(() => {
+    if (!training) return;
+    const t = setInterval(() => void load(), 20_000);
+    return () => clearInterval(t);
+  }, [training]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!info || !info.available) return null;
+  const m = info.model;
+  const enough = photoCount >= info.minPhotos;
+  const train = async () => {
+    if (!window.confirm(`Train a face model for ${item.name}? It costs $${info.priceUsd.toFixed(2)} and takes about 5 minutes.`)) return;
+    setBusy(true);
+    try { await api.trainFaceModel(item.id, { consent: true, confirmUsd: info.priceUsd }); await load(); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="mt-2 border-t border-line pt-2">
+      <p className="text-[12px] text-bone">Face model{m ? ` · ${m.status === "ready" ? "ready" : m.status === "training" ? "training (about 5 min)" : "failed"}` : ""}</p>
+      {m?.status === "failed" && m.error && <p className="mt-0.5 text-[12px] text-smoke">{m.error}</p>}
+      {m?.status === "ready" && <p className="mt-0.5 text-[12px] text-smoke">Used in every film with @{item.handle}: the face is checked against your photos.</p>}
+      {(!m || m.status !== "training") && (
+        <>
+          <p className="mt-0.5 text-[12px] text-smoke">{enough ? `${Math.min(photoCount, info.maxPhotos)} photos ready.` : `${photoCount} of ${info.minPhotos} photos.`} {info.guide}</p>
+          <label className="mt-1.5 flex items-start gap-1.5 text-[12px] text-smoke">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5" /> These are photos of me, or I have this person's consent
+          </label>
+          <button disabled={busy || !enough || !consent} onClick={() => void train()} className="mt-1.5 h-7 rounded-md bg-bone px-2.5 text-[12px] font-medium text-kohl disabled:opacity-50">
+            {busy ? "Starting…" : `${m?.status === "ready" ? "Retrain" : "Train"} face model · $${info.priceUsd.toFixed(2)}, ~5 min`}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function ItemCard({ item, onChanged }: { item: LibraryItemView; onChanged: () => void }) {
   const remove = async () => {
     if (!window.confirm(`Remove @${item.handle} from your library? Films already made keep it.`)) return;
@@ -141,6 +187,7 @@ function ItemCard({ item, onChanged }: { item: LibraryItemView; onChanged: () =>
         {item.labelText && <p className="mt-1 truncate text-[12px] text-smoke" title={item.labelText}>Label: “{item.labelText}”</p>}
         {item.kind === "actor" && <p className="mt-1 text-[12px] text-smoke">{item.consent ? "Consent confirmed" : "Consent needed"}</p>}
         {item.kind === "actor" && <ActorPhotos item={item} onChanged={onChanged} />}
+        {item.kind === "actor" && <FacePanel item={item} />}
       </div>
       <button aria-label={`Remove ${item.name}`} onClick={() => void remove()} className="absolute right-2 top-2 rounded-full bg-kohl/80 p-1.5 text-bone opacity-0 transition-opacity hover:bg-kohl group-hover:opacity-100 focus:opacity-100">
         <Trash2 size={14} aria-hidden />

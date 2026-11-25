@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { env } from "./env";
 import { createPrisma, createStorage, createTransfer, transferConfigured } from "@frameloop/db";
-import { createKaggleBudget, createNeuronBudget, falSpentUsd, KAGGLE_MODEL_ID, kaggleConfigFromEnv, ProviderRegistry, type KaggleVideoAdapter } from "@frameloop/providers";
+import { createKaggleBudget, createNeuronBudget, FalLoraFaceRefine, falSpentUsd, KAGGLE_MODEL_ID, kaggleConfigFromEnv, ProviderRegistry, type KaggleVideoAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { join } from "node:path";
-import { QUEUES } from "@frameloop/shared";
+import { faceModelOn, QUEUES } from "@frameloop/shared";
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { handleAssembly } from "./assembly/processor";
@@ -60,6 +60,8 @@ async function main() {
     transfer, // R2 for Kaggle (early start + clip-by-clip) and Cloudflare LTX image links
     gimage: geminiImageAdapterFromEnv(), // parity P1: KEYFRAME_ENGINE=gemini + Vertex -> Gemini 3 Pro Image (3.1 Flash on 429)
     veo: veoAdapterFromEnv(), // A1/Part 6: PREMIUM_VIDEO=all|hero (PREMIUM_HERO=1 = hero) + Vertex -> Veo 3.1 Fast
+    // trained face model (FACE_MODEL=1 + FAL_KEY): the LoRA face-refine pass, under the same FAL_MAX_USD cap
+    ...(faceModelOn(process.env) && env.FAL_KEY ? { faceRefine: new FalLoraFaceRefine({ key: env.FAL_KEY }, { capUsd: env.FAL_MAX_USD, spentUsd: () => falSpentUsd(ledgerPath()) }) } : {}),
   };
   await deps.prisma.$queryRaw`SELECT 1`;
   recordEventsWith(prisma);

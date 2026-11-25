@@ -108,6 +108,9 @@ export const api = {
   // WORKFLOWS_PLAN Phase 6c: an actor's extra reference photos (angle + expression)
   addActorPhoto: (id: string, b: { assetId: string; angle: string; expression: string; consent?: boolean }) => request<LibraryItemView>("POST", `/library/${id}/photos`, b),
   removeActorPhoto: (id: string, assetId: string) => request<LibraryItemView>("DELETE", `/library/${id}/photos/${assetId}`),
+  // trained face model per actor (2026-11-26): status + train (consent + the confirmed price)
+  faceModel: (id: string) => request<FaceModelInfo>("GET", `/library/${id}/face-model`),
+  trainFaceModel: (id: string, b: { consent: true; confirmUsd: number }) => request<{ model: FaceModelView }>("POST", `/library/${id}/face-model`, b),
   // gap #14: the user's brand kit (one per user); card = the colours the brand cards will use (contrast-checked)
   brandKit: () => request<BrandKitView>("GET", "/library/brand-kit"),
   saveBrandKit: (kit: BrandKitInput) => request<BrandKitView>("PUT", "/library/brand-kit", kit),
@@ -132,3 +135,6 @@ export interface LibraryItemView { photos?: { assetId: string; angle: string; ex
 /** Gap #14: the brand kit as the API returns it (kit null = none saved yet). */
 export type BrandKitInput = Omit<BrandKit, "font" | "tagline"> & Partial<Pick<BrandKit, "font" | "tagline">>;
 export interface BrandKitView { kit: BrandKit | null; card?: { bg: string; text: string; ratio: number; fromKit: boolean }; logoUrl?: string | null }
+
+export type FaceModelView = { id: string; status: "training" | "ready" | "failed" | string; triggerWord: string; photos: number; costUsd: number; error: string | null; createdAt: string; updatedAt: string } | null;
+export type FaceModelInfo = { model: FaceModelView; priceUsd: number; minPhotos: number; maxPhotos: number; guide: string; available: boolean };

@@ -1,8 +1,8 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
-import { KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, type KlingModel } from "@frameloop/providers";
-import { bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { faceRefineUsd, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, type KlingModel } from "@frameloop/providers";
+import { faceModelOn, faceRefineEstimateUsd, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
@@ -106,6 +106,29 @@ export function modalUsd(plan: ShotList, model: ModalVideoModel): number {
 
 /** `videoModelId`: the model the shot videos will use (defaultModel("shot_video", project pick)). */
 export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode: string, draftModel: string, videoModelId: string, env: Record<string, string | undefined> = process.env): Promise<PlanEstimate> {
+  const base = await planEstimateBase(db, plan, aspect, mode, draftModel, videoModelId, env);
+  // trained face model (FACE_MODEL=1): the face-refine passes + face-match judge calls on each linked person's keyframes
+  const face = mode === "mock" ? 0 : await faceModelUsd(db, plan, env);
+  return face > 0 ? { ...base, usd: round4(base.usd + face), free: false } : base;
+}
+
+/** Keyframes of shots with a person whose actor has a READY face model (FaceModel.mainAssetKey = the reference photo). */
+export async function faceModelShots(db: Pick<Db, "faceModel">, plan: Pick<ShotList, "references" | "shots">, env: Record<string, string | undefined> = process.env): Promise<number> {
+  if (!faceModelOn(env)) return 0;
+  const refs = plan.references.filter((r) => r.role === "character" && r.targetId);
+  if (!refs.length) return 0;
+  const ready = await db.faceModel.findMany({ where: { status: "ready", mainAssetKey: { in: refs.map((r) => r.assetKey) } }, select: { mainAssetKey: true } });
+  const targets = new Set(refs.filter((r) => ready.some((m) => m.mainAssetKey === r.assetKey)).map((r) => r.targetId!));
+  return plan.shots.filter((s) => s.characterIds.some((id) => targets.has(id))).length;
+}
+
+/** $ of the face-model passes: per linked keyframe, ~1.5 refines of a 2K Gemini frame + their judge calls (NOT MEASURED). */
+export async function faceModelUsd(db: Pick<Db, "faceModel">, plan: Pick<ShotList, "references" | "shots">, env: Record<string, string | undefined> = process.env): Promise<number> {
+  const shots = await faceModelShots(db, plan, env);
+  return round4(shots * faceRefineEstimateUsd(faceRefineUsd(2048, 1152)));
+}
+
+async function planEstimateBase(db: Db, plan: ShotList, aspect: string, mode: string, draftModel: string, videoModelId: string, env: Record<string, string | undefined>): Promise<PlanEstimate> {
   const live = plan.shots.length; // every shot is a video clip (ambient included)
   const family = mode === "mock" ? "other" : familyOf(videoModelId);
   const eta = await etaMinutes(db, family, live);
