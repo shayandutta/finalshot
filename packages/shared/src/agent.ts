@@ -2,6 +2,8 @@ import { z } from "zod";
 import { CREDIT_COSTS } from "./costs";
 import type { ShotList } from "./shotList";
 import type { ConceptOffer } from "./concept";
+import { getWorkflow, isWorkflowId, planStyleFor, workflowLook } from "./workflows/index";
+import { WORKFLOW_IDS, type WorkflowId } from "./workflows/types";
 
 /** Film aspect ratios -> generation size (images, video clips and the assembled film). */
 export const ASPECTS = {
@@ -36,7 +38,15 @@ export const DURATIONS = [15, 30, 60] as const;
  * Part 8 social format: the "social" style is a vertical film of at most 35 s (SOCIAL_MAX_SEC in shotSpec.ts). Code
  * sets the aspect and caps the length when a session is created with it. Pure.
  */
-export function withFormat<T extends { aspect: string; durationSec: number; style?: string }>(body: T): T {
+export function withFormat<T extends { aspect: string; durationSec: number; style?: string; workflow?: string; adLook?: string }>(input: T): T {
+  // WORKFLOWS_PLAN Phase 3: an explicit workflow sets the plan style, the look (the user's pick when the preset allows
+  // it, else its default), an aspect the preset offers and its length limit; the old style rules below still apply
+  let body = input;
+  if (body.workflow && isWorkflowId(body.workflow)) {
+    const p = getWorkflow(body.workflow);
+    const look = workflowLook({ workflow: body.workflow, adLook: body.adLook }) ?? p.looks[0];
+    body = { ...body, style: planStyleFor({ workflow: body.workflow, style: body.style }), ...(look ? { adLook: look } : {}), aspect: (p.aspects as string[]).includes(body.aspect) ? body.aspect : p.aspects[0]!, durationSec: Math.min(body.durationSec, p.maxSec) };
+  }
   if (body.style === "ad") return { ...body, durationSec: Math.min(body.durationSec, 60) }; // E3: the aspect is the brand's choice
   if (body.style !== "social") return body;
   return { ...body, aspect: "9:16", durationSec: Math.min(body.durationSec, 35) };
@@ -79,6 +89,7 @@ export interface ChatMessage {
   inputKind?: "script"; // the first message is a full script (ViMax Script2Video), not an idea
   referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" }; // A2.5
   planner?: "claude"; // this session plans on Claude (the planner A/B); default = the server's planner
+  workflow?: WorkflowId; // WORKFLOWS_PLAN Phase 3: the preset picked in the composer ("What are you making?")
   style?: "calm_wide" | "social" | "ad"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
   adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; // E3: the ad's look
   concepts?: true; // Part 1: the Creative Director stage runs first (3 concepts, the user picks one)
@@ -122,6 +133,8 @@ export const SessionCreateBody = z.object({
   style: z.enum(["default", "calm_wide", "social", "ad"]).optional(),
   // E3 Ad mode: the look (one of the presets Shayan's blind ratings backed)
   adLook: z.enum(["ugc-phone", "brand-overcast", "brand-teal-orange", "brand-practical-dusk"]).optional(),
+  // WORKFLOWS_PLAN Phase 3: what the user is making (the preset); old clients send only style + adLook
+  workflow: z.enum(WORKFLOW_IDS).optional(),
   // Part 1 Creative Director: 3 concepts first, the user picks one (the composer: on for Idea mode, an optional
   // layer for Script mode, off by default there); left out = off (API clients and golden runs plan straight away)
   concepts: z.boolean().optional(),
@@ -130,7 +143,7 @@ export const SessionCreateBody = z.object({
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true, planner: true, style: true, concepts: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, concepts: true }).partial({ fictional: true });
 
 /** Part 1: the user's pick on the concepts card (or a new set of 3, optionally steered by a note). */
 export const ConceptChooseBody = z.union([z.object({ index: z.number().int().min(0).max(2) }), z.object({ skip: z.literal(true) })]);

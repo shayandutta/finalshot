@@ -100,3 +100,5 @@ export function brandSteps(sel: WorkflowSelection | null | undefined): { packsho
   const s = { packshot: f.includes("packshot"), logo: f.includes("logo"), c2pa: f.includes("c2pa"), variants: f.includes("variants") };
   return { ...s, any: s.packshot || s.logo || s.c2pa || s.variants };
 }
+export * from "./suggest";
+export * from "./priceHint";

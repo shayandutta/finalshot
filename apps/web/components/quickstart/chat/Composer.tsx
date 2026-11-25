@@ -1,6 +1,6 @@
 "use client";
 import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Sparkles, Timer, X } from "lucide-react";
-import { DURATIONS, parseMentions, VIDEO_CHOICES } from "@frameloop/shared";
+import { DURATIONS, getWorkflow, listWorkflows, parseMentions, presetPriceHint, suggestWorkflow, VIDEO_CHOICES, type WorkflowId } from "@frameloop/shared";
 import type { LibraryItemView, RefVideoAnalysisView } from "@/lib/api";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -28,6 +28,41 @@ export type AdLookChoice = "ugc-phone" | "brand-overcast" | "brand-teal-orange" 
 
 export interface ComposerHandle { focus: () => void; fill: (text: string) => void }
 
+/** The ad looks with their picker names (E3; the preset says which of them it offers). */
+const AD_LOOK_OPTIONS: { value: AdLookChoice; label: string; title: string }[] = [
+  { value: "ugc-phone", label: "Phone (UGC)", title: "Real phone footage: handheld, natural light, real skin" },
+  { value: "brand-overcast", label: "Brand · soft daylight", title: "Cinematic, flat overcast daylight" },
+  { value: "brand-teal-orange", label: "Brand · teal & orange", title: "Cinematic blockbuster grade" },
+  { value: "brand-practical-dusk", label: "Brand · dusk", title: "Cinematic low-key dusk, practical lamps" },
+];
+
+/**
+ * WORKFLOWS_PLAN §5 / Phase 3: "What are you making?" One card per preset: its name, one line, and a rough price for
+ * the film length picked below (presetPriceHint: a hint, not a quote; the plan card shows the real estimate).
+ */
+function WorkflowPicker({ value, duration, onChange }: { value: WorkflowId; duration: number; onChange: (id: WorkflowId) => void }) {
+  const presets = listWorkflows();
+  return (
+    <div role="radiogroup" aria-label="What are you making?" className="mb-3">
+      <p className="mb-2 px-1 text-[13px] text-smoke">What are you making?</p>
+      <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {presets.map((p) => {
+          const on = p.id === value;
+          const sec = Math.min(duration, p.maxSec);
+          return (
+            <button key={p.id} type="button" role="radio" aria-checked={on} onClick={() => onChange(p.id)} title={p.blurb}
+              className={`w-[168px] shrink-0 rounded-[14px] border px-3 py-2.5 text-left transition-colors ${on ? "border-saffron/70 bg-ink-2" : "border-line bg-ink hover:border-line-strong hover:bg-ink-2"}`}>
+              <span className="block text-[14px] font-semibold leading-tight text-bone">{p.label}</span>
+              <span className="mt-1 line-clamp-2 block text-[12px] leading-snug text-smoke">{p.blurb}</span>
+              <span className="mt-1.5 block text-[12px] text-bone/70">~${presetPriceHint(p, sec).toFixed(1)} for {sec} s</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** A select that looks like a pill (native select underneath: keyboard + screen readers just work). */
 function Pill({ icon, label, value, options, disabled, onChange }: {
   icon: React.ReactNode; label: string; value: string; options: { value: string; label: string; title?: string }[]; disabled?: boolean; onChange: (v: string) => void;
@@ -52,11 +87,12 @@ export const Composer = forwardRef<ComposerHandle, {
   hero: boolean; disabled: boolean; aspect: string; duration: number; videoModel: string; lockSettings?: boolean;
   inputKind?: "idea" | "script"; onInputKind?: (k: "idea" | "script") => void;
   planStyle?: PlanStyleChoice; onPlanStyle?: (s: PlanStyleChoice) => void;
+  workflow?: WorkflowId; onWorkflow?: (w: WorkflowId) => void;
   adLook?: AdLookChoice; onAdLook?: (l: AdLookChoice) => void;
   concepts?: boolean; onConcepts?: (on: boolean) => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
   onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }) => Promise<void>;
-}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, adLook = "ugc-phone", onAdLook, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
+}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, workflow = "cinematic", onWorkflow, adLook = "ugc-phone", onAdLook, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
   const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
@@ -68,6 +104,11 @@ export const Composer = forwardRef<ComposerHandle, {
     return () => clearTimeout(t);
   }, [video]);
   const [sending, setSending] = useState(false);
+  // Phase 3: a preset suggested from the words (never switched silently: the user clicks); dismissed = not again for this preset
+  const [dismissed, setDismissed] = useState<WorkflowId | null>(null);
+  const suggestion = hero && onWorkflow ? suggestWorkflow(text, listWorkflows().map((p) => p.id)) : undefined;
+  const showSuggestion = suggestion && suggestion.id !== workflow && suggestion.id !== dismissed;
+  const preset = getWorkflow(workflow);
   const [menu, setMenu] = useState(false);
   // E1: @mentions from the user's library (loaded once; the list pops up while typing "@...")
   const [library, setLibrary] = useState<LibraryItemView[]>([]);
@@ -174,6 +215,15 @@ export const Composer = forwardRef<ComposerHandle, {
           </button>
         </div>
       )}
+      {hero && onWorkflow && <WorkflowPicker value={workflow} duration={duration} onChange={onWorkflow} />}
+      {showSuggestion && onWorkflow && (
+        <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-[12px] border border-line bg-ink-2 px-3 py-2 text-[13px] text-bone/85">
+          <Sparkles size={14} className="text-saffron" aria-hidden />
+          <span>Sounds like a <strong className="font-semibold">{getWorkflow(suggestion.id).label}</strong>: {suggestion.reason}.</span>
+          <button type="button" onClick={() => onWorkflow(suggestion.id)} className="ml-auto h-7 rounded-full bg-bone px-3 text-[12px] font-medium text-kohl hover:bg-white">Switch</button>
+          <button type="button" aria-label="Keep my choice" onClick={() => setDismissed(suggestion.id)} className="rounded-full p-1 text-smoke hover:text-bone"><X size={13} /></button>
+        </div>
+      )}
       <div
         onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
@@ -241,16 +291,18 @@ export const Composer = forwardRef<ComposerHandle, {
               <Pill icon={<FileText size={14} aria-hidden />} label="What you typed" value={inputKind} onChange={(v) => onInputKind(v as "idea" | "script")}
                 options={[{ value: "idea", label: "Idea", title: "We write the story and the script" }, { value: "script", label: "Script", title: "Your full script, scene by scene" }]} />
             )}
-            {hero && onPlanStyle && (
-              // Part B planner style: calm wide = fewer, longer, mostly wide locked-off shots and one close-up
-              // Part 8 social: vertical 9:16, at most 35 s, a hook in the first 2 s, text overlays
+            {hero && onPlanStyle && (!onWorkflow || (preset.planStyles?.length ?? 0) > 0) && (
+              // Part B pacing, now under the preset that offers it (the short film: Standard / Calm wide). Without the
+              // preset picker (old callers) the full old list stays.
               <Pill icon={<Crop size={14} aria-hidden />} label="Style" value={planStyle} onChange={(v) => onPlanStyle(v as PlanStyleChoice)}
-                options={[{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }, { value: "social", label: "Social", title: "Vertical 9:16, up to 35 s, a hook in the first 2 s, text on screen" }, { value: "ad", label: "Ad", title: "A brand ad: product in the first 3 s, ends on the packshot and your call to action. Mention your product with @" }]} />
+                options={onWorkflow
+                  ? [{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }]
+                  : [{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }, { value: "social", label: "Social", title: "Vertical 9:16, up to 35 s, a hook in the first 2 s, text on screen" }, { value: "ad", label: "Ad", title: "A brand ad: product in the first 3 s, ends on the packshot and your call to action. Mention your product with @" }]} />
             )}
-            {hero && planStyle === "ad" && onAdLook && (
-              // E3: the ad looks Shayan's blind ratings backed (M1b, 2026-11-24)
+            {hero && onAdLook && (onWorkflow ? preset.looks.length > 1 : planStyle === "ad") && (
+              // E3: the ad looks Shayan's blind ratings backed (M1b, 2026-11-24); the preset says which it offers
               <Pill icon={<Sparkles size={14} aria-hidden />} label="Ad look" value={adLook} onChange={(v) => onAdLook(v as AdLookChoice)}
-                options={[{ value: "ugc-phone", label: "Phone (UGC)", title: "Real phone footage: handheld, natural light, real skin" }, { value: "brand-overcast", label: "Brand · soft daylight", title: "Cinematic, flat overcast daylight" }, { value: "brand-teal-orange", label: "Brand · teal & orange", title: "Cinematic blockbuster grade" }, { value: "brand-practical-dusk", label: "Brand · dusk", title: "Cinematic low-key dusk, practical lamps" }]} />
+                options={AD_LOOK_OPTIONS.filter((o) => !onWorkflow || (preset.looks as string[]).includes(o.value))} />
             )}
             {hero && onConcepts && (
               // Part 1 Creative Director: 3 concepts first, you pick one (Idea: on by default; Script: an optional layer, off)
@@ -260,7 +312,7 @@ export const Composer = forwardRef<ComposerHandle, {
             <Pill icon={<Clapperboard size={14} aria-hidden />} label="Video model" value={videoModel} disabled={lockSettings} onChange={onVideoModel}
               options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />
             <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
-              options={["16:9", "9:16", "1:1", "4:3"].map((a) => ({ value: a, label: a }))} />
+              options={(hero && onWorkflow ? preset.aspects : ["16:9", "9:16", "1:1", "4:3"]).map((a) => ({ value: a, label: a }))} />
             <Pill icon={<Timer size={14} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
               options={(DURATIONS as readonly number[]).includes(duration) ? DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })) : [...DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })), { value: String(duration), label: `${duration}s` }]} />
             {hero ? (
