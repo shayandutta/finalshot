@@ -25,6 +25,8 @@ export interface RenderRoute {
   /** the Veo tier of the hero close-up */
   heroTier: HeroTier;
   bestOf: 1 | 2;
+  /** the Veo tier of a bridge clip (the preset's; fast unless it says otherwise) */
+  bridgeTier: HeroTier;
   /** who makes morph / world_swap bridges; undefined = none (the edit cuts, or uses an edit-side switch) */
   bridges: "veo" | "wan" | undefined;
   /** where each decision came from (for logs and the estimate's note) */
@@ -63,7 +65,7 @@ export function renderRoute(preset: WorkflowPreset, env: Env): RenderRoute {
   else if (r.bridges === "veo-flf") { bridges = available && pv !== "off" ? "veo" : undefined; bSrc = available && pv !== "off" ? "preset" : "unavailable"; }
   else if (r.bridges === "wan-flf") { bridges = "wan"; bSrc = "preset"; }
   else { bridges = undefined; bSrc = "preset"; }
-  return { veo, shotTier, heroTier, bestOf, bridges, source: { veo: veoSrc, heroTier: envTier ? "env" : "preset", bestOf: bo === "1" || bo === "2" ? "env" : "preset", bridges: bSrc } };
+  return { veo, shotTier, heroTier, bestOf, bridges, bridgeTier: r.bridgeTier ?? "fast", source: { veo: veoSrc, heroTier: envTier ? "env" : "preset", bestOf: bo === "1" || bo === "2" ? "env" : "preset", bridges: bSrc } };
 }
 
 /** The route for a session, plan or resolved spec (style + look are enough; see workflowFor). */

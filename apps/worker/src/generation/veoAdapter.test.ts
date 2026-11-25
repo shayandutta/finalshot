@@ -162,6 +162,18 @@ describe("portal film item 3: Veo first + last frame bridges", () => {
     expect(s.config).toMatchObject({ durationSeconds: 4, aspectRatio: "16:9" });
     expect(adapter.describeFirstLastFrame(flf).premiumBridge).toMatchObject({ firstAndLastFrame: true, durationSec: 4, estimateUsd: 0.32 });
   });
+  it("WORKFLOWS_PLAN §4c: a transition film's bridge sends Veo's negative prompt and runs on the full tier (the tier rides in the job id)", async () => {
+    const { adapter, sent } = fake([]);
+    const { providerJobId } = await adapter.submitFirstLastFrame({ ...flf, negativePrompt: "an extra person, a duplicate of the person", tier: "full" });
+    expect(providerJobId).toMatch(/^veo:4:full:flf:/);
+    expect(sent[0]!.config.negativePrompt).toBe("an extra person, a duplicate of the person");
+    expect(sent[0]!.model).toBe("veo-3.1-generate-001");
+    expect(adapter.describeFirstLastFrame({ ...flf, tier: "full", negativePrompt: "x" }).premiumBridge).toMatchObject({ tier: "full", negativePrompt: "x", estimateUsd: 0.8 });
+    // without them (every other film): exactly as before
+    const plain = fake([]);
+    await plain.adapter.submitFirstLastFrame(flf);
+    expect(plain.sent[0]!.config.negativePrompt).toBeUndefined();
+  });
   it("a plain clip never sends lastFrame", async () => {
     const { adapter, sent } = fake([]);
     await adapter.submit(input());

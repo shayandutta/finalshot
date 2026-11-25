@@ -16,6 +16,14 @@ export const SWITCH_STYLES = ["snap_flash", "whip_pan", "phone_portal", "blink",
 export type SwitchStyle = (typeof SWITCH_STYLES)[number];
 export const isSwitch = (t: string | undefined): t is SwitchStyle => !!t && (SWITCH_STYLES as readonly string[]).includes(t);
 
+/**
+ * The transition film's world_swap bridge (WORKFLOWS_PLAN §4c, from the footer-dust lesson 2026-11-24: Veo invented an
+ * extra person and figures sank and came back when start and end differ a lot): Veo's negative prompt, and a SHORT
+ * bridge on screen (the editor keeps at most this much of the 4 s Veo clip).
+ */
+export const TRANSITION_BRIDGE_NEGATIVE = "an extra person, a duplicate of the person, a second copy of anyone, people merging or melting, a person sinking into the ground, a face morphing into another face, warped hands, text, logos";
+export const TRANSITION_BRIDGE_MAX_SEC = 2;
+
 /** A world switch needs at least this much film around it (a 2-4 s bridge plus both worlds). */
 export const WORLD_SWAP_MIN_FILM_SEC = 10;
 const TRIGGER: Record<SwitchStyle, RegExp | null> = {
@@ -62,12 +70,13 @@ export function checkTransition(list: Plan, opts: { durations?: boolean } = {}):
     }
   }
   // the reveal is wide
-  const revealIdx = style === "world_swap" ? 1 : 0;
+  // an anchor-locked switch (world_swap, blink) keeps A's framing on B's first shot: the reveal is the one after it
+  const revealIdx = style === "world_swap" || style === "blink" ? 1 : 0;
   const reveal = B[revealIdx];
   if (reveal) {
     const size = resolveSpec(list, reveal).size;
-    if (!WIDE.has(size)) errors.push(`${P} world B is revealed wide: make ${reveal.id} a wide shot ("spec.size": "wide" or "extreme_wide", 24 mm) with the new world filling the frame around the hero${style === "world_swap" ? ` (the shot right after a world_swap keeps ${sw.id}'s framing, so the reveal is the one after it)` : ""}`);
-  } else if (style === "world_swap") errors.push(`${P} after a world_swap the next shot keeps ${sw.id}'s framing; add a wide reveal shot after ${B[0]!.id}`);
+    if (!WIDE.has(size)) errors.push(`${P} world B is revealed wide: make ${reveal.id} a wide shot ("spec.size": "wide" or "extreme_wide", 24 mm) with the new world filling the frame around the hero${revealIdx === 1 ? ` (the shot right after a ${style.replace("_", " ")} keeps ${sw.id}'s framing, so the reveal is the one after it)` : ""}`);
+  } else if (style === "world_swap" || style === "blink") errors.push(`${P} after a ${style.replace("_", " ")} the next shot keeps ${sw.id}'s framing; add a wide reveal shot after ${B[0]!.id}`);
   // the trigger
   const end = `${sw.spec?.actionEnd ?? ""} ${sw.endState ?? ""}`.trim();
   const words = `${sw.action} ${end} ${sw.spec?.actionStart ?? ""}`;

@@ -49,6 +49,10 @@ export interface ProviderAdapter {
 export interface FirstLastFrameInput extends GenInput {
   first: Buffer; // the frame the bridge starts on (A's last frame as cut)
   last: Buffer; // the frame it ends on (B's first frame: its keyframe)
+  /** what must not appear (Veo negativePrompt); the transition film's bridge sets it (WORKFLOWS_PLAN §4c) */
+  negativePrompt?: string;
+  /** the Veo tier of the bridge (the transition preset: full); default fast */
+  tier?: "fast" | "full" | "full1080";
 }
 
 /** A provider feature that exists in code but is not deployed (no paid call is ever made for it). */

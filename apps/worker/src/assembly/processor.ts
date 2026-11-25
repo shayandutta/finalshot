@@ -7,7 +7,7 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput, brandSteps } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
@@ -228,10 +228,10 @@ export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }
  * whether time passes before it (plan field, step 4: read if present) and whether the clip check flagged
  * drift. Any shot without a keyframe -> { skipped } and the plain stitch.
  */
-export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<{ shots: EditShot[]; structure: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays"> } | { skipped: string }> {
+export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<{ shots: EditShot[]; structure: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec"> } | { skipped: string }> {
   const { prisma, storage } = deps;
   const session = await prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
+  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand" | "style"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
   const out: EditShot[] = [];
   for (const [i, v] of ordered.entries()) {
     const kf = (await prisma.edge.findFirst({ where: { toNodeId: v.id, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
@@ -275,9 +275,11 @@ export function editFields(spec: ShotSpecInput | undefined): Pick<EditShot, "cut
 }
 
 /** Part 2: the plan's cold open (only a shot that is in the film, never shot 1) and end card. Pure. */
-export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand">> | null | undefined, ids: string[]): Pick<EdlOptions, "coldOpen" | "endCard" | "overlays"> {
+export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand" | "style">> | null | undefined, ids: string[]): Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec"> {
   const overlays = (plan?.overlays ?? []).filter((o) => ids.includes(o.shotId));
   return {
+    // WORKFLOWS_PLAN §4c: a transition film's world_swap without its bridge cuts with the snap flash
+    ...(plan?.style === "transition" ? { switchFallback: "flash" as const, bridgeMaxSec: TRANSITION_BRIDGE_MAX_SEC } : {}),
     ...(overlays.length ? { overlays } : {}),
     ...(plan?.coldOpen && ids.indexOf(plan.coldOpen.shotId) > 0 ? { coldOpen: { shotId: plan.coldOpen.shotId } } : {}),
     // E5: an ad with the real product photo ends on its packshot card (brand.ts), not the farsight end card

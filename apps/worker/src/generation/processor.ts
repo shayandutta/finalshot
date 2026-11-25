@@ -205,7 +205,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const first = await clipFrameAt(await deps.storage.get(fromVideo.outputKey!), "last");
     const last = await deps.storage.get(toKeyframe.outputKey!);
     try {
-      return await adapter.submitFirstLastFrame({ ...input, first, last });
+      // a transition film's bridge: Veo's negative prompt and tier ride on the node params (set by the API's syncBridges)
+      const bp = job.node.params as { bridgeNegative?: string; bridgeTier?: "fast" | "full" | "full1080" };
+      return await adapter.submitFirstLastFrame({ ...input, first, last, ...(bp.bridgeNegative ? { negativePrompt: bp.bridgeNegative } : {}), ...(bp.bridgeTier ? { tier: bp.bridgeTier } : {}) });
     } catch (err) {
       if (err instanceof NotDeployedError) throw new PermanentError(err.message); // never retried: nothing to pay for
       throw err;

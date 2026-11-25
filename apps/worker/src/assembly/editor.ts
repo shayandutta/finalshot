@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { isBridged } from "@frameloop/shared";
 import { FILM } from "./assemble";
-import { AUDIO_XFADE_SEC, buildEdl, entryFrames, FILM_FPS, OVERLAP_CUTS, type Edl, type EdlOptions, type ShotPlan, type WipeStyle } from "./edl";
+import { AUDIO_XFADE_SEC, buildEdl, entryFrames, FILM_FPS, OVERLAP_CUTS, SWITCH_CUT_FRAMES, SWITCH_CUTS, switchCutColour, type Edl, type EdlOptions, type ShotPlan, type WipeStyle } from "./edl";
 import { BRAND, brandFontFile, rasterizeWordmark } from "./endCard";
 import { overlayTop } from "@frameloop/shared";
 import { loadFont, rasterizeLine, type Font } from "./textRaster";
@@ -101,8 +101,13 @@ export async function cutFilm(clips: Buffer[], edl: Edl, opts: CutOptions = {}):
       const src = cameraSource(e.camera, W, H);
       const move = e.camera ? `${cameraFilter(e.camera, W, H, FILM_FPS)},setsar=1,format=yuv420p,setpts=PTS-STARTPTS,` : "";
       const label = e.overlay ? `v${i}o` : `v${i}`;
+      // WORKFLOWS_PLAN §4c: a switch cut (flash / dip) ramps out of this entry and into the next one
+      const fx = [
+        ...(SWITCH_CUTS.includes(e.cutIn) ? [`fade=t=in:st=0:d=${(SWITCH_CUT_FRAMES.in / FILM_FPS).toFixed(6)}:color=${switchCutColour(e.cutIn)}`] : []),
+        ...(next && SWITCH_CUTS.includes(next.cutIn) ? [`fade=t=out:st=${((F - SWITCH_CUT_FRAMES.out) / FILM_FPS).toFixed(6)}:d=${(SWITCH_CUT_FRAMES.out / FILM_FPS).toFixed(6)}:color=${switchCutColour(next.cutIn)}`] : []),
+      ].map((f) => `${f},`).join("");
       filters.push(
-        `[${v}:v]trim=start=${e.inSec.toFixed(4)}:end=${(e.outSec + 0.5).toFixed(4)},setpts=PTS-STARTPTS,${speed}deflicker=mode=pm:size=5,scale=${src.width}:${src.height}:force_original_aspect_ratio=increase,crop=${src.width}:${src.height},setsar=1,fps=${FILM_FPS},${look}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${F},setpts=PTS-STARTPTS,${move}settb=1/${FILM_FPS}[${label}]`,
+        `[${v}:v]trim=start=${e.inSec.toFixed(4)}:end=${(e.outSec + 0.5).toFixed(4)},setpts=PTS-STARTPTS,${speed}deflicker=mode=pm:size=5,scale=${src.width}:${src.height}:force_original_aspect_ratio=increase,crop=${src.width}:${src.height},setsar=1,fps=${FILM_FPS},${look}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${F},setpts=PTS-STARTPTS,${move}${fx}settb=1/${FILM_FPS}[${label}]`,
       );
       // Part 8 social: a text line over the entry (the end card's rasteriser, brand font, with a soft shadow)
       if (e.overlay) await overlayFilter({ dir, W, H, frames: F, text: e.overlay.text, from: label, label: `v${i}`, inputs, filters, next: () => n++, ...(opts.overlayText ? { report: opts.overlayText } : {}) });
@@ -282,7 +287,7 @@ async function probeDuration(clip: Buffer): Promise<number> {
  * colour, then cut (colour match toward the hero + one grade). $0: ffmpeg only, no model, no LLM.
  * Parts 2 + 3: the cold-open flash, the end card and morph bridges come in through `structure`.
  */
-export async function editFilm(shots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean; structure?: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays">;
+export async function editFilm(shots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean; structure?: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec">;
   /** Part 5: runs on the EDL before the cut (the music bed + beat snapping); gets each shot's planned length, clip length and planned cutSec */
   beforeCut?: (edl: Edl, limits: Map<string, { plannedSec: number; clipSec: number; cutSec?: number }>) => Promise<Edl> } = {}): Promise<{ film: Buffer; edl: Edl; cardTextSkipped?: string; overlaySkipped?: string[] }> {
   const measures = await Promise.all(shots.map((s) => measureClip(s.clip, s.keyframe, s.clipFlaggedDrift)));

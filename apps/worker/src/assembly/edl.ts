@@ -8,7 +8,15 @@ import { cameraTiming, seedOf, type EntryCamera } from "./camera";
  */
 
 /** How an entry starts. whip_pan / object_wipe (Part 3) overlap the two shots like a dissolve. */
-export type CutIn = "hard" | "fade_in" | "dissolve" | "whip_pan" | "object_wipe";
+export type CutIn = "hard" | "fade_in" | "dissolve" | "whip_pan" | "object_wipe" | "flash" | "dip";
+/**
+ * WORKFLOWS_PLAN §4c switch cuts (made in the edit, $0): "flash" = a snap's burst of white light on the cut, "dip" = a
+ * blink's dark frames. Both are hard cuts (no overlap): the outgoing shot ramps to the colour over its last frames and
+ * the incoming one ramps back from it, so the cut itself lands on the brightest / darkest frame.
+ */
+export const SWITCH_CUTS: readonly CutIn[] = ["flash", "dip"];
+export const SWITCH_CUT_FRAMES = { out: 2, in: 3 } as const;
+export const switchCutColour = (c: CutIn): "white" | "black" => (c === "flash" ? "white" : "black");
 export type WipeStyle = "page" | "curtain" | "shape";
 export type Transition = SharedTransition; // Part 3 + the portal film's world_swap (packages/shared TRANSITIONS)
 export interface EdlEntry {
@@ -229,8 +237,9 @@ export function transitionInto(shots: Pick<ShotPlan, "timePasses" | "transitionO
   if (i === 0) return { cut: "fade_in", frames: 0 };
   const out = shots[i - 1]!.transitionOut;
   // a world swap without its bridge cuts hard (on the beat): the anchor stays put, only the world jumps
-  const cut: CutIn = out === "whip_pan" ? "whip_pan" : out === "object_wipe" ? "object_wipe" : isAnchorLocked(out) ? "hard" : shots[i]!.timePasses ? "dissolve" : "hard";
-  return { cut, frames: cut === "hard" ? 0 : Math.round(OVERLAP_DEFAULT[cut]! * FILM_FPS) };
+  // WORKFLOWS_PLAN §4c: a snap = a white flash on the cut, a blink = a dark dip (phone_portal pushes in: a hard cut)
+  const cut: CutIn = out === "snap_flash" ? "flash" : out === "blink" ? "dip" : out === "whip_pan" ? "whip_pan" : out === "object_wipe" ? "object_wipe" : isAnchorLocked(out) ? "hard" : shots[i]!.timePasses ? "dissolve" : "hard";
+  return { cut, frames: OVERLAP_CUTS.includes(cut) ? Math.round(OVERLAP_DEFAULT[cut]! * FILM_FPS) : 0 };
 }
 
 /**
@@ -271,6 +280,11 @@ export interface EdlOptions {
   bridges?: Map<string, { clip: number; sec: number }>;
   /** Part 8 social format: text lines over shots (by plan id) */
   overlays?: { shotId: string; text: string }[];
+  /** WORKFLOWS_PLAN §4c: a transition film's world_swap whose bridge was not made (off, or failed its check) cuts with the
+   * snap flash instead of a bare hard cut (the edit-side fallback, $0) */
+  switchFallback?: "flash";
+  /** the longest a bridge stays on screen (a transition film keeps its switch short: TRANSITION_BRIDGE_MAX_SEC) */
+  bridgeMaxSec?: number;
 }
 
 /**
@@ -312,11 +326,13 @@ export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: P
     // a morph bridge sits between the shots: it starts on this shot's first frame, so the cut into it is hard
     const bridged = i > 0 && isBridged(shots[i - 1]!.transitionOut) && opts.bridges?.has(shots[i - 1]!.id);
     const first = entries.length === 0;
-    const cutIn: CutIn = first ? "fade_in" : i === 0 ? "hard" : bridged ? "hard" : into.cut;
+    // a transition film's world_swap without its bridge falls back to the snap flash (WORKFLOWS_PLAN §4c)
+    const fallback = i > 0 && !bridged && shots[i - 1]!.transitionOut === "world_swap" && opts.switchFallback === "flash";
+    const cutIn: CutIn = first ? "fade_in" : i === 0 ? "hard" : bridged ? "hard" : fallback ? "flash" : into.cut;
     const cutInSec = cutIn === "fade_in" ? FADE_IN_SEC : OVERLAP_CUTS.includes(cutIn) ? L.dissolveFrames[i]! / FILM_FPS : undefined;
-    const why = [w.reason, i === L.heroIndex ? "hero shot" : "", cutIn === "dissolve" ? "time passes: dissolve" : cutIn === "whip_pan" ? "whip pan" : cutIn === "object_wipe" ? `object wipe (${shots[i - 1]!.wipe ?? "page"})` : "",
+    const why = [w.reason, i === L.heroIndex ? "hero shot" : "", cutIn === "dissolve" ? "time passes: dissolve" : cutIn === "whip_pan" ? "whip pan" : cutIn === "object_wipe" ? `object wipe (${shots[i - 1]!.wipe ?? "page"})` : cutIn === "flash" ? (fallback ? "switch fallback: snap flash" : "snap flash") : cutIn === "dip" ? "blink dip" : "",
       s.cutSec !== undefined ? `planned cut ${s.cutSec} s` : "", speed ? `speed x${speed}` : "", s.silence ? "silence beat" : "",
-      i > 0 && isBridged(shots[i - 1]!.transitionOut) && !bridged ? `${shots[i - 1]!.transitionOut === "world_swap" ? "world swap" : "morph"} bridge not made (bridges off or failed): hard cut` : ""].filter(Boolean).join("; ");
+      i > 0 && isBridged(shots[i - 1]!.transitionOut) && !bridged ? `${shots[i - 1]!.transitionOut === "world_swap" ? "world swap" : "morph"} bridge not made (bridges off or failed): ${fallback ? "flash cut" : "hard cut"}` : ""].filter(Boolean).join("; ");
     // Part 8: the editor's camera move (one per shot), timed on the shot's on-screen length
     const post = s.camera?.find(isPostCamera);
     const camera = post ? cameraTiming(post, L.frames[i]! / FILM_FPS, post === "handheld" ? seedOf(s.id) : undefined) : undefined;
@@ -327,7 +343,7 @@ export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: P
     const bridge = isBridged(s.transitionOut) && shots[i + 1] ? opts.bridges?.get(s.id) : undefined;
     if (bridge) {
       // a world swap's bridge runs up to 4 s (the world transforms around the still anchor); a morph's up to 2 s
-      const max = bridgeMaxSec(s.transitionOut as "morph" | "world_swap");
+      const max = Math.min(bridgeMaxSec(s.transitionOut as "morph" | "world_swap"), opts.bridgeMaxSec ?? Infinity);
       entries.push({ shotId: `${s.id}>${shots[i + 1]!.id}`, clip: bridge.clip, kind: "bridge", inSec: 0, outSec: round(Math.min(max, bridge.sec), 4), cutIn: "hard", reason: `${s.transitionOut === "world_swap" ? "world swap" : "morph"} bridge ${s.id} -> ${shots[i + 1]!.id} (generated from the last frame to the next first frame)` });
       extraSec += Math.min(max, bridge.sec);
     }

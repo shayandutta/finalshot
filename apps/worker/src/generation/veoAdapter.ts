@@ -70,9 +70,11 @@ export class VeoAdapter implements ProviderAdapter {
   async submitFirstLastFrame(input: FirstLastFrameInput): Promise<{ providerJobId: string }> {
     const durationSec = veoDurationSec(input.durationSec);
     const aspect = veoAspect(input.width, input.height);
+    const tier = input.tier ?? "fast";
     try {
-      const name = await this.client.submit({ image: input.first, lastFrame: input.last, prompt: input.prompt, durationSec, aspectRatio: aspect.aspectRatio, seed: input.seed });
-      return { providerJobId: `veo:${durationSec}:flf:${name}` };
+      const name = await this.client.submit({ image: input.first, lastFrame: input.last, prompt: input.prompt, ...(input.negativePrompt ? { negativePrompt: input.negativePrompt } : {}), durationSec, aspectRatio: aspect.aspectRatio, seed: input.seed, ...(tier !== "fast" ? { tier } : {}) });
+      // the tier rides in the job id before the flf marker, so a poll after a restart charges the right price
+      return { providerJobId: tier !== "fast" ? `veo:${durationSec}:${tier}:flf:${name}` : `veo:${durationSec}:flf:${name}` };
     } catch (err) {
       throw providerError(err);
     }
@@ -81,8 +83,8 @@ export class VeoAdapter implements ProviderAdapter {
   /** What a bridge request sends (for the job record): first + last frame, the prompt, 4 s, its estimate. */
   describeFirstLastFrame(input: FirstLastFrameInput): Record<string, unknown> {
     const durationSec = veoDurationSec(input.durationSec);
-    const t = this.client.tierModel("fast");
-    return { premiumBridge: { provider: "vertex", veoModel: t.model, firstAndLastFrame: true, durationSec, aspectRatio: veoAspect(input.width, input.height).aspectRatio, resolution: t.resolution, veoPrompt: input.prompt, estimateUsd: this.client.estimateUsd(durationSec) } };
+    const t = this.client.tierModel(input.tier ?? "fast");
+    return { premiumBridge: { ...(input.negativePrompt ? { negativePrompt: input.negativePrompt } : {}), ...(input.tier && input.tier !== "fast" ? { tier: input.tier } : {}), provider: "vertex", veoModel: t.model, firstAndLastFrame: true, durationSec, aspectRatio: veoAspect(input.width, input.height).aspectRatio, resolution: t.resolution, veoPrompt: input.prompt, estimateUsd: this.client.estimateUsd(durationSec, input.tier ?? "fast") } };
   }
 
   async getStatus(providerJobId: string): Promise<ProviderStatus> {

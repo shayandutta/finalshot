@@ -62,7 +62,8 @@ export type Horizon = (typeof HORIZONS)[number];
 export const TRANSITIONS = ["cut", "match_cut", "push_through", "whip_pan", "object_wipe", "morph", "world_swap", "turn_reveal", "snap_flash", "blink", "phone_portal"] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 /** Portal film: the transitions whose next shot keeps this shot's anchor object + character exactly in place. */
-export const ANCHOR_LOCKED_TRANSITIONS: readonly Transition[] = ["world_swap", "turn_reveal"];
+// WORKFLOWS_PLAN Phase 5: a blink keeps the same eye close-up across the switch (B's keyframe edits A's: the same face)
+export const ANCHOR_LOCKED_TRANSITIONS: readonly Transition[] = ["world_swap", "turn_reveal", "blink"];
 /** Portal film turn reveal: where a person faces after turning around. */
 export const TURNED_FACING: Record<SpecFacing, SpecFacing> = { away: "three_quarter", toward: "away", three_quarter: "away", left: "right", right: "left" };
 /** Words that say a person turns around (a turn reveal's last action). */

@@ -39,6 +39,8 @@ export interface RenderDefaults {
   heroTier: HeroTier;
   /** first + last-frame bridges for morph / world_swap transitions */
   bridges: BridgeMode;
+  /** the Veo tier of a bridge clip (WORKFLOWS_PLAN §1a: the transition film's switch on full Veo); default fast */
+  bridgeTier?: HeroTier;
 }
 
 export interface WorkflowPreset {

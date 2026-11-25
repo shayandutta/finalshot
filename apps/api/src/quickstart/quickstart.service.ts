@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { anchorLockedPairs, bridgePrompt, morphBridges, renderRouteFor, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
+import { anchorLockedPairs, bridgePrompt, morphBridges, renderRouteFor, TRANSITION_BRIDGE_NEGATIVE, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -235,7 +235,10 @@ async function syncBridges(tx: Tx, projectId: string, list: ShotList, keyframes:
   for (const w of want) {
     const from = videos.get(w.from), to = keyframes.get(w.to);
     if (!from || !to) continue;
-    const params = { motionPrompt: bridgePrompt(list, w.from, w.to, w.kind), bridgePrompt: bridgePrompt(list, w.from, w.to, w.kind), bridge: { from: w.from, to: w.to, kind: w.kind }, durationSec: Math.max(1, Math.round(w.sec)) };
+    // WORKFLOWS_PLAN §4c: a transition film's world switch: Veo's negative prompt + the preset's bridge tier (only these
+    // plans get the new params, so every other film's bridge nodes keep their hashes)
+    const switchParams = list.style === "transition" ? { bridgeNegative: TRANSITION_BRIDGE_NEGATIVE, ...(() => { const t = renderRouteFor(list, process.env).bridgeTier; return t !== "fast" ? { bridgeTier: t } : {}; })() } : {};
+    const params = { motionPrompt: bridgePrompt(list, w.from, w.to, w.kind), bridgePrompt: bridgePrompt(list, w.from, w.to, w.kind), bridge: { from: w.from, to: w.to, kind: w.kind }, durationSec: Math.max(1, Math.round(w.sec)), ...switchParams };
     let node: { id: string; type: string } | undefined = existing.find((n) => n.planKey === keyOf(w));
     if (node) await setParams(tx, node as NodeRow, params);
     else node = await createNodeIn(tx, projectId, "shot_video", params, undefined, keyOf(w));

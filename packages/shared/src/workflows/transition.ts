@@ -19,7 +19,7 @@ export const transition: WorkflowPreset = {
   shotTypes: ["room_establishing", "talking_to_phone", "world_switch", "reveal_wide", "life_around", "detail_insert", "hero_close"],
   checks: ["transition"],
   frameChecks: ["identity", "anchorLock", "crowdSanity", "trafficSide", "signageText"],
-  render: { engine: "veo-fast", bestOf: 1, heroTier: "fast", bridges: "veo-flf" },
+  render: { engine: "veo-fast", bestOf: 1, heroTier: "fast", bridges: "veo-flf", bridgeTier: "full" },
   finishing: ["grade", "music", "sfx"],
   // §6 Phase 7: ~$6 for the 15 s film (plan, ~8 keyframes with redraws, a 4 s Veo bridge, ~6 Veo Fast clips, checks) + 30%
   costCapUsd: 7.8,

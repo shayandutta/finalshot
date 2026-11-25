@@ -129,12 +129,15 @@ export function geminiImagesUsd(plan: Pick<ShotList, "shots" | "characters" | "l
  * invoice) or counted as Wan FLF clips. Undefined when bridges are off.
  */
 export function bridgeEstimate(plan: ShotList, env: Record<string, string | undefined> = process.env): BridgeEstimate | undefined {
-  const engine = renderRouteFor(plan, env).bridges;
+  const route = renderRouteFor(plan, env);
+  const engine = route.bridges;
   const list = engine ? morphBridges(plan) : [];
   if (!list.length) return undefined;
   if (engine === "wan") return { veoUsd: 0, wanClips: list.length };
   const base = { model: env.VEO_MODEL || VEO_DEFAULT_MODEL, resolution: env.VEO_RESOLUTION === "1080p" ? "1080p" as const : "720p" as const };
-  const usdPerSec = veoCostUsd(base.model, 1, base.resolution, env.VEO_AUDIO === "1");
+  // the preset's bridge tier (the transition film's switch on full Veo), as the worker submits it
+  const t = heroTierModel(plan.style === "transition" ? route.bridgeTier : "fast", base);
+  const usdPerSec = veoCostUsd(t.model, 1, t.resolution, env.VEO_AUDIO === "1");
   return { veoUsd: list.reduce((a, b) => a + veoDurationSec(b.sec) * usdPerSec, 0), wanClips: 0 };
 }
 

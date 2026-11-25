@@ -114,6 +114,9 @@ export function sfxCues(edl: Edl, shots: readonly SfxPlanShot[] = []): SfxCue[] 
     const plan = shots.find((p) => p.id === e.shotId);
     const cut = s.cutAfter;
     if (plan?.spec?.transitionOut === "push_through" && cut !== undefined) whoosh(cut, 0.5, `push-through out of ${e.shotId}`);
+    // WORKFLOWS_PLAN §4e: the world switch = a whoosh on the cut (the crowd swell comes from world B's ambience)
+    const sw = plan?.spec?.transitionOut;
+    if ((sw === "snap_flash" || sw === "blink" || sw === "phone_portal" || sw === "world_swap") && cut !== undefined) whoosh(cut, 0.6, `world switch (${sw.replace("_", " ")}) out of ${e.shotId}`);
     if (plan && LANDING_WORDS.test(`${plan.spec?.action ?? ""} ${plan.action ?? ""}`)) hitAt("impact", cut ?? Math.max(0, s.end - 0.1), `the action lands / stops (${e.shotId})`);
   });
   for (const p of edl.peaks ?? []) hitAt("hit", p.filmSec, `music hit on the ${p.move.replace(/_/g, " ")} peak (${p.shotId})`);
