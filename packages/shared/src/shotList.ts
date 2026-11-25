@@ -7,6 +7,7 @@ import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
 import { ConceptSchema } from "./concept";
 import { CreativeSchema } from "./creative";
 import { BlockingSchema, checkBlocking } from "./blocking";
+import { checkPlannedText } from "./inPictureText";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 import { checksFor } from "./workflows/index";
@@ -380,6 +381,8 @@ export function checkShotList(list: ShotList, opts: { story?: boolean; durations
   if (checks.includes("action")) errors.push(...checkAction(list));
   // ads gaps #2/#3: the scene blocking maps and coverage roles (a no-op for plans without them)
   errors.push(...checkBlocking(list));
+  // ads gap #8: planned in-picture text (short must-read lines, a set's signs the same in every angle)
+  errors.push(...checkPlannedText(list));
   return errors;
 }
 

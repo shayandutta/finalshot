@@ -46,3 +46,4 @@ export * from "./inputs";
 export * from "./action";
 export * from "./creative";
 export * from "./blocking";
+export * from "./inPictureText";

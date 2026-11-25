@@ -1,6 +1,7 @@
 import { filterTriggers, realisticPrompt } from "./realism";
 import { characterDetailLine, LOOK_PRESETS, type LookPreset } from "./shortPrompt";
 import { eraLine, extrasLine, extrasMotion, lifeLine, lifeMotion, surrealLine, surrealMotion } from "./world";
+import { plannedTextLines, plannedTextMotion } from "./inPictureText";
 import { actionPoseLine, fastActionShot, fastMoveWords, impactLine, REAL_TIME_PACE, stripSlowWords } from "./action";
 import { cameraSplit, INTENSITY_WORDS, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, VEO_MOVE, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
 
@@ -224,6 +225,8 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     ...(gaze ? [gaze] : []),
     // an object whose start state differs from its reference is described in words, in that state (its image is not sent)
     ...spec.subjects.map((s) => { const o = states.get(s.id); return o ? `In the frame: ${s.name}, ${o.start} at this instant: ${trim(inState(s.description, s.name, { start: o.start, reference: o.reference ?? "" }))}` : `In the frame: ${s.name}: ${trim(s.description)}`; }),
+    // ads gap #8: the planned writing, word for word
+    ...plannedTextLines(spec.text),
     ...(spec.hero ? [heroLine(spec)] : []),
     // action style: an attack / impact frame is committed physical action (the hidden-camera acting rule is relaxed there)
     ...(actionPoseLine(spec) ? [actionPoseLine(spec)!] : []),
@@ -232,7 +235,7 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     ...spec.anchors.map((a) => `Continuity: ${trim(a)}, exactly as in every other shot`),
     ...(spec.negatives.includes("people") && !spec.people ? ["The place is empty: only the place itself is in the frame"] : []),
     // klein has no negative prompt: "Must not appear" becomes one positive constraint sentence
-    ...(spec.negatives.length ? [`The frame contains no ${listOr(spec.negatives.map((n) => n.trim().replace(/^(a|an|the|any)\s+/i, "")))}`] : []),
+    ...(negativesFor(spec).length ? [`The frame contains no ${listOr(negativesFor(spec).map((n) => n.trim().replace(/^(a|an|the|any)\s+/i, "")))}`] : []),
   ].map(trim).filter(Boolean).join(". ");
   const p = spec.place;
   const light = [
@@ -295,16 +298,17 @@ export function compileGeminiKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtra
     ...(gaze ? [gaze] : []),
     ...(actionPoseLine(spec) ? [actionPoseLine(spec)!] : []),
     ...spec.subjects.map((s) => { const o = states.get(s.id); return o ? `${s.name}, ${o.start} at this instant: ${trim(inState(s.description, s.name, { start: o.start, reference: o.reference ?? "" }))}` : `${s.name}: ${trim(s.description)}`; }),
+    ...plannedTextLines(spec.text),
     ...(spec.era ? [eraLine(spec.era)] : []),
     ...(p ? [near ? `Background, out of focus: ${p.name}, ${firstSentence(p.description)}` : `The place: ${p.name}, ${trim(p.description)}${placeLifeText(p)}${spec.setDressing ? `. ${trim(spec.setDressing)}` : ""}`] : []),
     ...(spec.light ? [`Light: ${trim(spec.light)}${spec.time && !spec.light.toLowerCase().includes(spec.time) ? `, ${spec.time}` : ""}`] : spec.time ? [`Time of day: ${spec.time}`] : []),
     ...(spec.lightChange ? [`By now: ${trim(spec.lightChange)}`] : []),
     ...(spec.negatives.includes("people") && !spec.people ? ["Nobody else is in the frame"] : []),
-    ...(spec.negatives.length ? [`No ${listOr(spec.negatives.map((n) => n.trim().replace(/^(a|an|the|any)\s+/i, "")))} in the frame`] : []),
+    ...(negativesFor(spec).length ? [`No ${listOr(negativesFor(spec).map((n) => n.trim().replace(/^(a|an|the|any)\s+/i, "")))} in the frame`] : []),
     ...(spec.people > 0 ? [characterDetailLine(spec.size, spec.facing)] : []),
     ...(x.memory ?? []),
     LOOK_PRESETS[spec.look ?? lookFor(spec)], // E3: an ad uses its chosen look
-    "No text, captions or watermarks",
+    spec.text?.length ? "No other text, captions or watermarks" : "No text, captions or watermarks",
   ];
   return lines.map(trim).filter(Boolean).join(". ") + ".";
 }
@@ -361,6 +365,7 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
     ...(gaze ? [gaze] : []),
     ...spec.wardrobe.map((w) => `${w.name} wears exactly: ${trim(w.outfit)}${w.state ? `; ${trim(w.state)} throughout` : ""}`),
     ...(spec.held ?? []).map((o) => `The ${o} stays in the hand that holds it`),
+    ...(plannedTextMotion(spec.text) ? [plannedTextMotion(spec.text)!] : []),
     ...spec.anchors.map((a) => `Continuity: ${trim(a)}`),
     ...(spec.light ? [`Light, the same throughout the shot: ${trim(spec.light)}`] : []),
     ...(spec.lightChange ? [`The light changes only gently and naturally: ${trim(spec.lightChange)}`] : []),
@@ -374,9 +379,15 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
   return filterTriggers(fastWords(fast, parts.map(trim).filter(Boolean).map((t) => `${t}.`), spec.moveText));
 }
 
+const TEXT_NEGATIVE = /\b(?:text|signs?|lettering|letters|writing|words|captions?)\b/i;
+/** The spec's negatives; with planned in-picture text (gap #8), a "no text / signs" negative would fight it and is dropped. */
+function negativesFor(spec: ResolvedSpec): string[] {
+  return spec.text?.length ? spec.negatives.filter((n) => !TEXT_NEGATIVE.test(n)) : spec.negatives;
+}
+
 /** What must not appear (the spec's negatives + the lens look rule), for providers that take one and for inspection. */
 export function compileNegative(spec: ResolvedSpec): string {
-  return [...spec.negatives, ...(spec.people && !spec.cameraLook ? ["eye contact with the camera"] : [])].join(", ");
+  return [...negativesFor(spec), ...(spec.people && !spec.cameraLook ? ["eye contact with the camera"] : [])].join(", ");
 }
 
 /**
@@ -407,12 +418,13 @@ export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}
     ...(spec.surreal ?? []).map(surrealMotion),
     ...(spec.place?.extras?.length ? [extrasMotion(spec.place.extras)] : []),
     ...(spec.era ? [eraLine(spec.era)] : []),
+    ...(plannedTextMotion(spec.text) ? [plannedTextMotion(spec.text)!] : []),
     ...(spec.light ? [`Light: ${trim(spec.light)}`] : []),
     ...(spec.lightChange ? [`The light changes only gently: ${trim(spec.lightChange)}`] : []),
     ...(spec.mood ? [`Mood: ${trim(spec.mood)}`] : []),
     lensLine(spec.lensMm),
     ...(fast ? [REAL_TIME_PACE] : []),
-    `${INTENSITY_WORDS[fast ? "fast" : spec.intensity ?? "calm"]}. No text, no subtitles, no cuts`,
+    `${INTENSITY_WORDS[fast ? "fast" : spec.intensity ?? "calm"]}. ${spec.text?.length ? "No subtitles or captions, no cuts" : "No text, no subtitles, no cuts"}`,
   ];
   return filterTriggers(fastWords(fast, parts.map(trim).filter(Boolean).map((t) => `${t}.`), spec.moveText));
 }
