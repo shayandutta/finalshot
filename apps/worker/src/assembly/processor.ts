@@ -7,7 +7,7 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, filmFpsOf, filmSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf, contactOf, sessionUserText, titleCardFor } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, filmFpsOf, filmSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf, contactOf, sessionUserText, titleCardFor, endsOnLogoSting } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
@@ -248,7 +248,7 @@ export interface BrandRecord { packshot?: boolean; logo?: boolean; kit?: string;
 
 async function brandFinishing(deps: Deps, job: { id: string; projectId: string; nodeId: string; request: unknown }, film: Buffer, log: Deps["logger"]): Promise<Buffer> {
   const session = await deps.prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as Pick<ShotList, "style" | "adLook" | "workflow" | "brand" | "shots" | "endCard"> | null;
+  const plan = (session?.plan ?? null) as Pick<ShotList, "style" | "adLook" | "workflow" | "brand" | "shots" | "endCard" | "graphics"> | null;
   // WORKFLOWS_PLAN Phase 2: the plan's preset lists its finishing steps (today: the two ad presets list all four)
   const steps = brandSteps(plan);
   if (!plan || !steps.any) return film;
@@ -381,11 +381,12 @@ export function editFields(spec: ShotSpecInput | undefined, action?: string): Pi
 
 /** Part 2: the plan's cold open (only a shot that is in the film, never shot 1) and end card. Pure. */
 /** Gap #14: the film ends on the brand kit's card: an ad preset (packshot step), no product photo, and a kit. Pure. */
-export function kitEndCardOn(plan: (Partial<Pick<ShotList, "brand" | "style" | "adLook" | "workflow">>) | null | undefined, hasKit: boolean): boolean {
-  return !!plan && hasKit && brandSteps(plan as Parameters<typeof brandSteps>[0]).packshot && !plan.brand?.productKey;
+/** The kit's end card: ads without a product photo, with a kit, unless the plan ends on a logo sting (gap #9: it replaces it). */
+export function kitEndCardOn(plan: (Partial<Pick<ShotList, "brand" | "style" | "adLook" | "workflow" | "graphics">>) | null | undefined, hasKit: boolean): boolean {
+  return !!plan && hasKit && brandSteps(plan as Parameters<typeof brandSteps>[0]).packshot && !plan.brand?.productKey && !endsOnLogoSting(plan);
 }
 
-export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand" | "style">> | null | undefined, ids: string[], opts: { brandEndCard?: boolean } = {}): Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec"> {
+export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand" | "style" | "graphics">> | null | undefined, ids: string[], opts: { brandEndCard?: boolean } = {}): Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec"> {
   const overlays = (plan?.overlays ?? []).filter((o) => ids.includes(o.shotId));
   return {
     // WORKFLOWS_PLAN §4c: a transition film's world_swap without its bridge cuts with the snap flash
@@ -393,7 +394,8 @@ export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" 
     ...(overlays.length ? { overlays } : {}),
     ...(plan?.coldOpen && ids.indexOf(plan.coldOpen.shotId) > 0 ? { coldOpen: { shotId: plan.coldOpen.shotId } } : {}),
     // E5: an ad with the real product photo ends on its packshot card (brand.ts), not the farsight end card
-    ...(plan?.endCard && !plan.brand?.productKey && !opts.brandEndCard ? { endCard: { ...(plan.endCard.text ? { text: plan.endCard.text } : {}) } } : {}),
+    // gap #9: a plan that ends on a logo sting has no other end card
+    ...(plan?.endCard && !plan.brand?.productKey && !opts.brandEndCard && !endsOnLogoSting(plan) ? { endCard: { ...(plan.endCard.text ? { text: plan.endCard.text } : {}) } } : {}),
   };
 }
 

@@ -12,7 +12,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
 import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
-import { stylePlannerBlock, checkInputs, creativeBrief, creativeOn, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
+import { stylePlannerBlock, checkInputs, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
 import { defaultModel } from "../graph/defaults";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
@@ -28,6 +28,7 @@ import { PrismaService } from "../prisma.service";
 import { StorageService } from "../storage.service";
 import { QuickstartService } from "./quickstart.service";
 import { isResourceOutage, OUTAGE_NOTE, OUTAGE_TEXT } from "./outage";
+import { kitFromRow } from "../library/brandKit.controller";
 
 const now = () => new Date().toISOString();
 const msgId = () => randomUUID().slice(0, 12);
@@ -341,6 +342,14 @@ export class QuickstartChatService implements OnModuleDestroy {
 
   // ---------- planning ----------
 
+  /** Gap #9: the project owner's brand kit, or null (no kit, a bad row, the table missing: never fails planning). */
+  private async brandKitOf(projectId: string) {
+    try {
+      const owner = await this.prisma.db.project.findUnique({ where: { id: projectId }, select: { userId: true } });
+      return owner ? kitFromRow(await this.prisma.db.brandKit.findUnique({ where: { userId: owner.userId } })) : null;
+    } catch { return null; }
+  }
+
   /** G (batch 2): notes on the places of the owner's last ~10 films (name + key specifics), newest first. */
   private async recentPlaces(projectId: string): Promise<string[]> {
     try {
@@ -527,6 +536,12 @@ export class QuickstartChatService implements OnModuleDestroy {
       // §4h (Phase 6d): the voice track from the user's recording (M4); per-shot recordings set every shot's length (M3)
       if (inputs?.audio?.mode === "continuous" && !timed.voiceTrack) timed = { ...timed, voiceTrack: { assetId: inputs.audio.assetId, source: "audio" as const, offsetSec: 0 } };
       if (perShot && perShot.length === timed.shots.length) { const order = [...timed.shots].sort((a, b) => a.order - b.order).map((s) => s.id); timed = { ...timed, shots: timed.shots.map((s) => ({ ...s, durationSec: perShot[order.indexOf(s.id)]!.durationSec })) }; }
+      // ads gap #9: brand films (ad-brand, or a visual-metaphor creative) whose user text names features get their motion
+      // graphics from code (headline after the hook, a feature card, a logo sting with a brand kit); other films: none
+      if (workflow === "ad-brand" || timed.creative?.formula === "visual_metaphor") {
+        const graphics = graphicsFor({ ...timed, workflow: workflow ?? null }, timed.creative, await this.brandKitOf(projectId), [sessionUserText(messages), text].join("\n"));
+        if (graphics.length) timed = { ...timed, graphics };
+      }
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
       await step("check", async () => {

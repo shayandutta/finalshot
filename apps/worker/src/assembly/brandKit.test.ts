@@ -58,6 +58,10 @@ describe("gap #14: pure parts", () => {
     expect(kitEndCardOn(null, true)).toBe(false);
     expect(structureOf({ endCard: { text: "Try it" } }, ["s1"], { brandEndCard: true }).endCard).toBeUndefined();
     expect(structureOf({ endCard: { text: "Try it" } }, ["s1"]).endCard).toEqual({ text: "Try it" }); // unchanged default
+    // gap #9: a plan ending on a logo sting has neither the kit's end card nor the editor's
+    const sting = [{ atEnd: true, scene: { kind: "logo_sting" as const, name: "Northfield", sec: 2.5 }, transition: "dissolve" as const }];
+    expect(kitEndCardOn({ ...ad, graphics: sting }, true)).toBe(false);
+    expect(structureOf({ endCard: { text: "Try it" }, graphics: sting }, ["s1"]).endCard).toBeUndefined();
   });
   it("brandKitFor: the kit + its logo key; no kit, a bad row or a missing table -> null (never throws)", async () => {
     const fake = (over: Partial<Record<keyof KitPrisma, unknown>> = {}): KitPrisma => ({

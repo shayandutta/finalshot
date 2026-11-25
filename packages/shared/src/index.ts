@@ -51,3 +51,4 @@ export * from "./blocking";
 export * from "./inPictureText";
 export * from "./titleCard";
 export * from "./motionGraphics";
+export * from "./brandGraphics";
