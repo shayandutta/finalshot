@@ -76,9 +76,10 @@ export class KlingAdapter implements ProviderAdapter {
     return { state: "succeeded", outputUrl: parsed.data.video.url };
   }
 
-  /** Kling bills the requested duration, not the clip's pixels. */
-  actualUsd(providerJobId: string, clip: { seconds: number }): number {
+  /** Kling bills the REQUESTED duration (the shot's durationSec, as sent), not the returned clip's length. */
+  actualUsd(providerJobId: string, clip: { seconds: number }, params: Record<string, unknown> = {}): number {
     const model = parseFalJobId(providerJobId).model as KlingModel;
-    return klingUsd(model, klingSeconds(model, clip.seconds), this.audio);
+    const asked = typeof params.durationSec === "number" ? params.durationSec : clip.seconds;
+    return klingUsd(model, klingSeconds(model, asked), this.audio);
   }
 }

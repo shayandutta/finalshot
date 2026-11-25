@@ -71,6 +71,8 @@ export class QuickstartChatService implements OnModuleDestroy {
     if (body.inputs) { const q = checkInputs(body.inputs); if (q.length) throw new UnprocessableEntityException(q[0]); }
     // a real video that opens the transition film = the world-A room clip (its audio is the voice track)
     if (body.inputs?.video && body.inputs.video.use !== "reference" && workflowPresetFor(body).id === "transition" && !body.referenceVideo) body.referenceVideo = { assetId: body.inputs.video.assetId, role: "world_a" };
+    // a fal model picked without FAL_KEY: say so now (instead of the film quietly using the default model)
+    if (body.videoModel?.startsWith("fal:") && !env.FAL_KEY) throw new UnprocessableEntityException("this video model runs on fal: add FAL_KEY to .env and restart, or pick another model");
     if (body.planner === "claude" && !this.llm.claude) throw new UnprocessableEntityException("planner \"claude\" needs ANTHROPIC_API_KEY on the server (see the .env line in the report)");
     if (body.referenceVideo) {
       const v = await this.prisma.db.userAsset.findFirst({ where: { id: body.referenceVideo.assetId, userId, kind: "video" } });

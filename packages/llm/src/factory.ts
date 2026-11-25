@@ -104,6 +104,8 @@ export function claudeCaps(cfg: Pick<LlmConfig, "CLAUDE_MAX_USD" | "JUDGE_CLAUDE
 
 /** The repo's spend ledger (out/spend/ledger.jsonl at the repo root, next to pnpm-workspace.yaml). */
 export function ledgerPath(dir = process.cwd()): string {
+  // tests point this at a temp file so they never write to (or count against) the real ledger
+  if (process.env.SPEND_LEDGER_FILE) return process.env.SPEND_LEDGER_FILE;
   if (existsSync(join(dir, "pnpm-workspace.yaml"))) return join(dir, "out", "spend", "ledger.jsonl");
   const parent = dirname(dir);
   if (parent === dir) throw new Error("repo root (pnpm-workspace.yaml) not found for the spend ledger");
