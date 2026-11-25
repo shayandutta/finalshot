@@ -21,7 +21,7 @@ import { outputKey, projectHashes, transferKeys } from "@frameloop/db";
 import { env } from "../env";
 import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
-import { premiumVideoRoute, veoScopeForJob, veoFallsBack } from "./veoAdapter";
+import { premiumVideoRoute, veoFallbackRecord, veoScopeForJob, veoFallsBack } from "./veoAdapter";
 import { realFrame, realSegment } from "../media/realFootage";
 import { needsPhoto } from "./identityGate";
 import { geminiImageRoute } from "./geminiImageAdapter";
@@ -190,13 +190,16 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     return fetchFinished(id);
   };
   /** Veo failed (not a pause, quota wait, network drop or cancel): the shot goes to Wan ONCE, and the job says why. */
+  // item 0 (ACTION_MOTION_PLAN): a Veo model that is not found / retired / closed (free probe or the submit's 404) lands
+  // here too, with `unavailable: true` on the record: the shot is made on Wan, never a failed film
   const fallBackToWan = async (err: unknown) => {
-    const reason = String((err as Error)?.message ?? err).slice(0, 300);
-    veoFallback = { reason, at: new Date().toISOString() };
+    const rec = veoFallbackRecord(err);
+    const reason = rec.reason;
+    veoFallback = rec;
     adapter = wanAdapter;
-    log.warn({ reason, wan: job.node.modelId }, "Veo failed on this clip: falling back to Wan once");
+    log.warn({ reason, wan: job.node.modelId, unavailable: !!rec.unavailable }, rec.unavailable ? "Veo model unavailable: making this clip on Wan" : "Veo failed on this clip: falling back to Wan once");
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: null } });
-    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Veo clip failed (${reason.slice(0, 120)}) · making it on Wan instead` });
+    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${rec.unavailable ? "Veo model unavailable" : "Veo clip failed"} (${reason.slice(0, 120)}) · making it on Wan instead` });
   };
   const onVeo = () => !!deps.veo && adapter === deps.veo;
   const generate = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {

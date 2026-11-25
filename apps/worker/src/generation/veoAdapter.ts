@@ -113,9 +113,23 @@ function providerError(err: unknown): unknown {
   if (!(err instanceof VeoError)) return err;
   if (err.kind === "network") return new NetworkDownError(err.message, err.code);
   if (err.kind === "transient") return new VeoTransientError(err.message);
+  if (err.kind === "unavailable") return new VeoUnavailableError(err.message);
   return new PermanentError(err.message);
 }
 export class VeoTransientError extends TransientError {}
+/** Item 0: the Veo model is not found / retired / closed to this project (probe or submit). Falls back to Wan once. */
+export class VeoUnavailableError extends PermanentError {
+  constructor(message: string) {
+    super(message);
+    this.name = "VeoUnavailableError";
+  }
+}
+
+/** Item 0: what the job record says about a Veo -> Wan fallback (request.veoFallback). `unavailable` = the model is gone. */
+export function veoFallbackRecord(err: unknown, at = new Date()): { reason: string; at: string; unavailable?: true } {
+  const reason = String((err as Error)?.message ?? err).slice(0, 300);
+  return { reason, at: at.toISOString(), ...(err instanceof VeoUnavailableError || (err as Error)?.name === "VeoUnavailableError" ? { unavailable: true as const } : {}) };
+}
 
 /**
  * The worker's Veo adapter on the Vertex backend, unless PREMIUM_VIDEO=off (the kill-switch). WORKFLOWS_PLAN Phase 2:

@@ -77,6 +77,8 @@ export interface VeoOperation { name?: string; done?: boolean; error?: Record<st
 export interface VeoApi {
   generateVideos(params: { model: string; prompt: string; image: { imageBytes: string; mimeType: string }; config: Record<string, unknown> }): Promise<VeoOperation>;
   getVideosOperation(name: string): Promise<VeoOperation>;
+  /** Item 0 (ACTION_MOTION_PLAN): the model's metadata (models.get). A free read, never a generation. Optional: older fakes still work. */
+  getModel?(model: string): Promise<{ name?: string }>;
 }
 
 /** The real SDK on Vertex: the Gemini client's auth with Veo's location. */
@@ -86,6 +88,8 @@ export async function createVeoApi(v: { project: string; location: string; apiKe
   return {
     generateVideos: (p) => ai.models.generateVideos(p as Parameters<typeof ai.models.generateVideos>[0]) as Promise<VeoOperation>,
     getVideosOperation: (name) => ai.operations.getVideosOperation({ operation: Object.assign(new GenerateVideosOperation(), { name }) }) as Promise<VeoOperation>,
+    // models.get (@google/genai 2.32.0: "Fetches information about a model by name"): metadata only, no generation, no charge
+    getModel: (model) => ai.models.get({ model }) as Promise<{ name?: string }>,
   };
 }
 
@@ -114,8 +118,9 @@ export const premiumHeroOn = (env: Record<string, string | undefined> = process.
 /** Veo could not make the clip. kind "failed" (the operation failed / was filtered / came back empty) and
  * "transient" (5xx, network) are what the worker falls back to Wan for; quota and pause wait instead. */
 export class VeoError extends Error {
-  /** "network": our side never reached Vertex (DNS / connection): the job pauses like any provider call, no fallback */
-  constructor(readonly kind: "failed" | "transient" | "network", message: string, readonly code = "") {
+  /** "network": our side never reached Vertex (DNS / connection): the job pauses like any provider call, no fallback.
+   * "unavailable" (item 0): the model is not found / retired / closed to this project: the shot goes to Wan once. */
+  constructor(readonly kind: "failed" | "transient" | "network" | "unavailable", message: string, readonly code = "") {
     super(message);
     this.name = "VeoError";
   }
@@ -126,6 +131,36 @@ export class VeoQuotaError extends QuotaExceededError {
     super(message, retryAfterMs);
     this.name = "VeoQuotaError";
   }
+}
+
+/**
+ * Item 0 (ACTION_MOTION_PLAN; research 2026-11-25: Google shut the Gemini-API Veo 3.1 previews on 2026-10-22, the
+ * Vertex GA "-001" lifecycle is NOT verified): an error that says the MODEL itself is gone or closed to us, as opposed
+ * to a bad request, a refusal or an outage. 404 / NOT_FOUND, "retired", "deprecated", "shut down", "no longer
+ * available", "discontinued", or a 403 / PERMISSION_DENIED that names the model, publisher or access (a billing 403 is
+ * a pause, never this). Pure. NOT MEASURED: the wording a real retired Vertex model returns.
+ */
+export function isVeoModelUnavailable(status: number, message: string): boolean {
+  if (isVertexBillingError(status, message)) return false;
+  if (status === 404 || /\bNOT_FOUND\b/.test(message)) return true;
+  if (/\b(retired|deprecated|decommissioned|discontinued|shut ?down|sunset)\b|no longer (available|supported|served)|model[^.]{0,80}(not found|does not exist|is not (available|supported))/i.test(message)) return true;
+  return (status === 403 || /\bPERMISSION_DENIED\b/.test(message)) && /\b(model|publisher|veo|access)\b/i.test(message);
+}
+
+/** One availability probe's answer. "unknown" = the probe could not tell (no metadata call, an outage): Veo is tried. */
+export interface VeoAvailability { model: string; state: "available" | "unavailable" | "unknown"; reason?: string; checkedAt: string }
+
+/** Per process: the answer per Vertex model id (a definite answer is kept; "unknown" is asked again next time). */
+const availability = new Map<string, VeoAvailability>();
+/** Tests only: forget every cached probe answer. */
+export function resetVeoAvailability(): void { availability.clear(); }
+/** The cached answer for a model, if any (no call). */
+export function cachedVeoAvailability(model: string): VeoAvailability | undefined { return availability.get(model); }
+/** Mark a model unavailable from a real error (a submit that came back 404): later shots skip it with no call. */
+export function markVeoUnavailable(model: string, reason: string): VeoAvailability {
+  const a: VeoAvailability = { model, state: "unavailable", reason: reason.slice(0, 300), checkedAt: new Date().toISOString() };
+  availability.set(model, a);
+  return a;
 }
 
 export interface VeoBudget {
@@ -186,6 +221,9 @@ export class VeoClient {
     const est = this.estimateUsd(s.durationSec, s.tier);
     const t = this.tierModel(s.tier);
     if (spent + est > this.opts.budget.capUsd) throw new VertexPausedError("cap", `$${spent.toFixed(4)} spent + $${est.toFixed(2)} for this Veo clip would pass VERTEX_MAX_USD $${this.opts.budget.capUsd}`);
+    // item 0: a model known (or probed, free) to be gone is never submitted to: the shot goes to Wan once
+    const av = await this.checkAvailable(t.model);
+    if (av.state === "unavailable") throw new VeoError("unavailable", `Veo model ${t.model} unavailable (${av.reason ?? "not found"})`, "NOT_FOUND");
     const api = await this.client();
     try {
       const op = await api.generateVideos({
@@ -202,7 +240,31 @@ export class VeoClient {
       if (!op.name) throw new VeoError("failed", "Veo returned no operation name");
       return op.name;
     } catch (err) {
-      throw this.classify(err);
+      throw this.classify(err, t.model);
+    }
+  }
+
+  /**
+   * Item 0: is this Vertex model there for us? One models.get call (metadata, free, never a generation), cached per
+   * process. A not-found / retired / no-access answer is "unavailable"; any other probe error (outage, network, an API
+   * without the metadata call) is "unknown" and not cached, so Veo is tried and its real error decides.
+   */
+  async checkAvailable(model: string = this.model): Promise<VeoAvailability> {
+    const hit = availability.get(model);
+    if (hit) return hit;
+    const api = await this.client();
+    const checkedAt = new Date().toISOString();
+    if (!api.getModel) return { model, state: "unknown", reason: "no metadata call in this API", checkedAt };
+    try {
+      await api.getModel(model);
+      const a: VeoAvailability = { model, state: "available", checkedAt };
+      availability.set(model, a);
+      return a;
+    } catch (err) {
+      const status = typeof (err as { status?: unknown }).status === "number" ? (err as { status: number }).status : 0;
+      const message = this.redact(String((err as Error)?.message ?? err));
+      if (isVeoModelUnavailable(status, message)) return markVeoUnavailable(model, `probe: ${status || ""} ${message}`.replace(/\s+/g, " ").trim());
+      return { model, state: "unknown", reason: `probe failed: ${message.slice(0, 200)}`, checkedAt };
     }
   }
 
@@ -241,11 +303,16 @@ export class VeoClient {
     return out;
   }
 
-  private classify(err: unknown): Error {
+  private classify(err: unknown, model?: string): Error {
     if (err instanceof VeoError || err instanceof VertexPausedError) return err;
     const status = typeof (err as { status?: unknown }).status === "number" ? (err as { status: number }).status : 0;
     const message = this.redact(String((err as Error)?.message ?? err));
     if (isVertexBillingError(status, message)) return new VertexPausedError("billing", message.slice(0, 200));
+    // item 0: the model itself is gone / closed (on submit only, where the model is named; a poll's 404 is the operation)
+    if (model && isVeoModelUnavailable(status, message)) {
+      markVeoUnavailable(model, `${status || ""} ${message}`.replace(/\s+/g, " ").trim());
+      return new VeoError("unavailable", `Veo model ${model} unavailable (${status || ""} ${message.slice(0, 240)})`.replace(/\s+/g, " "), String(status || "NOT_FOUND"));
+    }
     if (status === 429 || /RESOURCE_EXHAUSTED/.test(message)) return new VeoQuotaError(`Veo quota: ${message.slice(0, 200)}`);
     const code = String((err as { cause?: { code?: string }; code?: string })?.cause?.code ?? (err as { code?: string })?.code ?? "");
     if (!status && /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT/.test(`${code} ${message}`)) return new VeoError("network", `Veo network down: ${message.slice(0, 200)}`, code || "ENOTFOUND");

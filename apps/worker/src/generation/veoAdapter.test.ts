@@ -3,10 +3,10 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { VeoClient, VertexPausedError, VeoQuotaError, type VeoApi, type VeoOperation } from "@frameloop/llm";
+import { resetVeoAvailability, VeoClient, VertexPausedError, VeoQuotaError, type VeoApi, type VeoOperation } from "@frameloop/llm";
 import { NetworkDownError, PermanentError, TransientError, type GenInput } from "@frameloop/providers";
 import { applyScript, CANCELLED_BY_USER, parseScript, resolveSpec, ShotListSchema } from "@frameloop/shared";
-import { premiumVideoRoute, VeoAdapter, veoAdapterFromEnv, veoFallsBack } from "./veoAdapter";
+import { premiumVideoRoute, VeoAdapter, veoAdapterFromEnv, veoFallbackRecord, veoFallsBack, VeoUnavailableError } from "./veoAdapter";
 
 /** Part 6 premium hero. Fakes only: no Vertex call is ever made here. */
 const root = join(__dirname, "../../../..");
@@ -191,5 +191,26 @@ describe("portal film item 3: Veo first + last frame bridges", () => {
     const client = new VeoClient({ api, budget: { capUsd: 0.3, spentUsd: () => 0, onSpend: () => {} } });
     await expect(new VeoAdapter(client).submitFirstLastFrame(flf)).rejects.toBeInstanceOf(VertexPausedError);
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe("item 0: Veo model unavailable -> Wan once, the reason on the job", () => {
+  it("a probe that says not found: the adapter throws VeoUnavailableError (a PermanentError), no generation sent; it falls back", async () => {
+    resetVeoAvailability();
+    const { adapter, sent } = fake([]);
+    (adapter as unknown as { client: { opts: { api: VeoApi } } }).client.opts.api.getModel = async () => { throw Object.assign(new Error("Publisher Model veo-3.1-fast-generate-001 was not found"), { status: 404 }); };
+    const err = await adapter.submit(input()).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(VeoUnavailableError);
+    expect(err).toBeInstanceOf(PermanentError);
+    expect(sent).toHaveLength(0);
+    expect(veoFallsBack(err)).toBe(true);
+    const rec = veoFallbackRecord(err, new Date("2026-11-25T00:00:00Z"));
+    expect(rec).toEqual({ reason: expect.stringMatching(/veo-3.1-fast-generate-001 unavailable/), at: "2026-11-25T00:00:00.000Z", unavailable: true });
+    // the job's record then routes this shot to Wan (once; never back to Veo)
+    expect(premiumVideoRoute({ node: { type: "shot_video", modelId: "modal:wan", params: { spec } }, request: { veoFallback: rec } }, "hero")).toMatchObject({ route: "wan" });
+    resetVeoAvailability();
+  });
+  it("an ordinary failure's record has no unavailable flag", () => {
+    expect(veoFallbackRecord(new PermanentError("filtered"))).not.toHaveProperty("unavailable");
   });
 });

@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { premiumHeroOn, premiumVideoMode, VeoClient, veoAspect, veoCostUsd, veoDurationSec, VeoError, VeoQuotaError, veoVertexFromEnv, type VeoApi, type VeoOperation } from "./veo";
+import { cachedVeoAvailability, isVeoModelUnavailable, premiumHeroOn, premiumVideoMode, resetVeoAvailability, VeoClient, veoAspect, veoCostUsd, veoDurationSec, VeoError, VeoQuotaError, veoVertexFromEnv, type VeoApi, type VeoOperation } from "./veo";
 import { appendVeoSpend, vertexSpentUsd, VertexPausedError } from "./vertexSpend";
 
 /** A fake Vertex: records the request, answers with the given operations in turn. No real call anywhere. */
@@ -124,5 +124,75 @@ describe("B5 hero tier (HERO_TIER, default fast)", () => {
     expect(await c.poll(name, 6, "full1080")).toMatchObject({ state: "succeeded", costUsd: 1.2 });
     expect(lines).toEqual([{ item: "veo veo-3.1-generate-001 6s 1080p (op1)", costUsd: 1.2 }]);
     await expect(new VeoClient({ api, budget: budget(29, 30).b }).submit({ image: png, prompt: "x", durationSec: 6, aspectRatio: "16:9", tier: "full" })).rejects.toBeInstanceOf(VertexPausedError);
+  });
+});
+
+describe("item 0: Veo availability probe + not-found classification (fakes only, no live call)", () => {
+  const err = (status: number, message: string) => Object.assign(new Error(message), { status });
+  const sub = { image: png, prompt: "x", durationSec: 4 as const, aspectRatio: "16:9" as const };
+  beforeEach(() => resetVeoAvailability());
+
+  it("classifies not found / retired / no access, and nothing else", () => {
+    expect(isVeoModelUnavailable(404, "Publisher Model `projects/p/locations/us-central1/publishers/google/models/veo-3.1-fast-generate-001` not found.")).toBe(true);
+    expect(isVeoModelUnavailable(0, "5 NOT_FOUND: model gone")).toBe(true);
+    expect(isVeoModelUnavailable(400, "The model veo-3.1-generate-001 has been retired")).toBe(true);
+    expect(isVeoModelUnavailable(400, "This model is no longer available")).toBe(true);
+    expect(isVeoModelUnavailable(403, "PERMISSION_DENIED: the caller does not have access to publisher model veo")).toBe(true);
+    expect(isVeoModelUnavailable(403, "BILLING_DISABLED for project")).toBe(false); // billing = a pause, not a fallback
+    expect(isVeoModelUnavailable(400, "bad image")).toBe(false);
+    expect(isVeoModelUnavailable(503, "UNAVAILABLE")).toBe(false);
+    expect(isVeoModelUnavailable(429, "RESOURCE_EXHAUSTED")).toBe(false);
+  });
+
+  it("the probe is a metadata call, cached per process per model; a found model is submitted to", async () => {
+    let probes = 0;
+    const { api, sent } = fakeApi([]);
+    api.getModel = async () => { probes++; return { name: "veo" }; };
+    const c = new VeoClient({ api, budget: budget().b });
+    expect(await c.checkAvailable()).toMatchObject({ model: "veo-3.1-fast-generate-001", state: "available" });
+    await c.submit(sub);
+    await new VeoClient({ api, budget: budget().b }).submit(sub); // another client in the same process: no new probe
+    expect(probes).toBe(1);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("a probe that says not found: no generation is sent, the error is kind unavailable (the worker sends the shot to Wan)", async () => {
+    const { api, sent } = fakeApi([]);
+    api.getModel = async () => { throw err(404, "Publisher Model veo-3.1-fast-generate-001 not found. key=SECRETKEY"); };
+    const e = await new VeoClient({ api, budget: budget().b, redact: ["SECRETKEY"] }).submit(sub).catch((x: VeoError) => x);
+    expect(e).toMatchObject({ name: "VeoError", kind: "unavailable" });
+    expect((e as Error).message).toMatch(/veo-3.1-fast-generate-001 unavailable/);
+    expect((e as Error).message).not.toContain("SECRETKEY");
+    expect(sent).toHaveLength(0);
+    expect(cachedVeoAvailability("veo-3.1-fast-generate-001")).toMatchObject({ state: "unavailable" });
+  });
+
+  it("a probe outage is unknown (not cached): Veo is tried; an API without the metadata call is unknown too", async () => {
+    const { api, sent } = fakeApi([]);
+    api.getModel = async () => { throw err(503, "UNAVAILABLE"); };
+    const c = new VeoClient({ api, budget: budget().b });
+    expect(await c.checkAvailable()).toMatchObject({ state: "unknown" });
+    expect(cachedVeoAvailability("veo-3.1-fast-generate-001")).toBeUndefined();
+    await c.submit(sub);
+    expect(sent).toHaveLength(1);
+    expect(await new VeoClient({ api: fakeApi([]).api, budget: budget().b }).checkAvailable()).toMatchObject({ state: "unknown" });
+  });
+
+  it("a submit that comes back 404 is unavailable and marks the model, so the next shot skips it with no call", async () => {
+    const { api, sent } = fakeApi([], err(404, "models/veo-3.1-fast-generate-001 is not found for API version v1"));
+    const c = new VeoClient({ api, budget: budget().b });
+    await expect(c.submit(sub)).rejects.toMatchObject({ kind: "unavailable", code: "404" });
+    await expect(c.submit(sub)).rejects.toMatchObject({ kind: "unavailable" });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("per model: the hero tier's full model is probed on its own", async () => {
+    const probed: string[] = [];
+    const { api } = fakeApi([]);
+    api.getModel = async (m) => { probed.push(m); if (m === "veo-3.1-generate-001") throw err(404, "not found"); return {}; };
+    const c = new VeoClient({ api, budget: budget().b });
+    await c.submit(sub);
+    await expect(c.submit({ ...sub, tier: "full" })).rejects.toMatchObject({ kind: "unavailable" });
+    expect(probed).toEqual(["veo-3.1-fast-generate-001", "veo-3.1-generate-001"]);
   });
 });
