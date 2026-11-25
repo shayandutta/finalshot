@@ -23,6 +23,7 @@ import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
 import { premiumVideoRoute, veoScopeForJob, veoFallsBack } from "./veoAdapter";
 import { realFrame, realSegment } from "../media/realFootage";
+import { needsPhoto } from "./identityGate";
 import { geminiImageRoute } from "./geminiImageAdapter";
 
 const PARENT_WAIT_MS = 2_000;
@@ -473,6 +474,12 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       else if (job.node.type === "shot_keyframe" && gazeFailed(gate)) ({ out, gate } = await gazeLastTry({ out, gate }, tries));
     }
     await saveGates(tries);
+    // WORKFLOWS_PLAN §4i: the face still drifts after the redraws: stop this shot (no more spend) and ask for the photo
+    if (!gate.ok && job.node.type === "shot_keyframe") {
+      const spec = (job.node.params as { spec?: ResolvedSpec }).spec;
+      const ask = needsPhoto(gate.identity, { label: `Shot ${job.node.planKey ?? job.nodeId}`, facing: spec?.facing ?? "toward" });
+      if (ask) throw ask;
+    }
     if (!gate.ok && whenAllTriesFail(job.node.type) === "fail") throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after ${tries.length} tries: ${gate.problems.join("; ")}`);
   }
   // CLIP_RETAKE=1 (item 4, off by default): a clip that fails its check is made again ONCE on this same path

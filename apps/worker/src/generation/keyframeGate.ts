@@ -1,6 +1,7 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { checkProducts, type ProductCheck } from "./productGate";
 import { checkRealism, type RealismResult } from "./realismGate";
+import { scoreIdentity, type IdentityRead } from "./identityGate";
 import { ProviderQuotaError } from "@frameloop/providers";
 import { asksForCameraLook, findPlacePack, PlacePackSchema, realismChecksForShot, workflowPresetFor, type PlacePack, identityLockFor, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, productExpectation, type ProductReading, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
@@ -34,6 +35,8 @@ export interface GateResult {
   products?: { name: string; reading: ProductReading; problems: string[]; model: string }[];
   /** WORKFLOWS_PLAN Phase 6: the realism reads (crowd, traffic, signs) and their problems */
   realism?: RealismResult[];
+  /** WORKFLOWS_PLAN §4g-2: the face-similarity read (only with a configured identity provider) */
+  identity?: IdentityRead;
   /** a hard fail (wrong medium, people count, indoor/outdoor, duplicate): never picked */
   hard: boolean;
 }
@@ -254,9 +257,17 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       }
     }
   }
+  // WORKFLOWS_PLAN §4g-2: the face-similarity score against the actor's references (people sheets only, not products)
+  let identity: IdentityRead | undefined;
+  const people = sheets.filter((n) => (n.params as { kind?: string }).kind !== "product" && !isPropKind((n.params as { kind?: string }).kind) && n.outputKey);
+  if (deps.identity && people.length) {
+    const s = await scoreIdentity(deps.identity, { frame: args.image, references: await Promise.all(people.map(get)), attempt: args.attempt ?? 0 });
+    identity = s.identity;
+    problems.push(...s.problems);
+  }
   const r = result(problems, planned, verdict, await hueWarnings(args.image));
   logJudged(deps, args, "keyframe", r);
-  return { ...r, hard: r.hard || !!duplicateOf, ...(duplicateOf ? { duplicateOf } : {}), ...(products ? { products: products.map((c) => ({ name: c.name, reading: c.reading, problems: c.problems, model: c.model })) } : {}), ...(realism ? { realism } : {}) };
+  return { ...r, hard: r.hard || !!duplicateOf, ...(duplicateOf ? { duplicateOf } : {}), ...(products ? { products: products.map((c) => ({ name: c.name, reading: c.reading, problems: c.problems, model: c.model })) } : {}), ...(realism ? { realism } : {}), ...(identity ? { identity } : {}) };
 }
 
 /** WORKFLOWS_PLAN Phase 6c: the plan's generated place pack (ShotList.placePack), if it has one. */

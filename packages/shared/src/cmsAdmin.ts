@@ -55,3 +55,14 @@ export interface MediaAssetView {
   posterUrl: string | null;
   previewUrl: string | null;
 }
+
+/** WORKFLOWS_PLAN §4h (Phase 6e): the user's voice recordings (mp3 / wav / m4a, at most 50 MB, 10 min); the CMS never takes audio. */
+export const AUDIO_UPLOAD = { maxBytes: 50 * 1024 * 1024, maxSec: 600, types: { "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/aac": "aac" } as Record<string, string> } as const;
+/** The chat's uploads: images and videos as the CMS, plus audio. */
+export function checkUserUpload(mimeType: string, sizeBytes: number): { kind: UploadKind | "audio"; ext: string } | { error: string } {
+  const ext = AUDIO_UPLOAD.types[mimeType];
+  if (!ext) return checkUpload(mimeType, sizeBytes);
+  if (sizeBytes <= 0) return { error: "empty file" };
+  if (sizeBytes > AUDIO_UPLOAD.maxBytes) return { error: `recordings can be at most ${AUDIO_UPLOAD.maxBytes / 1024 / 1024} MB` };
+  return { kind: "audio", ext };
+}

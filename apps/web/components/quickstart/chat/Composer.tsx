@@ -5,6 +5,7 @@ import type { LibraryItemView, RefVideoAnalysisView } from "@/lib/api";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { RoomSteps, roomInputs, type FilmInputs, type RoomState } from "./RoomSteps";
 
 /** Drag-and-drop and paste accept the same files as the Upload button: images, and one reference video. */
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -93,7 +94,7 @@ export const Composer = forwardRef<ComposerHandle, {
   adLook?: AdLookChoice; onAdLook?: (l: AdLookChoice) => void;
   concepts?: boolean; onConcepts?: (on: boolean) => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
-  onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }) => Promise<void>;
+  onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }, inputs?: FilmInputs) => Promise<void>;
 }>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, workflow = "cinematic", onWorkflow, adLook = "ugc-phone", onAdLook, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
@@ -111,6 +112,11 @@ export const Composer = forwardRef<ComposerHandle, {
   const suggestion = hero && onWorkflow ? suggestWorkflow(text, listWorkflows().map((p) => p.id)) : undefined;
   const showSuggestion = suggestion && suggestion.id !== workflow && suggestion.id !== dismissed;
   const preset = getWorkflow(workflow);
+  // WORKFLOWS_PLAN §4i (Phase 6e): Room to anywhere = three plain steps; everything else lives behind "More options"
+  const roomFlow = hero && !!onWorkflow && workflow === "transition";
+  const [room, setRoom] = useState<RoomState>({ drops: [] });
+  const [more, setMore] = useState(false);
+  const showPills = !roomFlow || more;
   const [menu, setMenu] = useState(false);
   // E1: @mentions from the user's library (loaded once; the list pops up while typing "@...")
   const [library, setLibrary] = useState<LibraryItemView[]>([]);
@@ -149,9 +155,20 @@ export const Composer = forwardRef<ComposerHandle, {
 
   const send = async () => {
     if (!canSend) return;
+    // the Room flow: the inputs (M1-M5) come from what was dropped; one open question = ask it, don't send yet
+    let inputs: FilmInputs | undefined;
+    let body = text.trim();
+    if (roomFlow) {
+      const r = roomInputs(room, library, body);
+      if ("ask" in r) { toast.message(r.ask.question); return; }
+      inputs = r.inputs;
+      const actor = library.find((i) => i.id === room.actorId);
+      if (actor && !body.includes(`@${actor.handle}`)) body = `@${actor.handle} ${body}`;
+    }
     setSending(true);
     try {
-      await onSend(text.trim(), files.map((f) => f.id), true, video && video.view?.status === "ready" ? { assetId: video.id, role: video.role } : undefined);
+      await onSend(body, files.map((f) => f.id), true, video && video.view?.status === "ready" ? { assetId: video.id, role: video.role } : undefined, inputs);
+      setRoom({ drops: [] });
       setText(""); setFiles([]); setVideo(null);
       if (area.current) area.current.style.height = "auto";
     } finally { setSending(false); }
@@ -218,6 +235,7 @@ export const Composer = forwardRef<ComposerHandle, {
         </div>
       )}
       {hero && onWorkflow && <WorkflowPicker value={workflow} duration={duration} onChange={onWorkflow} />}
+      {roomFlow && <RoomSteps library={library} state={room} onState={setRoom} text={text} />}
       {showSuggestion && onWorkflow && (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-[12px] border border-line bg-ink-2 px-3 py-2 text-[13px] text-bone/85">
           <Sparkles size={14} className="text-saffron" aria-hidden />
@@ -270,7 +288,7 @@ export const Composer = forwardRef<ComposerHandle, {
         )}
         <textarea
           ref={area} rows={hero ? 2 : 1} value={text} aria-label={hero ? "Describe your idea" : "Message"}
-          placeholder={hero ? "Describe your idea or paste your script" : "Type your message..."}
+          placeholder={roomFlow ? "3. What happens? (\"I'm in my room talking to my phone, then I snap and I'm in Tokyo at night\")" : hero ? "Describe your idea or paste your script" : "Type your message..."}
           onChange={(e) => { setText(e.target.value); grow(e.target); findMention(e.target); }}
           onKeyDown={(e) => {
             if (mention && matches.length) {
@@ -288,12 +306,15 @@ export const Composer = forwardRef<ComposerHandle, {
             className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-line bg-ink-2 text-bone hover:bg-ink-3"><Plus size={17} /></button>
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            {hero && onInputKind && (
+            {roomFlow && (
+              <button type="button" aria-expanded={more} onClick={() => setMore((m) => !m)} className="inline-flex h-9 items-center rounded-full border border-line bg-ink-2 px-3 text-[13px] text-bone/85 hover:bg-ink-3">{more ? "Fewer options" : "More options"}</button>
+            )}
+            {showPills && hero && onInputKind && (
               // ViMax's two ways in: a short idea (we write the story and script) or your own full script
               <Pill icon={<FileText size={14} aria-hidden />} label="What you typed" value={inputKind} onChange={(v) => onInputKind(v as "idea" | "script")}
                 options={[{ value: "idea", label: "Idea", title: "We write the story and the script" }, { value: "script", label: "Script", title: "Your full script, scene by scene" }]} />
             )}
-            {hero && onPlanStyle && (!onWorkflow || (preset.planStyles?.length ?? 0) > 0) && (
+            {showPills && hero && onPlanStyle && (!onWorkflow || (preset.planStyles?.length ?? 0) > 0) && (
               // Part B pacing, now under the preset that offers it (the short film: Standard / Calm wide). Without the
               // preset picker (old callers) the full old list stays.
               <Pill icon={<Crop size={14} aria-hidden />} label="Style" value={planStyle} onChange={(v) => onPlanStyle(v as PlanStyleChoice)}
@@ -301,22 +322,22 @@ export const Composer = forwardRef<ComposerHandle, {
                   ? [{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }]
                   : [{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }, { value: "social", label: "Social", title: "Vertical 9:16, up to 35 s, a hook in the first 2 s, text on screen" }, { value: "ad", label: "Ad", title: "A brand ad: product in the first 3 s, ends on the packshot and your call to action. Mention your product with @" }]} />
             )}
-            {hero && onAdLook && (onWorkflow ? preset.looks.length > 1 : planStyle === "ad") && (
+            {showPills && hero && onAdLook && (onWorkflow ? preset.looks.length > 1 : planStyle === "ad") && (
               // E3: the ad looks Shayan's blind ratings backed (M1b, 2026-11-24); the preset says which it offers
               <Pill icon={<Sparkles size={14} aria-hidden />} label="Ad look" value={adLook} onChange={(v) => onAdLook(v as AdLookChoice)}
                 options={AD_LOOK_OPTIONS.filter((o) => !onWorkflow || (preset.looks as string[]).includes(o.value))} />
             )}
-            {hero && onConcepts && (
+            {showPills && hero && onConcepts && (
               // Part 1 Creative Director: 3 concepts first, you pick one (Idea: on by default; Script: an optional layer, off)
               <Pill icon={<Sparkles size={14} aria-hidden />} label="Concepts" value={concepts ? "on" : "off"} onChange={(v) => onConcepts(v === "on")}
                 options={[{ value: "on", label: "Concepts", title: inputKind === "script" ? "3 concept layers for your script (your words stay as written); you pick one" : "3 concepts first, scored by a judge; you pick one" }, { value: "off", label: "No concepts", title: "Plan straight away" }]} />
             )}
-            <Pill icon={<Clapperboard size={14} aria-hidden />} label="Video model" value={videoModel} disabled={lockSettings} onChange={onVideoModel}
-              options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />
-            <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
-              options={(hero && onWorkflow ? preset.aspects : ["16:9", "9:16", "1:1", "4:3"]).map((a) => ({ value: a, label: a }))} />
-            <Pill icon={<Timer size={14} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
-              options={(DURATIONS as readonly number[]).includes(duration) ? DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })) : [...DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })), { value: String(duration), label: `${duration}s` }]} />
+            {showPills && <Pill icon={<Clapperboard size={14} aria-hidden />} label="Video model" value={videoModel} disabled={lockSettings} onChange={onVideoModel}
+              options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />}
+            {showPills && <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
+              options={(hero && onWorkflow ? preset.aspects : ["16:9", "9:16", "1:1", "4:3"]).map((a) => ({ value: a, label: a }))} />}
+            {showPills && <Pill icon={<Timer size={14} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
+              options={(DURATIONS as readonly number[]).includes(duration) ? DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })) : [...DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })), { value: String(duration), label: `${duration}s` }]} />}
             {hero ? (
               <button onClick={() => void send()} disabled={!canSend}
                 className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[14px] font-medium transition-colors ${canSend ? "btn-eye" : "bg-ink-2 text-smoke"}`}>

@@ -12,7 +12,7 @@ import { FLAGS } from "@/lib/flags";
 import { AgentStepCard } from "./AgentStepCard";
 import { ConceptCard } from "./ConceptCard";
 import { Composer, type AdLookChoice, type ComposerHandle, type PlanStyleChoice } from "./Composer";
-import { DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, getWorkflow, VIDEO_CHOICES, type VideoChoice, type WorkflowId } from "@frameloop/shared";
+import { DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, getWorkflow, VIDEO_CHOICES, type FilmInputs, type VideoChoice, type WorkflowId } from "@frameloop/shared";
 import { MovieCard } from "./MovieCard";
 import { PlanCard } from "./PlanCard";
 import { StoryboardCard } from "./StoryboardCard";
@@ -168,11 +168,11 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     return () => window.removeEventListener("keydown", k);
   }, []);
 
-  const send = async (text: string, attachmentIds: string[], _fictional?: boolean, referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }) => {
+  const send = async (text: string, attachmentIds: string[], _fictional?: boolean, referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }, inputs?: FilmInputs) => {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, workflow, ...(planStyle !== "default" ? { style: planStyle } : {}), ...(planStyle === "ad" ? { adLook } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, workflow, ...(inputs ? { inputs } : {}), ...(planStyle !== "default" ? { style: planStyle } : {}), ...(planStyle === "ad" ? { adLook } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));

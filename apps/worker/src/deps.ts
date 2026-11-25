@@ -1,6 +1,6 @@
 import type { PrismaClient, Storage, Transfer } from "@frameloop/db";
 import type { LlmClient } from "@frameloop/llm";
-import type { ProviderAdapter, ProviderRegistry } from "@frameloop/providers";
+import type { IdentityScoreProvider, ProviderAdapter, ProviderRegistry } from "@frameloop/providers";
 import type { Redis } from "ioredis";
 import type { Logger } from "pino";
 
@@ -18,4 +18,6 @@ export interface Deps {
   veo?: ProviderAdapter;
   /** parity P1: Gemini image (KEYFRAME_ENGINE=gemini + GEMINI_BACKEND=vertex) for portraits, plates and keyframes, else unset (klein) */
   gimage?: ProviderAdapter;
+  /** WORKFLOWS_PLAN §4g-2: the face-similarity score in the keyframe gate (none until a commercial-OK provider + Shayan's yes) */
+  identity?: IdentityScoreProvider;
 }

@@ -1,7 +1,7 @@
 import { Query, BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put } from "@nestjs/common";
 import { FACE_CHECK_SYSTEM } from "@frameloop/llm";
 import { LlmService } from "../llm/llm.service";
-import { checkUpload, ConceptChooseBody, ConceptRegenerateBody, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
+import { AUDIO_UPLOAD, checkUserUpload, ConceptChooseBody, ConceptRegenerateBody, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
 import { z } from "zod";
 import { UserId } from "../common/user-id.decorator";
 import { validate } from "../common/validate";
@@ -63,7 +63,7 @@ export class UserAssetsController {
   @Post("uploads")
   async upload(@UserId() userId: string, @Body() body: unknown) {
     const b = validate(z.object({ filename: z.string().min(1).max(255), mimeType: z.string(), sizeBytes: z.number().int().positive() }), body);
-    const ok = checkUpload(b.mimeType, b.sizeBytes);
+    const ok = checkUserUpload(b.mimeType, b.sizeBytes); // WORKFLOWS_PLAN Phase 6e: + voice recordings (audio)
     if ("error" in ok) throw new BadRequestException(ok.error);
     // A2.5: a reference video (mp4 / mov, up to 200 MB and 120 s) for structure, style or motion
     if (ok.kind === "video" && (!["video/mp4", "video/quicktime"].includes(b.mimeType) || b.sizeBytes > REF_VIDEO_MAX_BYTES)) throw new BadRequestException(`reference videos: mp4 or mov, at most ${REF_VIDEO_MAX_BYTES / 1024 / 1024} MB`);
@@ -78,6 +78,18 @@ export class UserAssetsController {
     const a = await this.prisma.db.userAsset.findFirst({ where: { id, userId } });
     if (!a) throw new BadRequestException("asset not found");
     const head = await this.storage.storage.head(a.storageKey);
+    // WORKFLOWS_PLAN §4h (Phase 6e): a voice recording (the film's voice track, or one per shot): its length, no face
+    if (a.kind === "audio") {
+      if (!head || head.size > AUDIO_UPLOAD.maxBytes) throw new BadRequestException("upload missing or too large");
+      const sec = await referenceVideoDuration(this.storage.storage, a.storageKey).catch(() => Infinity);
+      if (!Number.isFinite(sec) || sec > AUDIO_UPLOAD.maxSec) {
+        await this.storage.storage.remove(a.storageKey).catch(() => undefined);
+        await this.prisma.db.userAsset.delete({ where: { id } });
+        throw new BadRequestException(`recordings can be at most ${AUDIO_UPLOAD.maxSec / 60} minutes`);
+      }
+      await this.prisma.db.userAsset.update({ where: { id }, data: { status: "ready", sizeBytes: head.size, hasFace: false } });
+      return { id, url: await this.storage.storage.presignedUrl(a.storageKey, 3600), hasFace: false, kind: "audio" as const, durationSec: Math.round(sec * 10) / 10 };
+    }
     if (a.kind === "video") {
       if (!head || head.size > REF_VIDEO_MAX_BYTES) throw new BadRequestException("upload missing or too large");
       const sec = await referenceVideoDuration(this.storage.storage, a.storageKey).catch(() => Infinity);
