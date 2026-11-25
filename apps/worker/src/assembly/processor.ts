@@ -18,6 +18,7 @@ import { appendPackshot, c2paSign, overlayLogo, reframe, variantAspects } from "
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { ambienceKeyFor, type AmbienceKey } from "./ambience";
 import { audioEnabled, composeAndSnap, soundMix, type SoundPlan, type SoundRecord } from "./sound";
+import { LOUDNESS_TARGETS, loudnessTargetOf, normaliseLoudness, type LoudnessRecord } from "./loudness";
 import { editProfileOf, roleOf, type EditProfile, type GrammarLine } from "./grammar";
 import { clipTiming, edlSegments, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv, rawFilmKey, shotLook, withLooks } from "./finish";
 
@@ -168,6 +169,25 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
     }
     const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, finish: finished.record } as object } });
+    job.request = { ...request, finish: finished.record } as typeof job.request; // later records (loudness, brand) keep it
+  }
+  // loudness targets (ads gap #5 / #13): the final mix normalised to the platform's LUFS / true peak; OFF unless
+  // LOUDNESS_TARGET (or params.loudness / the plan's loudness) is set. Before brand finishing: C2PA signs the final audio.
+  const platform = loudnessTargetOf(process.env, (filmParams as { loudness?: unknown }).loudness, (await soundPlanFor(deps, job.projectId)) as { loudness?: unknown } | null);
+  if (platform) {
+    let rec: LoudnessRecord;
+    try {
+      const r = await normaliseLoudness(output, platform);
+      output = r.film;
+      rec = r.record;
+      log.info({ loudness: rec }, rec.applied ? "loudness normalised" : "loudness pass skipped");
+    } catch (err) {
+      rec = { platform, target: { ...LOUDNESS_TARGETS[platform] }, applied: false, reason: `loudness pass failed: ${(err as Error).message.slice(0, 300)}` };
+      log.warn({ reason: rec.reason }, "film keeps its loudness");
+    }
+    const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, loudness: rec } as object } });
+    job.request = { ...request, loudness: rec } as unknown as typeof job.request;
   }
   // E5 brand finishing (ads with a brand kit): real packshot, logo, aspect versions, C2PA; never fails the film
   output = await brandFinishing(deps, job, output, log);
