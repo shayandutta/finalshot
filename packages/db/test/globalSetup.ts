@@ -9,5 +9,6 @@ export default function setup() {
     cwd: root,
     env: { ...process.env, DATABASE_URL: TEST_DATABASE_URL },
     stdio: "ignore",
+    shell: process.platform === "win32", // Windows: pnpm is pnpm.cmd, found only through a shell (no change elsewhere)
   });
 }

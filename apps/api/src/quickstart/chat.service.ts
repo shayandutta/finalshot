@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
+import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import type { Prisma } from "@frameloop/db";
 import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, developStoryPrompt, screenwriterRequirement, REF_SELECT_SYSTEM, refSelectPrompt, SHOTLIST_SYSTEM, WRITE_SCRIPT_SYSTEM, writeScriptPrompt } from "@frameloop/llm";
 import {
@@ -10,7 +10,7 @@ import { conceptsOn, developConcepts, firstUser, latestOffer, seenLoglines, supe
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
-import { etaMinutes, familyOf, planEstimate } from "./estimate";
+import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
 import { defaultModel } from "../graph/defaults";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 
@@ -224,7 +224,13 @@ export class QuickstartChatService implements OnModuleDestroy {
     if (!parsed.success) throw new UnprocessableEntityException("this plan is from an older version; send any change (e.g. \"keep it as is\") to re-plan it");
     const plan = parsed.data;
     if (plan.realPeople.length) throw new UnprocessableEntityException(`We only make films with fictional people (${plan.realPeople.join(", ")}). Ask me to make them fictional first.`);
-    if (await this.hasGenerated(s.projectId)) {
+    // WORKFLOWS_PLAN §2.4: the preset's cost cap, checked on the same estimate the plan card shows, before anything runs
+    const generated = await this.hasGenerated(s.projectId);
+    const project = await this.prisma.db.project.findUniqueOrThrow({ where: { id: s.projectId }, select: { videoModelId: true } });
+    const est = generated ? await this.followUpEstimate(s.projectId, plan) : await planEstimate(this.prisma.db, plan, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL, defaultModel("shot_video", project.videoModelId).modelId);
+    const overCap = presetCapProblem(plan, s.durationSec, est);
+    if (overCap) throw new HttpException({ code: "workflow_cap", message: overCap }, HttpStatus.PAYMENT_REQUIRED);
+    if (generated) {
       // follow-up plan on a film that was already generated: update the graph, regenerate only what is stale or new
       await this.prisma.db.$transaction(async (tx) => {
         await lockProject(tx, s.projectId);
@@ -707,7 +713,7 @@ function calmRange(r: { min: number; max: number }, style: string | undefined, t
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, references: true, specVersion: true, style: true, adLook: true, brand: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, brand: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

@@ -6,6 +6,8 @@ import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
 import { ConceptSchema } from "./concept";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
+import { checksFor } from "./workflows/index";
+import { WORKFLOW_IDS } from "./workflows/types";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
 const Entity = z.object({
@@ -221,6 +223,9 @@ export const ShotListSchema = z.object({
   style: z.enum(PLAN_STYLES).optional(),
   // E3 Ad mode: the look the user picked for the ad (set by code); every keyframe uses it instead of the film looks
   adLook: z.enum(AD_LOOKS).optional(),
+  // WORKFLOWS_PLAN Phase 2: the workflow preset the plan was made with (set by code, never by the LLM). Old plans have
+  // none: their preset comes from style + adLook (workflowFor)
+  workflow: z.enum(WORKFLOW_IDS).optional(),
   // E5 brand kit (set by code from the mentioned library items, never by the LLM): the real product photo for the
   // packshot, the logo, the call to action; the finished ad gets them (apps/worker/src/assembly/brand.ts)
   brand: z.object({ productKey: z.string().max(300).optional(), productName: z.string().max(60).optional(), logoKey: z.string().max(300).optional(), cta: z.string().max(80).optional() }).optional(),
@@ -342,10 +347,12 @@ export function checkShotList(list: ShotList, opts: { story?: boolean; durations
   // the model's own durationSec is ignored (assignDurations sets every length), so this is only checked
   // after code assigned them; in the repair loop it rejected 14-16-shot structure plans at the default 5 s
   if (opts.durations !== false && total > MAX_FILM_SECONDS) errors.push(`total duration is ${total}s; it must be at most ${MAX_FILM_SECONDS}s`);
+  // the workflow preset's plan checks (WORKFLOWS_PLAN Phase 2): the plan's preset decides which run
+  const checks = checksFor(list);
   // Part 8 social format: a hook in the first 2 s, overlays on real shots, <= 35 s
-  errors.push(...checkSocial(list, opts));
+  if (checks.includes("social")) errors.push(...checkSocial(list, opts));
   // E3 Ad mode: the product within 3 s, the packshot last, the CTA end card
-  errors.push(...checkAd(list, opts));
+  if (checks.includes("ad")) errors.push(...checkAd(list, opts));
   return errors;
 }
 
@@ -694,7 +701,7 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
 export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style">>): string[] {
   const errors: string[] = [];
   // Part B: composition varies across consecutive shots, one screen direction per place, the calm-wide style's rules
-  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...checkCalmWide(list), ...checkTransitions(list), ...checkCameraMoves(list));
+  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...(checksFor(list).includes("calmWide") ? checkCalmWide(list) : []), ...checkTransitions(list), ...checkCameraMoves(list));
   if (list.locations) errors.push(...checkPlaceFit(list as Pick<ShotList, "shots" | "locations">));
   if (list.characters && list.subjects) errors.push(...checkPairs(list as CastList), ...checkAnimalContact(list as CastList));
   const shots = [...list.shots].sort((a, b) => a.order - b.order);

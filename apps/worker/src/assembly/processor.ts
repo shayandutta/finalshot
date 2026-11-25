@@ -7,7 +7,7 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput, brandSteps } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
@@ -169,24 +169,26 @@ export interface BrandRecord { packshot?: boolean; logo?: boolean; variants?: Re
 
 async function brandFinishing(deps: Deps, job: { id: string; projectId: string; nodeId: string; request: unknown }, film: Buffer, log: Deps["logger"]): Promise<Buffer> {
   const session = await deps.prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as Pick<ShotList, "style" | "brand" | "shots"> | null;
-  if (plan?.style !== "ad") return film;
+  const plan = (session?.plan ?? null) as Pick<ShotList, "style" | "adLook" | "workflow" | "brand" | "shots"> | null;
+  // WORKFLOWS_PLAN Phase 2: the plan's preset lists its finishing steps (today: the two ad presets list all four)
+  const steps = brandSteps(plan);
+  if (!plan || !steps.any) return film;
   const rec: BrandRecord = { problems: [] };
   const step = async (name: string, fn: () => Promise<Buffer>) => {
     try { film = await fn(); return true; } catch (err) { rec.problems.push(`${name}: ${(err as Error).message.slice(0, 200)}`); return false; }
   };
-  if (plan.brand?.productKey) rec.packshot = await step("packshot", async () => appendPackshot(film, await deps.storage.get(plan.brand!.productKey!), plan.brand!.cta));
-  if (plan.brand?.logoKey) rec.logo = await step("logo", async () => overlayLogo(film, await deps.storage.get(plan.brand!.logoKey!)));
+  if (steps.packshot && plan.brand?.productKey) rec.packshot = await step("packshot", async () => appendPackshot(film, await deps.storage.get(plan.brand!.productKey!), plan.brand!.cta));
+  if (steps.logo && plan.brand?.logoKey) rec.logo = await step("logo", async () => overlayLogo(film, await deps.storage.get(plan.brand!.logoKey!)));
   // provenance last on the main film; each aspect version is signed too
-  const signed = await c2paSign(film, "farsight ad").catch((err: Error) => { rec.problems.push(`c2pa: ${err.message.slice(0, 200)}`); return null; });
+  const signed = !steps.c2pa ? null : await c2paSign(film, "farsight ad").catch((err: Error) => { rec.problems.push(`c2pa: ${err.message.slice(0, 200)}`); return null; });
   rec.c2pa = signed?.signer ?? null;
   const main = signed?.film ?? film;
-  try {
+  if (steps.variants) try {
     const { width, height } = await videoDims(main);
     rec.variants = {};
     for (const a of variantAspects(width, height)) {
       const v = await reframe(film, a);
-      const s = await c2paSign(v, `farsight ad ${a}`).catch(() => null);
+      const s = steps.c2pa ? await c2paSign(v, `farsight ad ${a}`).catch(() => null) : null;
       const key = outputKey(job.projectId, job.nodeId, job.id, "mp4").replace(/\.mp4$/, `.${a.replace(":", "x")}.mp4`);
       await deps.storage.put(key, s?.film ?? v, "video/mp4");
       rec.variants[a] = key;

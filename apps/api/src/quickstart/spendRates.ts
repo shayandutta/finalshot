@@ -95,11 +95,12 @@ export interface BridgeEstimate { veoUsd: number; wanClips: number }
  * With `veo`, the Veo shots are priced as Veo seconds x Veo price instead of Wan clips (the Wan cold start is paid only
  * when at least one clip stays on Wan).
  */
-export function filmUsdFromRates(plan: Pick<ShotList, "shots" | "characters" | "locations"> & { subjects?: unknown[] }, r: SpendRates, veo?: VeoEstimate, extraTakes?: ReadonlySet<string>, bridges?: BridgeEstimate): number {
+export function filmUsdFromRates(plan: Pick<ShotList, "shots" | "characters" | "locations"> & { subjects?: unknown[] }, r: SpendRates, veo?: VeoEstimate, extraTakes?: ReadonlySet<string>, bridges?: BridgeEstimate, imagesUsd?: number): number {
   const shots = plan.shots.length;
   if (!shots) return 0;
   const refs = plan.characters.length + plan.locations.length + (plan.subjects?.length ?? 0);
-  const images = (refs + shots) * r.keyframeUsd;
+  // imagesUsd: the Gemini image engine prices its own images (geminiImagesUsd); else the measured klein rate
+  const images = imagesUsd ?? (refs + shots) * r.keyframeUsd;
   const isVeo = (s: { id?: string }) => !!veo && (veo.shots === "all" || veo.shots.has(s.id ?? ""));
   // B4 best-of-2: a shot in extraTakes is made twice (its second take on the same route) and its clip judged twice
   const twice = plan.shots.filter((s) => extraTakes?.has((s as { id?: string }).id ?? ""));

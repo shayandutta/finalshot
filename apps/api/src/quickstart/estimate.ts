@@ -1,7 +1,7 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
-import { heroTier, heroTierModel, premiumVideoMode, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
-import { bestOfShot, bridgeEngine, morphBridges, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
+import { bestOfShot, capFor, morphBridges, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
@@ -86,33 +86,50 @@ export function modalUsd(plan: ShotList, model: ModalVideoModel): number {
 }
 
 /** `videoModelId`: the model the shot videos will use (defaultModel("shot_video", project pick)). */
-export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode: string, draftModel: string, videoModelId: string): Promise<PlanEstimate> {
+export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode: string, draftModel: string, videoModelId: string, env: Record<string, string | undefined> = process.env): Promise<PlanEstimate> {
   const live = plan.shots.length; // every shot is a video clip (ambient included)
   const family = mode === "mock" ? "other" : familyOf(videoModelId);
   const eta = await etaMinutes(db, family, live);
   // Modal: averages of what films really cost (ledger + job records, cached), never below the container-seconds floor
-  // A1: with PREMIUM_VIDEO=all|hero the Veo clips are priced as Veo seconds x the Vertex price (the Wan floor then
-  // counts only the clips left on Wan)
+  // A1: the Veo clips (the plan's workflow preset, or PREMIUM_VIDEO) are priced as Veo seconds x the Vertex price (the
+  // Wan floor then counts only the clips left on Wan)
   if (family === "modal") {
-    const veo = veoEstimate(plan);
-    // B4: BEST_OF=2 makes the hero + big-move shots twice: the estimate counts the extra takes
-    const twice = bestOfShots(plan);
+    const veo = veoEstimate(plan, env);
+    // B4: best-of-2 makes the hero + big-move shots twice: the estimate counts the extra takes
+    const twice = bestOfShots(plan, env);
     const wanShots = plan.shots.filter((s) => !(veo && (veo.shots === "all" || veo.shots.has(s.id))));
     const wanPlan = { ...plan, shots: [...wanShots, ...wanShots.filter((s) => twice.has(s.id))] };
-    const bridges = bridgeEstimate(plan);
-    return { usd: Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, await spendRates(db), veo, twice, bridges)), free: false, ...eta };
+    const bridges = bridgeEstimate(plan, env);
+    const images = geminiImagesUsd(plan, env);
+    return { usd: Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, await spendRates(db), veo, twice, bridges, images)), free: false, ...eta };
   }
   const paid = family === "fal";
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
 }
 
 /**
- * Portal film item 3: the bridge clips the worker will make (same env as the API's graph: bridgeEngine), priced on Veo
- * (Veo seconds, 4 s, x the Vertex price; first + last frame is billed like any Veo clip: NOT MEASURED on an invoice) or
- * counted as Wan FLF clips. Undefined when bridges are off.
+ * WORKFLOWS_PLAN Phase 2 (fixes "prices Gemini keyframes as klein"): with KEYFRAME_ENGINE=gemini on Vertex (the
+ * worker's geminiImageAdapterFromEnv), every portrait, plate and keyframe is a Gemini image, priced from its token
+ * estimate (geminiImageEstimateUsd at 2K: ~$0.158 for gemini-3-pro-image with 2 refs) x a redraw factor; the ledger's
+ * klein median ($0.006) is only right for klein. Undefined = klein (the spend rates price it).
+ */
+export const GEMINI_KEYFRAME_REDRAWS = 1.25; // NOT MEASURED: a planning constant for gate redraws (Phase 7 restates it from the ledger)
+export function geminiImagesUsd(plan: Pick<ShotList, "shots" | "characters" | "locations"> & { subjects?: unknown[] }, env: Record<string, string | undefined> = process.env): number | undefined {
+  if ((env.KEYFRAME_ENGINE ?? "").trim().toLowerCase() !== "gemini" || !veoAvailable(env)) return undefined;
+  const model = (env.GEMINI_IMAGE_MODEL ?? "gemini-3-pro-image").trim();
+  const refs = plan.characters.length + plan.locations.length + (plan.subjects?.length ?? 0);
+  const refUsd = refs * geminiImageEstimateUsd(model, 0, "2K");
+  const shotUsd = plan.shots.reduce((s, x) => s + geminiImageEstimateUsd(model, x.characterIds.length + (x.subjectIds?.length ?? 0) + (x.locationId ? 1 : 0), "2K"), 0);
+  return round4((refUsd + shotUsd) * GEMINI_KEYFRAME_REDRAWS);
+}
+
+/**
+ * Portal film item 3: the bridge clips the worker will make (the same route as the worker: renderRouteFor), priced on
+ * Veo (Veo seconds, 4 s, x the Vertex price; first + last frame is billed like any Veo clip: NOT MEASURED on an
+ * invoice) or counted as Wan FLF clips. Undefined when bridges are off.
  */
 export function bridgeEstimate(plan: ShotList, env: Record<string, string | undefined> = process.env): BridgeEstimate | undefined {
-  const engine = bridgeEngine(env);
+  const engine = renderRouteFor(plan, env).bridges;
   const list = engine ? morphBridges(plan) : [];
   if (!list.length) return undefined;
   if (engine === "wan") return { veoUsd: 0, wanClips: list.length };
@@ -121,7 +138,7 @@ export function bridgeEstimate(plan: ShotList, env: Record<string, string | unde
   return { veoUsd: list.reduce((a, b) => a + veoDurationSec(b.sec) * usdPerSec, 0), wanClips: 0 };
 }
 
-/** B4: the shots BEST_OF=2 makes twice (the resolved spec's hero flag or a Part 8 big move), same env as the worker. */
+/** B4: the shots made twice (the route's best-of: BEST_OF or the preset; hero flag or a Part 8 big move), as the worker. */
 export function bestOfShots(plan: ShotList, env: Record<string, string | undefined> = process.env): Set<string> {
   const ids = new Set<string>();
   for (const s of plan.shots) {
@@ -131,25 +148,40 @@ export function bestOfShots(plan: ShotList, env: Record<string, string | undefin
 }
 
 /**
- * Which shots the worker will render on Veo (same env as the worker: PREMIUM_VIDEO / PREMIUM_HERO + GEMINI_BACKEND),
- * priced from the Veo table (VEO_MODEL / VEO_RESOLUTION, audio per VEO_AUDIO). Hero = the resolved spec's hero flag.
+ * Which shots the worker will render on Veo: the plan's workflow preset with the env overrides (renderRouteFor, the same
+ * call the worker makes), priced from the Veo table (VEO_MODEL / VEO_RESOLUTION, audio per VEO_AUDIO). Hero = the
+ * resolved spec's hero flag; its tier and a veo-full preset's shot tier are priced at full Veo 3.1.
  */
 export function veoEstimate(plan: ShotList, env: Record<string, string | undefined> = process.env): VeoEstimate | undefined {
-  const mode = premiumVideoMode(env);
-  if (mode === "off") return undefined;
+  const route = renderRouteFor(plan, env);
+  if (route.veo === "off") return undefined;
   const base = { model: env.VEO_MODEL || VEO_DEFAULT_MODEL, resolution: env.VEO_RESOLUTION === "1080p" ? "1080p" as const : "720p" as const };
-  const usdPerSec = veoCostUsd(base.model, 1, base.resolution, env.VEO_AUDIO === "1");
-  // B5: HERO_TIER=full|full1080 prices the hero close-up at full Veo 3.1
-  const tier = heroTier(env);
+  const s = heroTierModel(route.shotTier, base);
+  const usdPerSec = veoCostUsd(s.model, 1, s.resolution, env.VEO_AUDIO === "1");
+  // B5: a full / full1080 hero tier prices the hero close-up at full Veo 3.1
+  const tier = route.heroTier;
   const t = heroTierModel(tier, base);
   const heroUsdPerSec = veoCostUsd(t.model, 1, t.resolution, env.VEO_AUDIO === "1");
   const heroIds = (): Set<string> => {
     const ids = new Set<string>();
-    for (const s of plan.shots) {
-      try { if (resolveSpec(plan, s).hero) ids.add(s.id); } catch { /* an unresolvable shot stays on Wan */ }
+    for (const sh of plan.shots) {
+      try { if (resolveSpec(plan, sh).hero) ids.add(sh.id); } catch { /* an unresolvable shot stays on Wan */ }
     }
     return ids;
   };
   const heroes = heroIds();
-  return { shots: mode === "all" ? "all" : heroes, usdPerSec, durationSec: veoDurationSec, ...(tier !== "fast" ? { hero: { ids: heroes, usdPerSec: heroUsdPerSec } } : {}) };
+  return { shots: route.veo === "all" ? "all" : heroes, usdPerSec, durationSec: veoDurationSec, ...(tier !== route.shotTier ? { hero: { ids: heroes, usdPerSec: heroUsdPerSec } } : {}) };
 }
+
+/**
+ * WORKFLOWS_PLAN §2.4: a run above its preset's cap is refused before anything is queued. The cap scales with the
+ * film's length (capFor). A free estimate (mock / klein-free paths) never trips it. Pure: undefined = within the cap.
+ */
+export function presetCapProblem(plan: Pick<ShotList, "workflow" | "style" | "adLook">, durationSec: number, estimate: Pick<PlanEstimate, "usd" | "free">): string | undefined {
+  if (estimate.free || !(estimate.usd > 0)) return undefined;
+  const preset = workflowPresetFor(plan);
+  const cap = capFor(preset, durationSec);
+  if (estimate.usd <= cap) return undefined;
+  return `This ${preset.label.toLowerCase()} is estimated at ~$${estimate.usd.toFixed(2)}, above its $${cap.toFixed(2)} cap for ${durationSec} s. Shorten the film or remove shots, then approve again.`;
+}
+

@@ -4,6 +4,7 @@ import { asksForCameraLook } from "./continuity";
 import { eyeLineFor } from "./realism";
 import { LifeSchema, placeLife, SurrealListSchema, SurrealSchema } from "./world";
 import type { Shot, ShotList } from "./shotList";
+import { workflowLook } from "./workflows/index";
 
 /**
  * Part B: Shot Spec v2 (Shayan 2026-11-22). Every shot carries explicit, typed fields, and the keyframe and Wan
@@ -688,7 +689,8 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     v: 2,
     shotId: shot.id,
     style: list.style ?? "default",
-    ...(list.style === "ad" && list.adLook ? { look: list.adLook } : {}),
+    // the preset's look (WORKFLOWS_PLAN Phase 2): the user's pick when the preset allows it (today: the ad looks)
+    ...(() => { const look = workflowLook(list) as ResolvedSpec["look"]; return look ? { look } : {}; })(),
     place: loc ? { id: loc.id, name: loc.name, description: loc.description, ...(loc.interior !== undefined ? { interior: loc.interior } : {}), ...(loc.crowd ? { crowd: true } : {}), ...(() => { const life = placeLife(loc); return life ? { life } : {}; })(), ...(loc.extras?.length ? { extras: loc.extras } : {}) } : null,
     ...((loc?.era ?? list.era) ? { era: (loc?.era ?? list.era)! } : {}),
     ...(time ? { time } : {}),

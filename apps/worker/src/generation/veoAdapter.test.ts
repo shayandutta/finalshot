@@ -114,8 +114,10 @@ describe("hero routing", () => {
     const { adapter } = fake([]);
     expect([3.5, 5, 7, 10].map((d) => adapter.plan(input({ durationSec: d })).durationSec)).toEqual([4, 6, 8, 8]);
   });
-  it("the adapter exists only with PREMIUM_HERO=1 on the Vertex backend", () => {
-    expect(veoAdapterFromEnv({ GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p" })).toBeUndefined();
+  it("WORKFLOWS_PLAN Phase 2: the adapter exists whenever Veo can run (Vertex, not PREMIUM_VIDEO=off); the preset routes per job", () => {
+    // was "only with PREMIUM_HERO=1": a preset now decides which clips go to Veo, so the adapter exists without the flag
+    expect(veoAdapterFromEnv({ GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/nonexistent" })?.id).toBe("vertex:veo-3.1-fast");
+    expect(veoAdapterFromEnv({ GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/nonexistent", PREMIUM_VIDEO: "off" })).toBeUndefined();
     expect(veoAdapterFromEnv({ PREMIUM_HERO: "1" })).toBeUndefined();
     expect(veoAdapterFromEnv({ PREMIUM_HERO: "1", GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/nonexistent" })?.id).toBe("vertex:veo-3.1-fast");
   });

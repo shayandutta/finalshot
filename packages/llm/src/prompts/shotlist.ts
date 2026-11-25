@@ -1,4 +1,4 @@
-import { adBlock, type AdLook } from "@frameloop/shared";
+import { adBlock, plannerBlocksFor, type AdLook, type PlannerBlockId, type WorkflowId } from "@frameloop/shared";
 import type { ScriptScene } from "@frameloop/shared";
 
 /**
@@ -285,8 +285,20 @@ export function shotlistPrompt(script: string): string {
   return `Break this script into a shot list.\n\nScript:\n<<<\n${script}\n>>>`;
 }
 
+/** The text of one STYLE block (a preset lists block ids; WORKFLOWS_PLAN §3). */
+export function plannerBlockText(id: PlannerBlockId, input: { adLook?: AdLook }): string {
+  switch (id) {
+    case "calm_wide": return CALM_WIDE;
+    case "social": return SOCIAL;
+    case "ad": return adBlock(input.adLook);
+    case "transition": throw new Error("the transition block arrives in WORKFLOWS_PLAN Phase 4");
+  }
+}
+
 /** Quickstart chat: plan (or re-plan) with the user's settings, reference notes and the previous plan. */
-export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string; scriptScenes?: ScriptScene[]; style?: "calm_wide" | "social" | "ad" | "default"; adLook?: AdLook; concept?: string; avoidPlaces?: string[] }): string {
+export function agentPlanPrompt(input: { text: string; durationSec: number; aspect: string; references: string[]; previousPlan?: unknown; clipSec?: number; shots?: { min: number; max: number }; script?: string[]; storyLogline?: string; scriptScenes?: ScriptScene[]; style?: "calm_wide" | "social" | "ad" | "default"; adLook?: AdLook; workflow?: WorkflowId; concept?: string; avoidPlaces?: string[] }): string {
+  // the workflow preset decides the STYLE blocks (WORKFLOWS_PLAN Phase 2); old sessions map by style + adLook
+  const blocks = plannerBlocksFor({ workflow: input.workflow, style: input.style, adLook: input.adLook }).map((b) => plannerBlockText(b, input));
   const count = input.shots ? (input.shots.min === input.shots.max ? `exactly ${input.shots.min}` : `${input.shots.min} to ${input.shots.max}`) : "1 to 20";
   // tagged blocks keep the user's instructions apart from the idea (ViMax <USER_REQUIREMENT> style)
   const parts = [
@@ -294,7 +306,7 @@ export function agentPlanPrompt(input: { text: string; durationSec: number; aspe
     `Length: ${input.durationSec} seconds. Aspect ratio: ${input.aspect}. Shots: ${count}.${input.clipSec ? ` Every shot becomes a clip of 3 to ${input.clipSec} seconds.` : ""}`,
     "</FILM_SPEC>",
     // Part B planner style (picked by the user; off by default)
-    ...(input.style === "calm_wide" ? ["<STYLE>", CALM_WIDE, "</STYLE>"] : input.style === "social" ? ["<STYLE>", SOCIAL, "</STYLE>"] : input.style === "ad" ? ["<STYLE>", adBlock(input.adLook), "</STYLE>"] : []),
+    ...(blocks.length ? ["<STYLE>", ...blocks, "</STYLE>"] : []),
     ...(input.references.length ? ["<REFERENCES>", ...input.references.map((r) => `- ${r}`), "</REFERENCES>"] : []),
     // Part 1: the concept the user picked (conceptBrief); the motif's anchor object goes in the opening and final shot,
     // cuts follow its transition language

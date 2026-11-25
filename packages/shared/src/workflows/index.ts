@@ -92,3 +92,11 @@ export function capFor(preset: WorkflowPreset, durationSec: number): number {
   const scale = Math.max(1, durationSec / preset.capRefSec);
   return Math.round(preset.costCapUsd * scale * 100) / 100;
 }
+export * from "./render";
+
+/** The brand-finishing steps the assembly runs for a plan (WORKFLOWS_PLAN Phase 2): only those its preset lists. */
+export function brandSteps(sel: WorkflowSelection | null | undefined): { packshot: boolean; logo: boolean; c2pa: boolean; variants: boolean; any: boolean } {
+  const f = workflowPresetFor(sel).finishing;
+  const s = { packshot: f.includes("packshot"), logo: f.includes("logo"), c2pa: f.includes("c2pa"), variants: f.includes("variants") };
+  return { ...s, any: s.packshot || s.logo || s.c2pa || s.variants };
+}

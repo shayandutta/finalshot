@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ShotVerdict } from "./continuity";
 import { isBigMove, type CameraPreset } from "./shotSpec";
+import { renderRouteFor } from "./workflows/render";
 
 /**
  * Clip check over time (Desert Sunset review item 4, 2026-11-22). A clip's frames at 0/25/50/75/100% go to the judge
@@ -175,9 +176,12 @@ export function bestOfTakes(env: Record<string, string | undefined>): 1 | 2 {
 export function bestOfApplies(spec: { hero?: boolean; move?: CameraPreset; move2?: CameraPreset } | undefined): boolean {
   return !!spec && (!!spec.hero || isBigMove(spec.move) || isBigMove(spec.move2));
 }
-/** The shot videos that get a second take under this env (BEST_OF=2 + hero/big move). Pure. */
-export function bestOfShot(env: Record<string, string | undefined>, spec: Parameters<typeof bestOfApplies>[0]): boolean {
-  return bestOfTakes(env) === 2 && bestOfApplies(spec);
+/**
+ * The shot videos that get a second take: the route's takes (BEST_OF set = it wins; else the shot's workflow preset,
+ * WORKFLOWS_PLAN Phase 2) = 2, and the shot is the hero or a big move. Pure.
+ */
+export function bestOfShot(env: Record<string, string | undefined>, spec: (Parameters<typeof bestOfApplies>[0] & { style?: string; look?: string }) | undefined): boolean {
+  return renderRouteFor(spec, env).bestOf === 2 && bestOfApplies(spec);
 }
 
 /** Which judge model produced a verdict, as a report says it: gemini-3.5-flash / gemini-3.5-flash-lite / claude. */

@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { anchorLockedPairs, bridgeEngine, bridgePrompt, morphBridges, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
+import { anchorLockedPairs, bridgePrompt, morphBridges, renderRouteFor, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
 import { llmHttpError, LlmService } from "../llm/llm.service";
@@ -222,7 +222,7 @@ const isBridgeNode = (n: { params: unknown }) => !!(n.params as { bridge?: unkno
 
 /**
  * Part 3 morph + portal film item 3: every morph / world swap gets a bridge clip node when bridges are on
- * (bridgeEngine: PREMIUM_VIDEO=all -> Veo first + last frame, MORPH_BRIDGES=1 -> Wan FLF): a shot_video with
+ * (renderRouteFor(plan).bridges: PREMIUM_VIDEO=all or the preset's veo-flf -> Veo first + last frame, MORPH_BRIDGES=1 -> Wan FLF): a shot_video with
  * params.bridge {from, to, kind}, its parents A's shot_video (last frame) + B's shot_keyframe (first frame), an optional
  * input of the film (a failed bridge never blocks it: the edit cuts hard). planKey "<from>><to>". Bridges no longer
  * planned (or bridges off) are removed.
@@ -337,6 +337,6 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
   else await setParams(tx, nodes.find((n) => n.id === film!.id)!, { shotOrder: videos.map((v) => v.id), onlyOrdered: false });
   const intoFilm = await tx.edge.findMany({ where: { toNodeId: film.id } });
   for (const v of videos) if (!intoFilm.some((e) => e.fromNodeId === v.id)) await connectIn(tx, projectId, v, film);
-  await syncBridges(tx, projectId, list, new Map(shots.map((s, i) => [s.id, keyframes[i]!])), new Map(shots.map((s, i) => [s.id, videos[i]!])), film, !!bridgeEngine(process.env));
+  await syncBridges(tx, projectId, list, new Map(shots.map((s, i) => [s.id, keyframes[i]!])), new Map(shots.map((s, i) => [s.id, videos[i]!])), film, !!renderRouteFor(list, process.env).bridges); // the plan's preset + env overrides (WORKFLOWS_PLAN Phase 2), as the estimate
   await tx.project.update({ where: { id: projectId }, data: { title: list.title } });
 }

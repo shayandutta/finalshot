@@ -91,3 +91,14 @@ describe("capFor", () => {
     expect(capFor(p, 60)).toBe(Math.round(p.costCapUsd * 2 * 100) / 100);
   });
 });
+
+describe("brandSteps (assembly finishing per preset)", () => {
+  it("both ad presets run packshot, logo, C2PA and aspect versions; films and social clips run none", async () => {
+    const { brandSteps } = await import("./index");
+    expect(brandSteps({ style: "ad", adLook: "ugc-phone" })).toEqual({ packshot: true, logo: true, c2pa: true, variants: true, any: true });
+    expect(brandSteps({ style: "ad" }).any).toBe(true);
+    expect(brandSteps({}).any).toBe(false);
+    expect(brandSteps({ style: "social" }).any).toBe(false);
+    expect(brandSteps(null).any).toBe(false);
+  });
+});

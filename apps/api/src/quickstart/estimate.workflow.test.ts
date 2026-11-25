@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { ShotListSchema, type ShotList } from "@frameloop/shared";
+import { geminiImageEstimateUsd } from "@frameloop/llm";
+import { bestOfShots, GEMINI_KEYFRAME_REDRAWS, geminiImagesUsd, presetCapProblem, veoEstimate } from "./estimate";
+import { computeRates, filmUsdFromRates } from "./spendRates";
+
+/** WORKFLOWS_PLAN Phase 2: the estimate follows the same route as the worker (preset + env overrides). */
+const looks = { face: "f", hair: "h", build: "b", outfit: "o", footwear: "w" };
+const base = (over: Partial<ShotList> = {}): ShotList => ShotListSchema.parse({
+  title: "Run", characters: [{ id: "c1", name: "Mira", description: "A woman.", appearance: looks }], subjects: [],
+  locations: [{ id: "l1", name: "Lisbon street", description: "A Lisbon tram street." }],
+  beats: [{ id: "b1", kind: "hook", text: "x", importance: 1 }, { id: "b2", kind: "payoff", text: "y", importance: 3 }],
+  shots: [
+    { id: "sh1", order: 1, beatId: "b1", characterIds: ["c1"], locationId: "l1", camera: "wide", firstFrame: "Mira walks.", action: "She walks.", durationSec: 5 },
+    { id: "sh2", order: 2, beatId: "b2", characterIds: ["c1"], locationId: "l1", camera: "close", facing: "side", firstFrame: "Mira smiles.", action: "She smiles.", durationSec: 5 },
+  ],
+  ...over,
+});
+const V = { GEMINI_BACKEND: "vertex" };
+
+describe("veoEstimate follows the preset when PREMIUM_VIDEO is unset", () => {
+  it("no Vertex: nothing on Veo (as before presets)", () => {
+    expect(veoEstimate(base(), {})).toBeUndefined();
+    expect(veoEstimate(base({ style: "ad", adLook: "ugc-phone" }), { PREMIUM_VIDEO: "all" })).toBeUndefined();
+  });
+  it("cinematic: the hero close-up only, at Veo Fast", () => {
+    const v = veoEstimate(base(), V)!;
+    expect(v.shots).toBeInstanceOf(Set);
+    expect([...(v.shots as Set<string>)]).toEqual(["sh2"]);
+    expect(v.usdPerSec).toBeCloseTo(0.08, 6);
+    expect(v.hero).toBeUndefined();
+  });
+  it("ad-ugc: every shot; ad-brand: every shot + the hero at full Veo", () => {
+    expect(veoEstimate(base({ style: "ad", adLook: "ugc-phone" }), V)!.shots).toBe("all");
+    const b = veoEstimate(base({ style: "ad", adLook: "brand-overcast" }), V)!;
+    expect(b.shots).toBe("all");
+    expect(b.hero?.usdPerSec).toBeCloseTo(0.2, 6);
+  });
+  it("PREMIUM_VIDEO=off is a kill-switch; =hero overrides an ad preset", () => {
+    expect(veoEstimate(base({ style: "ad", adLook: "ugc-phone" }), { ...V, PREMIUM_VIDEO: "off" })).toBeUndefined();
+    expect(veoEstimate(base({ style: "ad", adLook: "ugc-phone" }), { ...V, PREMIUM_VIDEO: "hero" })!.shots).toBeInstanceOf(Set);
+  });
+});
+
+describe("bestOfShots follows the route (BEST_OF wins; else the preset)", () => {
+  it("BEST_OF=2 doubles the hero; unset = every preset's 1 take", () => {
+    expect([...bestOfShots(base(), { BEST_OF: "2" })]).toEqual(["sh2"]);
+    expect(bestOfShots(base(), {}).size).toBe(0);
+  });
+});
+
+describe("fix: Gemini keyframes are priced as Gemini, not klein", () => {
+  it("KEYFRAME_ENGINE=gemini on Vertex: every portrait, plate and keyframe at the Gemini token estimate x the redraw factor", () => {
+    const p = base();
+    const refs = 2 * geminiImageEstimateUsd("gemini-3-pro-image", 0, "2K");
+    const shots = 2 * geminiImageEstimateUsd("gemini-3-pro-image", 2, "2K");
+    expect(geminiImagesUsd(p, { ...V, KEYFRAME_ENGINE: "gemini" })).toBeCloseTo((refs + shots) * GEMINI_KEYFRAME_REDRAWS, 4);
+    expect(geminiImagesUsd(p, { KEYFRAME_ENGINE: "gemini" })).toBeUndefined(); // no Vertex = klein
+    expect(geminiImagesUsd(p, V)).toBeUndefined();
+  });
+  it("one Gemini keyframe costs ~20x a klein one: the film estimate now shows it", () => {
+    const r = computeRates([], { images: [], clips: [] });
+    const p = base();
+    const klein = filmUsdFromRates(p, r);
+    const gem = filmUsdFromRates(p, r, undefined, undefined, undefined, geminiImagesUsd(p, { ...V, KEYFRAME_ENGINE: "gemini" }));
+    expect(gem - klein).toBeGreaterThan(0.5);
+  });
+});
+
+describe("presetCapProblem (refuse above the preset's cap)", () => {
+  it("free or within the cap: fine; above: a plain message with both numbers", () => {
+    expect(presetCapProblem(base(), 30, { usd: 100, free: true })).toBeUndefined();
+    expect(presetCapProblem(base(), 30, { usd: 0, free: false })).toBeUndefined();
+    expect(presetCapProblem(base(), 30, { usd: 4.4, free: false })).toBeUndefined();
+    expect(presetCapProblem(base(), 30, { usd: 4.6, free: false })).toMatch(/~\$4\.60, above its \$4\.50 cap for 30 s/);
+  });
+  it("the cap scales with the length: a 60 s cinematic film may cost twice a 30 s one", () => {
+    expect(presetCapProblem(base(), 60, { usd: 8.9, free: false })).toBeUndefined();
+    expect(presetCapProblem(base(), 60, { usd: 9.1, free: false })).toMatch(/\$9\.00 cap/);
+  });
+  it("each preset uses its own cap (an ad is allowed more than a film)", () => {
+    expect(presetCapProblem(base({ style: "ad", adLook: "ugc-phone" }), 30, { usd: 6.5, free: false })).toBeUndefined();
+    expect(presetCapProblem(base(), 30, { usd: 6.5, free: false })).toBeDefined();
+  });
+});

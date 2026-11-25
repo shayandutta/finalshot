@@ -21,7 +21,7 @@ import { outputKey, projectHashes, transferKeys } from "@frameloop/db";
 import { env } from "../env";
 import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
-import { premiumVideoRoute, veoFallsBack } from "./veoAdapter";
+import { premiumVideoRoute, veoScopeForJob, veoFallsBack } from "./veoAdapter";
 import { geminiImageRoute } from "./geminiImageAdapter";
 
 const PARENT_WAIT_MS = 2_000;
@@ -78,8 +78,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // films: a WAN_CAM move with a pose file goes to the camera-control model (WAN_CAM_ENABLED=1; never with
   // PREMIUM_VIDEO=all); else today's Wan. Chosen once per job, so CLIP_RETAKE and "Retake clip" route the same.
   const wanAdapter = deps.registry.get(job.node.modelId);
-  const veoScope = deps.veo ? ((deps.veo as { scope?: "all" | "hero" }).scope ?? "hero") : undefined;
-  const heroRoute = premiumVideoRoute(job, veoScope);
+  // WORKFLOWS_PLAN Phase 2: the scope comes from this shot's workflow preset + the env overrides (veoScopeForJob)
+  const { scope: veoScope, veoBridges } = veoScopeForJob(job.node, allParents, !!deps.veo, process.env);
+  const heroRoute = premiumVideoRoute(job, veoScope, { veoBridges });
   const camRoute = wanCamRoute(job.node, process.env, {
     has: (id) => deps.registry.has(id),
     stopped: () => modalBreaker(modalAppNameFromUrl(process.env.MODAL_WANCAM_URL ?? "") ?? "frameloop-wancam").isTripped,
