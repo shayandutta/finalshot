@@ -41,7 +41,7 @@ export function videoSizeFor(aspect: string | null | undefined, modelId?: string
 }
 /** The ASSEMBLED film's size: the film's own aspect at the live model's resolution (equals videoSizeFor except scope). */
 export function filmSizeFor(aspect: string | null | undefined, modelId?: string | null): { width: number; height: number } {
-  if (modelId?.startsWith("modal:")) return HD[(aspect ?? "16:9") as Aspect] ?? HD["16:9"];
+  if (modelId?.startsWith("modal:") || (modelId?.startsWith("fal:") && !modelId.includes("/fast/"))) return HD[(aspect ?? "16:9") as Aspect] ?? HD["16:9"];
   return sizeFor(aspect);
 }
 

@@ -8,6 +8,7 @@ import { ModalWanCamAdapter, type WanCamOptions } from "./modal/modalWanCam";
 /** Extra Cloudflare image models (QUICKSTART_MASTERPLAN §5.10 item 6). */
 export const CF_EXTRA_MODELS = ["@cf/black-forest-labs/flux-2-klein-9b", "@cf/black-forest-labs/flux-2-dev"];
 import { SeedanceAdapter } from "./fal/seedance";
+import type { FalBudget } from "./fal/spend";
 import type { FalAuth } from "./fal/queue";
 import { KaggleVideoAdapter, type KaggleConfig } from "./kaggle/kaggleVideo";
 import { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";
@@ -17,7 +18,10 @@ import type { ProviderAdapter } from "./types";
 
 export type ProviderMode = "mock" | "free" | "paid";
 
-export interface PaidOptions { fal: FalAuth; draftModel: string; finalModel: string; openai: OpenAiOptions }
+export interface PaidOptions { fal: FalAuth; draftModel: string; finalModel: string; openai: OpenAiOptions; falBudget?: FalBudget }
+
+/** Seedance reference-to-video (the shot's people/products/place as @Image refs), registered next to draft/final. */
+export const SEEDANCE_REFERENCE_MODEL = "bytedance/seedance-2.0/reference-to-video";
 
 /**
  * Maps a node's modelId to its adapter (SPEC §5.5). Mock adapters are always
@@ -54,12 +58,16 @@ export class ProviderRegistry {
       for (const model of CF_EXTRA_MODELS) if (model !== opts.cloudflare.model) this.register(new CloudflareImageAdapter({ ...opts.cloudflare, model }));
     }
     if (mode === "free" && opts.kaggle) this.register(new KaggleVideoAdapter(opts.kaggle)); // legacy
-    // paid (PAID_MODELS.md): Seedance draft/final tiers + gpt-image-2; Cloudflare stays selectable
-    if (mode === "paid" && opts.paid) {
-      this.register(new SeedanceAdapter(opts.paid.draftModel, "480p", opts.paid.fal));
-      this.register(new SeedanceAdapter(opts.paid.finalModel, "720p", opts.paid.fal));
-      this.register(new GptImageAdapter(opts.paid.openai));
+    // Seedance on fal (PAID_MODELS.md): registered in ANY real mode once FAL_KEY is set, so a free-mode film (Gemini
+    // keyframes) can pick it per film; every submit checks the fal cap (FAL_MAX_USD). Draft = Fast 480p, final = 720p.
+    if (mode !== "mock" && opts.paid?.fal.key) {
+      const { fal, falBudget } = opts.paid;
+      this.register(new SeedanceAdapter(opts.paid.draftModel, "480p", fal, falBudget));
+      this.register(new SeedanceAdapter(opts.paid.finalModel, "720p", fal, falBudget));
+      if (!this.adapters.has(`fal:${SEEDANCE_REFERENCE_MODEL}`)) this.register(new SeedanceAdapter(SEEDANCE_REFERENCE_MODEL, "720p", fal, falBudget));
     }
+    // paid mode: gpt-image-2 keyframes; Cloudflare stays selectable
+    if (mode === "paid" && opts.paid) this.register(new GptImageAdapter(opts.paid.openai));
     if (mode === "paid" && opts.cloudflare) this.register(new CloudflareImageAdapter(opts.cloudflare));
   }
 

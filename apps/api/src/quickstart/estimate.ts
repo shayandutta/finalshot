@@ -74,6 +74,12 @@ export function planUsd(plan: ShotList, aspect: string, paid: { draftModel: stri
   return round4(refs + keyframes + videos);
 }
 
+/** Seedance $ for every shot of a plan on `model` (Fast = 480p, else 720p; fal bills 4 s minimum per clip). */
+export function falClipsUsd(plan: Pick<ShotList, "shots">, aspect: string, model: string): number {
+  const { width, height } = seedanceDims(model.includes("/fast/") ? "480p" : "720p", aspect);
+  return round4(plan.shots.reduce((s, x) => s + seedanceUsd(model, width, height, Math.min(15, Math.max(4, Math.round(x.durationSec)))), 0));
+}
+
 /**
  * Modal $ for a plan, as billed: every live clip's generation (capped at 5 s) + one cold start +
  * the idle minute after the last clip. Paid from the user's own Modal account.
@@ -107,6 +113,8 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
     return { usd: round4(Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, rates, veo, twice, bridges, images)) + realism), free: false, ...eta };
   }
   const paid = family === "fal";
+  // free mode + a Seedance pick: Gemini keyframes (when on) + Seedance clips at the picked model
+  if (paid && mode !== "paid") return { usd: round4(falClipsUsd(plan, aspect, videoModelId.slice("fal:".length)) + (geminiImagesUsd(plan, env) ?? 0)), free: false, ...eta };
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
 }
 

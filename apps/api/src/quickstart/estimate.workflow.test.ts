@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ShotListSchema, type ShotList } from "@frameloop/shared";
 import { geminiImageEstimateUsd } from "@frameloop/llm";
-import { bestOfShots, GEMINI_KEYFRAME_REDRAWS, geminiImagesUsd, presetCapProblem, veoEstimate } from "./estimate";
+import { bestOfShots, falClipsUsd, GEMINI_KEYFRAME_REDRAWS, geminiImagesUsd, presetCapProblem, veoEstimate } from "./estimate";
 import { computeRates, filmUsdFromRates } from "./spendRates";
 
 /** WORKFLOWS_PLAN Phase 2: the estimate follows the same route as the worker (preset + env overrides). */
@@ -93,5 +93,17 @@ describe("Phase 6: realism judge calls in the estimate", () => {
     // room shots (interior, 1 person): 0; Tokyo crossing (crowd, outdoor, pack): 3 checks x 4 shots
     expect(realismJudgeCalls({ ...tokyo, style: "transition" })).toBe(12 * REALISM_TRIES);
     expect(realismJudgeCalls({ ...tokyo, style: "default" })).toBe(0);
+  });
+});
+
+/** Seedance picked in free mode: every shot at the picked model, 4 s minimum, Fast at 480p. */
+describe("falClipsUsd", () => {
+  it("prices each shot on Seedance (720p standard, 480p fast)", () => {
+    const plan = base();
+    // 2 shots x 5 s at 1280x720: 1280*720*5*24/1024/1000 = 108 ktok x $0.014 = $1.512 each
+    expect(falClipsUsd(plan, "16:9", "bytedance/seedance-2.0/image-to-video")).toBeCloseTo(3.024, 3);
+    expect(falClipsUsd(plan, "16:9", "bytedance/seedance-2.0/fast/image-to-video")).toBeLessThan(1.1);
+    const short = base({ shots: base().shots.map((s) => ({ ...s, durationSec: 2 })) });
+    expect(falClipsUsd(short, "16:9", "bytedance/seedance-2.0/image-to-video")).toBeCloseTo(3.024 * 4 / 5, 3); // billed 4 s
   });
 });

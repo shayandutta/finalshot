@@ -172,7 +172,8 @@ export class JobsService implements OnModuleDestroy {
   /** The model "final" tier videos use: Seedance Standard 720p when paid, else the node's own model. */
   private finalModel(node: Node): string {
     if (node.modelId === "still:ffmpeg") return node.modelId; // ambient shots stay living stills
-    return env.PROVIDER_MODE === "paid" ? `fal:${env.SEEDANCE_FINAL_MODEL}` : node.modelId;
+    if (node.modelId === `fal:${env.SEEDANCE_DRAFT_MODEL}`) return `fal:${env.SEEDANCE_FINAL_MODEL}`; // Fast 480p draft -> 720p
+    return env.PROVIDER_MODE === "paid" && !node.modelId.startsWith("fal:") ? `fal:${env.SEEDANCE_FINAL_MODEL}` : node.modelId;
   }
 
   /**

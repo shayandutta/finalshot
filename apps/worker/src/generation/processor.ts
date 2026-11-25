@@ -1,4 +1,5 @@
-import { KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
+import { appendFalSpend, KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
+import { ledgerPath } from "@frameloop/llm";
 import { clipFrameAt, probeVideo } from "../media/frames";
 import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
@@ -93,7 +94,10 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // PREMIUM_VIDEO=all); else today's Wan. Chosen once per job, so CLIP_RETAKE and "Retake clip" route the same.
   const wanAdapter = deps.registry.get(job.node.modelId);
   // WORKFLOWS_PLAN Phase 2: the scope comes from this shot's workflow preset + the env overrides (veoScopeForJob)
-  const { scope: veoScope, veoBridges } = veoScopeForJob(job.node, allParents, !!deps.veo, process.env);
+  // a film where the user picked Seedance (fal:) keeps its clips on Seedance: no Veo clip route (bridges still may use Veo)
+  const scoped = veoScopeForJob(job.node, allParents, !!deps.veo, process.env);
+  const { veoBridges } = scoped;
+  const veoScope = job.node.modelId.startsWith("fal:") ? undefined : scoped.scope;
   const heroRoute = premiumVideoRoute(job, veoScope, { veoBridges });
   const camRoute = wanCamRoute(job.node, process.env, {
     has: (id) => deps.registry.has(id),
@@ -166,7 +170,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const memory = keyframe && onGemini && memoryPromptsOn() ? await memoryFor(deps, job.node) : undefined;
     const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
-    return useCam && camRoute.route === "wancam" ? { ...built, params: { ...built.params, wanCamMove: camRoute.move } } : built;
+    // Seedance reference-to-video: the shot's people/places/products go in as @Image1..N before the keyframe (last)
+    const withRefs = adapter instanceof SeedanceAdapter && adapter.reference && job.node.type === "shot_video" ? { ...built, refImages: [...(await seedanceReferenceImages(deps, parents)), ...built.refImages] } : built;
+    return useCam && camRoute.route === "wancam" ? { ...withRefs, params: { ...withRefs.params, wanCamMove: camRoute.move } } : withRefs;
   };
 
   /** submit (with the exact request stored) -> poll -> download. */
@@ -515,7 +521,10 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   let costUsd = attemptCost.size ? [...attemptCost.values()].reduce((a, b) => a + b, 0) : status.costUsd;
   if (costUsd === undefined && adapter instanceof SeedanceAdapter) {
     const p = await probeVideo(bytes);
-    costUsd = SeedanceAdapter.actualUsd(providerJobId, p.width, p.height, p.duration);
+    const refSec = (job.node.params as { refVideoUrls?: string[]; refVideoSec?: number }).refVideoUrls?.length ? Math.min(15, (job.node.params as { refVideoSec?: number }).refVideoSec ?? 15) : 0;
+    costUsd = SeedanceAdapter.actualUsd(providerJobId, p.width, p.height, p.duration, adapter.reference ? refSec : 0);
+    // CLAUDE.md spend ledger: one "fal" line per clip; the FAL_MAX_USD cap reads these lines
+    try { appendFalSpend(ledgerPath(), { item: `seedance ${adapter.model} ${p.duration.toFixed(1)}s ${p.width}x${p.height} shot ${job.node.planKey ?? job.nodeId} (${job.id})`, costUsd }); } catch (err) { log.warn({ err: (err as Error).message }, "fal ledger line not written"); }
   }
   costUsd ??= Number(job.estimateUsd);
   await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png", costUsd });
@@ -687,4 +696,20 @@ export class StoryboardGateError extends PermanentError {}
 export async function isCancelled(deps: Pick<Deps, "prisma">, jobId: string): Promise<boolean> {
   const row = await deps.prisma.job.findUnique({ where: { id: jobId }, select: { status: true, error: true } });
   return !row || (row.status === "failed" && row.error === CANCELLED_BY_USER);
+}
+
+/**
+ * Seedance reference-to-video: the images of the people, places and products in this shot (the keyframe's own
+ * reference parents: character sheets (people, products) then the location), in that order. The keyframe itself is added
+ * after them by buildGenInput, so it is the last @Image (the planned first frame). Missing outputs are skipped.
+ */
+export async function seedanceReferenceImages(deps: Pick<Deps, "prisma" | "storage">, parents: { id: string; type: string }[]): Promise<Buffer[]> {
+  const keyframes = parents.filter((p) => p.type === "shot_keyframe");
+  if (!keyframes.length) return [];
+  const edges = await deps.prisma.edge.findMany({ where: { toNodeId: { in: keyframes.map((k) => k.id) } }, include: { from: true } });
+  const rank = { character_sheet: 0, location_ref: 1 } as Record<string, number>; // products are character_sheet (kind "product")
+  const refs = edges.map((e) => e.from).filter((n) => n.type in rank && n.status === "succeeded" && n.outputKey?.endsWith(".png"));
+  const seen = new Set<string>();
+  const unique = refs.filter((n) => (seen.has(n.id) ? false : (seen.add(n.id), true))).sort((a, b) => rank[a.type]! - rank[b.type]!);
+  return Promise.all(unique.map((n) => deps.storage.get(n.outputKey!)));
 }

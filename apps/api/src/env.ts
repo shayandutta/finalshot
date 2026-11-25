@@ -35,6 +35,8 @@ const EnvSchema = z.object({
   OPENAI_IMAGE_QUALITY: z.enum(["low", "medium", "high"]).default("medium"),
   SEEDANCE_DRAFT_MODEL: z.string().default("bytedance/seedance-2.0/fast/image-to-video"),
   SEEDANCE_FINAL_MODEL: z.string().default("bytedance/seedance-2.0/image-to-video"),
+  // hard cap on fal (Seedance) spend, all time, from the ledger's "fal" lines; new fal clips wait once it is reached
+  FAL_MAX_USD: z.coerce.number().positive().default(10),
   // Modal (user's own account): deployed video endpoint + proxy-auth token (modal/frameloop_video.py)
   MODAL_VIDEO_URL: z.string().default(""),
   MODAL_PROXY_KEY: z.string().default(""),

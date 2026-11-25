@@ -14,7 +14,8 @@ export function defaultModel(type: NodeType, videoModelId?: string | null): { pr
   if (type === "shot_video") {
     if (env.PROVIDER_MODE === "mock") return { provider: "mock", modelId: "mock:video" };
     const picked = videoModelId && VIDEO_CHOICES.some((c) => c.id === videoModelId) ? videoModelId : null;
-    if (picked) return { provider: picked.split(":")[0]!, modelId: picked };
+    // a Seedance pick needs FAL_KEY (else the film keeps the default model instead of failing at the first clip)
+    if (picked && !(picked.startsWith("fal:") && !env.FAL_KEY)) return { provider: picked.split(":")[0]!, modelId: picked };
     if (env.PROVIDER_MODE === "paid") return { provider: "fal", modelId: `fal:${env.SEEDANCE_DRAFT_MODEL}` }; // draft tier
     return env.MODAL_VIDEO_URL ? { provider: "modal", modelId: DEFAULT_VIDEO_MODEL } : { provider: "kaggle", modelId: "kaggle:wan2.2-ti2v-5b" };
   }

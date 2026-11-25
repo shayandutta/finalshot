@@ -63,6 +63,10 @@ export const VIDEO_MODELS: VideoModelInfo[] = [
   { id: "modal:wan22", provider: "modal", label: "Wan2.2-I2V-A14B + Lightning 4-step (Modal H100)", usdPerSec: 0.028, licence: { name: "Apache-2.0", commercial: true }, defaultable: true },
   { id: "modal:ltx2", provider: "modal", label: "LTX-2 distilled, with audio (Modal H100)", usdPerSec: 0.014, licence: { name: "LTX-2 Community License (weights); code Apache-2.0", commercial: null, note: "commercial terms unconfirmed: never a default until the licence is checked" }, defaultable: false },
   { id: "cfv:lightricks/ltx-2-5-fast", provider: "cloudflare", label: "LTX-2.5 fast, 720p, audio (Cloudflare)", usdPerSec: 0.09, licence: { name: "Cloudflare third-party model terms", commercial: true }, defaultable: false },
+  // Seedance 2.0 on fal (needs FAL_KEY; every clip counts against FAL_MAX_USD). Rates: fal llms.txt / pricing, 2026-11-26.
+  { id: "fal:bytedance/seedance-2.0/image-to-video", provider: "fal", label: "Seedance 2.0, 720p, audio (fal)", usdPerSec: 0.3024, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
+  { id: "fal:bytedance/seedance-2.0/reference-to-video", provider: "fal", label: "Seedance 2.0 references (faces, products, place), 720p, audio (fal)", usdPerSec: 0.3024, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
+  { id: "fal:bytedance/seedance-2.0/fast/image-to-video", provider: "fal", label: "Seedance 2.0 Fast, 480p draft, audio (fal)", usdPerSec: 0.1076, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
   { id: "cfv:bytedance/seedance-2.0", provider: "cloudflare", label: "Seedance 2.0, 480p, audio (Cloudflare)", usdPerSec: 0.07, licence: { name: "Cloudflare third-party model terms", commercial: true }, defaultable: false },
   // study only (vendor-study/, docs/VIMAX_PORT.md): bake-off experiments, NOT SHIPPABLE
   { id: "study:holocine", provider: "study", label: "HoloCine multi-shot (study only)", usdPerSec: null, licence: { name: "CC BY-NC-SA 4.0", commercial: false, note: "non-commercial: study and bake-offs only, never in apps/ or packages/" }, defaultable: false, shippable: false },
@@ -89,6 +93,8 @@ export const VIDEO_CHOICES = [
   { id: "modal:wan22", label: "Wan2.2", note: "Best quality · 720p · ~$0.14 per 5s clip" },
   { id: "modal:ltx2", label: "LTX-2", note: "Faster, with audio · ~$0.07 per 5s clip · licence not yet checked for commercial use" },
   { id: "kaggle:wan2.2-ti2v-5b", label: "Kaggle (free)", note: "Free, slow · 480p · 3s clips" },
+  { id: "fal:bytedance/seedance-2.0/image-to-video", label: "Seedance 2.0", note: "Big motion, native audio · 720p · ~$1.50 per 5s clip (fal)" },
+  { id: "fal:bytedance/seedance-2.0/reference-to-video", label: "Seedance 2.0 + references", note: "Faces, products and place sent as references · 720p · ~$1.50 per 5s clip (fal)" },
 ] as const;
 export type VideoChoice = (typeof VIDEO_CHOICES)[number]["id"];
 export const DEFAULT_VIDEO_MODEL: VideoChoice = "modal:wan22";

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { env } from "./env";
 import { createPrisma, createStorage, createTransfer, transferConfigured } from "@frameloop/db";
-import { createKaggleBudget, createNeuronBudget, KAGGLE_MODEL_ID, kaggleConfigFromEnv, ProviderRegistry, type KaggleVideoAdapter } from "@frameloop/providers";
+import { createKaggleBudget, createNeuronBudget, falSpentUsd, KAGGLE_MODEL_ID, kaggleConfigFromEnv, ProviderRegistry, type KaggleVideoAdapter } from "@frameloop/providers";
+import { ledgerPath } from "@frameloop/llm";
 import { join } from "node:path";
 import { QUEUES } from "@frameloop/shared";
 import { Worker } from "bullmq";
@@ -51,6 +52,7 @@ async function main() {
         draftModel: env.SEEDANCE_DRAFT_MODEL,
         finalModel: env.SEEDANCE_FINAL_MODEL,
         openai: { apiKey: env.OPENAI_API_KEY, model: env.OPENAI_IMAGE_MODEL, quality: env.OPENAI_IMAGE_QUALITY },
+        falBudget: { capUsd: env.FAL_MAX_USD, spentUsd: () => falSpentUsd(ledgerPath()) },
       },
     }),
     llm: createWorkerLlm(prisma, env, logger, redis), // the shared quota registry lives in Redis

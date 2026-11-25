@@ -7,22 +7,38 @@
 export const SEEDANCE_PER_KTOK: Record<string, number> = {
   "bytedance/seedance-2.0/fast/image-to-video": 0.0112, // 720p = $0.2419/s
   "bytedance/seedance-2.0/fast/text-to-video": 0.0112,
+  "bytedance/seedance-2.0/fast/reference-to-video": 0.0112,
   "bytedance/seedance-2.0/image-to-video": 0.014, // 720p = $0.3034/s
   "bytedance/seedance-2.0/text-to-video": 0.014,
+  "bytedance/seedance-2.0/reference-to-video": 0.014, // fal llms.txt, read 2026-11-26
 };
 
+/**
+ * Video references bill at a lower rate (fal reference-to-video llms.txt, 2026-11-26: $0.0086016 vs $0.014 per 1k tokens);
+ * image references do not change the rate. Applied to the fast tier too (NOT CHECKED: fal lists no fast figure).
+ */
+export const SEEDANCE_VIDEO_REF_FACTOR = 0.0086016 / 0.014;
+
+export type SeedanceResolution = "480p" | "720p" | "1080p";
+
 /** Output pixels Seedance renders for a resolution + aspect ratio. */
-export function seedanceDims(resolution: "480p" | "720p", aspect: string): { width: number; height: number } {
-  const short = resolution === "480p" ? 480 : 720;
-  const long = resolution === "480p" ? 854 : 1280;
+export function seedanceDims(resolution: SeedanceResolution, aspect: string): { width: number; height: number } {
+  const short = resolution === "480p" ? 480 : resolution === "720p" ? 720 : 1080;
+  const long = resolution === "480p" ? 854 : resolution === "720p" ? 1280 : 1920;
   if (aspect === "9:16") return { width: short, height: long };
   if (aspect === "1:1") return { width: short, height: short };
   return { width: long, height: short };
 }
 
-export function seedanceUsd(model: string, width: number, height: number, seconds: number): number {
-  const rate = SEEDANCE_PER_KTOK[model] ?? 0.014; // unknown model: price as the more expensive tier
-  return round4(((width * height * seconds * 24) / 1024 / 1000) * rate);
+/**
+ * fal bills tokens = width x height x (input video s + output s) x 24 / 1024 (fal llms.txt): reference VIDEOS count their
+ * seconds too, at the lower video-reference rate.
+ */
+export function seedanceUsd(model: string, width: number, height: number, seconds: number, opts: { inputVideoSec?: number } = {}): number {
+  const base = SEEDANCE_PER_KTOK[model] ?? 0.014; // unknown model: price as the more expensive tier
+  const inSec = Math.max(0, opts.inputVideoSec ?? 0);
+  const rate = inSec > 0 ? base * SEEDANCE_VIDEO_REF_FACTOR : base;
+  return round4(((width * height * (seconds + inSec) * 24) / 1024 / 1000) * rate);
 }
 
 /** gpt-image-2 medium, per generated image, by output size (OpenAI calculator figures). */
