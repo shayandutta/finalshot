@@ -62,7 +62,7 @@ export function veoDurationSec(shotSec: number | undefined): 4 | 6 | 8 {
 }
 
 /**
- * Veo 3.1 outputs 16:9 or 9:16 only. A portrait film gets 9:16; everything else (16:9, 4:3, 1:1) is rendered 16:9
+ * Veo 3.1 outputs 16:9 or 9:16 only. A portrait film gets 9:16; everything else (16:9, 4:3, 1:1, 2.39:1) is rendered 16:9
  * and the editor's scale-to-cover + centre crop (assembly/editor.ts) cuts it to the film's frame. The keyframe is
  * padded, not cropped, to Veo's aspect (resizeMode PAD) so nothing of the approved frame is lost before the crop.
  */
@@ -70,7 +70,7 @@ export function veoAspect(width: number, height: number): { aspectRatio: "16:9" 
   if (height > width) return { aspectRatio: "9:16", ...(Math.abs(height / width - 16 / 9) > 0.02 ? { note: `film ${width}x${height}: rendered 9:16, the editor centre-crops` } : {}) };
   return { aspectRatio: "16:9", ...(Math.abs(width / height - 16 / 9) > 0.02 ? { note: `film ${width}x${height}: Veo has no ${aspectName(width, height)}, rendered 16:9, the editor centre-crops` } : {}) };
 }
-const aspectName = (w: number, h: number) => (Math.abs(w / h - 4 / 3) < 0.02 ? "4:3" : Math.abs(w / h - 1) < 0.02 ? "1:1" : `${w}:${h}`);
+const aspectName = (w: number, h: number) => (Math.abs(w / h - 4 / 3) < 0.02 ? "4:3" : Math.abs(w / h - 1) < 0.02 ? "1:1" : Math.abs(w / h - 2.39) < 0.03 ? "2.39:1" : `${w}:${h}`);
 
 /** The part of the SDK the client uses (tests pass a fake; nothing real is called in tests). */
 export interface VeoOperation { name?: string; done?: boolean; error?: Record<string, unknown>; response?: { generatedVideos?: { video?: { videoBytes?: string; uri?: string; mimeType?: string } }[]; raiMediaFilteredCount?: number; raiMediaFilteredReasons?: string[] } }

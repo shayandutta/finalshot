@@ -15,11 +15,12 @@ import { promisify } from "node:util";
 import { overlayTop, SAFE_ZONES } from "@frameloop/shared";
 import { brandFontFile } from "./endCard";
 import { brandFonts } from "./editor";
+import { probeFps } from "./format";
 import { rasterizeLine } from "./textRaster";
 
 const run = promisify(execFile);
 export const PACKSHOT_SEC = 2.5;
-const FPS = 24;
+const DEFAULT_FPS = 24;
 
 async function inTemp<T>(fn: (dir: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), "brand-"));
@@ -69,8 +70,9 @@ export function edgeColour(rgb: Buffer, n: number): string {
  * The packshot card (video, PACKSHOT_SEC): the product photo fitted in the upper part of the safe zone, the CTA line
  * below it, a fade in. Silent audio when the film has sound, so the two can be joined.
  */
-export async function packshotCard(photo: Buffer, opts: { width: number; height: number; cta?: string; audio: boolean }): Promise<Buffer> {
+export async function packshotCard(photo: Buffer, opts: { width: number; height: number; cta?: string; audio: boolean; fps?: number }): Promise<Buffer> {
   const { width: W, height: H } = opts;
+  const FPS = opts.fps ?? DEFAULT_FPS; // gap #13: the film's own rate (25 / 30 films are conformed before brand finishing)
   const zone = SAFE_ZONES[H > W ? "9:16" : W === H ? "1:1" : "16:9"]!;
   const bg = await backdropColour(photo);
   return inTemp(async (dir) => {
@@ -110,10 +112,11 @@ export async function appendPackshot(film: Buffer, photo: Buffer, cta?: string):
     await writeFile(f, film);
     const m = await probe(f);
     const card = join(dir, "card.mp4");
-    await writeFile(card, await packshotCard(photo, { width: m.width, height: m.height, cta, audio: m.audio }));
+    const fps = await probeFps(f);
+    await writeFile(card, await packshotCard(photo, { width: m.width, height: m.height, cta, audio: m.audio, fps }));
     const out = join(dir, "out.mp4");
     const concat = m.audio ? "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]" : "[0:v][1:v]concat=n=2:v=1:a=0[v]";
-    await run("ffmpeg", ["-v", "error", "-y", "-i", f, "-i", card, "-filter_complex", concat, "-map", "[v]", ...(m.audio ? ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", String(FPS), "-movflags", "+faststart", out]);
+    await run("ffmpeg", ["-v", "error", "-y", "-i", f, "-i", card, "-filter_complex", concat, "-map", "[v]", ...(m.audio ? ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", String(fps), "-movflags", "+faststart", out]);
     return readFile(out);
   });
 }

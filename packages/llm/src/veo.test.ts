@@ -35,6 +35,10 @@ describe("Veo price, duration, aspect", () => {
     expect(veoAspect(960, 720).note).toMatch(/no 4:3.*centre-crops/);
     expect(veoAspect(720, 720).note).toMatch(/1:1/);
   });
+  it("gap #13: a scope (2.39:1) film's clips are asked for at 16:9 (no note); a 2.39:1 size is still named", () => {
+    expect(veoAspect(1280, 720)).toEqual({ aspectRatio: "16:9" });
+    expect(veoAspect(1280, 536).note).toMatch(/no 2\.39:1.*centre-crops/);
+  });
   it("env: same project and key as Gemini, VEO_LOCATION default us-central1; PREMIUM_HERO needs vertex", () => {
     const env = { GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", GOOGLE_CLOUD_LOCATION: "global", GOOGLE_APPLICATION_CREDENTIALS: "/k.json" };
     expect(veoVertexFromEnv(env)).toEqual({ project: "p", location: "us-central1", keyFile: "/k.json" });

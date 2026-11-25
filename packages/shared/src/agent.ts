@@ -6,19 +6,40 @@ import { getWorkflow, isWorkflowId, planStyleFor, workflowLook } from "./workflo
 import { WORKFLOW_IDS, type WorkflowId } from "./workflows/types";
 import { FilmInputsSchema, type FilmInputs } from "./inputs/filmInputs";
 
-/** Film aspect ratios -> generation size (images, video clips and the assembled film). */
+/**
+ * Film aspect ratios -> the assembled film's size (SD routes; Modal clips use the HD table below). Gap #13 (ads):
+ * "2.39:1" (scope) is a film frame only: no image or video model renders it, so its keyframes and clips are made at
+ * RENDER_ASPECT (16:9) and the editor's scale-to-cover + centre crop (assembly/editor.ts) cuts the film to 2.39:1.
+ */
 export const ASPECTS = {
   "16:9": { width: 832, height: 480 },
   "9:16": { width: 480, height: 832 },
   "1:1": { width: 640, height: 640 },
   "4:3": { width: 640, height: 480 }, // Part 2 item 9: the 4:3 option (planner + keyframe + video sizes + editor)
+  "2.39:1": { width: 832, height: 348 }, // 832 / 2.39 = 348.1 -> 348 (even, for H.264)
 } as const;
 export type Aspect = keyof typeof ASPECTS;
+/** Every film aspect, in picker order (the first is the default). */
+export const ASPECT_IDS = ["16:9", "9:16", "1:1", "4:3", "2.39:1"] as const satisfies readonly Aspect[];
+export const isAspect = (a: unknown): a is Aspect => typeof a === "string" && (ASPECT_IDS as readonly string[]).includes(a);
+/** Aspects the models never render: the frame they are rendered at (the editor centre-crops to the film's aspect). */
+export const RENDER_ASPECT: Partial<Record<Aspect, Aspect>> = { "2.39:1": "16:9" };
+/** The aspect keyframes and clips are made at (the film's own, except scope -> 16:9). Unknown -> 16:9. */
+export const renderAspect = (aspect: string | null | undefined): Aspect => {
+  const a = isAspect(aspect) ? aspect : "16:9";
+  return RENDER_ASPECT[a] ?? a;
+};
+/** The assembled film's size (SD routes). */
 export const sizeFor = (aspect: string | null | undefined) => ASPECTS[(aspect ?? "16:9") as Aspect] ?? ASPECTS["16:9"];
 
 /** Modal (H100) renders clips at 720p, as in the bake-off; Kaggle and the rest stay at sizeFor(). */
-const HD: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1280, height: 720 }, "9:16": { width: 720, height: 1280 }, "1:1": { width: 960, height: 960 }, "4:3": { width: 960, height: 720 } };
+const HD: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1280, height: 720 }, "9:16": { width: 720, height: 1280 }, "1:1": { width: 960, height: 960 }, "4:3": { width: 960, height: 720 }, "2.39:1": { width: 1280, height: 536 } };
+/** The size a CLIP is rendered at (the render aspect: a scope film's clips are 16:9). */
 export function videoSizeFor(aspect: string | null | undefined, modelId?: string | null): { width: number; height: number } {
+  return filmSizeFor(renderAspect(aspect), modelId);
+}
+/** The ASSEMBLED film's size: the film's own aspect at the live model's resolution (equals videoSizeFor except scope). */
+export function filmSizeFor(aspect: string | null | undefined, modelId?: string | null): { width: number; height: number } {
   if (modelId?.startsWith("modal:")) return HD[(aspect ?? "16:9") as Aspect] ?? HD["16:9"];
   return sizeFor(aspect);
 }
@@ -26,11 +47,32 @@ export function videoSizeFor(aspect: string | null | undefined, modelId?: string
 /**
  * Still images are made at >= 1024px on the long side (realism: small renders look plastic);
  * the video stage scales them down to sizeFor(). Character references are a portrait full body.
+ * A scope film's keyframes are 16:9 (its render aspect); the top and bottom ~13% are cropped in the edit.
  */
-const IMAGE_SIZES: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1024, height: 576 }, "9:16": { width: 576, height: 1024 }, "1:1": { width: 1024, height: 1024 }, "4:3": { width: 1024, height: 768 } };
+const IMAGE_SIZES: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1024, height: 576 }, "9:16": { width: 576, height: 1024 }, "1:1": { width: 1024, height: 1024 }, "4:3": { width: 1024, height: 768 }, "2.39:1": { width: 1024, height: 576 } };
 export function imageSizeFor(aspect: string | null | undefined, nodeType?: string): { width: number; height: number } {
   if (nodeType === "character_sheet") return { width: 768, height: 1024 };
-  return IMAGE_SIZES[(aspect ?? "16:9") as Aspect] ?? IMAGE_SIZES["16:9"];
+  return IMAGE_SIZES[renderAspect(aspect)];
+}
+
+/**
+ * The centre crop that turns a W x H render into the film's aspect (what the editor's scale-to-cover + crop keeps), as
+ * fractions of the render: e.g. a 16:9 render for a 2.39:1 film keeps the middle 74.4% of its height. Pure.
+ */
+export function centreCropOf(renderW: number, renderH: number, aspect: string): { keepW: number; keepH: number } {
+  const [a, b] = (isAspect(aspect) ? aspect : "16:9").split(":").map(Number) as [number, number];
+  const r = a / b; // the nominal ratio (the SD sizes round: 832x480 is 1.733)
+  const rr = renderW / renderH;
+  return rr > r ? { keepW: r / rr, keepH: 1 } : { keepW: 1, keepH: rr / r };
+}
+
+/** Output frame rates (gap #13): 24 is the default and what the editor cuts at; 25 / 30 are conformed after the edit. */
+export const FILM_FPS_OPTIONS = [24, 25, 30] as const;
+export type FilmFps = (typeof FILM_FPS_OPTIONS)[number];
+/** The film's output fps from the session's first user message (absent = 24). */
+export function filmFpsOf(messages: unknown): FilmFps {
+  const first = Array.isArray(messages) ? (messages as { role?: string; fps?: unknown }[]).find((m) => m?.role === "user") : undefined;
+  return first?.fps === 25 || first?.fps === 30 ? first.fps : 24;
 }
 
 /** A2.5: the composer offers 15 / 30 / 60 s (default 30); the session accepts any whole 4-60 s (golden ideas). */
@@ -94,6 +136,7 @@ export interface ChatMessage {
   workflow?: WorkflowId; // WORKFLOWS_PLAN Phase 3: the preset picked in the composer ("What are you making?")
   style?: "calm_wide" | "social" | "ad" | "transition"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
   adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; // E3: the ad's look
+  fps?: 25 | 30; // gap #13: the film's output frame rate (absent = 24)
   concepts?: true; // Part 1: the Creative Director stage runs first (3 concepts, the user picks one)
   offer?: ConceptOffer; // kind "concepts": the 3 concepts, their scores, the pre-selected one and the user's pick
   steps?: StepState[];
@@ -120,7 +163,9 @@ export type AgentEvent = z.infer<typeof AgentEventSchema>;
 
 export const SessionCreateBody = z.object({
   text: z.string().min(3).max(8000),
-  aspect: z.enum(["16:9", "9:16", "1:1", "4:3"]).default("16:9"),
+  aspect: z.enum(ASPECT_IDS).default("16:9"),
+  // gap #13: output frame rate (24 default: the editor cuts at 24; 25 / 30 are conformed after the edit)
+  fps: z.union([z.literal(24), z.literal(25), z.literal(30)]).optional(),
   durationSec: z.number().int().min(4).max(60).default(30),
   // ViMax's two ways in: a short idea (story -> script -> shots) or a full script the user pastes (script -> shots)
   inputKind: z.enum(["idea", "script"]).default("idea"),
@@ -147,7 +192,7 @@ export const SessionCreateBody = z.object({
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, fps: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true }).partial({ fictional: true });
 
 /** Part 1: the user's pick on the concepts card (or a new set of 3, optionally steered by a note). */
 export const ConceptChooseBody = z.union([z.object({ index: z.number().int().min(0).max(2) }), z.object({ skip: z.literal(true) })]);

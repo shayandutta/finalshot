@@ -1,6 +1,6 @@
 "use client";
 import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Sparkles, Timer, X } from "lucide-react";
-import { DURATIONS, getWorkflow, listWorkflows, parseMentions, suggestWorkflow, VIDEO_CHOICES, type WorkflowId } from "@frameloop/shared";
+import { ASPECT_IDS, DURATIONS, FILM_FPS_OPTIONS, getWorkflow, listWorkflows, parseMentions, suggestWorkflow, VIDEO_CHOICES, type WorkflowId } from "@frameloop/shared";
 import type { LibraryItemView, RefVideoAnalysisView } from "@/lib/api";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -32,6 +32,10 @@ export type PlanStyleChoice = "default" | "calm_wide" | "social" | "ad" | "trans
 export type AdLookChoice = "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk";
 
 export interface ComposerHandle { focus: () => void; fill: (text: string) => void }
+
+/** Gap #13: what the less common frames are for (tooltips). */
+const ASPECT_TITLE: Record<string, string> = { "4:3": "Classic TV / boutique ad frame", "2.39:1": "Cinema scope: rendered wide, then cropped top and bottom" };
+const FPS_TITLE: Record<number, string> = { 24: "Film (default)", 25: "PAL broadcast", 30: "Social / web video" };
 
 /** The ad looks with their picker names (E3; the preset says which of them it offers). */
 const AD_LOOK_OPTIONS: { value: AdLookChoice; label: string; title: string }[] = [
@@ -92,10 +96,11 @@ export const Composer = forwardRef<ComposerHandle, {
   planStyle?: PlanStyleChoice; onPlanStyle?: (s: PlanStyleChoice) => void;
   workflow?: WorkflowId; onWorkflow?: (w: WorkflowId) => void;
   adLook?: AdLookChoice; onAdLook?: (l: AdLookChoice) => void;
+  fps?: 24 | 25 | 30; onFps?: (f: 24 | 25 | 30) => void;
   concepts?: boolean; onConcepts?: (on: boolean) => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
   onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }, inputs?: FilmInputs) => Promise<void>;
-}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, workflow = "cinematic", onWorkflow, adLook = "ugc-phone", onAdLook, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
+}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, workflow = "cinematic", onWorkflow, adLook = "ugc-phone", onAdLook, fps = 24, onFps, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
   const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
@@ -193,7 +198,7 @@ export const Composer = forwardRef<ComposerHandle, {
           const bmp = await createImageBitmap(f).catch(() => null);
           if (bmp) {
             const r = bmp.width / bmp.height;
-            onAspect(r < 0.8 ? "9:16" : r > 1.55 ? "16:9" : r > 1.2 ? "4:3" : "1:1");
+            onAspect(r < 0.8 ? "9:16" : r > 2.1 ? "2.39:1" : r > 1.55 ? "16:9" : r > 1.2 ? "4:3" : "1:1");
             bmp.close();
           }
         }
@@ -345,7 +350,12 @@ export const Composer = forwardRef<ComposerHandle, {
             {showPills && <Pill icon={<Clapperboard size={14} aria-hidden />} label="Video model" value={videoModel} disabled={lockSettings} onChange={onVideoModel}
               options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />}
             {showPills && <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
-              options={(hero && onWorkflow ? preset.aspects : ["16:9", "9:16", "1:1", "4:3"]).map((a) => ({ value: a, label: a }))} />}
+              options={(hero && onWorkflow ? preset.aspects : ASPECT_IDS).map((a) => ({ value: a, label: a, ...(ASPECT_TITLE[a] ? { title: ASPECT_TITLE[a] } : {}) }))} />}
+            {showPills && hero && onFps && (
+              // gap #13: output frame rate; the edit is cut at 24 and conformed to 25 / 30 after it
+              <Pill icon={<Timer size={14} aria-hidden />} label="Frame rate" value={String(fps)} onChange={(v) => onFps(Number(v) as 24 | 25 | 30)}
+                options={FILM_FPS_OPTIONS.map((f) => ({ value: String(f), label: `${f} fps`, title: FPS_TITLE[f] }))} />
+            )}
             {showPills && <Pill icon={<Timer size={14} aria-hidden />} label="Duration" value={String(duration)} disabled={lockSettings} onChange={(v) => onDuration(Number(v))}
               options={(DURATIONS as readonly number[]).includes(duration) ? DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })) : [...DURATIONS.map((d) => ({ value: String(d), label: `${d}s` })), { value: String(duration), label: `${duration}s` }]} />}
             {hero ? (

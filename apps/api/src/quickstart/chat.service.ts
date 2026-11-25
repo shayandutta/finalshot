@@ -62,7 +62,7 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; inputs?: FilmInputs; concepts?: boolean }) {
+  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; inputs?: FilmInputs; concepts?: boolean; fps?: 24 | 25 | 30 }) {
     // Part 8: the social format is vertical and at most 35 s, whatever the composer sent
     const body = withFormat(input);
     // WORKFLOWS_PLAN §4h-7 (Phase 6d): an unclear combination of inputs is asked about before anything runs
@@ -76,7 +76,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" || body.style === "ad" || body.style === "transition" ? { style: body.style } : {}), ...(body.style === "ad" && body.adLook ? { adLook: body.adLook } : {}), ...(body.workflow ? { workflow: body.workflow } : {}), ...(body.inputs ? { inputs: body.inputs } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" || body.style === "ad" || body.style === "transition" ? { style: body.style } : {}), ...(body.style === "ad" && body.adLook ? { adLook: body.adLook } : {}), ...(body.workflow ? { workflow: body.workflow } : {}), ...(body.inputs ? { inputs: body.inputs } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}), ...(body.fps === 25 || body.fps === 30 ? { fps: body.fps } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });

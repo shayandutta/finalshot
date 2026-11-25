@@ -7,7 +7,7 @@ export const adBrand: WorkflowPreset = {
   tagline: "Cinematic brand ad",
   blurb: "A cinematic brand ad: composed frames, real people, your product and logo.",
   medium: "photo",
-  aspects: ["16:9", "9:16", "1:1"],
+  aspects: ["16:9", "9:16", "1:1", "4:3", "2.39:1"],
   maxSec: 60,
   planStyle: "ad",
   looks: ["brand-overcast", "brand-teal-orange", "brand-practical-dusk"],

@@ -98,6 +98,8 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const setPlanStyle = (v: PlanStyleChoice) => { setPlanStyleState(v); if (v === "social" || v === "ad") { setAspect("9:16"); setDuration((d) => Math.min(d, 30)); } };
   // E3 Ad mode: the ad's look (UGC phone by default; the aspect stays changeable for 1:1 / 16:9 placements)
   const [adLook, setAdLook] = useState<AdLookChoice>("ugc-phone");
+  // gap #13: output frame rate (24 default)
+  const [fps, setFps] = useState<24 | 25 | 30>(24);
   // WORKFLOWS_PLAN Phase 3: what the user is making. A pick sets the preset's defaults (plan style, look, an aspect it
   // offers, its length limit); the user can still change them below. The server applies the same rules (withFormat).
   const [workflow, setWorkflowState] = useState<WorkflowId>("cinematic");
@@ -184,7 +186,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, workflow, ...(inputs ? { inputs } : {}), ...(planStyle !== "default" ? { style: planStyle } : {}), ...(planStyle === "ad" ? { adLook } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, workflow, ...(inputs ? { inputs } : {}), ...(planStyle !== "default" ? { style: planStyle } : {}), ...(planStyle === "ad" ? { adLook } : {}), ...(fps !== 24 ? { fps } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));
@@ -213,7 +215,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 <button onClick={() => setTutorials(true)} className={card}><span className={icon}><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-smoke">Learn by making an example</span></span></button>
               </div>
               <div className="relative mx-auto mt-6 w-full max-w-[860px]">
-                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={pickInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} workflow={workflow} onWorkflow={pickWorkflow} adLook={adLook} onAdLook={setAdLook} concepts={concepts} onConcepts={setConcepts} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
+                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={pickInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} workflow={workflow} onWorkflow={pickWorkflow} adLook={adLook} onAdLook={setAdLook} fps={fps} onFps={setFps} concepts={concepts} onConcepts={setConcepts} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
               </div>
             </div>
           ) : (

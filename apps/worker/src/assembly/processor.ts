@@ -7,7 +7,7 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf, contactOf } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, filmFpsOf, filmSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf, contactOf } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
@@ -15,6 +15,7 @@ import { formatEdl, type Edl, type EdlOptions } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import type { PhotosensitivityRecord } from "./impactFx";
 import { appendPackshot, c2paSign, overlayLogo, reframe, variantAspects } from "./brand";
+import { conformFps } from "./format";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { ambienceKeyFor, type AmbienceKey } from "./ambience";
 import { audioEnabled, composeAndSnap, soundMix, type SoundPlan, type SoundRecord } from "./sound";
@@ -69,7 +70,8 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   const probes = await Promise.all(clips.map(probeVideo));
   const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
   const live = ordered.find((s) => s.modelId !== "still:ffmpeg");
-  const size = videoSizeFor(project?.aspect, live?.modelId);
+  // gap #13: the FILM size (a 2.39:1 film's clips are rendered 16:9; the editor centre-crops them to scope)
+  const size = filmSizeFor(project?.aspect, live?.modelId);
   const finishOn = finishEnabled(process.env, filmParams.finish);
   // editor pass (docs/EDITOR_PASS.md): off by default (EDITOR_PASS=1 or params.editorPass); off -> the plain stitch
   let edit: { film: Buffer; edl: Edl; photosensitivity?: PhotosensitivityRecord } | { skipped: string } | null = null;
@@ -168,6 +170,10 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
     const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, finish: finished.record } as object } });
   }
+  // gap #13: a 25 / 30 fps film is conformed after the edit and the finish (the editor cuts at 24); 24 -> untouched.
+  // Before brand finishing, so the packshot card and the aspect versions are made at the film's own rate.
+  const fps = filmFpsOf((await prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { messages: true } }))?.messages);
+  if (fps !== 24) output = await conformFps(output, fps).catch((err: Error) => { log.warn({ fps, err: err.message.slice(0, 200) }, "fps conform failed: the film stays at 24 fps"); return output; });
   // E5 brand finishing (ads with a brand kit): real packshot, logo, aspect versions, C2PA; never fails the film
   output = await brandFinishing(deps, job, output, log);
   await completeJob(deps, job.id, { bytes: output, ext: "mp4", contentType: "video/mp4" });
