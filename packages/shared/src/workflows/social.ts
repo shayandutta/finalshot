@@ -4,6 +4,7 @@ import type { WorkflowPreset } from "./types";
 export const social: WorkflowPreset = {
   id: "social",
   label: "Social clip",
+  tagline: "Vertical, for the feed",
   blurb: "A vertical clip for the feed: a hook in 2 seconds, fast cuts, on-screen text.",
   medium: "photo",
   aspects: ["9:16"],

@@ -47,7 +47,7 @@ export default function Studio() {
         <p className="label text-smoke">farsight · studio</p>
         <h1 className="t-section mt-4 font-serif font-normal leading-[0.95] tracking-[-0.02em]">Your <em className="italic">films</em></h1>
 
-        <form onSubmit={create} className="mt-14 flex items-center gap-2 rounded-full border border-[var(--border)] bg-white/[0.04] p-2 pl-6 focus-within:border-[var(--border-strong)]">
+        <form onSubmit={create} className="mt-14 flex items-center gap-2 rounded-full border border-[var(--border)] bg-ink p-2 pl-6 focus-within:border-[var(--border-strong)]">
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Name a new film…" aria-label="New film title"
             className="min-w-0 flex-1 bg-transparent text-lg text-[var(--text)] placeholder:text-text-muted focus:outline-none" />
           <button className="pill pill-solid shrink-0">New film <span aria-hidden>↗</span></button>

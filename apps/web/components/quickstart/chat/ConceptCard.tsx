@@ -70,7 +70,7 @@ export function ConceptCard({ msg, live, onUse, onRegenerate, onSkip }: {
               ) : <p className="mt-4 border-t border-line pt-3 text-[12px] text-smoke" title="The judge did not answer">not scored</p>}
               {live && !decided && (
                 <button disabled={!!busy} onClick={run(`use-${i}`, () => onUse(i))}
-                  className={`mt-4 h-10 rounded-[6px] px-4 text-[14px] font-medium disabled:opacity-50 ${pick ? "bg-bone text-kohl hover:bg-white" : "border border-line-strong text-bone hover:bg-ink-2"}`}>
+                  className={`mt-4 h-10 rounded-[6px] px-4 text-[14px] font-medium disabled:opacity-50 ${pick ? "bg-bone text-kohl hover:opacity-90" : "border border-line-strong text-bone hover:bg-ink-2"}`}>
                   {busy === `use-${i}` ? "Starting…" : "Use this one"}
                 </button>
               )}

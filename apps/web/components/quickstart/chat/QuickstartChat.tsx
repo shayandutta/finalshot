@@ -1,5 +1,7 @@
 "use client";
 import { ArrowDown, BookOpen, Film, Workflow } from "lucide-react";
+
+
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -32,6 +34,15 @@ const SLOTS = [
  * films, never placeholders). Nothing moves on its own: clicking a side film slides the strip
  * so it comes to the centre (each card keeps its element, so it glides left or right).
  */
+/** finalshot's own showcase films (the /launch picks), shown in the strip until the user has made one. */
+const SHOWCASE: HeroFilm[] = [
+  { title: "The Red Umbrella", url: "/launch/picks/U3.mp4", poster: "/launch/picks/U3.jpg", aspect: "16:9" },
+  { title: "The Thaw", url: "/launch/picks/T4.mp4", poster: "/launch/picks/T4.jpg", aspect: "16:9" },
+  { title: "Petals in spring", url: "/launch/picks/U5.mp4", poster: "/launch/picks/U5.jpg", aspect: "16:9" },
+  { title: "Desert Sunset", url: "/launch/picks/DS2.mp4", poster: "/launch/picks/DS2.jpg", aspect: "16:9" },
+  { title: "Under the aurora", url: "/launch/picks/R8.mp4", poster: "/launch/picks/R8.jpg", aspect: "16:9" },
+];
+
 function HeroStrip({ films }: { films: HeroFilm[] }) {
   // `at` is a virtual position that never wraps: card v shows films[v mod n]. Clicking a side
   // card moves `at` by its offset, so the cards that stay on screen keep their element and glide.
@@ -61,7 +72,7 @@ function HeroCard({ film, slot, center, onPick }: { film: HeroFilm; slot: (typeo
   }, [center]);
   return (
     <button type="button" onClick={center ? undefined : onPick} aria-label={center ? film.title : `Show ${film.title}`} tabIndex={center ? -1 : 0}
-      className={`absolute top-1/2 overflow-hidden rounded-[14px] border border-line bg-ink p-0 shadow-[0_20px_60px_rgba(0,0,0,0.6)] transition-[left,width,height,filter] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${center ? "cursor-default" : "cursor-pointer brightness-75 hover:brightness-100"}`}
+      className={`absolute top-1/2 overflow-hidden rounded-[14px] border border-line bg-ink p-0 shadow-[0_24px_50px_-24px_rgba(20,18,16,0.45)] transition-[left,width,height,filter] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${center ? "cursor-default" : "cursor-pointer brightness-75 hover:brightness-100"}`}
       style={{ width: slot.w, height: slot.h, left: `calc(50% + ${slot.x}px - ${slot.w / 2}px)`, transform: "translateY(-50%)", zIndex: 10 - Math.abs(slot.offset) }}>
       <video ref={video} src={film.url} poster={film.poster} muted loop playsInline preload="metadata" className="pointer-events-none h-full w-full object-cover" />
     </button>
@@ -181,22 +192,26 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
   const latestPlan = [...(session?.messages ?? [])].reverse().find((m) => m.kind === "plan" && !m.superseded)?.id;
   const lastProgress = [...(session?.messages ?? [])].reverse().find((m) => m.kind === "progress")?.id;
   const empty = !loading && !session;
-  const card = "flex h-16 items-center gap-3 rounded-[14px] border border-line bg-ink/90 px-3 text-left hover:border-line-strong hover:bg-ink-2";
+  // compact link cards (an icon, a name, one line), sized to their content and centred, like the reference
+  const card = "flex items-center gap-3 rounded-[12px] border border-line bg-white px-3.5 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-ink";
+  const icon = "grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-ink-2 text-bone";
+  // no films of the user's yet: the strip shows finalshot's own showcase films (the /launch picks)
+  const shown = films.length ? films : SHOWCASE;
 
   return (
     <AppShell plan={session?.status === "planning" ? null : session?.plan}>
       <div className="relative h-full">
         <div ref={thread} onScroll={onScroll} className="h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {empty ? (
-            <div className={`mx-auto flex min-h-full max-w-[1010px] flex-col px-4 pb-16 ${films.length ? "pt-4" : "justify-center"}`}>
-              <HeroStrip films={films} />
-              <h1 className={`text-center font-serif text-[clamp(44px,6.4vw,76px)] font-normal leading-[1.02] tracking-[-0.015em] text-bone ${films.length ? "mt-[34px] sm:mt-[40px]" : ""}`}>What&apos;s your <em className="italic">film</em> about?</h1>
-              <div className={`mx-auto mt-[32px] grid w-full max-w-[802px] gap-[9px] ${FLAGS.canvas ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
-                {FLAGS.canvas && <Link href="/studio" className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line-strong bg-ink-2"><Workflow size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Canvas</span><span className="text-[13px] text-smoke">Build with full control</span></span></Link>}
-                <Link href="/studio" className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line-strong bg-ink-2"><Film size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Films</span><span className="text-[13px] text-smoke">Watch what you&apos;ve made</span></span></Link>
-                <button onClick={() => setTutorials(true)} className={card}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line-strong bg-ink-2"><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-smoke">Learn by making an example</span></span></button>
+            <div className="relative mx-auto flex min-h-full max-w-[1100px] flex-col px-4 pb-16 pt-2">
+              <HeroStrip films={shown} />
+              <h1 className="mt-9 text-center font-[family-name:var(--display)] text-[clamp(34px,4.2vw,52px)] font-semibold leading-[1.05] tracking-[-0.035em] text-bone">What&apos;s your film about?</h1>
+              <div className="mx-auto mt-6 flex flex-wrap justify-center gap-2.5">
+                {FLAGS.canvas && <Link href="/studio" className={card}><span className={icon}><Workflow size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Canvas</span><span className="text-[13px] text-smoke">Build with full control</span></span></Link>}
+                <Link href="/studio" className={card}><span className={icon}><Film size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Films</span><span className="text-[13px] text-smoke">Watch what you&apos;ve made</span></span></Link>
+                <button onClick={() => setTutorials(true)} className={card}><span className={icon}><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-smoke">Learn by making an example</span></span></button>
               </div>
-              <div className="mx-auto mt-[21px] w-full max-w-[802px]">
+              <div className="relative mx-auto mt-6 w-full max-w-[860px]">
                 <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={pickInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} workflow={workflow} onWorkflow={pickWorkflow} adLook={adLook} onAdLook={setAdLook} concepts={concepts} onConcepts={setConcepts} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
               </div>
             </div>

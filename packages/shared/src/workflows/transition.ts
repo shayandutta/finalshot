@@ -9,6 +9,7 @@ import type { WorkflowPreset } from "./types";
 export const transition: WorkflowPreset = {
   id: "transition",
   label: "Room to anywhere",
+  tagline: "You, then anywhere",
   blurb: "You in an ordinary room, then one clean switch to anywhere in the world: same face, real streets.",
   medium: "photo",
   aspects: ["9:16", "16:9"],

@@ -20,7 +20,7 @@ export const viewport: Viewport = { themeColor: "#000000", width: "device-width"
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" data-theme="launch">
       <body className="min-h-screen bg-bg font-sans text-text antialiased">
         {children}
         <XrayKeys />

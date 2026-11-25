@@ -126,7 +126,7 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
               )}
             </div>
             {view.download && (
-              <button onClick={() => void download()} className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-bone px-3 text-[13px] font-medium text-kohl hover:bg-white"><Download size={14} aria-hidden /> Download</button>
+              <button onClick={() => void download()} className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-bone px-3 text-[13px] font-medium text-kohl hover:opacity-90"><Download size={14} aria-hidden /> Download</button>
             )}
           </div>
 

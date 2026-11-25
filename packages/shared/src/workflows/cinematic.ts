@@ -4,6 +4,7 @@ import type { WorkflowPreset } from "./types";
 export const cinematic: WorkflowPreset = {
   id: "cinematic",
   label: "Short film",
+  tagline: "From an idea or script",
   blurb: "A short film from an idea or your script: real places, real light, one story.",
   medium: "photo",
   aspects: ["16:9", "9:16", "1:1", "4:3"],

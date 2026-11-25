@@ -66,7 +66,7 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
       {(plan.realPeople?.length ?? 0) > 0 && live && !msg.superseded && (
         <div role="note" className="mt-4 flex flex-wrap items-center gap-3 rounded-[6px] border border-warn/40 bg-warn/10 px-3.5 py-3 text-[14px] text-warn">
           <span className="flex-1">We only make films with fictional people ({plan.realPeople!.join(", ")}). Want me to make them fictional?</span>
-          {onMakeFictional && <button onClick={() => void onMakeFictional(plan.realPeople!)} className="h-9 rounded-[6px] bg-bone px-4 text-[13px] font-medium text-kohl hover:bg-white">Make them fictional</button>}
+          {onMakeFictional && <button onClick={() => void onMakeFictional(plan.realPeople!)} className="h-9 rounded-[6px] bg-bone px-4 text-[13px] font-medium text-kohl hover:opacity-90">Make them fictional</button>}
         </div>
       )}
       {shortBy && !msg.superseded && (
@@ -110,7 +110,7 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
                 disabled={busy || status !== "ready" || (plan.realPeople?.length ?? 0) > 0}
                 title={tooLow ? `You have ${balance} credits; this needs ~${credits}` : `~${credits} credits`}
                 onClick={async () => { setBusy(true); try { await onApprove(); } finally { setBusy(false); } }}
-                className="h-11 rounded-[6px] bg-bone px-5 text-[15px] font-medium text-kohl hover:bg-white disabled:opacity-50"
+                className="h-11 rounded-[6px] bg-bone px-5 text-[15px] font-medium text-kohl hover:opacity-90 disabled:opacity-50"
               >
                 {busy ? "Approving…" : `Approve · ${price}${time}`}
               </button>

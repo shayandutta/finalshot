@@ -4,6 +4,7 @@ import type { WorkflowPreset } from "./types";
 export const adUgc: WorkflowPreset = {
   id: "ad-ugc",
   label: "Social ad",
+  tagline: "Phone-real product ad",
   blurb: "A phone-real ad for your product: hook in 3 seconds, packshot at the end.",
   medium: "photo",
   aspects: ["9:16", "1:1", "16:9"],

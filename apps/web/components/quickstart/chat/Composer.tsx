@@ -1,10 +1,12 @@
 "use client";
 import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Sparkles, Timer, X } from "lucide-react";
-import { DURATIONS, getWorkflow, listWorkflows, parseMentions, presetPriceHint, suggestWorkflow, VIDEO_CHOICES, type WorkflowId } from "@frameloop/shared";
+import { DURATIONS, getWorkflow, listWorkflows, parseMentions, suggestWorkflow, VIDEO_CHOICES, type WorkflowId } from "@frameloop/shared";
 import type { LibraryItemView, RefVideoAnalysisView } from "@/lib/api";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { Portal } from "@/components/shell/Portal";
+import { FilmStrip } from "./FilmStrip";
 import { RoomSteps, roomInputs, type FilmInputs, type RoomState } from "./RoomSteps";
 
 /** Drag-and-drop and paste accept the same files as the Upload button: images, and one reference video. */
@@ -40,24 +42,22 @@ const AD_LOOK_OPTIONS: { value: AdLookChoice; label: string; title: string }[] =
 ];
 
 /**
- * WORKFLOWS_PLAN §5 / Phase 3: "What are you making?" One card per preset: its name, one line, and a rough price for
- * the film length picked below (presetPriceHint: a hint, not a quote; the plan card shows the real estimate).
+ * WORKFLOWS_PLAN §5 / Phase 3: "What are you making?" One light card per preset: its name and a 3-5 word line (the
+ * longer description is the tooltip). All presets in one row, no scrolling; the price comes on the plan card.
  */
-function WorkflowPicker({ value, duration, onChange }: { value: WorkflowId; duration: number; onChange: (id: WorkflowId) => void }) {
+function WorkflowPicker({ value, onChange }: { value: WorkflowId; onChange: (id: WorkflowId) => void }) {
   const presets = listWorkflows();
   return (
     <div role="radiogroup" aria-label="What are you making?" className="mb-3">
       <p className="mb-2 px-1 text-[13px] text-smoke">What are you making?</p>
-      <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {presets.map((p) => {
           const on = p.id === value;
-          const sec = Math.min(duration, p.maxSec);
           return (
             <button key={p.id} type="button" role="radio" aria-checked={on} onClick={() => onChange(p.id)} title={p.blurb}
-              className={`w-[168px] shrink-0 rounded-[14px] border px-3 py-2.5 text-left transition-colors ${on ? "border-saffron/70 bg-ink-2" : "border-line bg-ink hover:border-line-strong hover:bg-ink-2"}`}>
-              <span className="block text-[14px] font-semibold leading-tight text-bone">{p.label}</span>
-              <span className="mt-1 line-clamp-2 block text-[12px] leading-snug text-smoke">{p.blurb}</span>
-              <span className="mt-1.5 block text-[12px] text-bone/70">~${presetPriceHint(p, sec).toFixed(1)} for {sec} s</span>
+              className={`rounded-[14px] border px-3.5 py-2.5 text-left transition-[transform,background,border-color] hover:-translate-y-px ${on ? "border-saffron bg-ink-2 ring-1 ring-saffron/30" : "border-line bg-ink hover:border-line-strong hover:bg-ink-2"}`}>
+              <span className="block truncate text-[14px] font-semibold leading-tight text-bone">{p.label}</span>
+              <span className="mt-0.5 block truncate text-[12px] text-smoke">{p.tagline}</span>
             </button>
           );
         })}
@@ -213,6 +213,7 @@ export const Composer = forwardRef<ComposerHandle, {
   return (
     <div className="relative">
       {askFace && (
+        <Portal>
         <div role="alertdialog" aria-modal="true" aria-labelledby="face-q" className="fixed inset-0 z-[90] grid place-items-center bg-kohl/70 p-4 backdrop-blur-sm">
           <div className="w-full max-w-[380px] rounded-[10px] border border-line bg-ink p-5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -221,10 +222,11 @@ export const Composer = forwardRef<ComposerHandle, {
             <p className="mt-1.5 text-center text-[13px] text-smoke">We only use photos of real people with their consent.</p>
             <div className="mt-5 grid grid-cols-2 gap-2">
               <button autoFocus onClick={() => void answerFace(false)} className="h-10 rounded-[6px] border border-line-strong text-[14px] hover:bg-ink-2">No, remove it</button>
-              <button onClick={() => void answerFace(true)} className="h-10 rounded-[6px] bg-bone text-[14px] font-medium text-kohl hover:bg-white">Yes, continue</button>
+              <button onClick={() => void answerFace(true)} className="h-10 rounded-[6px] bg-bone text-[14px] font-medium text-kohl hover:opacity-90">Yes, continue</button>
             </div>
           </div>
         </div>
+        </Portal>
       )}
       {menu && (
         <div role="menu" className="absolute bottom-full left-0 z-20 mb-3 w-[420px] max-w-full rounded-2xl border border-line-strong bg-ink-2 p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
@@ -234,13 +236,13 @@ export const Composer = forwardRef<ComposerHandle, {
           </button>
         </div>
       )}
-      {hero && onWorkflow && <WorkflowPicker value={workflow} duration={duration} onChange={onWorkflow} />}
+      {hero && onWorkflow && <FilmStrip presets={listWorkflows()} value={workflow} onChange={onWorkflow} />}
       {roomFlow && <RoomSteps library={library} state={room} onState={setRoom} text={text} />}
       {showSuggestion && onWorkflow && (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-[12px] border border-line bg-ink-2 px-3 py-2 text-[13px] text-bone/85">
           <Sparkles size={14} className="text-saffron" aria-hidden />
           <span>Sounds like a <strong className="font-semibold">{getWorkflow(suggestion.id).label}</strong>: {suggestion.reason}.</span>
-          <button type="button" onClick={() => onWorkflow(suggestion.id)} className="ml-auto h-7 rounded-full bg-bone px-3 text-[12px] font-medium text-kohl hover:bg-white">Switch</button>
+          <button type="button" onClick={() => onWorkflow(suggestion.id)} className="ml-auto h-7 rounded-full bg-bone px-3 text-[12px] font-medium text-kohl hover:opacity-90">Switch</button>
           <button type="button" aria-label="Keep my choice" onClick={() => setDismissed(suggestion.id)} className="rounded-full p-1 text-smoke hover:text-bone"><X size={13} /></button>
         </div>
       )}
@@ -249,7 +251,7 @@ export const Composer = forwardRef<ComposerHandle, {
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
         onDrop={(e) => { e.preventDefault(); setDragging(false); void attach(onlyImages(e.dataTransfer.files)); }}
         onPaste={(e) => { const imgs = onlyImages(e.clipboardData.files); if (imgs.length) { e.preventDefault(); void attach(imgs); } }}
-        className={`border bg-ink/95 transition-colors focus-within:border-saffron/60 ${dragging ? "border-line-strong bg-ink-2" : "border-line"} ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
+        className={`border bg-white shadow-[0_1px_0_rgba(20,18,16,0.04),0_22px_48px_-30px_rgba(60,30,0,0.45)] transition-colors focus-within:border-[#141210]/40 ${dragging ? "border-line-strong bg-ink-2" : "border-line"} ${hero ? "rounded-[20px] px-3 pb-3 pt-4" : "rounded-[20px] px-3 pb-3 pt-3"}`}>
         {dragging && <p className="mb-2 px-2 text-[13px] text-bone/80">Drop the image or video to attach it</p>}
         {video && <VideoStrip video={video} roles={workflow === "transition" ? ["world_a", "structure", "style", "motion"] : ["structure", "style", "motion"]} onRole={(role) => setVideo((v) => (v ? { ...v, role } : v))} onRemove={() => { void api.deleteAsset(video.id).catch(() => undefined); setVideo(null); }} />}
         {files.length > 0 && (
@@ -345,7 +347,7 @@ export const Composer = forwardRef<ComposerHandle, {
               </button>
             ) : (
               <button onClick={() => void send()} disabled={!canSend} aria-label="Send"
-                className={`grid h-9 w-9 place-items-center rounded-full ${canSend ? "bg-bone text-kohl hover:bg-white" : "bg-ink-2 text-smoke"}`}><ArrowUp size={16} /></button>
+                className={`grid h-9 w-9 place-items-center rounded-full ${canSend ? "bg-bone text-kohl hover:opacity-90" : "bg-ink-2 text-smoke"}`}><ArrowUp size={16} /></button>
             )}
           </div>
         </div>

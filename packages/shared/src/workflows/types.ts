@@ -47,7 +47,9 @@ export interface WorkflowPreset {
   id: WorkflowId;
   /** UI name, e.g. "Short film" */
   label: string;
-  /** one line in the picker */
+  /** the card's line in the picker: 3-5 words */
+  tagline: string;
+  /** the longer description (the card's tooltip) */
   blurb: string;
   /** "cgi" turns off the "no CGI look" keyframe line and accepts 3d_render in checks (Phase 8) */
   medium: "photo" | "cgi";

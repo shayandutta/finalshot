@@ -67,7 +67,7 @@ export function RoomSteps({ library, state, onState, text }: { library: LibraryI
             <p className="text-bone">{coach.message}</p>
             <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-smoke">{coach.checklist.map((c) => <span key={c.label} className={c.ok ? "text-bone/80" : ""}>{c.ok ? "✓" : "✗"} {c.label}</span>)}</p>
             <p className="mt-1 text-smoke">{coach.tips[0]}</p>
-            <Link href="/assets" className="mt-1.5 inline-block rounded-full bg-bone px-3 py-1 text-[12px] font-medium text-kohl hover:bg-white">Add photos</Link>
+            <Link href="/assets" className="mt-1.5 inline-block rounded-full bg-bone px-3 py-1 text-[12px] font-medium text-kohl hover:opacity-90">Add photos</Link>
             {coach.level === "warn" && <span className="ml-2 text-[12px] text-smoke">or continue anyway</span>}
           </div>
         )}

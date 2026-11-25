@@ -72,6 +72,47 @@
   color-scheme: light;
 }
 
+/*
+ * The app in the /launch look (Shayan 2026-11-25): light, orange on warm white. Ink #141210 on #FFFCF8 (18:1),
+ * secondary #57534E (7.6:1), orange text #C2410C (5.2:1); the primary button is #FF8A1F with ink text (8:1).
+ * Headlines: Outfit (var(--display)). The same tokens as the dark theme, so every screen follows.
+ */
+[data-theme="launch"] {
+  --kohl: #fffcf8; /* page */
+  --ink: #f4f1ec; /* raised surfaces (the /launch beige) */
+  --ink-2: #efeae3; /* chips, hover on surfaces */
+  --ink-3: #e7e1d8; /* hover on chips */
+  --bone: #141210; /* text, and the solid dark pill */
+  --smoke: #57534e; /* secondary text */
+  --saffron: #c2410c; /* orange text, borders, the selected state */
+  --rani: #ff8a1f;
+  --line: rgba(20, 18, 16, 0.1);
+  --line-strong: rgba(20, 18, 16, 0.2);
+  --eye: #ff8a1f; /* the primary action: solid orange, ink text */
+  --bg: var(--kohl);
+  --surface-1: rgb(20 18 16 / 0.03);
+  --surface-2: rgb(20 18 16 / 0.05);
+  --surface-3: rgb(20 18 16 / 0.08);
+  --glass-highlight: rgb(255 255 255 / 0.8);
+  --glass-border: var(--line);
+  --border: var(--line);
+  --border-strong: var(--line-strong);
+  --text: var(--bone);
+  --text-muted: var(--smoke);
+  --text-faint: var(--smoke);
+  --text-dim: var(--smoke);
+  --accent: var(--bone);
+  --accent-fg: var(--kohl);
+  --gold: rgb(194 65 12 / 0.6);
+  --ok: #17784a;
+  --warn: #7f5d00;
+  --bad: #b3372b;
+  --info: #1f5fa8;
+  color-scheme: light;
+}
+[data-theme="launch"] .btn-eye { color: #141210; }
+[data-theme="launch"] .starfield { display: none; }
+
 @theme inline {
   --color-bg: var(--bg);
   --color-surface-1: var(--surface-1);

@@ -4,6 +4,7 @@ import type { WorkflowPreset } from "./types";
 export const adBrand: WorkflowPreset = {
   id: "ad-brand",
   label: "Brand film",
+  tagline: "Cinematic brand ad",
   blurb: "A cinematic brand ad: composed frames, real people, your product and logo.",
   medium: "photo",
   aspects: ["16:9", "9:16", "1:1"],

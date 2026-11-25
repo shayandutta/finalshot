@@ -87,7 +87,7 @@ export function StoryboardCard({ session, onSession }: { session: Session; onSes
                 <div className="flex flex-wrap gap-2">
                   {s.approved
                     ? <button disabled={!!busy} onClick={() => void approve(s, false)} className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-line-strong px-2.5 text-[12px] hover:bg-ink-2 disabled:opacity-50"><X size={12} aria-hidden /> Unapprove</button>
-                    : <button disabled={!!busy || !s.canApprove} onClick={() => void approve(s, true)} className="inline-flex h-8 items-center gap-1 rounded-[6px] bg-bone px-2.5 text-[12px] font-medium text-kohl hover:bg-white disabled:opacity-40"><Check size={12} aria-hidden /> Approve</button>}
+                    : <button disabled={!!busy || !s.canApprove} onClick={() => void approve(s, true)} className="inline-flex h-8 items-center gap-1 rounded-[6px] bg-bone px-2.5 text-[12px] font-medium text-kohl hover:opacity-90 disabled:opacity-40"><Check size={12} aria-hidden /> Approve</button>}
                   <button disabled={!!busy || !s.canRedo} onClick={() => void redo(s)} className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-line-strong px-2.5 text-[12px] hover:bg-ink-2 disabled:opacity-40"><RotateCcw size={12} aria-hidden /> Redo</button>
                   <button disabled={!!busy || (editing !== null && editing !== s.shotId)} onClick={() => { setDraft(plan); setEditing(editing === s.shotId ? null : s.shotId); }} aria-expanded={editing === s.shotId}
                     className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-line-strong px-2.5 text-[12px] hover:bg-ink-2 disabled:opacity-40"><Pencil size={12} aria-hidden /> Edit</button>
@@ -114,7 +114,7 @@ export function StoryboardCard({ session, onSession }: { session: Session; onSes
 
       <footer className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-4">
         <button disabled={!!busy || view.animatable === 0} onClick={() => void animate()} title="Videos are made only for shots whose keyframe you approved"
-          className="inline-flex h-10 items-center gap-1.5 rounded-[6px] bg-bone px-4 text-[14px] font-medium text-kohl hover:bg-white disabled:opacity-40">
+          className="inline-flex h-10 items-center gap-1.5 rounded-[6px] bg-bone px-4 text-[14px] font-medium text-kohl hover:opacity-90 disabled:opacity-40">
           <Clapperboard size={15} aria-hidden /> {busy === "animate" ? "Starting…" : `Animate approved shots (${view.animatable})`}
         </button>
         {view.anyInFlight && (

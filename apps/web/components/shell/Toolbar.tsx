@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { TutorialsModal } from "./TutorialsModal";
+import { AppMenu } from "./AppMenu";
 
-const btn = "inline-flex h-10 items-center gap-2 rounded-[10px] border border-line bg-ink/80 px-3.5 text-[14px] text-bone backdrop-blur hover:bg-ink-2";
+const btn = "inline-flex h-10 items-center gap-2 rounded-[10px] border border-line bg-white px-3.5 text-[14px] text-bone backdrop-blur hover:bg-ink-2";
 
 /** Top row of the main area (never overlaps content): live credits (green), Explore tutorials, + New. */
 export function Toolbar() {
@@ -25,6 +26,7 @@ export function Toolbar() {
   }, []);
   return (
     <header className="relative z-30 flex h-[68px] shrink-0 items-center justify-end gap-2 px-3 sm:px-4">
+      <div className="mr-auto"><AppMenu /></div>
       <span className={`${btn} font-mono text-[13px] tabular-nums transition-colors ${flash ? "bg-saffron/15" : ""}`} title="Available credits" aria-live="polite">
         <Zap size={15} className="fill-saffron text-saffron" aria-hidden /> {credits ?? "—"}
       </span>

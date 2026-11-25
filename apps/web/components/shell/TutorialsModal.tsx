@@ -1,4 +1,5 @@
 "use client";
+import { Portal } from "./Portal";
 import { X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -40,6 +41,7 @@ export function TutorialsModal({ onClose }: { onClose: () => void }) {
   }, [onClose]);
   const start = (id: string) => { onClose(); router.push(`/quickstart?example=${id}`); };
   return (
+    <Portal>
     <div role="dialog" aria-modal="true" aria-label="Tutorials" className="fixed inset-0 z-[90] grid place-items-center bg-kohl/70 p-4 backdrop-blur-sm" onClick={onClose}>
       <div className="max-h-[92vh] w-full max-w-[1560px] overflow-y-auto rounded-2xl border border-line bg-ink p-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-6">
@@ -60,12 +62,13 @@ export function TutorialsModal({ onClose }: { onClose: () => void }) {
                 <p className="text-[14px] text-smoke">{t.meta}</p>
                 <h3 className="mt-3 font-serif text-[32px] leading-tight">{t.title}</h3>
                 <p className="mt-3 flex-1 text-[16px] leading-relaxed text-smoke">{t.blurb}</p>
-                <button onClick={() => start(t.id)} className="mt-6 h-[52px] rounded-xl bg-bone text-[16px] font-medium text-kohl hover:bg-white">Try this example</button>
+                <button onClick={() => start(t.id)} className="mt-6 h-[52px] rounded-xl bg-bone text-[16px] font-medium text-kohl hover:opacity-90">Try this example</button>
               </div>
             </article>
           ))}
         </div>
       </div>
     </div>
+    </Portal>
   );
 }
