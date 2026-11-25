@@ -14,17 +14,40 @@ import { STAGES, THAW_SHOTS, type ThawShot } from "./thaw";
 const EASE = [0.2, 0.7, 0.2, 1] as const;
 const DISPLAY = "font-[family-name:var(--display)]";
 
-/** A muted looping video that plays only while `active` (reduced motion: the poster stays). */
+/**
+ * A muted looping video that plays only while `active` (reduced motion: the poster stays).
+ * Mobile (iOS Safari, Android Chrome) only lets a page start a video that is muted and inline BEFORE play() is called.
+ * React sets `muted` as a DOM property only, never as the HTML attribute, so the static export shipped <video> without
+ * it and mobile browsers refused play() (the poster stayed). We set the property, defaultMuted and the attributes
+ * ourselves before every play(), retry once the first frames load, and once more on the first touch (iOS Low Power
+ * Mode refuses autoplay until the user interacts with the page).
+ */
 function Loop({ src, poster, active = true, className }: { src: string; poster?: string; active?: boolean; className?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
   const reduced = useReducedMotion();
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
-    if (active && !reduced) v.play().catch(() => undefined);
-    else v.pause();
+    v.muted = true;
+    v.defaultMuted = true;
+    v.setAttribute("muted", "");
+    v.setAttribute("playsinline", "");
+    v.setAttribute("webkit-playsinline", "");
+    if (!active || reduced) { v.pause(); return; }
+    let live = true;
+    const play = () => { if (live && v.paused) v.play().catch(() => undefined); };
+    play();
+    v.addEventListener("loadeddata", play);
+    document.addEventListener("touchstart", play, { passive: true });
+    document.addEventListener("click", play);
+    return () => {
+      live = false;
+      v.removeEventListener("loadeddata", play);
+      document.removeEventListener("touchstart", play);
+      document.removeEventListener("click", play);
+    };
   }, [active, reduced]);
-  return <video ref={ref} src={src} poster={poster} muted loop playsInline preload="metadata" className={className} aria-hidden />;
+  return <video ref={ref} src={src} poster={poster} muted autoPlay={active && !reduced} loop playsInline preload="metadata" className={className} aria-hidden />;
 }
 
 export function Launch() {
