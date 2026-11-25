@@ -93,7 +93,7 @@ export function BrandKitPanel({ logos }: { logos: LibraryItemView[] }) {
           <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 overflow-hidden rounded-xl border border-line px-6 text-center" style={card ? { background: `#${card.bg}` } : undefined}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {logo?.imageUrl && <img src={logo.imageUrl} alt={`${logo.name} logo`} className="max-h-[38%] max-w-[50%] object-contain" />}
-            <span className="font-serif text-[clamp(18px,3vw,26px)] leading-tight" style={card ? { color: `#${card.text}`, fontStyle: font === "instrument-serif-italic" ? "italic" : "normal" } : undefined}>{tagline.trim() || name.trim() || "Your tagline"}</span>
+            <span className="font-serif text-[clamp(18px,3vw,26px)] leading-tight" style={card ? { color: `#${card.text}`, fontStyle: font === "instrument-serif-italic" ? "italic" : "normal", ...(font === "inter-tight" ? { fontFamily: "var(--sans)", fontWeight: 600 } : font === "outfit" ? { fontFamily: "var(--display)", fontWeight: 600 } : {}) } : undefined}>{tagline.trim() || name.trim() || "Your tagline"}</span>
           </div>
           <figcaption className="mt-2 text-[12px] text-smoke">
             End card preview · {fontLabel}

@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import { contrastRatio, type BrandKit } from "@frameloop/shared";
 import { appendPackshot, BRAND_CARD_SEC, brandCard, brandFontFor, brandKitFor, joinBrandCard, kitEndLine, packshotText, PACKSHOT_SEC, type KitPrisma } from "./brand";
 import { kitEndCardOn, structureOf } from "./processor";
+import { brandFonts } from "./editor";
+import { rasterizeLine } from "./textRaster";
 
 /** Gap #14 brand kit on generated media (lavfi test patterns and flat colours, no people). $0. */
 const dir = mkdtempSync(join(tmpdir(), "brandkit-test-"));
@@ -74,6 +76,25 @@ describe("gap #14: pure parts", () => {
     const regular = brandFontFor("instrument-serif");
     if (!regular) return; // no font in this checkout: the cards draw the logo only
     expect(brandFontFor("instrument-serif-italic")).toMatch(/-400-italic\.woff$/);
+  });
+  it("sans fonts: Inter Tight / Outfit resolve to the static WOFF 1.0 cuts and draw text unlike the serif", () => {
+    const serif = brandFontFor("instrument-serif");
+    const inter = brandFontFor("inter-tight");
+    const outfit = brandFontFor("outfit");
+    expect(inter).toMatch(/inter-tight-latin-600-normal\.woff$/);
+    expect(outfit).toMatch(/outfit-latin-600-normal\.woff$/);
+    const draw = (f: string) => rasterizeLine("Brand Film 24", brandFonts(f), 64, 4000, [255, 255, 255])!;
+    const rasters = [inter!, outfit!, ...(serif ? [serif] : [])].map(draw);
+    for (const r of rasters) {
+      expect(r.width).toBeGreaterThan(100);
+      let ink = 0;
+      for (let i = 3; i < r.rgba.length; i += 4) ink += r.rgba[i]! > 128 ? 1 : 0;
+      expect(ink).toBeGreaterThan(500); // non-empty raster
+    }
+    // differs from each other and from the serif: width, or (same size) the alpha pixels
+    const differ = (a: (typeof rasters)[number], b: (typeof rasters)[number]) => a.width !== b.width || a.height !== b.height || !a.rgba.equals(b.rgba);
+    expect(differ(rasters[0]!, rasters[1]!)).toBe(true);
+    if (rasters[2]) { expect(differ(rasters[0]!, rasters[2])).toBe(true); expect(differ(rasters[1]!, rasters[2])).toBe(true); }
   });
 });
 

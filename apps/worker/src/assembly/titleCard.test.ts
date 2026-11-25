@@ -26,6 +26,10 @@ describe("ads gap #14: title card", () => {
     expect(fb.source).toBe("first-frame");
     expect(fb.kit.colours.bg).toBe("336699");
     expect(fb.kit.font).toBe("instrument-serif");
+    // "sans": a serif kit / no kit draws in Inter Tight; a sans kit font is kept
+    expect(titleCardLook("336699", undefined, "sans").kit.font).toBe("inter-tight");
+    expect(titleCardLook("abcdef", kit, "sans")).toEqual({ kit: { ...kit, font: "inter-tight" }, source: "kit" });
+    expect(titleCardLook("abcdef", { ...kit, font: "outfit" }, "sans").kit.font).toBe("outfit");
   });
   it("first-frame edge colour of a flat clip is its colour", async () => {
     const edge = await firstFrameEdgeColour(clip("color=c=0x336699", 1, false));
@@ -43,14 +47,15 @@ describe("ads gap #14: title card", () => {
     expect(record).toMatchObject({ text: "Morning Run", source: "kit", font: "instrument-serif", sec: TITLE_CARD_SEC });
     expect(execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", after]).toString()).toMatch(/audio/);
   });
-  it("without a kit: the card is the first frame's colour; sans is noted (drawn in the serif)", async () => {
+  it("without a kit: the card is the first frame's colour; sans draws in Inter Tight", async () => {
     const film = clip("color=c=0x336699", 2, false);
     const before = save(film);
     const { film: out, record } = await joinTitleCard(film, { text: "Blue Hour", style: "sans" }, undefined);
     const after = save(out);
     expect(duration(after) - duration(before)).toBeGreaterThan(TITLE_CARD_SEC - 0.15);
     expect(record.source).toBe("first-frame");
-    expect(record.note).toMatch(/sans/);
+    expect(record.font).toBe("inter-tight");
+    expect(record.note).toBeUndefined();
     // the card's corner (background) is the film's colour, at the very start (after the 0.3 s fade, t = 0.5)
     const corner = execFileSync("ffmpeg", ["-v", "error", "-ss", "0.5", "-i", after, "-frames:v", "1", "-vf", "crop=8:8:0:0,scale=1:1:flags=area,format=rgb24", "-f", "rawvideo", "-"]);
     expect(Math.abs(corner[0]! - 0x33) + Math.abs(corner[1]! - 0x66) + Math.abs(corner[2]! - 0x99)).toBeLessThan(20);

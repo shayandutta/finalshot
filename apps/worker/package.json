@@ -23,14 +23,16 @@
     "action:recut": "tsx src/evals/actionRecut.ts"
   },
   "dependencies": {
+    "@fontsource/inter-tight": "5.3.0",
+    "@fontsource/outfit": "5.3.0",
     "@frameloop/db": "workspace:*",
+    "@frameloop/llm": "workspace:*",
+    "@frameloop/providers": "workspace:*",
     "@frameloop/shared": "workspace:*",
     "bullmq": "5.61.0",
     "ioredis": "5.8.2",
     "pino": "9.14.0",
-    "zod": "4.1.12",
-    "@frameloop/providers": "workspace:*",
-    "@frameloop/llm": "workspace:*"
+    "zod": "4.1.12"
   },
   "devDependencies": {
     "@types/node": "20.19.25",

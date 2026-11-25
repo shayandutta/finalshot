@@ -7,15 +7,20 @@
 import { z } from "zod";
 
 /**
- * Fonts the brand cards can use: bundled, OFL-1.1, and drawable by the worker's own rasteriser (WOFF 1.0 / TTF; the
- * web app's variable sans fonts ship only as WOFF2, which the rasteriser can't read yet).
+ * Fonts the brand cards can use: bundled, OFL-1.1, and drawable by the worker's own rasteriser (WOFF 1.0 / TTF). The
+ * sans cuts are the static fontsource packages (@fontsource/inter-tight, @fontsource/outfit: they ship WOFF 1.0; the web
+ * app's variable copies are WOFF2 only). `sans` marks the fonts a "sans" title card may use.
  */
 export const BRAND_FONTS = [
-  { id: "instrument-serif", label: "Instrument Serif" },
-  { id: "instrument-serif-italic", label: "Instrument Serif Italic" },
+  { id: "instrument-serif", label: "Instrument Serif", sans: false },
+  { id: "instrument-serif-italic", label: "Instrument Serif Italic", sans: false },
+  { id: "inter-tight", label: "Inter Tight", sans: true },
+  { id: "outfit", label: "Outfit", sans: true },
 ] as const;
 export type BrandFontId = (typeof BRAND_FONTS)[number]["id"];
 const FONT_IDS = BRAND_FONTS.map((f) => f.id) as [BrandFontId, ...BrandFontId[]];
+/** True for the sans brand fonts (Inter Tight, Outfit). */
+export const isSansFont = (id: BrandFontId): boolean => BRAND_FONTS.some((f) => f.id === id && f.sans);
 
 /** "#1A2B3C" / "1a2b3c" -> "1a2b3c"; 3-digit "#abc" -> "aabbcc". */
 export const HexColour = z.string().trim().transform((s) => s.replace(/^#/, "").toLowerCase()).pipe(z.string().regex(/^([0-9a-f]{3}|[0-9a-f]{6})$/, "a hex colour like #1a2b3c"))

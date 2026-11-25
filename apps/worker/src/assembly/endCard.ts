@@ -90,12 +90,22 @@ export function rasterizeWordmark(width: number): { width: number; height: numbe
 /** The brand font for the card's line (Instrument Serif, OFL-1.1): END_CARD_FONT, else the web app's fontsource copy. */
 export function brandFontFile(env: NodeJS.ProcessEnv = process.env, from = process.cwd()): string | undefined {
   if (env.END_CARD_FONT && existsSync(env.END_CARD_FONT)) return env.END_CARD_FONT;
+  return fontsourceFile("instrument-serif", "instrument-serif-latin-400-normal.woff", from);
+}
+
+/**
+ * A static fontsource WOFF 1.0 file (`@fontsource/<pkg>/files/<file>`): the package's own node_modules link (the worker's
+ * dependency), else the pnpm store (`node_modules/.pnpm/@fontsource+<pkg>@x`), from `from` and up to two levels above.
+ */
+export function fontsourceFile(pkg: string, file: string, from = process.cwd()): string | undefined {
   for (const up of [".", "..", "../.."]) {
+    const own = resolve(from, up, "node_modules/@fontsource", pkg, "files", file);
+    if (existsSync(own)) return own;
     const pnpm = resolve(from, up, "node_modules/.pnpm");
     if (!existsSync(pnpm)) continue;
-    const pkg = readdirSync(pnpm).find((n) => n.startsWith("@fontsource+instrument-serif@"));
-    const file = pkg && join(pnpm, pkg, "node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff");
-    if (file && existsSync(file)) return file;
+    const dir = readdirSync(pnpm).find((n) => n.startsWith(`@fontsource+${pkg}@`));
+    const f = dir && join(pnpm, dir, "node_modules/@fontsource", pkg, "files", file);
+    if (f && existsSync(f)) return f;
   }
   return undefined;
 }

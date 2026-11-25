@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { BrandKitBody, brandCardColours, CARD_MIN_CONTRAST, contrastRatio, hexRgb, readableText } from "./brandKit";
+import { BrandKitBody, brandCardColours, CARD_MIN_CONTRAST, contrastRatio, hexRgb, isSansFont, readableText } from "./brandKit";
 
 describe("gap #14 brand kit", () => {
   it("schema: hex colours normalised (#, case, 3-digit), font defaults, tagline <= 80", () => {
     const k = BrandKitBody.parse({ name: "Northfield", colours: { primary: "#FF9933", secondary: "#abc", text: "f2eee6", bg: " #111111 " } });
     expect(k.colours).toEqual({ primary: "ff9933", secondary: "aabbcc", text: "f2eee6", bg: "111111" });
     expect(k.font).toBe("instrument-serif");
+    expect(BrandKitBody.parse({ name: "x", colours: { primary: "000", secondary: "000", text: "000", bg: "000" }, font: "inter-tight" }).font).toBe("inter-tight");
+    expect(BrandKitBody.parse({ name: "x", colours: { primary: "000", secondary: "000", text: "000", bg: "000" }, font: "outfit" }).font).toBe("outfit");
+    expect([isSansFont("inter-tight"), isSansFont("outfit"), isSansFont("instrument-serif")]).toEqual([true, true, false]);
     expect(k.tagline).toBe("");
     expect(() => BrandKitBody.parse({ name: "x", colours: { primary: "red", secondary: "000", text: "000", bg: "000" } })).toThrow();
     expect(() => BrandKitBody.parse({ name: "x", colours: { primary: "000", secondary: "000", text: "000", bg: "000" }, font: "comic-sans" })).toThrow();

@@ -54,7 +54,8 @@ async function inTemp<T>(fn: (dir: string) => Promise<T>): Promise<T> {
 
 const fontCache = new Map<string, Font[]>();
 function fontsFor(font: BrandFontId | undefined): { fonts: Font[] } | { skipped: string } {
-  const file = brandFontFor(font ?? "instrument-serif");
+  // no kit: Inter Tight (UI-style graphics read as sans); a kit font is used as chosen
+  const file = brandFontFor(font ?? "inter-tight");
   if (!file) return { skipped: "no brand font file (END_CARD_FONT unset and @fontsource/instrument-serif not installed): text not drawn" };
   let f = fontCache.get(file);
   if (!f) { f = brandFonts(file); fontCache.set(file, f); }

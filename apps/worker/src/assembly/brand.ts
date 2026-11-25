@@ -16,8 +16,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { brandCardColours, BrandKitBody, hexRgb, overlayTop, readableText, SAFE_ZONES, type BrandFontId, type BrandKit } from "@frameloop/shared";
-import { brandFontFile } from "./endCard";
+import { brandCardColours, BrandKitBody, hexRgb, isSansFont, overlayTop, readableText, SAFE_ZONES, type BrandFontId, type BrandKit } from "@frameloop/shared";
+import { brandFontFile, fontsourceFile } from "./endCard";
 import { brandFonts } from "./editor";
 import { probeFps } from "./format";
 import { rasterizeLine } from "./textRaster";
@@ -219,8 +219,21 @@ export async function c2paSign(film: Buffer, title: string, env: Record<string, 
 
 export const BRAND_CARD_SEC = 2.5;
 
-/** The font file for a kit font (bundled OFL Instrument Serif; END_CARD_FONT overrides the regular cut). */
+/** The static sans cuts (OFL-1.1, WOFF 1.0, the worker's @fontsource deps): semibold, the weight cards are set in. */
+export const SANS_FONT_FILES = {
+  "inter-tight": { pkg: "inter-tight", file: "inter-tight-latin-600-normal.woff" },
+  outfit: { pkg: "outfit", file: "outfit-latin-600-normal.woff" },
+} as const;
+
+/**
+ * The font file for a kit font: Instrument Serif (bundled OFL; END_CARD_FONT overrides the regular cut) or the static
+ * Inter Tight / Outfit cuts. A sans font that isn't installed falls back to the serif.
+ */
 export function brandFontFor(font: BrandFontId, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (font === "inter-tight" || font === "outfit") {
+    const sans = fontsourceFile(SANS_FONT_FILES[font].pkg, SANS_FONT_FILES[font].file);
+    if (sans) return sans;
+  }
   const regular = brandFontFile(env);
   if (font !== "instrument-serif-italic" || !regular) return regular;
   const italic = regular.replace("-400-normal.", "-400-italic.");
@@ -338,21 +351,24 @@ export async function firstFrameEdgeColour(film: Buffer): Promise<string> {
 
 /**
  * The look of a title card: the kit's font and colours; without a kit, Instrument Serif on the first frame's edge colour
- * (the text colour then contrast-checked: near-black or bone). Pure.
+ * (the text colour then contrast-checked: near-black or bone). A "sans" card keeps a sans kit font, else Inter Tight.
+ * Pure.
  */
-export function titleCardLook(edge: string, kit?: Pick<BrandKit, "colours" | "font">): { kit: Pick<BrandKit, "colours" | "font">; source: "kit" | "first-frame" } {
-  if (kit) return { kit, source: "kit" };
-  return { kit: { colours: { bg: edge, text: edge, primary: edge, secondary: edge }, font: "instrument-serif" }, source: "first-frame" };
+export function titleCardLook(edge: string, kit?: Pick<BrandKit, "colours" | "font">, style: "serif" | "sans" = "serif"): { kit: Pick<BrandKit, "colours" | "font">; source: "kit" | "first-frame" } {
+  const look = kit ? { kit, source: "kit" as const } : { kit: { colours: { bg: edge, text: edge, primary: edge, secondary: edge }, font: "instrument-serif" as BrandFontId }, source: "first-frame" as const };
+  if (style === "sans" && !isSansFont(look.kit.font)) return { ...look, kit: { ...look.kit, font: "inter-tight" } };
+  return look;
 }
 
 export interface TitleCardRecord { text: string; style: "serif" | "sans"; source: "kit" | "first-frame"; font: BrandFontId; sec: number; note?: string }
 
 /**
- * The film with its title card joined at the start. "sans" draws in the serif for now: the only bundled sans fonts are
- * WOFF2, which the worker's rasteriser can't read (recorded as a note).
+ * The film with its title card joined at the start. "sans" draws in the kit's sans font, else Inter Tight; if the sans
+ * file is missing (dependency not installed) it draws in the serif and the record says so.
  */
 export async function joinTitleCard(film: Buffer, card: { text: string; style: "serif" | "sans" }, kit?: Pick<BrandKit, "colours" | "font">): Promise<{ film: Buffer; record: TitleCardRecord }> {
-  const look = titleCardLook(kit ? "000000" : await firstFrameEdgeColour(film), kit);
+  const look = titleCardLook(kit ? "000000" : await firstFrameEdgeColour(film), kit, card.style);
   const out = await joinBrandCard(film, look.kit, "start", { line: card.text, sec: TITLE_CARD_SEC });
-  return { film: out, record: { text: card.text, style: card.style, source: look.source, font: look.kit.font, sec: TITLE_CARD_SEC, ...(card.style === "sans" ? { note: "sans asked; no drawable sans font bundled (WOFF2 only): drawn in the serif" } : {}) } };
+  const sansMissing = isSansFont(look.kit.font) && brandFontFor(look.kit.font) === brandFontFile();
+  return { film: out, record: { text: card.text, style: card.style, source: look.source, font: look.kit.font, sec: TITLE_CARD_SEC, ...(sansMissing ? { note: "sans font file not installed (@fontsource static cut): drawn in the serif" } : {}) } };
 }
