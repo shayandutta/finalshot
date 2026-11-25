@@ -1,4 +1,4 @@
-// Builds docs/architecture/*.excalidraw from what exists in the code. Run: node scripts/architecture/build.mjs
+// Builds docs/architecture/finalshot-architecture.excalidraw (all diagrams, stacked) from what exists in the code. Run: node scripts/architecture/build.mjs
 // Update this file when the architecture changes (a new table, queue, LLM call or provider), then re-run it.
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -9,7 +9,39 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = join(root, "docs", "architecture");
 const iconDir = join(out, "icons");
 const Z = C.zone;
-const save = (name, s) => { writeFileSync(join(out, name), s.toJSON()); console.log(`wrote docs/architecture/${name} (${s.elements.length} elements)`); };
+// Every diagram goes into ONE file, stacked top to bottom with a small gap between them (Shayan, 2026-11-25).
+const parts = [];
+const save = (name, s) => parts.push({ tag: name.slice(0, 2), name: name.replace(".excalidraw", ""), s });
+const GAP_Y = 320;
+
+function writeCombined(file) {
+  const elements = [], files = {};
+  let cursor = 0;
+  for (const { tag, name, s } of parts) {
+    const bounds = s.elements.map((e) => {
+      if (!e.points) return [e.x, e.y, e.x + e.width, e.y + e.height];
+      const xs = e.points.map((p) => e.x + p[0]), ys = e.points.map((p) => e.y + p[1]);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    });
+    const minX = Math.min(...bounds.map((b) => b[0])), minY = Math.min(...bounds.map((b) => b[1])), maxY = Math.max(...bounds.map((b) => b[3]));
+    const dx = -minX, dy = cursor - minY;
+    // ids restart in every scene: prefix them so the merged file has no clashes
+    const p = (v) => (v ? `${tag}-${v}` : v);
+    for (const e of s.elements) {
+      const m = { ...e, id: p(e.id), x: e.x + dx, y: e.y + dy, groupIds: e.groupIds.map(p), boundElements: e.boundElements.map((b) => ({ ...b, id: p(b.id) })) };
+      if (e.type === "text") m.containerId = p(e.containerId);
+      if (e.startBinding) m.startBinding = { ...e.startBinding, elementId: p(e.startBinding.elementId) };
+      if (e.endBinding) m.endBinding = { ...e.endBinding, elementId: p(e.endBinding.elementId) };
+      elements.push(m);
+    }
+    Object.assign(files, s.files);
+    console.log(`  ${name}: y ${Math.round(cursor)} to ${Math.round(cursor + maxY - minY)}`);
+    cursor += maxY - minY + GAP_Y;
+  }
+  writeFileSync(join(out, file), JSON.stringify({ type: "excalidraw", version: 2, source: "finalshot scripts/architecture/build.mjs", elements,
+    appState: { viewBackgroundColor: "#ffffff", gridSize: 20, currentItemFontFamily: 5 }, files }, null, 1));
+  console.log(`wrote docs/architecture/${file} (${elements.length} elements)`);
+}
 
 // ---------------------------------------------------------------- 01 system layers
 {
@@ -431,3 +463,5 @@ const save = (name, s) => { writeFileSync(join(out, name), s.toJSON()); console.
   arrow(pub, site);
   save("06-uploads-library.excalidraw", s);
 }
+
+writeCombined("finalshot-architecture.excalidraw");
