@@ -52,7 +52,7 @@ function HeroStrip({ films }: { films: HeroFilm[] }) {
   const cards = SLOTS.map((slot) => ({ slot, v: at + slot.offset }));
   return (
     // below 640px the strip is scaled down from its top centre and clipped at the sides
-    <div className="relative mx-auto h-[176px] w-full max-w-[1010px] max-sm:overflow-hidden sm:h-[244px]" aria-label="Films made with farsight">
+    <div className="relative mx-auto h-[176px] w-full max-w-[1010px] max-sm:overflow-hidden sm:h-[244px]" aria-label="Films made with finalshot">
       <div className="absolute inset-x-0 top-0 h-[244px] origin-top max-sm:scale-[0.72]">
         {cards.map(({ slot, v }) => {
           const film = films[((v % n) + n) % n]!;

@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
-import { Mark } from "../brand/Brand";
+import { Burst } from "../brand/Burst";
 
 export function AuthCard({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="grid min-h-screen place-items-center px-6">
       <div className="w-full max-w-sm">
-        <p className="flex items-center gap-2.5 text-[17px] font-medium tracking-tight"><Mark className="h-6 w-auto" /> farsight admin</p>
+        <p className="flex items-center gap-2.5 text-[17px] font-medium tracking-tight"><Burst className="h-6 w-6" /> finalshot admin</p>
         <h1 className="display mt-8 text-5xl">{title}</h1>
         <div className="mt-8">{children}</div>
       </div>

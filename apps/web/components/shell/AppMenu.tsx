@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { FLAGS } from "@/lib/flags";
 import type { ProjectSummary } from "@/lib/types";
-import { Mark } from "../brand/Brand";
+import { Burst } from "../brand/Burst";
 
 export function AppMenu() {
   const path = usePathname();
@@ -47,8 +47,9 @@ export function AppMenu() {
   return (
     <div ref={box} className="relative">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="menu" aria-label="Menu"
-        className="flex h-10 items-center gap-1.5 rounded-[10px] border border-line bg-white px-2.5 text-bone hover:bg-ink">
-        <Mark className="h-[22px] w-auto" />
+        className="flex h-10 items-center gap-2 rounded-[10px] border border-line bg-white pl-2.5 pr-2 text-bone hover:bg-ink">
+        <Burst className="h-6 w-6 shrink-0" />
+        <span className="font-[family-name:var(--display)] text-[18px] font-medium leading-none tracking-[-0.02em]">finalshot</span>
         <ChevronDown size={14} aria-hidden className={`text-smoke transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       <AnimatePresence>

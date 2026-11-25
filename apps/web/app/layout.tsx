@@ -11,9 +11,9 @@ import "@xyflow/react/dist/style.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "farsight",
+  title: "finalshot",
   description: "AI filmmaking with a check-and-fix loop",
-  applicationName: "farsight",
+  applicationName: "finalshot",
 };
 
 export const viewport: Viewport = { themeColor: "#000000", width: "device-width", initialScale: 1 };

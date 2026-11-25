@@ -44,7 +44,7 @@ export default function Studio() {
     <AppShell stars={false}>
       <div className="h-full overflow-y-auto">
       <main className="wrap pb-32 pt-[clamp(32px,10vh,120px)]">
-        <p className="label text-smoke">farsight · studio</p>
+        <p className="label text-smoke">Your films</p>
         <h1 className="t-section mt-4 font-serif font-normal leading-[0.95] tracking-[-0.02em]">Your <em className="italic">films</em></h1>
 
         <form onSubmit={create} className="mt-14 flex items-center gap-2 rounded-full border border-[var(--border)] bg-ink p-2 pl-6 focus-within:border-[var(--border-strong)]">
