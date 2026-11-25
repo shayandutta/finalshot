@@ -1,3 +1,4 @@
+import { ACTION_BEATS, ContactPlanSchema } from "./action";
 import { heldObjects, mergeStates, poseKey, wardrobeStatesIn } from "./shotStates";
 import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
@@ -276,6 +277,10 @@ export const ShotSpecSchema = z.object({
   silence: z.boolean().optional(),
   // C7: how fast the action moves (calm / brisk / fast); default from the action words (intensityOf)
   intensity: z.enum(INTENSITIES).optional(),
+  // action motion (docs/ACTION_MOTION_PLAN.md): the shot's fight / stunt beat and its planned contact (what touches what,
+  // roughly when); the editor measures the real contact moment and cuts, ramps, effects and hit sound key off it
+  beat: z.enum(ACTION_BEATS).optional(),
+  contact: ContactPlanSchema.optional(),
   // batch 2: what the place's background people do (none / passes / reacts to the main person); off unless planned
   crowd: z.enum(CROWD_MODES).optional(),
   // G (batch 2): what is behind the subject in this shot ("the bakery's striped awning and the tram stop"); consecutive
@@ -327,6 +332,8 @@ export const ResolvedSpecSchema = z.object({
   move: z.enum(CAMERA_PRESETS),
   move2: z.enum(CAMERA_PRESETS).optional(), // Part 8 compound move (set only when the plan has one)
   intensity: z.enum(INTENSITIES), // C7: compiled into the Wan and Veo prompts (INTENSITY_WORDS)
+  beat: z.enum(ACTION_BEATS).optional(), // action motion: set only when planned (older specs keep their hashes)
+  contact: ContactPlanSchema.optional(),
   crowd: z.enum(["passes", "reacts"]).optional(), // batch 2: the background people pass / react (set only when planned)
   background: z.string().optional(), // G: what is behind the subject (set only when planned)
   surreal: z.array(SurrealSchema).optional(), // E: declared surreal elements (set only when planned)
@@ -752,6 +759,8 @@ export function resolveSpec(list: PlanLike, shot: Shot): ResolvedSpec {
     ...(objectStates.length ? { objectStates } : {}),
     ...(people > 0 && heldObjects(actionStart).length ? { held: heldObjects(actionStart) } : {}),
     ...(s.pose ? { pose: pick("pose", undefined, s.pose, s.pose) } : {}),
+    ...(s.beat ? { beat: s.beat } : {}),
+    ...(s.contact ? { contact: s.contact } : {}),
     ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}),
     ...(s.speed !== undefined && s.speed !== 1 ? { speed: s.speed } : {}),
     ...(s.silence ? { silence: true } : {}),

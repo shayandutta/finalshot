@@ -1,4 +1,4 @@
-import { bridgeMaxSec, CAMERA_LIBRARY, HYPERLAPSE_SPEED, isAnchorLocked, isBridged, isPostCamera, type CameraPreset, type Transition as SharedTransition } from "@frameloop/shared";
+import { type FilmContact, bridgeMaxSec, CAMERA_LIBRARY, HYPERLAPSE_SPEED, isAnchorLocked, isBridged, isPostCamera, type CameraPreset, type Transition as SharedTransition } from "@frameloop/shared";
 import { cameraTiming, seedOf, type EntryCamera } from "./camera";
 
 /**
@@ -46,6 +46,7 @@ export interface Edl {
   plannedSec?: number; // the planned total (sum of the planned shot lengths)
   filmSec?: number; // the cut's length (frames / 24): within ±TOTAL_TOLERANCE_SEC of plannedSec
   peaks?: CameraPeak[]; // Part 8: big-move peaks in film time (set only when the film has a big move)
+  contacts?: FilmContact[]; // action motion: measured contact moments in film time (set only when a shot has one)
 }
 
 /** Wan clips are 81 frames at 16 fps (5 s); shots are <= 4 s so every clip keeps a 1 s handle (§2, revised). */
