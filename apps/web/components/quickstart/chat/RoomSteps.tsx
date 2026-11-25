@@ -91,16 +91,15 @@ export function RoomCarousel({ picker, library, state, onState, text }: { picker
     ...(busy ? [{ key: "busy", node: <div className="flex aspect-square h-full shrink-0 items-center justify-center rounded-[14px] border-2 border-dashed border-[#FF8A1F]/70 text-[13px] text-smoke">Uploading…</div> }] : []),
   ];
   return (
-    // the presets stay; the row widens into the page's side space so the step's tiles sit to their right
-    <div className="relative left-1/2 mb-5 w-[min(1480px,96vw)] -translate-x-1/2">
-      <div className="flex items-stretch gap-3">
-        <div className="min-w-0 flex-1">{picker}</div>
-        <div className="relative flex shrink-0 items-stretch gap-3 py-[7px] pr-[7px]">
+    // the presets keep their size in the column; the step's tiles sit outside it, to the right of the last preset, at the
+    // same height (narrower screens: in a row under the presets)
+    <div className="relative mb-5">
+      {picker}
+      <div className="relative mt-6 flex h-[120px] items-stretch gap-3 px-[7px] xl:absolute xl:left-full xl:top-0 xl:mt-0 xl:h-full xl:px-0 xl:py-[7px]">
           <p aria-live="polite" className="absolute -top-5 left-0 whitespace-nowrap text-[13px] text-smoke">Step {page} of 3: {titles[page]}{"ask" in pending && page === 2 ? ` ${pending.ask.question}` : ""}</p>
           <AnimatePresence mode="popLayout" initial={true}>
             {tiles.map((x, i) => <motion.div key={x.key + page} className="h-full" {...pop(i)}>{x.node}</motion.div>)}
           </AnimatePresence>
-        </div>
       </div>
       <input ref={file} type="file" multiple accept={accept.current} className="sr-only" tabIndex={-1} onChange={(e) => void drop(e.target.files)} />
     </div>
