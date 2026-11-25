@@ -7,7 +7,7 @@ export const cinematic: WorkflowPreset = {
   tagline: "From an idea or script",
   blurb: "A short film from an idea or your script: real places, real light, one story.",
   medium: "photo",
-  aspects: ["16:9", "9:16", "1:1", "4:3"],
+  aspects: ["16:9", "9:16", "1:1", "4:3", "2.39:1"],
   maxSec: 60,
   planStyle: "default",
   planStyles: ["calm_wide"],

@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { PrismaClient, Storage } from "@frameloop/db";
 import { findUp } from "@frameloop/providers";
-import { type FilmContact, videoSizeFor } from "@frameloop/shared";
+import { type FilmContact, filmSizeFor } from "@frameloop/shared";
 import { entryFrames, FILM_FPS, formatEdl, type Edl } from "../assembly/edl";
 import { editFilm } from "../assembly/editor";
 import { filmFramesAt } from "../assembly/measure";
@@ -89,7 +89,7 @@ export async function recut(deps: { prisma: PrismaClient; storage: Storage }, pr
   if ("skipped" in edit) throw new Error(`cannot re-cut: ${edit.skipped}`);
   const made = await Promise.all(bridges.filter((b) => b.status === "succeeded" && b.outputKey).map(async (b) => ({ from: (b.params as { bridge: { from: string } }).bridge.from, clip: await storage.get(b.outputKey!) })));
   const live = shots.find((s) => s.modelId !== "still:ffmpeg");
-  const size = videoSizeFor(project.aspect, live?.modelId);
+  const size = filmSizeFor(project.aspect, live?.modelId);
   log(`re-cutting ${shots.length} shots (${size.width}x${size.height}), ACTION_FX on, no music / finisher / judge: $0`);
   const r = await editFilm(withBridges(edit, made).shots, { size, structure: edit.structure, actionFx: true });
   const dir = recutDir(projectId);

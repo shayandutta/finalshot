@@ -541,3 +541,16 @@ model WaitlistEntry {
 
   @@index([createdAt])
 }
+
+/// Gap #14 brand kit (packages/shared/src/brandKit.ts): one per user; the logo is a Library "logo" item. Tenant-scoped.
+model BrandKit {
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  name       String
+  colours    Json // { primary, secondary, text, bg }: 6-digit hex, no "#"
+  font       String   @default("instrument-serif") // BRAND_FONTS id
+  logoItemId String? // LibraryItem (kind "logo")
+  tagline    String   @default("")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}

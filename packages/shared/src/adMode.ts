@@ -25,6 +25,7 @@ export const SAFE_ZONES: Record<string, { top: number; bottom: number; left: num
   "1:1": { top: 0.08, bottom: 0.85, left: 0.06, right: 0.94 },
   "16:9": { top: 0.08, bottom: 0.85, left: 0.05, right: 0.95 },
   "4:3": { top: 0.08, bottom: 0.85, left: 0.05, right: 0.95 },
+  "2.39:1": { top: 0.1, bottom: 0.84, left: 0.06, right: 0.94 },
 };
 
 /** The top of an overlay line, as a fraction of the frame height: the lower third, inside the safe zone. */

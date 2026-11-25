@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/shell/AppShell";
+import { BrandKitPanel } from "@/components/library/BrandKitPanel";
 import { api, type LibraryItemView, type LibraryKindView } from "@/lib/api";
 
 const KINDS: { kind: LibraryKindView; title: string; one: string; hint: string }[] = [
@@ -32,6 +33,8 @@ export default function Library() {
       <div className="h-full overflow-y-auto"><div className="mx-auto max-w-[1100px] px-4 pb-24 pt-10 sm:pt-24">
         <h1 className="font-serif text-[clamp(40px,5vw,56px)] font-normal leading-[1.05] tracking-[-0.01em] text-bone">Library</h1>
         <p className="mt-2 text-smoke">Save your actors, products, places and looks once. Type <span className="text-bone">@name</span> in Quick Start to use them in any film.</p>
+
+        <BrandKitPanel logos={byKind.get("logo") ?? []} />
 
         {KINDS.map((k) => (
           <section key={k.kind} className="mt-12">

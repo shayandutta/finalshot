@@ -1,4 +1,4 @@
-import { clipPlan, cutsSummary, verbInText, videoSizeFor } from "@frameloop/shared";
+import { clipPlan, cutsSummary, filmSizeFor, verbInText } from "@frameloop/shared";
 import { join } from "node:path";
 import { imageSsim } from "./media";
 import type { LedgerEntry, Metrics, RunRecord } from "./types";
@@ -73,7 +73,7 @@ export async function ledger(run: RunRecord, dir: string, opts: CheckOptions = {
 
   // R5 resolution: the film at the size the plan's video model makes, never a clip's size
   const liveModel = run.clips.find((c) => c.modelId !== "still:ffmpeg")?.modelId ?? null;
-  const filmSize = videoSizeFor(idea.aspect, liveModel);
+  const filmSize = filmSizeFor(idea.aspect, liveModel);
   const resolutionOk = run.film ? run.film.width === filmSize.width && run.film.height === filmSize.height : null;
   add("resolution.film", `Film at ${filmSize.width}x${filmSize.height} (${liveModel ?? "plan"})`, resolutionOk,
     run.film ? `film ${run.film.width}x${run.film.height}; clips ${run.clips.map((c) => `${c.shotId} ${c.width}x${c.height}`).join(", ")}` : "keyframes-only run");

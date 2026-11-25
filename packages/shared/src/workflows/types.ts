@@ -26,7 +26,7 @@ export type RenderEngine = "wan" | "veo-fast" | "veo-full";
 export type HeroTier = "fast" | "full" | "full1080";
 export type BridgeMode = "none" | "veo-flf" | "wan-flf";
 export type FinishingStep = "grade" | "music" | "sfx" | "packshot" | "logo" | "variants" | "c2pa" | "captions";
-export type PresetAspect = "16:9" | "9:16" | "1:1" | "4:3";
+export type PresetAspect = "16:9" | "9:16" | "1:1" | "4:3" | "2.39:1";
 
 export interface RenderDefaults {
   /** the engine for every shot video */

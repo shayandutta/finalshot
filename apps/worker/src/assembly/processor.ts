@@ -7,14 +7,15 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf, contactOf } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, filmFpsOf, filmSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf, contactOf } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
 import { formatEdl, type Edl, type EdlOptions } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import type { PhotosensitivityRecord } from "./impactFx";
-import { appendPackshot, c2paSign, overlayLogo, reframe, variantAspects } from "./brand";
+import { appendPackshot, brandKitFor, c2paSign, joinBrandCard, kitEndLine, overlayLogo, reframe, variantAspects, type KitPrisma } from "./brand";
+import { conformFps } from "./format";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { ambienceKeyFor, type AmbienceKey } from "./ambience";
 import { audioEnabled, composeAndSnap, soundMix, type SoundPlan, type SoundRecord } from "./sound";
@@ -71,7 +72,8 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   const probes = await Promise.all(clips.map(probeVideo));
   const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { aspect: true } });
   const live = ordered.find((s) => s.modelId !== "still:ffmpeg");
-  const size = videoSizeFor(project?.aspect, live?.modelId);
+  // gap #13: the FILM size (a 2.39:1 film's clips are rendered 16:9; the editor centre-crops them to scope)
+  const size = filmSizeFor(project?.aspect, live?.modelId);
   const finishOn = finishEnabled(process.env, filmParams.finish);
   // editor pass (docs/EDITOR_PASS.md): off by default (EDITOR_PASS=1 or params.editorPass); off -> the plain stitch
   let edit: { film: Buffer; edl: Edl; photosensitivity?: PhotosensitivityRecord } | { skipped: string } | null = null;
@@ -189,6 +191,10 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, loudness: rec } as object } });
     job.request = { ...request, loudness: rec } as unknown as typeof job.request;
   }
+  // gap #13: a 25 / 30 fps film is conformed after the edit and the finish (the editor cuts at 24); 24 -> untouched.
+  // Before brand finishing, so the packshot card and the aspect versions are made at the film's own rate.
+  const fps = filmFpsOf((await prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { messages: true } }))?.messages);
+  if (fps !== 24) output = await conformFps(output, fps).catch((err: Error) => { log.warn({ fps, err: err.message.slice(0, 200) }, "fps conform failed: the film stays at 24 fps"); return output; });
   // E5 brand finishing (ads with a brand kit): real packshot, logo, aspect versions, C2PA; never fails the film
   output = await brandFinishing(deps, job, output, log);
   await completeJob(deps, job.id, { bytes: output, ext: "mp4", contentType: "video/mp4" });
@@ -205,20 +211,26 @@ export async function voiceTrackFor(deps: Pick<Deps, "prisma" | "storage">, proj
 }
 
 /** E5: what the brand finish did, on the job record (request.brand). */
-export interface BrandRecord { packshot?: boolean; logo?: boolean; variants?: Record<string, string>; c2pa?: "production" | "test" | null; problems: string[] }
+export interface BrandRecord { packshot?: boolean; logo?: boolean; kit?: string; endCard?: boolean; variants?: Record<string, string>; c2pa?: "production" | "test" | null; problems: string[] }
 
 async function brandFinishing(deps: Deps, job: { id: string; projectId: string; nodeId: string; request: unknown }, film: Buffer, log: Deps["logger"]): Promise<Buffer> {
   const session = await deps.prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as Pick<ShotList, "style" | "adLook" | "workflow" | "brand" | "shots"> | null;
+  const plan = (session?.plan ?? null) as Pick<ShotList, "style" | "adLook" | "workflow" | "brand" | "shots" | "endCard"> | null;
   // WORKFLOWS_PLAN Phase 2: the plan's preset lists its finishing steps (today: the two ad presets list all four)
   const steps = brandSteps(plan);
   if (!plan || !steps.any) return film;
   const rec: BrandRecord = { problems: [] };
+  // gap #14: the user's brand kit (none -> exactly as before)
+  const brand = await brandKitFor(deps.prisma as unknown as KitPrisma, job.projectId);
+  if (brand) rec.kit = brand.kit.name;
+  const logoKey = plan.brand?.logoKey ?? brand?.logoKey;
   const step = async (name: string, fn: () => Promise<Buffer>) => {
     try { film = await fn(); return true; } catch (err) { rec.problems.push(`${name}: ${(err as Error).message.slice(0, 200)}`); return false; }
   };
-  if (steps.packshot && plan.brand?.productKey) rec.packshot = await step("packshot", async () => appendPackshot(film, await deps.storage.get(plan.brand!.productKey!), plan.brand!.cta));
-  if (steps.logo && plan.brand?.logoKey) rec.logo = await step("logo", async () => overlayLogo(film, await deps.storage.get(plan.brand!.logoKey!)));
+  if (steps.packshot && plan.brand?.productKey) rec.packshot = await step("packshot", async () => appendPackshot(film, await deps.storage.get(plan.brand!.productKey!), plan.brand!.cta ?? (brand?.kit.tagline || undefined), brand?.kit));
+  if (steps.logo && logoKey) rec.logo = await step("logo", async () => overlayLogo(film, await deps.storage.get(logoKey)));
+  // gap #14: an ad without a product photo ends on the kit's brand card (the editor left out the farsight end card)
+  if (kitEndCardOn(plan, !!brand) && brand) rec.endCard = await step("brand end card", async () => joinBrandCard(film, brand.kit, "end", { line: kitEndLine(brand.kit, plan.endCard?.text), ...(logoKey ? { logo: await deps.storage.get(logoKey) } : {}) }));
   // provenance last on the main film; each aspect version is signed too
   const signed = !steps.c2pa ? null : await c2paSign(film, "farsight ad").catch((err: Error) => { rec.problems.push(`c2pa: ${err.message.slice(0, 200)}`); return null; });
   rec.c2pa = signed?.signer ?? null;
@@ -303,7 +315,10 @@ export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectI
   const profile = editProfileOf(env, plan);
   const dialogue = plan?.voiceTrack && Array.isArray(plan.dialogue) && plan.dialogue.length ? plan.dialogue : undefined;
   const grammar = profile || dialogue ? { ...(profile ? { profile } : {}), ...(dialogue ? { dialogue } : {}) } : undefined;
-  return { shots: out.map((s, i) => ({ ...s, payoff: i === hero })), structure: structureOf(plan, out.map((s) => s.id)), ...(grammar ? { grammar } : {}) };
+  // gap #14: an ad whose owner has a brand kit ends on the kit's card (brand finishing), not the farsight end card
+  const adPlan = plan as Parameters<typeof kitEndCardOn>[0];
+  const kitCard = kitEndCardOn(adPlan, true) && !!(await brandKitFor(prisma as unknown as KitPrisma, projectId)); // the DB read only for ads
+  return { shots: out.map((s, i) => ({ ...s, payoff: i === hero })), structure: structureOf(plan, out.map((s) => s.id), { brandEndCard: kitCard }), ...(grammar ? { grammar } : {}) };
 }
 
 /**
@@ -331,7 +346,12 @@ export function editFields(spec: ShotSpecInput | undefined, action?: string): Pi
 }
 
 /** Part 2: the plan's cold open (only a shot that is in the film, never shot 1) and end card. Pure. */
-export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand" | "style">> | null | undefined, ids: string[]): Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec"> {
+/** Gap #14: the film ends on the brand kit's card: an ad preset (packshot step), no product photo, and a kit. Pure. */
+export function kitEndCardOn(plan: (Partial<Pick<ShotList, "brand" | "style" | "adLook" | "workflow">>) | null | undefined, hasKit: boolean): boolean {
+  return !!plan && hasKit && brandSteps(plan as Parameters<typeof brandSteps>[0]).packshot && !plan.brand?.productKey;
+}
+
+export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand" | "style">> | null | undefined, ids: string[], opts: { brandEndCard?: boolean } = {}): Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec"> {
   const overlays = (plan?.overlays ?? []).filter((o) => ids.includes(o.shotId));
   return {
     // WORKFLOWS_PLAN §4c: a transition film's world_swap without its bridge cuts with the snap flash
@@ -339,7 +359,7 @@ export function structureOf(plan: Partial<Pick<ShotList, "coldOpen" | "endCard" 
     ...(overlays.length ? { overlays } : {}),
     ...(plan?.coldOpen && ids.indexOf(plan.coldOpen.shotId) > 0 ? { coldOpen: { shotId: plan.coldOpen.shotId } } : {}),
     // E5: an ad with the real product photo ends on its packshot card (brand.ts), not the farsight end card
-    ...(plan?.endCard && !plan.brand?.productKey ? { endCard: { ...(plan.endCard.text ? { text: plan.endCard.text } : {}) } } : {}),
+    ...(plan?.endCard && !plan.brand?.productKey && !opts.brandEndCard ? { endCard: { ...(plan.endCard.text ? { text: plan.endCard.text } : {}) } } : {}),
   };
 }
 
