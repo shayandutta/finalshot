@@ -133,3 +133,162 @@ export function contactOf(spec: { contact?: ContactPlan; action?: string } | und
   const h = hitIn(spec?.action) ?? hitIn(action);
   return h ? { what: h.what, hit: h.hit } : undefined;
 }
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * The "action" plan style (research item 7): choreography as separate single-beat shots, checked in the planner's
+ * repair loop. Structural types only (shotSpec.ts imports this file).
+ * ---------------------------------------------------------------------------------------------------------------- */
+
+type ActionShot = {
+  id: string;
+  order: number;
+  action: string;
+  characterIds: string[];
+  weight?: number;
+  spec?: { beat?: ActionBeat; contact?: ContactPlan; size?: string; third?: string; facing?: string; cameraHeight?: string; intensity?: string; cutSec?: number; userFields?: string[] };
+};
+type ActionPlan = { style?: string; characters?: { id: string }[]; shots: ActionShot[] };
+
+/** Exaggerated moves the video models morph (Seedance fight guide: "fast roundhouse kick", not "explosive spinning jumping kick"). */
+export const OVERBLOWN_MOVES = /\b(explosive|superhuman|spinning (?:jump(?:ing)?|flying|aerial)\w*|jump(?:ing)? spinning|flying (?:kick|knee|punch)|back ?flips?|front ?flips?|somersaults?|cartwheels?|540|720|360[- ]degree (?:kick|spin)|in mid-?air for)\b/i;
+/** Hits that need the two fighters in the frame on their first angle (a landing, crash or explosion is one body / one place). */
+const TWO_BODY_HITS: readonly HitKind[] = ["punch", "kick", "body", "weapon"];
+const BEST_ANGLE_SIZES = ["medium_wide", "wide", "medium"];
+/** The impact cut must let the hit land (Jackie Chan: never cut on the exact frame of impact). TUNING. */
+export const IMPACT_MIN_CUT_SEC = 1.5;
+
+/** Every hit an action line names (HIT_WORDS matches, de-duplicated by position). Pure. */
+export function hitsIn(action: string): string[] {
+  const found: { at: number; end: number; text: string }[] = [];
+  for (const [re] of HIT_WORDS) {
+    const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+    for (const m of action.matchAll(g)) {
+      const at = m.index!, end = at + m[0].length;
+      if (!found.some((f) => at < f.end && end > f.at)) found.push({ at, end, text: m[0] });
+    }
+  }
+  return found.sort((a, b) => a.at - b.at).map((f) => f.text);
+}
+
+const sameBlow = (a?: ContactPlan, b?: ContactPlan) => !!a && !!b && a.what.trim().toLowerCase() === b.what.trim().toLowerCase();
+
+/**
+ * Action-style plan checks (only for style "action"). Messages are instructions the planner can act on:
+ * - one strike per shot (one hit named in the action);
+ * - a shot that names a hit is a hit shot: "spec.contact" + "spec.beat" "impact"; contact only on attack / impact beats
+ *   (the real-hit-only rule: never on a reaction, never for speed alone);
+ * - attack -> impact -> reaction: an impact follows its attack (or the same blow's first angle: a double hit), a
+ *   reaction follows the last angle of a blow;
+ * - a double hit = the same blow (same contact.what) from a second angle (another size, camera height or facing);
+ * - the first angle of a two-body hit is the best angle: medium-wide (wide or medium) with both fighters in the frame;
+ * - centred in fast passages (attack / impact / intensity fast): "spec.third": "centre";
+ * - skewed lengths, never constant; the impact shot lets the hit land (cutSec >= 1.5 s);
+ * - moderated moves (no flips, flying spinning kicks, "explosive").
+ * A field the user edited on the card is never reported (the edit lock).
+ */
+export function checkAction(list: ActionPlan): string[] {
+  if (list.style !== "action") return [];
+  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  const errors: string[] = [];
+  const locked = (s: ActionShot, f: string) => !!s.spec?.userFields?.includes(f);
+  const people = (list.characters ?? []).length;
+  for (const [i, s] of shots.entries()) {
+    const beat = s.spec?.beat;
+    const contact = s.spec?.contact;
+    const hits = hitsIn(s.action);
+    const prev = shots[i - 1], next = shots[i + 1];
+    if (hits.length > 1) errors.push(`action style: shot ${s.id} has ${hits.length} strikes ("${hits.join('", "')}"); ONE strike per shot: split it into separate attack / impact / reaction shots`);
+    if (hits.length && !contact && !locked(s, "contact")) errors.push(`action style: shot ${s.id} lands a hit ("${hits[0]}") but has no "spec.contact": add {"what": "<what touches what>", "at": 0.4 to 0.7, "hit": "punch|kick|body|weapon|prop|landing|crash|explosion"} and "spec.beat": "impact"`);
+    if (contact && beat !== "attack" && beat !== "impact" && !locked(s, "beat")) errors.push(`action style: shot ${s.id} plans a contact ("${contact.what}") but its "spec.beat" is ${beat ? `"${beat}"` : "missing"}; a hit shot is "impact" (or "attack" when the wind-up already connects): contact belongs only where the blow lands`);
+    if (beat === "impact" && !contact && !locked(s, "contact")) errors.push(`action style: shot ${s.id} is an "impact" beat with no "spec.contact"; say what touches what ("the fist meets his jaw") and roughly when ("at": 0.4 to 0.7)`);
+    if (beat === "impact") {
+      const doubleHit = prev?.spec?.beat === "impact" && sameBlow(prev.spec.contact, contact);
+      if (doubleHit) {
+        const p = prev!.spec!, q = s.spec!;
+        if (p.size === q.size && p.cameraHeight === q.cameraHeight && p.facing === q.facing) errors.push(`action style: shots ${prev!.id} and ${s.id} show the same blow twice (a double hit) from the same angle; the second angle needs another "spec.size", "spec.cameraHeight" or "spec.facing"`);
+      } else if (prev?.spec?.beat !== "attack") errors.push(`action style: impact shot ${s.id} has no attack before it; put the wind-up in its own "attack" shot right before it (attack -> impact -> reaction), or make it the second angle of the previous impact (the same "contact.what")`);
+      const lastAngle = !(next?.spec?.beat === "impact" && sameBlow(contact, next.spec.contact));
+      if (lastAngle && next && next.spec?.beat !== "reaction") errors.push(`action style: after the hit in shot ${s.id} comes a "reaction" shot (the blow's effect: he staggers back, she flinches); make shot ${next.id} the reaction ("spec.beat": "reaction")`);
+      if (lastAngle && !next) errors.push(`action style: the film ends on the hit in shot ${s.id}; add a "reaction" shot after it`);
+      // the best angle (John Wick: "the best throw with the best angle to see it from"): the blow's first angle shows both
+      const hit = contact?.hit;
+      if (!doubleHit && people >= 2 && (!hit || TWO_BODY_HITS.includes(hit))) {
+        if (s.characterIds.length < 2 && !locked(s, "characterIds")) errors.push(`action style: impact shot ${s.id} is the blow's first angle: show attacker and target together in one frame (both in "characterIds"); a close second angle can follow as a double hit`);
+        if (s.spec?.size && !BEST_ANGLE_SIZES.includes(s.spec.size) && !locked(s, "size")) errors.push(`action style: impact shot ${s.id} is "${s.spec.size}"; the blow's first angle is the best angle: "medium_wide" (or wide / medium) with both people and the contact readable`);
+      }
+      if (s.spec?.cutSec !== undefined && s.spec.cutSec < IMPACT_MIN_CUT_SEC && !locked(s, "cutSec")) errors.push(`action style: impact shot ${s.id} is cut to ${s.spec.cutSec} s; let the hit land: "spec.cutSec" of at least ${IMPACT_MIN_CUT_SEC}`);
+    }
+    if (beat === "attack" && next?.spec?.beat !== "impact" && !contact) errors.push(`action style: attack shot ${s.id} is not followed by its impact; the next shot is the "impact" (the blow landing), then the reaction`);
+    const fast = beat === "attack" || beat === "impact" || s.spec?.intensity === "fast";
+    if (fast && s.spec?.third && s.spec.third !== "centre" && !locked(s, "third")) errors.push(`action style: shot ${s.id} is a fast passage; keep the subject centred ("spec.third": "centre") so the fast cut stays readable`);
+    const over = OVERBLOWN_MOVES.exec(s.action);
+    if (over) errors.push(`action style: shot ${s.id} asks for "${over[0]}"; moderate the move (a fast roundhouse kick, a hard right cross, a shoulder charge): the video model morphs exaggerated moves`);
+  }
+  // skewed lengths, never constant (shot-length sequences approach 1/f: fast runs and slow runs)
+  if (shots.length >= 3) {
+    const lengths = shots.map((s) => (s.spec?.cutSec !== undefined ? `c${s.spec.cutSec}` : `w${s.weight ?? 1}`));
+    if (new Set(lengths).size === 1) errors.push(`action style: every shot has the same length; vary it (a skewed rhythm: runs of 2 to 3 s cuts with "spec.cutSec", a longer 4 s hold on the establishing wide and the payoff; "weight" 1 to 3)`);
+  }
+  if (!shots.some((s) => s.spec?.beat)) errors.push('action style: plan the choreography beats: give the fight / stunt shots "spec.beat" (setup, attack, impact, reaction, reset)');
+  return errors;
+}
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * Fast-action prompt wording (research item 8). Only for an action-style shot that is fast, an attack / impact beat or
+ * has a real contact (the plan's spec.contact or named hit words). The impact words need a real hit, never speed alone.
+ * ---------------------------------------------------------------------------------------------------------------- */
+
+type WordingSpec = { style?: string; intensity?: string; beat?: ActionBeat; contact?: ContactPlan; action?: string };
+
+/** The shot gets the fast-action wording. Pure. */
+export function fastActionShot(spec: WordingSpec): boolean {
+  if (spec.style !== "action") return false;
+  return spec.intensity === "fast" || spec.beat === "attack" || spec.beat === "impact" || !!contactOf(spec);
+}
+
+/** A camera phrase without "slowly" / "slow" (the move tables say "slowly" for most moves: the slow-mo look). Pure. */
+export function fastMoveWords(words: string): string {
+  return words
+    .replace(/\bslowly and steadily\b/gi, "steadily")
+    .replace(/\bslow, steady\b/gi, "steady")
+    .replace(/\s*\bslowly\b/gi, "")
+    .replace(/\bslow\s+/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^([a-z])/, (c) => c.toUpperCase())
+    .trim();
+}
+
+/** Words that make a fast shot float (VDOBloom / Rasgo: remove "cinematic / dreamy / slow"). */
+export const SLOW_WORDS = /\b(?:cinematic|dreamy|dreamlike|ethereal|slow[- ]motion|slow[- ]mo|slowly|slow|gentle|gently|languid|floaty|serene|graceful(?:ly)?)\b/gi;
+
+/** A prompt with the slow / dreamy / cinematic words taken out (the commas and spaces they leave tidied). Pure. */
+export function stripSlowWords(text: string): string {
+  return text
+    .replace(SLOW_WORDS, "")
+    .replace(/\(\s*\)/g, "")
+    .replace(/[ \t]+,/g, ",")
+    .replace(/,(\s*,)+/g, ",")
+    .replace(/([:.])\s*,\s*/g, "$1 ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+\./g, ".")
+    .trim()
+    .replace(/(^|\. )([a-z])/g, (_m, a: string, c: string) => `${a}${c.toUpperCase()}`);
+}
+
+/** The real-time pace line every fast-action video prompt gets. */
+export const REAL_TIME_PACE = "Real-time pace: the action happens at full real-world speed, sharp and committed, never slowed down";
+
+/** The impact line, only for a real hit (spec.contact or named hit words). Pure. */
+export function impactLine(spec: WordingSpec): string | undefined {
+  const c = contactOf(spec);
+  if (!c) return undefined;
+  return `Impact: ${c.what.trim().replace(/[.\s]+$/, "")}, a hard moment of contact, the body jolts and recoils on the hit, the follow-through carries on`;
+}
+
+/** The keyframe line of an attack / impact shot in the action style (the hidden-camera acting rule is relaxed there). */
+export function actionPoseLine(spec: WordingSpec): string | undefined {
+  if (spec.style !== "action" || (spec.beat !== "attack" && spec.beat !== "impact")) return undefined;
+  return spec.beat === "attack"
+    ? "A frame from a real fight: the body committed to the move, weight shifted, muscles tense, the striking limb drawn back"
+    : "A frame from a real fight at the instant before contact: the strike arriving, both bodies braced, weight and tension visible";
+}

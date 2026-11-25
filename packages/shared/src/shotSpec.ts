@@ -32,7 +32,7 @@ export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan
   // batch 2 (Shayan 2026-11-23): action-movie tracking through a lively place: follow from behind, beside, or leading in front
   "track_behind", "track_beside", "track_front"] as const;
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
-export const PLAN_STYLES = ["default", "calm_wide", "social", "ad", "transition"] as const; // E3: "ad" (adMode.ts); WORKFLOWS_PLAN: "transition"
+export const PLAN_STYLES = ["default", "calm_wide", "social", "ad", "transition", "action"] as const; // E3: "ad" (adMode.ts); WORKFLOWS_PLAN: "transition"; action motion item 7: "action" (action.ts checkAction)
 export type PlanStyle = (typeof PLAN_STYLES)[number];
 /**
  * Batch 2 (A2, Shayan 2026-11-23): what the place's background people do in this shot: none (as planned), passes (they

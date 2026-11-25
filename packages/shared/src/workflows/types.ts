@@ -7,14 +7,14 @@ import type { PlanStyle } from "../shotSpec";
 import type { LookPreset } from "../shortPrompt";
 
 /** Phase 8 adds "cgi-product" (docs/WORKFLOWS_PLAN.md §6); it has no preset until then. */
-export const WORKFLOW_IDS = ["cinematic", "ad-ugc", "ad-brand", "transition", "social"] as const;
+export const WORKFLOW_IDS = ["cinematic", "ad-ugc", "ad-brand", "transition", "social", "action"] as const;
 export type WorkflowId = (typeof WORKFLOW_IDS)[number];
 
 /** The prompt blocks appended to the shot-list prompt's STYLE section (packages/llm/src/prompts/shotlist.ts). */
-export type PlannerBlockId = "calm_wide" | "social" | "ad" | "transition";
+export type PlannerBlockId = "calm_wide" | "social" | "ad" | "transition" | "action";
 
 /** Plan checks run in the planner's repair loop (and wherever checkShotList runs). */
-export type CheckId = "calmWide" | "social" | "ad" | "transition";
+export type CheckId = "calmWide" | "social" | "ad" | "transition" | "action";
 
 /**
  * Keyframe gate checks. identity / productLabel / anchorLock exist today (face_check, E2 label reader, the portal

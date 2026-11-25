@@ -1,4 +1,5 @@
 import { AD_LOOKS, checkAd } from "./adMode";
+import { checkAction } from "./action";
 import { z } from "zod";
 import { asksForCameraLook } from "./continuity";
 import { isPublicPlace, saysAlone, verbInText } from "./words";
@@ -367,6 +368,8 @@ export function checkShotList(list: ShotList, opts: { story?: boolean; durations
   if (checks.includes("ad")) errors.push(...checkAd(list, opts));
   // WORKFLOWS_PLAN Phase 4: the transition film (one switch, world A then world B, the hero across, a wide reveal)
   if (checks.includes("transition")) errors.push(...checkTransition(list, opts));
+  // action motion item 7: one strike per shot, attack -> impact -> reaction, contact + beat on hits, the best angle
+  if (checks.includes("action")) errors.push(...checkAction(list));
   return errors;
 }
 

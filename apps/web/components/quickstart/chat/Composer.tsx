@@ -28,7 +28,7 @@ const ROLE_NOTE: Record<VideoRole, string> = {
 const ROLE_LABEL: Record<VideoRole, string> = { structure: "structure", style: "style", motion: "motion", world_a: "my room clip" };
 
 /** The planner styles the composer offers (Part B calm wide, Part 8 social). */
-export type PlanStyleChoice = "default" | "calm_wide" | "social" | "ad" | "transition";
+export type PlanStyleChoice = "default" | "calm_wide" | "social" | "ad" | "transition" | "action";
 export type AdLookChoice = "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk";
 
 export interface ComposerHandle { focus: () => void; fill: (text: string) => void }

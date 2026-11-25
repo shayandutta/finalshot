@@ -1,6 +1,7 @@
 import { filterTriggers, realisticPrompt } from "./realism";
 import { characterDetailLine, LOOK_PRESETS, type LookPreset } from "./shortPrompt";
 import { eraLine, extrasLine, extrasMotion, lifeLine, lifeMotion, surrealLine, surrealMotion } from "./world";
+import { actionPoseLine, fastActionShot, fastMoveWords, impactLine, REAL_TIME_PACE, stripSlowWords } from "./action";
 import { cameraSplit, INTENSITY_WORDS, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, VEO_MOVE, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
 
 /**
@@ -222,6 +223,8 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     // an object whose start state differs from its reference is described in words, in that state (its image is not sent)
     ...spec.subjects.map((s) => { const o = states.get(s.id); return o ? `In the frame: ${s.name}, ${o.start} at this instant: ${trim(inState(s.description, s.name, { start: o.start, reference: o.reference ?? "" }))}` : `In the frame: ${s.name}: ${trim(s.description)}`; }),
     ...(spec.hero ? [heroLine(spec)] : []),
+    // action style: an attack / impact frame is committed physical action (the hidden-camera acting rule is relaxed there)
+    ...(actionPoseLine(spec) ? [actionPoseLine(spec)!] : []),
     // F: the film's period
     ...(spec.era ? [eraLine(spec.era)] : []),
     ...spec.anchors.map((a) => `Continuity: ${trim(a)}, exactly as in every other shot`),
@@ -287,6 +290,7 @@ export function compileGeminiKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtra
     ...(crowdLine(spec, false) ? [crowdLine(spec, false)!] : []),
     ...(spec.emotion ? [`Expression: ${spec.emotion}`] : []),
     ...(gaze ? [gaze] : []),
+    ...(actionPoseLine(spec) ? [actionPoseLine(spec)!] : []),
     ...spec.subjects.map((s) => { const o = states.get(s.id); return o ? `${s.name}, ${o.start} at this instant: ${trim(inState(s.description, s.name, { start: o.start, reference: o.reference ?? "" }))}` : `${s.name}: ${trim(s.description)}`; }),
     ...(spec.era ? [eraLine(spec.era)] : []),
     ...(p ? [near ? `Background, out of focus: ${p.name}, ${firstSentence(p.description)}` : `The place: ${p.name}, ${trim(p.description)}${placeLifeText(p)}${spec.setDressing ? `. ${trim(spec.setDressing)}` : ""}`] : []),
@@ -321,7 +325,9 @@ function cutAtSentence(t: string, max: number): string { const cut = t.slice(0, 
 export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = {}): string {
   // the user's own camera words win over the preset's wording (verbatim, R1); Part 8: an editor (POST) move is not
   // generated: the clip gets the generation move's words (a crash zoom is cut from a locked-off clip)
-  const camera = spec.moveText?.trim() ? spec.moveText.trim() : WAN_MOVE[cameraSplit(spec).generate];
+  // research item 8: an action-style fast / contact shot drops "slowly" from the move words (the user's own words stay)
+  const fast = fastActionShot(spec);
+  const camera = spec.moveText?.trim() ? spec.moveText.trim() : fast ? fastMoveWords(WAN_MOVE[cameraSplit(spec).generate]) : WAN_MOVE[cameraSplit(spec).generate];
   const subject = who(spec);
   const frame = `${SIZE_WORDS[spec.size].replace(/ \(.*\)$/, "")}, ${ANGLE_WORDS[spec.angle]}${subject ? `, ${subject} ${THIRD_WORDS[spec.third]}${spec.people || spec.subjects.length ? `, ${FACING_WORDS[spec.facing]}` : ""}` : ""}`;
   const gaze = gazeLine(spec, true);
@@ -340,6 +346,7 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
     // Part 2 item 4: the change the keyframe left out (the script's later words) happens here
     ...(spec.actionLater && !(x.action ?? spec.action).toLowerCase().includes(trim(spec.actionLater).toLowerCase()) ? [`Then: ${trim(spec.actionLater)}`] : []),
     ...(spec.actionEnd ? [`It ends with: ${trim(spec.actionEnd)}`] : []),
+    ...(fast && impactLine(spec) ? [impactLine(spec)!] : []),
     `${spec.people || spec.subjects.length ? "Around them" : "In the scene"}: ${environmentMotions(spec).join("; ")}`,
     // A2: the place's everyday life moves in the background (people walking past, cars passing)
     ...(spec.place?.life ? [lifeMotion(spec.place.life)] : []),
@@ -358,9 +365,10 @@ export function compileVideoPrompt(spec: ResolvedSpec, x: { action?: string } = 
     ...(spec.style === "calm_wide" ? ["Calm, quiet pace"] : []),
     lensLine(spec.lensMm),
     // C7: the action's intensity (calm / brisk / fast)
-    `${INTENSITY_WORDS[spec.intensity ?? "calm"]}. Live-action footage`,
+    ...(fast ? [REAL_TIME_PACE] : []),
+    `${INTENSITY_WORDS[fast ? "fast" : spec.intensity ?? "calm"]}. Live-action footage`,
   ];
-  return filterTriggers(parts.map(trim).filter(Boolean).map((t) => `${t}.`).join(" "));
+  return filterTriggers(fastWords(fast, parts.map(trim).filter(Boolean).map((t) => `${t}.`), spec.moveText));
 }
 
 /** What must not appear (the spec's negatives + the lens look rule), for providers that take one and for inspection. */
@@ -376,7 +384,8 @@ export function compileNegative(spec: ResolvedSpec): string {
  */
 export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}): string {
   // A1: the generation move as a Veo camera phrase (VEO_MOVE); POST moves stay the editor's; the user's words win
-  const camera = spec.moveText?.trim() ? spec.moveText.trim() : VEO_MOVE[cameraSplit(spec).generate];
+  const fast = fastActionShot(spec);
+  const camera = spec.moveText?.trim() ? spec.moveText.trim() : fast ? fastMoveWords(VEO_MOVE[cameraSplit(spec).generate]) : VEO_MOVE[cameraSplit(spec).generate];
   const action = trim(x.action ?? spec.action);
   const gaze = gazeLine(spec, true);
   const parts = [
@@ -386,6 +395,7 @@ export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}
     ...(action ? [`Action: ${action}`] : []),
     ...(spec.actionLater && !action.toLowerCase().includes(trim(spec.actionLater).toLowerCase()) ? [`Then: ${trim(spec.actionLater)}`] : []),
     ...(spec.actionEnd ? [`It ends with: ${trim(spec.actionEnd)}`] : []),
+    ...(fast && impactLine(spec) ? [impactLine(spec)!] : []),
     ...(gaze ? [gaze] : []),
     ...(spec.held ?? []).map((o) => `The ${o} stays in the hand that holds it`),
     // A2: the place's everyday life keeps moving behind the action
@@ -398,7 +408,18 @@ export function compileVeoPrompt(spec: ResolvedSpec, x: { action?: string } = {}
     ...(spec.lightChange ? [`The light changes only gently: ${trim(spec.lightChange)}`] : []),
     ...(spec.mood ? [`Mood: ${trim(spec.mood)}`] : []),
     lensLine(spec.lensMm),
-    `${INTENSITY_WORDS[spec.intensity ?? "calm"]}. No text, no subtitles, no cuts`,
+    ...(fast ? [REAL_TIME_PACE] : []),
+    `${INTENSITY_WORDS[fast ? "fast" : spec.intensity ?? "calm"]}. No text, no subtitles, no cuts`,
   ];
-  return filterTriggers(parts.map(trim).filter(Boolean).map((t) => `${t}.`).join(" "));
+  return filterTriggers(fastWords(fast, parts.map(trim).filter(Boolean).map((t) => `${t}.`), spec.moveText));
+}
+
+/**
+ * Research item 8: a fast-action shot's video prompt without the slow / dreamy / cinematic words (they average the
+ * motion down); the user's own camera words stay verbatim (R1). Any other shot: the sentences joined as before.
+ */
+function fastWords(fast: boolean, sentences: string[], moveText?: string): string {
+  if (!fast) return sentences.join(" ");
+  const keep = moveText?.trim() ? `Camera: ${trim(moveText.trim())}.` : undefined;
+  return sentences.map((t) => (t === keep ? t : stripSlowWords(t))).filter((t) => t && t !== ".").join(" ");
 }

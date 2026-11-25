@@ -92,7 +92,7 @@ export interface ChatMessage {
   planner?: "claude"; // this session plans on Claude (the planner A/B); default = the server's planner
   inputs?: FilmInputs; // WORKFLOWS_PLAN §4h (Phase 6d): what the user brought (photos, video, audio, script, voice)
   workflow?: WorkflowId; // WORKFLOWS_PLAN Phase 3: the preset picked in the composer ("What are you making?")
-  style?: "calm_wide" | "social" | "ad" | "transition"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
+  style?: "calm_wide" | "social" | "ad" | "transition" | "action"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
   adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; // E3: the ad's look
   concepts?: true; // Part 1: the Creative Director stage runs first (3 concepts, the user picks one)
   offer?: ConceptOffer; // kind "concepts": the 3 concepts, their scores, the pre-selected one and the user's pick
@@ -132,7 +132,7 @@ export const SessionCreateBody = z.object({
   // Part B planner style (supervisor, 2026-11-22; off unless picked): "calm_wide" = fewer, longer, mostly wide
   // locked-off shots with the subject small and exactly one close-up as the emotional hero shot
   // Part 8: "social" = vertical 9:16, <= 35 s, a hook in the first 2 s, text overlays (withFormat)
-  style: z.enum(["default", "calm_wide", "social", "ad", "transition"]).optional(),
+  style: z.enum(["default", "calm_wide", "social", "ad", "transition", "action"]).optional(),
   // E3 Ad mode: the look (one of the presets Shayan's blind ratings backed)
   adLook: z.enum(["ugc-phone", "brand-overcast", "brand-teal-orange", "brand-practical-dusk"]).optional(),
   // WORKFLOWS_PLAN Phase 3: what the user is making (the preset); old clients send only style + adLook
