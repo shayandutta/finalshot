@@ -8,6 +8,7 @@ import { adBrand } from "./adBrand";
 import { adUgc } from "./adUgc";
 import { cinematic } from "./cinematic";
 import { social } from "./social";
+import { transition } from "./transition";
 import { STYLE_EXTRAS, WORKFLOW_IDS, type CheckId, type PlannerBlockId, type WorkflowId, type WorkflowPreset } from "./types";
 
 export * from "./types";
@@ -17,7 +18,8 @@ export const WORKFLOWS: Record<WorkflowId, WorkflowPreset> = {
   "ad-ugc": adUgc,
   "ad-brand": adBrand,
   social,
-} as Record<WorkflowId, WorkflowPreset>;
+  transition,
+};
 
 export const isWorkflowId = (v: unknown): v is WorkflowId => typeof v === "string" && (WORKFLOW_IDS as readonly string[]).includes(v) && !!WORKFLOWS[v as WorkflowId];
 

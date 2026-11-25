@@ -31,7 +31,7 @@ export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan
   // batch 2 (Shayan 2026-11-23): action-movie tracking through a lively place: follow from behind, beside, or leading in front
   "track_behind", "track_beside", "track_front"] as const;
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
-export const PLAN_STYLES = ["default", "calm_wide", "social", "ad"] as const; // E3: "ad" (adMode.ts)
+export const PLAN_STYLES = ["default", "calm_wide", "social", "ad", "transition"] as const; // E3: "ad" (adMode.ts); WORKFLOWS_PLAN: "transition"
 export type PlanStyle = (typeof PLAN_STYLES)[number];
 /**
  * Batch 2 (A2, Shayan 2026-11-23): what the place's background people do in this shot: none (as planned), passes (they
@@ -58,7 +58,8 @@ export type Horizon = (typeof HORIZONS)[number];
  * ends with the character turning around; the next shot starts on the turn completed, in the changed world (the same
  * anchor-locked keyframe edit, the person now turned); the editor cuts ON the turn (match on action, no bridge).
  */
-export const TRANSITIONS = ["cut", "match_cut", "push_through", "whip_pan", "object_wipe", "morph", "world_swap", "turn_reveal"] as const;
+// WORKFLOWS_PLAN §4c: the transition film's switch styles (snap_flash, blink, phone_portal: made in the edit; Phase 5)
+export const TRANSITIONS = ["cut", "match_cut", "push_through", "whip_pan", "object_wipe", "morph", "world_swap", "turn_reveal", "snap_flash", "blink", "phone_portal"] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 /** Portal film: the transitions whose next shot keeps this shot's anchor object + character exactly in place. */
 export const ANCHOR_LOCKED_TRANSITIONS: readonly Transition[] = ["world_swap", "turn_reveal"];

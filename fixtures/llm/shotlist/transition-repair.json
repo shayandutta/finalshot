@@ -1,0 +1,579 @@
+{
+  "sequence": [
+    {
+      "title": "Snap to Shibuya",
+      "logline": "A young man recording a video in his small bedroom snaps his fingers and is standing in the middle of a Tokyo crossing at night.",
+      "realPeople": [],
+      "characters": [
+        {
+          "id": "c1",
+          "name": "Arun",
+          "description": "Man in his mid-twenties, short black hair, light stubble, grey hoodie over a white t-shirt",
+          "appearance": {
+            "face": "oval face, warm brown skin, dark brown eyes, light stubble",
+            "hair": "short black hair, slightly messy on top",
+            "build": "man in his mid-twenties, slim, average height",
+            "outfit": "grey zip hoodie over a white t-shirt, dark blue jeans",
+            "footwear": "white canvas trainers",
+            "accessories": []
+          }
+        }
+      ],
+      "subjects": [],
+      "locations": [
+        {
+          "id": "l1",
+          "name": "Arun's bedroom",
+          "description": "A small rented bedroom in Pune, India: an unmade single bed with a blue checked sheet, a narrow wooden desk with a laptop and a phone on a mini tripod, a desk lamp, two unbranded film posters taped to a pale green wall, a steel cupboard",
+          "interior": true,
+          "light": "Evening: the warm yellow desk lamp and a cool blue glow from the window behind the bed"
+        },
+        {
+          "id": "l2",
+          "name": "Tokyo scramble crossing",
+          "description": "A huge Tokyo scramble crossing at night: white zebra stripes in every direction including the diagonals, giant glowing video screens on the facades of four tall buildings, layered vertical signs in Japanese, boxy two-tone taxis waiting at the light on the left side of the road, overhead traffic signals, wet asphalt",
+          "interior": false,
+          "light": "Night: neon and LED screens and white convenience-store light, the wet asphalt reflecting the colours",
+          "crowd": true,
+          "life": {
+            "items": [
+              "commuters crossing in two streams",
+              "students in groups",
+              "tourists taking photos",
+              "taxis waiting at the light",
+              "delivery scooters",
+              "office workers with umbrellas"
+            ],
+            "density": "busy"
+          }
+        }
+      ],
+      "locks": [
+        {
+          "kind": "action",
+          "text": "snaps his fingers"
+        },
+        {
+          "kind": "setting",
+          "text": "busy Tokyo street at night"
+        }
+      ],
+      "beats": [
+        {
+          "id": "b1",
+          "kind": "hook",
+          "text": "Arun records a video in his ordinary little room.",
+          "importance": 2
+        },
+        {
+          "id": "b2",
+          "kind": "turn",
+          "text": "He snaps his fingers and the world switches.",
+          "importance": 3
+        },
+        {
+          "id": "b3",
+          "kind": "build",
+          "text": "Tokyo is real and alive around him.",
+          "importance": 2
+        },
+        {
+          "id": "b4",
+          "kind": "payoff",
+          "text": "His face, lit by neon, full of wonder.",
+          "importance": 3
+        }
+      ],
+      "shots": [
+        {
+          "id": "sh1",
+          "order": 1,
+          "beatId": "b1",
+          "characterIds": [
+            "c1"
+          ],
+          "subjectIds": [],
+          "locationId": "l1",
+          "camera": "medium",
+          "facing": "side",
+          "cameraMove": "dolly_in",
+          "firstFrame": "Medium shot at eye level; Arun sits at the narrow desk in the left third, three-quarter view, leaning toward the phone on its mini tripod, eyes on the phone screen; the unmade bed and the posters behind him; the desk lamp glowing.",
+          "action": "Arun leans toward the phone and taps it to start recording, then sits back.",
+          "change": {
+            "kind": "info",
+            "text": "We meet Arun in his small ordinary room."
+          },
+          "endState": "Arun sits back in the chair, facing the phone, both hands on the desk.",
+          "weight": 2,
+          "spec": {
+            "size": "medium",
+            "third": "left",
+            "facing": "three_quarter",
+            "eyeLine": "the phone on its mini tripod",
+            "lensMm": 35,
+            "move": "push_in",
+            "cameraHeight": "eye",
+            "background": "the unmade bed and the two posters",
+            "actionEnd": "sitting back, both hands on the desk",
+            "mood": "ordinary, quiet"
+          }
+        },
+        {
+          "id": "sh2",
+          "order": 2,
+          "beatId": "b2",
+          "characterIds": [
+            "c1"
+          ],
+          "subjectIds": [],
+          "locationId": "l1",
+          "camera": "close",
+          "facing": "side",
+          "cameraMove": "handheld",
+          "firstFrame": "Close-up, chest up; Arun in the right third, three-quarter view, talking to the phone just left of the lens, his right hand lifting beside his face, fingers ready to snap; the desk lamp glow on his cheek; the steel cupboard soft behind him.",
+          "action": "Arun talks to the phone, smiles, lifts his right hand and snaps his fingers.",
+          "change": {
+            "kind": "action",
+            "text": "He snaps his fingers: the trigger."
+          },
+          "endState": "Arun's right hand is raised beside his face, fingers just snapped.",
+          "weight": 1,
+          "spec": {
+            "size": "close",
+            "third": "right",
+            "facing": "three_quarter",
+            "eyeLine": "the phone just left of the lens",
+            "lensMm": 50,
+            "move": "handheld",
+            "cameraHeight": "eye",
+            "background": "the steel cupboard",
+            "actionEnd": "he snaps his fingers, right hand raised beside his face",
+            "mood": "playful, sure"
+          }
+        },
+        {
+          "id": "sh3",
+          "order": 3,
+          "beatId": "b3",
+          "characterIds": [
+            "c1"
+          ],
+          "subjectIds": [],
+          "locationId": "l2",
+          "camera": "wide",
+          "facing": "side",
+          "cameraMove": "crane",
+          "firstFrame": "Wide shot from eye level at the kerb; Arun stands still in the centre of the scramble crossing, small in the frame, three-quarter view, looking up at the giant glowing screens; crowds crossing around him in two streams; taxis waiting at the light on the left; wet asphalt reflecting the neon.",
+          "action": "Arun stands still and looks up as the crowd crosses around him.",
+          "change": {
+            "kind": "info",
+            "text": "He is in the middle of Tokyo at night."
+          },
+          "endState": "Arun still in the centre, head tilted up at the screens.",
+          "weight": 3,
+          "spec": {
+            "size": "wide",
+            "third": "centre",
+            "facing": "three_quarter",
+            "eyeLine": "the giant screens above the crossing",
+            "lensMm": 24,
+            "move": "crane_up",
+            "cameraHeight": "eye",
+            "crowd": "passes",
+            "small": true,
+            "actionEnd": "standing still, head tilted up at the screens",
+            "mood": "awe"
+          }
+        },
+        {
+          "id": "sh4",
+          "order": 4,
+          "beatId": "b3",
+          "characterIds": [
+            "c1"
+          ],
+          "subjectIds": [],
+          "locationId": "l2",
+          "camera": "medium",
+          "facing": "side",
+          "cameraMove": "tracking",
+          "direction": "ltr",
+          "firstFrame": "Medium shot at waist height from his left side; Arun mid-stride in the left third, walking left to right across the zebra stripes, three-quarter view, eyes on the lit shop fronts ahead; commuters passing close to the lens; reflections on the wet asphalt.",
+          "action": "Arun walks across the crossing, turning his head at the shop lights as people pass him.",
+          "change": {
+            "kind": "action",
+            "text": "He starts to walk into the new world."
+          },
+          "endState": "Arun mid-stride near the right of the frame, still walking.",
+          "weight": 2,
+          "spec": {
+            "size": "medium",
+            "third": "left",
+            "facing": "three_quarter",
+            "eyeLine": "the lit shop fronts ahead",
+            "lensMm": 50,
+            "move": "track_beside",
+            "cameraHeight": "waist",
+            "crowd": "passes",
+            "background": "the lit shop fronts and a waiting taxi",
+            "actionEnd": "mid-stride, still walking",
+            "mood": "curious"
+          }
+        },
+        {
+          "id": "sh5",
+          "order": 5,
+          "beatId": "b3",
+          "characterIds": [],
+          "subjectIds": [],
+          "locationId": "l2",
+          "camera": "close",
+          "facing": "side",
+          "cameraMove": "static",
+          "motion": "ambient",
+          "firstFrame": "Extreme close-up from a low angle; the glowing green walking figure of a crossing signal box fills the centre third, rain drops beading on its metal edge; out-of-focus taxis and neon behind it.",
+          "action": "The green walking figure glows steadily; rain drops slide down the metal edge.",
+          "change": {
+            "kind": "info",
+            "text": "The small details make it real."
+          },
+          "endState": "The signal still glowing green, a drop at the bottom edge.",
+          "weight": 1,
+          "spec": {
+            "size": "extreme_close",
+            "third": "centre",
+            "lensMm": 85,
+            "move": "static",
+            "cameraHeight": "knee",
+            "background": "blurred taxis and neon",
+            "actionEnd": "a drop at the bottom edge, the signal still green",
+            "mood": "detail",
+            "actionStart": "the signal glowing green, rain drops beading on its edge",
+            "pose": "the signal box alone"
+          },
+          "angle": "low"
+        },
+        {
+          "id": "sh6",
+          "order": 6,
+          "beatId": "b4",
+          "characterIds": [
+            "c1"
+          ],
+          "subjectIds": [],
+          "locationId": "l2",
+          "camera": "close",
+          "facing": "side",
+          "cameraMove": "dolly_in",
+          "firstFrame": "Close-up portrait; Arun in the right third, three-quarter view, his face lit pink and blue by the neon, eyes wide on the screens above the crossing to the left, a slow smile starting; shallow depth of field, the crowd a blur behind him.",
+          "action": "Arun smiles slowly, eyes on the screens above.",
+          "change": {
+            "kind": "emotion",
+            "text": "Wonder: he is really here."
+          },
+          "weight": 2,
+          "spec": {
+            "size": "close",
+            "third": "right",
+            "facing": "three_quarter",
+            "eyeLine": "the screens above the crossing to the left",
+            "lensMm": 85,
+            "move": "push_in",
+            "cameraHeight": "eye",
+            "background": "the blurred crowd and the screens",
+            "actionEnd": "a full smile, eyes on the screens",
+            "mood": "wonder"
+          }
+        }
+      ]
+    },
+    {
+      "title": "Snap to Shibuya",
+      "logline": "A young man recording a video in his small bedroom snaps his fingers and is standing in the middle of a Tokyo crossing at night.",
+      "realPeople": [],
+      "characters": [
+        {
+          "id": "c1",
+          "name": "Arun",
+          "description": "Man in his mid-twenties, short black hair, light stubble, grey hoodie over a white t-shirt",
+          "appearance": {
+            "face": "oval face, warm brown skin, dark brown eyes, light stubble",
+            "hair": "short black hair, slightly messy on top",
+            "build": "man in his mid-twenties, slim, average height",
+            "outfit": "grey zip hoodie over a white t-shirt, dark blue jeans",
+            "footwear": "white canvas trainers",
+            "accessories": []
+          }
+        }
+      ],
+      "subjects": [],
+      "locations": [
+        {
+          "id": "l1",
+          "name": "Arun's bedroom",
+          "description": "A small rented bedroom in Pune, India: an unmade single bed with a blue checked sheet, a narrow wooden desk with a laptop and a phone on a mini tripod, a desk lamp, two unbranded film posters taped to a pale green wall, a steel cupboard",
+          "interior": true,
+          "light": "Evening: the warm yellow desk lamp and a cool blue glow from the window behind the bed"
+        },
+        {
+          "id": "l2",
+          "name": "Tokyo scramble crossing",
+          "description": "A huge Tokyo scramble crossing at night: white zebra stripes in every direction including the diagonals, giant glowing video screens on the facades of four tall buildings, layered vertical signs in Japanese, boxy two-tone taxis waiting at the light on the left side of the road, overhead traffic signals, wet asphalt",
+          "interior": false,
+          "light": "Night: neon and LED screens and white convenience-store light, the wet asphalt reflecting the colours",
+          "crowd": true,
+          "life": {
+            "items": [
+              "commuters crossing in two streams",
+              "students in groups",
+              "tourists taking photos",
+              "taxis waiting at the light",
+              "delivery scooters",
+              "office workers with umbrellas"
+            ],
+            "density": "busy"
+          }
+        }
+      ],
+      "locks": [
+        {
+          "kind": "action",
+          "text": "snaps his fingers"
+        },
+        {
+          "kind": "setting",
+          "text": "busy Tokyo street at night"
+        }
+      ],
+      "beats": [
+        {
+          "id": "b1",
+          "kind": "hook",
+          "text": "Arun records a video in his ordinary little room.",
+          "importance": 2
+        },
+        {
+          "id": "b2",
+          "kind": "turn",
+          "text": "He snaps his fingers and the world switches.",
+          "importance": 3
+        },
+        {
+          "id": "b3",
+          "kind": "build",
+          "text": "Tokyo is real and alive around him.",
+          "importance": 2
+        },
+        {
+          "id": "b4",
+          "kind": "payoff",
+          "text": "His face, lit by neon, full of wonder.",
+          "importance": 3
+        }
+      ],
+      "shots": [
+        {
+          "id": "sh1",
+          "order": 1,
+          "beatId": "b1",
+          "characterIds": [
+            "c1"
+          ],
+          "subjectIds": [],
+          "locationId": "l1",
+          "camera": "medium",
+          "facing": "side",
+          "cameraMove": "dolly_in",
+          "firstFrame": "Medium shot at eye level; Arun sits at the narrow desk in the left third, three-quarter view, leaning toward the phone on its mini tripod, eyes on the phone screen; the unmade bed and the posters behind him; the desk lamp glowing.",
+          "action": "Arun leans toward the phone and taps it to start recording, then sits back.",
+          "change": {
+            "kind": "info",
+            "text": "We meet Arun in his small ordinary room."
+          },
+          "endState": "Arun sits back in the chair, facing the phone, both hands on the desk.",
+          "weight": 2,
+          "spec": {
+            "size": "medium",
+            "third": "left",
+            "facing": "three_quarter",
+            "eyeLine": "the phone on its mini tripod",
+            "lensMm": 35,
+            "move": "push_in",
+            "cameraHeight": "eye",
+            "background": "the unmade bed and the two posters",
+            "actionEnd": "sitting back, both hands on the desk",
+            "mood": "ordinary, quiet"
+          }
+        },
+        {
+          "id": "sh2",
+          "order": 2,
+          "beatId": "b2",
+          "characterIds": [
+            "c1"
+          ],
+          "subjectIds": [],
+          "locationId": "l1",
+          "camera": "close",
+          "facing": "side",
+          "cameraMove": "handheld",
+          "firstFrame": "Close-up, chest up; Arun in the right third, three-quarter view, talking to the phone just left of the lens, his right hand lifting beside his face, fingers ready to snap; the desk lamp glow on his cheek; the steel cupboard soft behind him.",
+          "action": "Arun talks to the phone, smiles, lifts his right hand and snaps his fingers.",
+          "change": {
+            "kind": "action",
+            "text": "He snaps his fingers: the trigger."
+          },
+          "endState": "Arun's right hand is raised beside his face, fingers just snapped.",
+          "weight": 1,
+          "spec": {
+            "size": "close",
+            "third": "right",
+            "facing": "three_quarter",
+            "eyeLine": "the phone just left of the lens",
+            "lensMm": 50,
+            "move": "handheld",
+            "cameraHeight": "eye",
+            "background": "the steel cupboard",
+            "actionEnd": "he snaps his fingers, right hand raised beside his face",
+            "transitionOut": "snap_flash",
+            "mood": "playful, sure"
+          }
+        },
+        {
+          "id": "sh3",
+          "order": 3,
+          "beatId": "b3",
+          "characterIds": [
+            "c1"
+          ],
+          "subjectIds": [],
+          "locationId": "l2",
+          "camera": "wide",
+          "facing": "side",
+          "cameraMove": "crane",
+          "firstFrame": "Wide shot from eye level at the kerb; Arun stands still in the centre of the scramble crossing, small in the frame, three-quarter view, looking up at the giant glowing screens; crowds crossing around him in two streams; taxis waiting at the light on the left; wet asphalt reflecting the neon.",
+          "action": "Arun stands still and looks up as the crowd crosses around him.",
+          "change": {
+            "kind": "info",
+            "text": "He is in the middle of Tokyo at night."
+          },
+          "endState": "Arun still in the centre, head tilted up at the screens.",
+          "weight": 3,
+          "spec": {
+            "size": "wide",
+            "third": "centre",
+            "facing": "three_quarter",
+            "eyeLine": "the giant screens above the crossing",
+            "lensMm": 24,
+            "move": "crane_up",
+            "cameraHeight": "eye",
+            "crowd": "passes",
+            "small": true,
+            "actionEnd": "standing still, head tilted up at the screens",
+            "mood": "awe"
+          }
+        },
+        {
+          "id": "sh4",
+          "order": 4,
+          "beatId": "b3",
+          "characterIds": [
+            "c1"
+          ],
+          "subjectIds": [],
+          "locationId": "l2",
+          "camera": "medium",
+          "facing": "side",
+          "cameraMove": "tracking",
+          "direction": "ltr",
+          "firstFrame": "Medium shot at waist height from his left side; Arun mid-stride in the left third, walking left to right across the zebra stripes, three-quarter view, eyes on the lit shop fronts ahead; commuters passing close to the lens; reflections on the wet asphalt.",
+          "action": "Arun walks across the crossing, turning his head at the shop lights as people pass him.",
+          "change": {
+            "kind": "action",
+            "text": "He starts to walk into the new world."
+          },
+          "endState": "Arun mid-stride near the right of the frame, still walking.",
+          "weight": 2,
+          "spec": {
+            "size": "medium",
+            "third": "left",
+            "facing": "three_quarter",
+            "eyeLine": "the lit shop fronts ahead",
+            "lensMm": 50,
+            "move": "track_beside",
+            "cameraHeight": "waist",
+            "crowd": "passes",
+            "background": "the lit shop fronts and a waiting taxi",
+            "actionEnd": "mid-stride, still walking",
+            "mood": "curious"
+          }
+        },
+        {
+          "id": "sh5",
+          "order": 5,
+          "beatId": "b3",
+          "characterIds": [],
+          "subjectIds": [],
+          "locationId": "l2",
+          "camera": "close",
+          "facing": "side",
+          "cameraMove": "static",
+          "motion": "ambient",
+          "firstFrame": "Extreme close-up from a low angle; the glowing green walking figure of a crossing signal box fills the centre third, rain drops beading on its metal edge; out-of-focus taxis and neon behind it.",
+          "action": "The green walking figure glows steadily; rain drops slide down the metal edge.",
+          "change": {
+            "kind": "info",
+            "text": "The small details make it real."
+          },
+          "endState": "The signal still glowing green, a drop at the bottom edge.",
+          "weight": 1,
+          "spec": {
+            "size": "extreme_close",
+            "third": "centre",
+            "lensMm": 85,
+            "move": "static",
+            "cameraHeight": "knee",
+            "background": "blurred taxis and neon",
+            "actionEnd": "a drop at the bottom edge, the signal still green",
+            "mood": "detail",
+            "actionStart": "the signal glowing green, rain drops beading on its edge",
+            "pose": "the signal box alone"
+          },
+          "angle": "low"
+        },
+        {
+          "id": "sh6",
+          "order": 6,
+          "beatId": "b4",
+          "characterIds": [
+            "c1"
+          ],
+          "subjectIds": [],
+          "locationId": "l2",
+          "camera": "close",
+          "facing": "side",
+          "cameraMove": "dolly_in",
+          "firstFrame": "Close-up portrait; Arun in the right third, three-quarter view, his face lit pink and blue by the neon, eyes wide on the screens above the crossing to the left, a slow smile starting; shallow depth of field, the crowd a blur behind him.",
+          "action": "Arun smiles slowly, eyes on the screens above.",
+          "change": {
+            "kind": "emotion",
+            "text": "Wonder: he is really here."
+          },
+          "weight": 2,
+          "spec": {
+            "size": "close",
+            "third": "right",
+            "facing": "three_quarter",
+            "eyeLine": "the screens above the crossing to the left",
+            "lensMm": 85,
+            "move": "push_in",
+            "cameraHeight": "eye",
+            "background": "the blurred crowd and the screens",
+            "actionEnd": "a full smile, eyes on the screens",
+            "mood": "wonder"
+          }
+        }
+      ]
+    }
+  ]
+}

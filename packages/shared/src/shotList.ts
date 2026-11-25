@@ -7,6 +7,7 @@ import { ConceptSchema } from "./concept";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 import { checksFor } from "./workflows/index";
+import { checkTransition } from "./transitionFilm";
 import { WORKFLOW_IDS } from "./workflows/types";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
@@ -353,6 +354,8 @@ export function checkShotList(list: ShotList, opts: { story?: boolean; durations
   if (checks.includes("social")) errors.push(...checkSocial(list, opts));
   // E3 Ad mode: the product within 3 s, the packshot last, the CTA end card
   if (checks.includes("ad")) errors.push(...checkAd(list, opts));
+  // WORKFLOWS_PLAN Phase 4: the transition film (one switch, world A then world B, the hero across, a wide reveal)
+  if (checks.includes("transition")) errors.push(...checkTransition(list, opts));
   return errors;
 }
 

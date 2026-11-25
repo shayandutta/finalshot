@@ -23,7 +23,7 @@ const ROLE_NOTE: Record<VideoRole, string> = {
 };
 
 /** The planner styles the composer offers (Part B calm wide, Part 8 social). */
-export type PlanStyleChoice = "default" | "calm_wide" | "social" | "ad";
+export type PlanStyleChoice = "default" | "calm_wide" | "social" | "ad" | "transition";
 export type AdLookChoice = "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk";
 
 export interface ComposerHandle { focus: () => void; fill: (text: string) => void }
