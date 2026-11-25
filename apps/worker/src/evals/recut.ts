@@ -6,7 +6,7 @@
  * The CLI is actionRecut.ts (`pnpm action:recut <projectId>`); this file holds its testable parts.
  */
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -17,6 +17,7 @@ import { entryFrames, FILM_FPS, formatEdl, type Edl } from "../assembly/edl";
 import { editFilm } from "../assembly/editor";
 import { filmFramesAt } from "../assembly/measure";
 import { editShots, splitBridges, withBridges } from "../assembly/processor";
+import { soundMix } from "../assembly/sound";
 import { probeVideo } from "../media/frames";
 
 const run = promisify(execFile);
@@ -117,4 +118,43 @@ export async function contactSheet(film: Buffer, rows: number[][], out: string):
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+}
+
+/**
+ * File mode (`pnpm action:recut --files a.mp4 b.mp4 ...`): re-cut any clips on disk (Wan, Veo, a downloaded take), no
+ * DB or storage. Each clip is one shot in the given order, treated as action (intensity fast, no planned contact: the
+ * contact is measured), its keyframe = its first frame. Writes a BEFORE cut (today's edit: no contact, no effects) and
+ * an AFTER cut (contact cuts + impact effects + contact hit sound) side by side under out/action/files-<stamp>/. $0.
+ */
+export async function recutFiles(paths: string[], opts: { shotSec?: number; outDir?: string; log?: (s: string) => void } = {}): Promise<{ dir: string; files: string[]; contacts: FilmContact[] }> {
+  const log = opts.log ?? console.log;
+  if (!paths.length) throw new Error("usage: pnpm action:recut --files <clip.mp4> [<clip.mp4> ...]");
+  const clips = await Promise.all(paths.map((p) => readFile(resolve(p))));
+  const probes = await Promise.all(clips.map(probeVideo));
+  const keyframes = await Promise.all(clips.map((c) => filmFramesAt(c, [0]).then((f) => f[0]!)));
+  const first = probes[0]!;
+  const size = { width: first.width - (first.width % 2), height: first.height - (first.height % 2) };
+  const shotSec = opts.shotSec ?? 3;
+  const shots = (action: boolean) => clips.map((clip, i) => ({ id: `s${i + 1}`, plannedSec: Math.min(shotSec, Math.max(1, Math.floor(probes[i]!.duration * 2) / 2 - 0.5)),
+    clip, keyframe: keyframes[i]!, hasAudio: probes[i]!.audio, ...(i === clips.length - 1 ? { payoff: true } : {}), ...(action ? { intensity: "fast" as const } : {}) }));
+  const dir = opts.outDir ?? recutDir(`files-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
+  await mkdir(dir, { recursive: true });
+  const env = { ...process.env, AMBIENCE_FALLBACK: process.env.AMBIENCE_FALLBACK ?? "silence" };
+  const mix = (film: Buffer, edl: Edl) => soundMix(film, edl, { plan: null, keyOf: () => null, env }).then((m) => m.film, (err: Error) => { log(`sound mix skipped: ${err.message.slice(0, 200)}`); return film; });
+  log(`BEFORE: today's edit of ${clips.length} clips (${size.width}x${size.height}), $0`);
+  const before = await editFilm(shots(false), { size });
+  log("AFTER: contact cuts + impact effects + contact hit sound, $0");
+  const after = await editFilm(shots(true), { size, actionFx: true });
+  const files = [join(dir, "before.mp4"), join(dir, "after.mp4"), join(dir, "after.edl.txt"), join(dir, "report.json")];
+  await writeFile(files[0]!, await mix(before.film, before.edl));
+  await writeFile(files[1]!, await mix(after.film, after.edl));
+  await writeFile(files[2]!, formatEdl(after.edl) + "\n");
+  const contacts = after.edl.contacts ?? [];
+  await writeFile(files[3]!, JSON.stringify({ clips: paths, at: new Date().toISOString(), contacts, photosensitivity: after.photosensitivity ?? null }, null, 2));
+  if (contacts.length) {
+    const sheet = join(dir, "contacts.png");
+    await contactSheet(after.film, sheetFrames(contacts, entryFrames(after.edl).total), sheet);
+    files.push(sheet);
+  } else log("no contact found in these clips: no contact sheet");
+  return { dir, files, contacts };
 }

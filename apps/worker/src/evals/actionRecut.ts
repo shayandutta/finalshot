@@ -1,13 +1,22 @@
 /**
  * Action motion item R: re-cut an existing film with the action edit (contact-aware cuts + impact effects), $0.
  *   pnpm action:recut <projectId>
+ *   pnpm action:recut --files a.mp4 b.mp4 ...   (any clips on disk; no DB / storage; before.mp4 + after.mp4)
  * Needs Postgres + MinIO up (it never starts them); reads only, writes out/action/<projectId>/ (film.mp4,
  * film.edl.txt, edl.json, report.json, contacts.png). No jobs, no nodes, no paid call.
  */
 import { createPrisma, createStorage, loadEnv } from "@frameloop/db";
-import { parseRecutArgs, recut } from "./recut";
+import { parseRecutArgs, recut, recutFiles } from "./recut";
 
 async function main() {
+  const argv = process.argv.slice(2);
+  const at = argv.indexOf("--files");
+  if (at >= 0) {
+    const r = await recutFiles(argv.slice(at + 1).filter((a) => !a.startsWith("--")));
+    console.log(`contacts: ${r.contacts.length ? r.contacts.map((c) => `${c.shotId} @ ${c.filmSec.toFixed(2)} s${c.hero ? " (hero)" : ""}`).join(", ") : "none"}`);
+    console.log(`wrote:\n${r.files.map((f) => `  ${f}`).join("\n")}`);
+    return;
+  }
   const { projectId } = parseRecutArgs(process.argv.slice(2));
   loadEnv();
   const env = process.env as Record<string, string | undefined>;
