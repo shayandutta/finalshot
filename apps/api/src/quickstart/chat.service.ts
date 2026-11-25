@@ -63,7 +63,7 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; inputs?: FilmInputs; concepts?: boolean; creative?: boolean }) {
+  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; inputs?: FilmInputs; concepts?: boolean; creative?: boolean; coverage?: boolean }) {
     // Part 8: the social format is vertical and at most 35 s, whatever the composer sent
     const body = withFormat(input);
     // WORKFLOWS_PLAN §4h-7 (Phase 6d): an unclear combination of inputs is asked about before anything runs
@@ -77,7 +77,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     await this.assertConsent(userId, body.attachmentIds);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" || body.style === "ad" || body.style === "transition" || body.style === "action" ? { style: body.style } : {}), ...(body.style === "ad" && body.adLook ? { adLook: body.adLook } : {}), ...(body.workflow ? { workflow: body.workflow } : {}), ...(body.inputs ? { inputs: body.inputs } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}), ...(typeof body.creative === "boolean" ? { creative: body.creative } : {}) };
+    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" || body.style === "ad" || body.style === "transition" || body.style === "action" ? { style: body.style } : {}), ...(body.style === "ad" && body.adLook ? { adLook: body.adLook } : {}), ...(body.workflow ? { workflow: body.workflow } : {}), ...(body.inputs ? { inputs: body.inputs } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}), ...(typeof body.creative === "boolean" ? { creative: body.creative } : {}), ...(body.coverage ? { coverage: true } : {}) };
     const session = await this.prisma.db.quickstartSession.create({
       data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
     });
@@ -464,6 +464,9 @@ export class QuickstartChatService implements OnModuleDestroy {
         ? await step("creative", async () => { const c = await directCreative(plannerLlm, { text, durationSec: filmSec, aspect: s.aspect, projectId }); return { value: c, note: creativeNote(c) }; })
         : undefined;
       const creativeText = creative ? creativeBrief(creative) : undefined;
+      // ads gaps #2/#3 + #8: scene blocking + coverage and planned in-picture text: asked for, the action preset, or an
+      // ad with a creative (one set shot from many angles, signs that read)
+      const blocking = first?.coverage === true || !!creative || workflowPresetFor({ workflow, style }).id === "action" || !!(previous as ShotList | undefined)?.blocking?.length;
       const screen = previous ? null : scenes.length ? await step("story", async () => ({
         value: { story: undefined, script: scenes.map((sc) => (sc.heading ? `${sc.heading}. ${sc.text}` : sc.text)) },
         note: `your script, word for word: ${scenes.length} scene${scenes.length > 1 ? "s" : ""}, ${new Set(scenes.map((sc) => sc.place).filter(Boolean)).size} places`,
@@ -495,7 +498,7 @@ export class QuickstartChatService implements OnModuleDestroy {
           purpose: "shotlist",
           planMode: scenes.length ? "script" : "idea",
           system: SHOTLIST_SYSTEM,
-          prompt: agentPlanPrompt({ ...(style ? { style } : {}), ...(adLook ? { adLook } : {}), ...(workflow ? { workflow } : {}), ...(placePack ? { placePack } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(creativeText ? { creative: creativeText } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
+          prompt: agentPlanPrompt({ ...(style ? { style } : {}), ...(adLook ? { adLook } : {}), ...(workflow ? { workflow } : {}), ...(placePack ? { placePack } : {}), text, durationSec: filmSec, aspect: s.aspect, references: refNotes, previousPlan: previous, clipSec, shots: shotRange, ...(brief ? { concept: brief } : {}), ...(creativeText ? { creative: creativeText } : {}), ...(blocking ? { blocking: true } : {}), ...(avoidPlaces.length ? { avoidPlaces } : {}), ...(scenes.length ? { scriptScenes: scenes } : screen ? { script: screen.script, storyLogline: screen.story?.logline } : {}) }),
           projectId,
           // lengths are assigned by code after this step: no total-duration check in the repair loop
           check: (l) => { const full = applyScript(withSpec(ShotListSchema.parse(l), style, previous, adLook, mentioned, workflow), scenes); /* the script's own sizes/views/words are set by code, never sent back to the LLM */ return waive([...checkShotList(normalizePlan(full), { story: !scenes.length, durations: false, locks: !scenes.length }), ...lengthCheck(full, s.durationSec, clipSec, shotRange),

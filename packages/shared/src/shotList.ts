@@ -6,6 +6,7 @@ import { isPublicPlace, saysAlone, verbInText } from "./words";
 import { CAMERA_MOVES, CAMERAS } from "./nodeTypes";
 import { ConceptSchema } from "./concept";
 import { CreativeSchema } from "./creative";
+import { BlockingSchema, checkBlocking } from "./blocking";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 import { checksFor } from "./workflows/index";
@@ -215,6 +216,9 @@ export const ShotListSchema = z.object({
   // ads gap #1 (creative director step, set by code before the shot list; never by the shot-list LLM): the ad's chosen
   // creative (formula, premise, beats, dialogue lines, tagline, CTA) and its scored alternatives
   creative: CreativeSchema.optional(),
+  // ads gaps #2/#3 (written by the planner when asked for blocking / coverage): per scene, where everyone stands and
+  // faces, eye lines, the props and signs in their places; every shot of that scene keeps it (blocking.ts)
+  blocking: z.array(BlockingSchema).max(8).optional(),
   // the user's reference photos and what each is for (set by code after planning, never by the LLM)
   references: z.array(z.object({
     assetId: z.string(), assetKey: z.string(), role: z.enum(["location", "character", "subject", "style"]),
@@ -374,6 +378,8 @@ export function checkShotList(list: ShotList, opts: { story?: boolean; durations
   if (checks.includes("transition")) errors.push(...checkTransition(list, opts));
   // action motion item 7: one strike per shot, attack -> impact -> reaction, contact + beat on hits, the best angle
   if (checks.includes("action")) errors.push(...checkAction(list));
+  // ads gaps #2/#3: the scene blocking maps and coverage roles (a no-op for plans without them)
+  errors.push(...checkBlocking(list));
   return errors;
 }
 

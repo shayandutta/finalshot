@@ -204,6 +204,8 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     ...(spec.framingText ? [`Framing: ${spec.framingText}`] : []),
     ...(spec.moveText ? [`Camera: ${spec.moveText}, at its first instant`] : []),
     compositionLine(spec),
+    // ads gaps #2/#3: the scene's blocking, restated for this angle (positions, eye lines, props, signs)
+    ...(spec.blocking ?? []),
     // Part 3: a match cut starts in the previous shot's end pose and shape (another world); a push-through emerges
     ...(spec.transitionIn === "match_cut" && spec.handover ? [`Match cut: the same pose, outline and position in the frame as the previous shot's last instant (${trim(spec.handover)}), here in this new place`] : []),
     ...(spec.transitionIn === "push_through" && spec.handover ? [`The frame opens very close on the same kind of thing the previous shot pushed into (${trim(spec.handover)}), the scene beyond it`] : []),
@@ -279,6 +281,7 @@ export function compileGeminiKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtra
     ...(x.images ?? []),
     ...camera,
     ...(x.priorState ? [`Earlier in this scene: ${trim(x.priorState)}`] : []),
+    ...(spec.blocking ?? []),
     ...(spec.transitionIn === "match_cut" && spec.handover ? [`Match cut: the same pose, outline and position in the frame as the previous shot's last instant (${trim(spec.handover)}), here in this new place`] : []),
     ...(spec.transitionIn === "push_through" && spec.handover ? [`The frame opens very close on the same kind of thing the previous shot pushed into (${trim(spec.handover)}), the scene beyond it`] : []),
     ...(worldSwapLine(spec) ? [worldSwapLine(spec)!] : []),
