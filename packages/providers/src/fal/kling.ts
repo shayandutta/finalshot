@@ -1,0 +1,84 @@
+import { estimateCredits, round4 } from "@frameloop/shared";
+import { z } from "zod";
+import { PermanentError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
+import { falResult, falStatus, falSubmit, parseFalJobId, type FalAuth } from "./queue";
+import { seedanceRefusal } from "./seedance";
+import { checkFalBudget, type FalBudget } from "./spend";
+
+const Result = z.object({ video: z.object({ url: z.string().url() }) }).passthrough();
+
+/**
+ * Kling image-to-video on fal (llms.txt pages read 2026-11-26). $ per second of the requested duration:
+ * v3 pro: 0.112 audio off / 0.168 audio on; v2.6 pro: 0.07 / 0.14. Durations: v3 "3".."15", v2.6 "5" | "10".
+ * Audio is OFF by default: our own music / effects / VO mix sits on top (and it halves the v2.6 price).
+ */
+export const KLING_MODELS = {
+  "fal-ai/kling-video/v3/pro/image-to-video": { usdPerSec: { off: 0.112, on: 0.168 }, durations: Array.from({ length: 13 }, (_, i) => i + 3) },
+  "fal-ai/kling-video/v2.6/pro/image-to-video": { usdPerSec: { off: 0.07, on: 0.14 }, durations: [5, 10] },
+} as const;
+export type KlingModel = keyof typeof KLING_MODELS;
+
+/** The billed duration: the shortest allowed length that covers the shot (the editor trims the rest). */
+export function klingSeconds(model: KlingModel, want: number | undefined): number {
+  const d = KLING_MODELS[model].durations;
+  const need = Math.max(1, Math.round(want ?? 5));
+  return d.find((x) => x >= need) ?? d[d.length - 1]!;
+}
+
+export function klingUsd(model: string, seconds: number, audio = false): number {
+  const m = KLING_MODELS[model as KlingModel] ?? KLING_MODELS["fal-ai/kling-video/v3/pro/image-to-video"];
+  return round4(seconds * (audio ? m.usdPerSec.on : m.usdPerSec.off));
+}
+
+export class KlingAdapter implements ProviderAdapter {
+  readonly id: string;
+  readonly capabilities = { kind: "video" as const, imageRefs: 1, maxDurationSec: 15, audio: false, pollMs: [5000, 10000, 15000] };
+  readonly spendApp = "fal" as const;
+
+  constructor(readonly model: KlingModel, private readonly auth: FalAuth, private readonly budget?: FalBudget, private readonly audio = false) {
+    this.id = `fal:${model}`;
+  }
+
+  estimateCost(input: GenInput): number {
+    return estimateCredits(input.nodeType, input.params);
+  }
+
+  estimateUsd(input: GenInput): number {
+    return klingUsd(this.model, klingSeconds(this.model, input.durationSec), this.audio);
+  }
+
+  describeRequest(input: GenInput): Record<string, unknown> {
+    const neg = typeof input.params.negativePrompt === "string" && input.params.negativePrompt ? { negative_prompt: input.params.negativePrompt } : {};
+    return { model: this.model, prompt: input.prompt, duration: String(klingSeconds(this.model, input.durationSec)), generate_audio: this.audio, ...neg };
+  }
+
+  async submit(input: GenInput): Promise<{ providerJobId: string }> {
+    checkFalBudget(this.budget, this.estimateUsd(input));
+    const keyframe = input.refImages.filter((b) => b.length > 0).at(-1); // the keyframe is the last reference
+    if (!keyframe) throw new PermanentError("Kling image-to-video needs the keyframe");
+    const { model: _m, ...params } = this.describeRequest(input);
+    const body = { ...params, start_image_url: `data:image/png;base64,${keyframe.toString("base64")}` };
+    try {
+      return { providerJobId: await falSubmit(this.auth, this.model, body) };
+    } catch (err) {
+      const refusal = seedanceRefusal((err as Error).message);
+      if (refusal) throw new PermanentError(refusal.replace(/^Seedance/, "Kling"));
+      throw err;
+    }
+  }
+
+  async getStatus(providerJobId: string): Promise<ProviderStatus> {
+    const s = await falStatus(this.auth, providerJobId);
+    if (s.status !== "COMPLETED") return { state: s.status === "IN_QUEUE" ? "queued" : "running" };
+    if (s.error) return { state: "failed", error: seedanceRefusal(s.error)?.replace(/^Seedance/, "Kling") ?? `fal: ${s.error}` };
+    const parsed = Result.safeParse(await falResult(this.auth, providerJobId));
+    if (!parsed.success) return { state: "failed", error: "fal returned no video" };
+    return { state: "succeeded", outputUrl: parsed.data.video.url };
+  }
+
+  /** Kling bills the requested duration, not the clip's pixels. */
+  actualUsd(providerJobId: string, clip: { seconds: number }): number {
+    const model = parseFalJobId(providerJobId).model as KlingModel;
+    return klingUsd(model, klingSeconds(model, clip.seconds), this.audio);
+  }
+}

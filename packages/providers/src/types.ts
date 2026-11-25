@@ -43,6 +43,12 @@ export interface ProviderAdapter {
   submitFirstLastFrame?(input: FirstLastFrameInput): Promise<{ providerJobId: string }>;
   /** What a first-last-frame bridge request sends (for the job record; the frames themselves are not described). */
   describeFirstLastFrame?(input: FirstLastFrameInput): Record<string, unknown>;
+  /**
+   * Paid per-second providers that return no price (fal): the real cost from the finished clip. `spendApp` names the
+   * spend-ledger app the worker writes one line to per clip ("fal" lines feed the FAL_MAX_USD cap).
+   */
+  actualUsd?(providerJobId: string, clip: { width: number; height: number; seconds: number }, params: Record<string, unknown>): number;
+  spendApp?: "fal";
 }
 
 /** Part 3 morph bridge request: the two frames to join (GenInput.refImages is unused). */

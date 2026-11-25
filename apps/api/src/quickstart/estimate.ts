@@ -1,6 +1,7 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
+import { KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, type KlingModel } from "@frameloop/providers";
 import { bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
@@ -75,10 +76,22 @@ export function planUsd(plan: ShotList, aspect: string, paid: { draftModel: stri
 }
 
 /** Seedance $ for every shot of a plan on `model` (Fast = 480p, else 720p; fal bills 4 s minimum per clip). */
-export function falClipsUsd(plan: Pick<ShotList, "shots">, aspect: string, model: string): number {
-  const { width, height } = seedanceDims(model.includes("/fast/") ? "480p" : "720p", aspect);
-  return round4(plan.shots.reduce((s, x) => s + seedanceUsd(model, width, height, Math.min(15, Math.max(4, Math.round(x.durationSec)))), 0));
+export function falClipsUsd(plan: ShotList, aspect: string, model: string): number {
+  const seedance = (m: string, sec: number) => {
+    const { width, height } = seedanceDims(m.includes("/fast/") ? "480p" : "720p", aspect);
+    return seedanceUsd(m, width, height, Math.min(15, Math.max(4, Math.round(sec))));
+  };
+  const one = (m: string, sec: number) => (m.startsWith("fal-ai/kling-video/") ? klingUsd(m, klingSeconds(m as KlingModel, sec)) : seedance(m, sec));
+  return round4(plan.shots.reduce((s, x) => {
+    if (model !== "mix") return s + one(model, x.durationSec);
+    // "best value": the same per-shot pick as the worker (FalMixAdapter.pick)
+    let spec: Record<string, unknown> | undefined;
+    try { spec = resolveSpec(plan, x) as unknown as Record<string, unknown>; } catch { spec = undefined; }
+    return s + one(premiumShot({ spec }) ? MIX_PREMIUM_MODEL : KLING_VALUE_MODEL, x.durationSec);
+  }, 0));
 }
+/** The "best value" route's hero model (FalMixAdapter's premium side: SEEDANCE_FINAL_MODEL's default). */
+export const MIX_PREMIUM_MODEL = "bytedance/seedance-2.0/image-to-video";
 
 /**
  * Modal $ for a plan, as billed: every live clip's generation (capped at 5 s) + one cold start +

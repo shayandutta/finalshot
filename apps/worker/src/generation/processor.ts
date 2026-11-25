@@ -23,6 +23,7 @@ import { outputKey, projectHashes, transferKeys } from "@frameloop/db";
 import { env } from "../env";
 import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
+import { filmHasRoom } from "./filmBudget";
 import { premiumVideoRoute, veoFallbackRecord, veoScopeForJob, veoFallsBack } from "./veoAdapter";
 import { realFrame, realSegment } from "../media/realFootage";
 import { needsPhoto } from "./identityGate";
@@ -243,7 +244,18 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     if (status.costUsd != null) attemptCost.set(id, status.costUsd);
     if (status.state === "failed") throw new PermanentError(status.error ?? "provider reported failure");
     if (!status.outputUrl) throw new PermanentError("provider succeeded without an output URL");
-    return { id, status, bytes: await fetchOutput(status.outputUrl) };
+    const bytes = await fetchOutput(status.outputUrl);
+    // fal returns no price: every take (retakes and rejected best-of candidates too) is costed from the real clip and
+    // gets its own ledger line, so the FAL_MAX_USD cap and the film's spend never under-count
+    if (status.costUsd == null && adapter.actualUsd && adapter.capabilities.kind === "video") {
+      const p = await probeVideo(bytes);
+      const usd = adapter.actualUsd(id, { width: p.width, height: p.height, seconds: p.duration }, job.node.params as Record<string, unknown>);
+      attemptCost.set(id, usd);
+      if (adapter.spendApp === "fal") {
+        try { appendFalSpend(ledgerPath(), { item: `${id.slice(id.indexOf("@") + 1)} ${p.duration.toFixed(1)}s ${p.width}x${p.height} shot ${job.node.planKey ?? job.nodeId} (${job.id})`, costUsd: usd }); } catch (err) { log.warn({ err: (err as Error).message }, "fal ledger line not written"); }
+      }
+    }
+    return { id, status, bytes };
   };
 
   // Location plates (supervisor review): up to 3 attempts, the retries saying "empty, one terrain". Only
@@ -508,8 +520,12 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // Never on a re-entry after the second take was sent (request.bestOfTake / clipRetake): no third paid clip.
   const reentry = job.request as { clipRetake?: unknown; bestOfTake?: unknown } | null;
   const clipPath = job.node.type === "shot_video" && adapter.capabilities.kind === "video" && job.node.modelId !== STILL_MODEL_ID && !reentry?.clipRetake && !reentry?.bestOfTake;
-  if (clipPath && !bridge && bestOfShot(process.env, (job.node.params as { spec?: ResolvedSpec }).spec)) out = await bestOfClips(out);
-  else if (clipPath && !bridge && clipRetakeOn(process.env)) out = await clipRetake(out); // a bridge has no plan to check against
+  // a second paid take only while the film is under FILM_BUDGET_USD (the cap covers retakes, not just first takes)
+  const takeUsd = clipPath ? Number(job.estimateUsd ?? 0) : 0;
+  const room = clipPath && !bridge ? await filmHasRoom(deps, job.projectId, job.id, { takeUsd, spentThisJobUsd: [...attemptCost.values()].reduce((a, b) => a + b, 0), capUsd: env.FILM_BUDGET_USD }) : { ok: false, filmUsd: 0 };
+  if (clipPath && !bridge && !room.ok) log.warn({ filmUsd: room.filmUsd, cap: env.FILM_BUDGET_USD }, "no retake / second take: the film would pass FILM_BUDGET_USD");
+  if (clipPath && !bridge && room.ok && bestOfShot(process.env, (job.node.params as { spec?: ResolvedSpec }).spec)) out = await bestOfClips(out);
+  else if (clipPath && !bridge && room.ok && clipRetakeOn(process.env)) out = await clipRetake(out); // a bridge has no plan to check against
   }
 
   const { status, bytes } = out;
@@ -519,13 +535,6 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // all attempts, not just the kept one (the guard meter is still the authority on GPU spend)
   if (status.costUsd != null) attemptCost.set(providerJobId, status.costUsd);
   let costUsd = attemptCost.size ? [...attemptCost.values()].reduce((a, b) => a + b, 0) : status.costUsd;
-  if (costUsd === undefined && adapter instanceof SeedanceAdapter) {
-    const p = await probeVideo(bytes);
-    const refSec = (job.node.params as { refVideoUrls?: string[]; refVideoSec?: number }).refVideoUrls?.length ? Math.min(15, (job.node.params as { refVideoSec?: number }).refVideoSec ?? 15) : 0;
-    costUsd = SeedanceAdapter.actualUsd(providerJobId, p.width, p.height, p.duration, adapter.reference ? refSec : 0);
-    // CLAUDE.md spend ledger: one "fal" line per clip; the FAL_MAX_USD cap reads these lines
-    try { appendFalSpend(ledgerPath(), { item: `seedance ${adapter.model} ${p.duration.toFixed(1)}s ${p.width}x${p.height} shot ${job.node.planKey ?? job.nodeId} (${job.id})`, costUsd }); } catch (err) { log.warn({ err: (err as Error).message }, "fal ledger line not written"); }
-  }
   costUsd ??= Number(job.estimateUsd);
   await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png", costUsd });
   if (job.node.type === "shot_keyframe") {

@@ -64,6 +64,10 @@ export const VIDEO_MODELS: VideoModelInfo[] = [
   { id: "modal:ltx2", provider: "modal", label: "LTX-2 distilled, with audio (Modal H100)", usdPerSec: 0.014, licence: { name: "LTX-2 Community License (weights); code Apache-2.0", commercial: null, note: "commercial terms unconfirmed: never a default until the licence is checked" }, defaultable: false },
   { id: "cfv:lightricks/ltx-2-5-fast", provider: "cloudflare", label: "LTX-2.5 fast, 720p, audio (Cloudflare)", usdPerSec: 0.09, licence: { name: "Cloudflare third-party model terms", commercial: true }, defaultable: false },
   // Seedance 2.0 on fal (needs FAL_KEY; every clip counts against FAL_MAX_USD). Rates: fal llms.txt / pricing, 2026-11-26.
+  { id: "fal:mix", provider: "fal", label: "Best value: hero / hit shots on Seedance 2.0 720p, the rest on Kling 3 Pro (audio off, our mix)", usdPerSec: 0.15, licence: { name: "fal + ByteDance / Kuaishou model terms", commercial: true }, defaultable: false },
+  { id: "fal:fal-ai/kling-video/v3/pro/image-to-video", provider: "fal", label: "Kling 3 Pro, audio off (fal)", usdPerSec: 0.112, licence: { name: "fal + Kuaishou model terms", commercial: true }, defaultable: false },
+  { id: "fal:fal-ai/kling-video/v2.6/pro/image-to-video", provider: "fal", label: "Kling 2.6 Pro, audio off, 5 / 10 s (fal)", usdPerSec: 0.07, licence: { name: "fal + Kuaishou model terms", commercial: true }, defaultable: false },
+  { id: "fal:bytedance/seedance-2.0/mini/image-to-video", provider: "fal", label: "Seedance 2.0 Mini, 720p (fal)", usdPerSec: 0.1512, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
   { id: "fal:bytedance/seedance-2.0/image-to-video", provider: "fal", label: "Seedance 2.0, 720p, audio (fal)", usdPerSec: 0.3024, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
   { id: "fal:bytedance/seedance-2.0/reference-to-video", provider: "fal", label: "Seedance 2.0 references (faces, products, place), 720p, audio (fal)", usdPerSec: 0.3024, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
   { id: "fal:bytedance/seedance-2.0/fast/image-to-video", provider: "fal", label: "Seedance 2.0 Fast, 480p draft, audio (fal)", usdPerSec: 0.1076, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
@@ -93,6 +97,8 @@ export const VIDEO_CHOICES = [
   { id: "modal:wan22", label: "Wan2.2", note: "Best quality · 720p · ~$0.14 per 5s clip" },
   { id: "modal:ltx2", label: "LTX-2", note: "Faster, with audio · ~$0.07 per 5s clip · licence not yet checked for commercial use" },
   { id: "kaggle:wan2.2-ti2v-5b", label: "Kaggle (free)", note: "Free, slow · 480p · 3s clips" },
+  { id: "fal:mix", label: "Best value (Kling + Seedance)", note: "Hero and hit shots on Seedance, the rest on Kling 3 · 720p · ~$5 per 20s film (fal)" },
+  { id: "fal:fal-ai/kling-video/v3/pro/image-to-video", label: "Kling 3", note: "Good motion and faces · 720p · ~$0.56 per 5s clip (fal)" },
   { id: "fal:bytedance/seedance-2.0/image-to-video", label: "Seedance 2.0", note: "Big motion, native audio · 720p · ~$1.50 per 5s clip (fal)" },
   { id: "fal:bytedance/seedance-2.0/reference-to-video", label: "Seedance 2.0 + references", note: "Faces, products and place sent as references · 720p · ~$1.50 per 5s clip (fal)" },
 ] as const;

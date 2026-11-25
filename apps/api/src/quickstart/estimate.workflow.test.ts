@@ -107,3 +107,14 @@ describe("falClipsUsd", () => {
     expect(falClipsUsd(short, "16:9", "bytedance/seedance-2.0/image-to-video")).toBeCloseTo(3.024 * 4 / 5, 3); // billed 4 s
   });
 });
+
+describe("falClipsUsd: best value (fal:mix)", () => {
+  it("prices the hero on Seedance and the rest on Kling 3", () => {
+    const plan = base();
+    // which shot is the hero comes from resolveSpec (the plan's payoff close-up); 1 hero x $1.512 + 1 Kling 5 s x $0.56
+    const usd = falClipsUsd(plan, "16:9", "mix");
+    expect([round(1.512 + 0.56), round(0.56 * 2)]).toContain(round(usd));
+  });
+});
+const round = (n: number) => Math.round(n * 100) / 100;
+

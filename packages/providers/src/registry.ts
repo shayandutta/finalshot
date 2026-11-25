@@ -9,6 +9,8 @@ import { ModalWanCamAdapter, type WanCamOptions } from "./modal/modalWanCam";
 export const CF_EXTRA_MODELS = ["@cf/black-forest-labs/flux-2-klein-9b", "@cf/black-forest-labs/flux-2-dev"];
 import { SeedanceAdapter } from "./fal/seedance";
 import type { FalBudget } from "./fal/spend";
+import { KLING_MODELS, KlingAdapter, type KlingModel } from "./fal/kling";
+import { FalMixAdapter } from "./fal/mix";
 import type { FalAuth } from "./fal/queue";
 import { KaggleVideoAdapter, type KaggleConfig } from "./kaggle/kaggleVideo";
 import { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";
@@ -22,6 +24,10 @@ export interface PaidOptions { fal: FalAuth; draftModel: string; finalModel: str
 
 /** Seedance reference-to-video (the shot's people/products/place as @Image refs), registered next to draft/final. */
 export const SEEDANCE_REFERENCE_MODEL = "bytedance/seedance-2.0/reference-to-video";
+/** Seedance 2.0 Mini (720p ~$0.155/s, fal llms.txt 2026-11-26): selectable, quality NOT MEASURED. */
+export const SEEDANCE_MINI_MODEL = "bytedance/seedance-2.0/mini/image-to-video";
+/** The "best value" route's non-hero model. */
+export const KLING_VALUE_MODEL: KlingModel = "fal-ai/kling-video/v3/pro/image-to-video";
 
 /**
  * Maps a node's modelId to its adapter (SPEC §5.5). Mock adapters are always
@@ -65,6 +71,11 @@ export class ProviderRegistry {
       this.register(new SeedanceAdapter(opts.paid.draftModel, "480p", fal, falBudget));
       this.register(new SeedanceAdapter(opts.paid.finalModel, "720p", fal, falBudget));
       if (!this.adapters.has(`fal:${SEEDANCE_REFERENCE_MODEL}`)) this.register(new SeedanceAdapter(SEEDANCE_REFERENCE_MODEL, "720p", fal, falBudget));
+      this.register(new SeedanceAdapter(SEEDANCE_MINI_MODEL, "720p", fal, falBudget));
+      // Kling (value shots, audio off: our own mix) + "best value": hero / hit shots on Seedance 720p, the rest on Kling 3
+      for (const model of Object.keys(KLING_MODELS) as KlingModel[]) this.register(new KlingAdapter(model, fal, falBudget));
+      const premium = this.adapters.get(`fal:${opts.paid.finalModel}`) as SeedanceAdapter;
+      this.register(new FalMixAdapter(premium, this.adapters.get(`fal:${KLING_VALUE_MODEL}`) as KlingAdapter));
     }
     // paid mode: gpt-image-2 keyframes; Cloudflare stays selectable
     if (mode === "paid" && opts.paid) this.register(new GptImageAdapter(opts.paid.openai));

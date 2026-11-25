@@ -33,6 +33,7 @@ const isReferenceModel = (model: string) => model.includes("reference-to-video")
 export class SeedanceAdapter implements ProviderAdapter {
   readonly id: string;
   readonly capabilities: ProviderAdapter["capabilities"];
+  readonly spendApp = "fal" as const;
 
   constructor(readonly model: string, readonly resolution: SeedanceResolution, private readonly auth: FalAuth, private readonly budget?: FalBudget) {
     this.id = `fal:${model}`;
@@ -120,6 +121,13 @@ export class SeedanceAdapter implements ProviderAdapter {
     const parsed = Result.safeParse(raw);
     if (!parsed.success) return { state: "failed", error: "fal returned no video" };
     return { state: "succeeded", outputUrl: parsed.data.video.url };
+  }
+
+  /** ProviderAdapter.actualUsd: the real clip's pixels x seconds (+ reference video seconds) x rate. */
+  actualUsd(providerJobId: string, clip: { width: number; height: number; seconds: number }, params: Record<string, unknown>): number {
+    const p = params as RefParams;
+    const refSec = this.reference && p.refVideoUrls?.length ? Math.min(15, p.refVideoSec ?? 15) : 0;
+    return SeedanceAdapter.actualUsd(providerJobId, clip.width, clip.height, clip.seconds, refSec);
   }
 
   /** Actual cost from the real clip (fal returns no price): output pixels x seconds x rate (+ reference video seconds). */

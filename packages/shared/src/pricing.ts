@@ -11,6 +11,7 @@ export const SEEDANCE_PER_KTOK: Record<string, number> = {
   "bytedance/seedance-2.0/image-to-video": 0.014, // 720p = $0.3034/s
   "bytedance/seedance-2.0/text-to-video": 0.014,
   "bytedance/seedance-2.0/reference-to-video": 0.014, // fal llms.txt, read 2026-11-26
+  "bytedance/seedance-2.0/mini/image-to-video": 0.007, // 720p = $0.1512/s (fal llms.txt, 2026-11-26)
 };
 
 /**
