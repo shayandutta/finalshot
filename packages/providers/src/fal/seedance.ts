@@ -77,7 +77,7 @@ export class SeedanceAdapter implements ProviderAdapter {
 
   /** The exact fal request (minus the image bytes), stored per job. */
   describeRequest(input: GenInput): Record<string, unknown> {
-    const base = { model: this.model, resolution: this.resolution, duration: String(secondsFor(input)), aspect_ratio: aspectOf(input.width, input.height), generate_audio: true };
+    const base = { model: this.model, resolution: this.resolution, duration: String(secondsFor(input)), aspect_ratio: aspectOf(input.width, input.height), generate_audio: !input.params.speech }; // a speaking shot: the user's own voice is lip-synced in afterwards
     if (!this.reference) return { ...base, prompt: input.prompt };
     const r = this.references(input);
     return { ...base, prompt: this.referencePrompt(input, r.images.length, r.videos.length, r.audios.length), imageRefs: r.images.length, ...(r.videos.length ? { video_urls: r.videos } : {}), ...(r.audios.length ? { audio_urls: r.audios } : {}), return_last_frame: true };

@@ -12,7 +12,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
 import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
-import { stylePlannerBlock, checkInputs, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
+import { attachPerShotSpeech, lipSyncEstimateUsd, MIN_TALKING_SHOT_SEC, setShotSpeech as setShotSpeechIn, type ShotSpeech, stylePlannerBlock, checkInputs, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
 import { defaultModel } from "../graph/defaults";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
@@ -28,6 +28,10 @@ import { PrismaService } from "../prisma.service";
 import { StorageService } from "../storage.service";
 import { QuickstartService } from "./quickstart.service";
 import { isResourceOutage, OUTAGE_NOTE, OUTAGE_TEXT } from "./outage";
+import { referenceVideoDuration } from "./referenceVideo";
+
+/** The longest line one shot speaks (Seedance / Kling 3 clips run to 15 s). */
+const MAX_SHOT_LINE_SEC = 14;
 import { kitFromRow } from "../library/brandKit.controller";
 
 const now = () => new Date().toISOString();
@@ -193,6 +197,34 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     await this.save(sessionId, { messages, plan: parsed.data });
     return this.get(userId, sessionId);
+  }
+
+  /**
+   * Lip-sync stream, the card's "Add your voice": put the user's own recording (an uploaded audio or video asset) on a
+   * shot; the clip is made with the mouth visible and lip-synced to [inSec, outSec) of it ("auto" = the whole recording).
+   * The shot grows to fit the line (+0.3 s). `null` body removes it. Then the same path as a plan edit.
+   */
+  async setShotSpeech(userId: string, sessionId: string, shotId: string, body: { assetId: string; inSec?: number; outSec?: number; text?: string } | null) {
+    const s = await this.own(userId, sessionId);
+    const plan = ShotListSchema.safeParse(s.plan);
+    if (!plan.success) throw new ConflictException("the plan is not ready yet");
+    let speech: ShotSpeech | null = null;
+    if (body) {
+      const asset = await this.prisma.db.userAsset.findFirst({ where: { id: body.assetId, userId } });
+      if (!asset || asset.status !== "ready" || (asset.kind !== "audio" && asset.kind !== "video")) throw new UnprocessableEntityException("pick one of your own uploaded recordings (audio, or a video with your voice)");
+      const sec = await referenceVideoDuration(this.storage.storage, asset.storageKey).catch(() => NaN);
+      if (!Number.isFinite(sec) || sec <= 0) throw new UnprocessableEntityException("could not read the recording's length");
+      const inSec = Math.max(0, Math.min(body.inSec ?? 0, sec));
+      const outSec = Math.min(body.outSec ?? sec, sec);
+      if (outSec - inSec < MIN_TALKING_SHOT_SEC) throw new UnprocessableEntityException(`a spoken line needs at least ${MIN_TALKING_SHOT_SEC} s`);
+      if (outSec - inSec > MAX_SHOT_LINE_SEC) throw new UnprocessableEntityException(`one shot speaks at most ${MAX_SHOT_LINE_SEC} s: split the line over two shots (set in / out)`);
+      speech = { assetId: asset.id, assetKey: asset.storageKey, inSec: Math.round(inSec * 1000) / 1000, outSec: Math.round(outSec * 1000) / 1000, ...(body.text?.trim() ? { text: body.text.trim().slice(0, 500) } : {}) };
+    }
+    let next: ShotList;
+    try { next = setShotSpeechIn(plan.data, shotId, speech); } catch (err) { throw new UnprocessableEntityException((err as Error).message); }
+    const out = await this.editPlan(userId, sessionId, next);
+    const shot = next.shots.find((x) => x.id === shotId)!;
+    return { ...out, speech: speech ? { shotId, ...speech, durationSec: shot.durationSec, lipSyncUsd: env.FAL_KEY ? lipSyncEstimateUsd(Math.max(shot.durationSec, 2)) : 0 } : null };
   }
 
   /** "Animate approved shots" (Part D): the only path to video; see JobsService.animateApproved. */
@@ -536,6 +568,8 @@ export class QuickstartChatService implements OnModuleDestroy {
       // §4h (Phase 6d): the voice track from the user's recording (M4); per-shot recordings set every shot's length (M3)
       if (inputs?.audio?.mode === "continuous" && !timed.voiceTrack) timed = { ...timed, voiceTrack: { assetId: inputs.audio.assetId, source: "audio" as const, offsetSec: 0 } };
       if (perShot && perShot.length === timed.shots.length) { const order = [...timed.shots].sort((a, b) => a.order - b.order).map((s) => s.id); timed = { ...timed, shots: timed.shots.map((s) => ({ ...s, durationSec: perShot[order.indexOf(s.id)]!.durationSec })) }; }
+      // lip-sync stream: each shot speaks its own recording (a recording split over two angles runs on across the cut)
+      if (perShot && perShot.length === timed.shots.length && inputs?.audio?.mode === "per_shot") timed = attachPerShotSpeech(timed, inputs.audio.clips, perShot);
       // ads gap #9: brand films (ad-brand, or a visual-metaphor creative) whose user text names features get their motion
       // graphics from code (headline after the hook, a feature card, a logo sting with a brand kit); other films: none
       if (workflow === "ad-brand" || timed.creative?.formula === "visual_metaphor") {

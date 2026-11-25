@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { isBridged } from "@frameloop/shared";
 import { FILM } from "./assemble";
+import { holdSpeechWindows } from "./speech";
 import { AUDIO_XFADE_SEC, buildEdl, entryFrames, filmContacts, FILM_FPS, OVERLAP_CUTS, SWITCH_CUT_FRAMES, SWITCH_CUTS, switchCutColour, type Edl, type EdlOptions, type ShotPlan, type WipeStyle } from "./edl";
 import { BRAND, brandFontFile, rasterizeWordmark } from "./endCard";
 import { overlayTop } from "@frameloop/shared";
@@ -277,6 +278,8 @@ export interface EditShot extends Omit<ShotPlan, "clipSec"> {
   bridgeAfter?: Buffer;
   /** WORKFLOWS_PLAN §4h: this clip is the user's real footage: the generated shots are graded toward it */
   real?: boolean;
+  /** lip-sync stream: the shot speaks a line this long (s): its window starts on the clip's first frame */
+  speechSec?: number;
 }
 
 async function probeDuration(clip: Buffer): Promise<number> {
@@ -323,6 +326,9 @@ export async function editFilm(planShots: EditShot[], opts: { size?: { width: nu
     { grade: grade ? "a7-v2" : "none", match: doMatch ? MATCH_STRENGTH_MAX : 0 },
     { ...opts.structure, ...(bridges.size ? { bridges } : {}) },
   );
+  // lip-sync stream: a speaking shot starts on its clip's first frame (the line starts there) and covers the line
+  const spoken = new Map(shots.flatMap((s) => (s.speechSec ? [[s.id, s.speechSec] as const] : [])));
+  edl = holdSpeechWindows(edl, spoken, new Map(shots.map((s, i) => [s.id, measures[i]!.ssim.length / measures[i]!.fps] as const)));
   // commercial edit grammar, cut half: reaction cut-ins, J / L cuts on the voice lane, the payoff hold (roll edits)
   const gShots = shots.map((s, i) => ({ id: s.id, plannedSec: s.plannedSec, clipSec: measures[i]!.ssim.length / measures[i]!.fps, ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}), ...(s.role ? { role: s.role } : {}), ...(s.camera?.length ? { camera: s.camera } : {}) }));
   if (lengths.changes.length) edl = { ...edl, grammar: { ...edl.grammar, lengths: lengths.changes } };

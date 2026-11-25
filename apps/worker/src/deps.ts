@@ -3,6 +3,7 @@ import type { LlmClient } from "@frameloop/llm";
 import type { IdentityScoreProvider, ProviderAdapter, ProviderRegistry } from "@frameloop/providers";
 import type { Redis } from "ioredis";
 import type { Logger } from "pino";
+import type { LipSyncVendors } from "./generation/lipSyncStep";
 
 /** Everything the worker's functions need, passed explicitly (easy to fake in tests). */
 export interface Deps {
@@ -20,4 +21,6 @@ export interface Deps {
   gimage?: ProviderAdapter;
   /** WORKFLOWS_PLAN §4g-2: the face-similarity score in the keyframe gate (none until a commercial-OK provider + Shayan's yes) */
   identity?: IdentityScoreProvider;
+  /** lip-sync stream: fal Kling lipsync + Sync lipsync-2 (FAL_KEY set), else unset (speaking shots play as voice-over) */
+  lipSync?: LipSyncVendors;
 }

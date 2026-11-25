@@ -11,7 +11,8 @@ import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, filmFpsOf, filmSi
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
-import { formatEdl, type Edl, type EdlOptions } from "./edl";
+import { entryFrames, FILM_FPS, formatEdl, type Edl, type EdlOptions } from "./edl";
+import { buildVoiceTrack, placementRanges, voicePlacements, type ShotLine } from "./speech";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import type { PhotosensitivityRecord } from "./impactFx";
 import { appendPackshot, brandKitFor, c2paSign, joinBrandCard, joinTitleCard, kitEndLine, logoSkipRanges, overlayLogo, PACKSHOT_SEC, reframe, variantAspects, type KitPrisma, type TitleCardRecord } from "./brand";
@@ -119,8 +120,11 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
       const keyOf = ambienceKeys(sound.plan);
       try {
         // WORKFLOWS_PLAN §4e-2: the plan's ONE voice track (the world-A clip's audio or the user's recording), unbroken
-        const voice = await voiceTrackFor(deps, job.projectId);
-        const m = await soundMix(film, edit.edl, { music: sound.music, plan: sound.plan, keyOf, env: process.env, ...(voice ? { voice } : {}) });
+        // lip-sync stream: without one track, the per-shot recordings are laid under their (lip-synced) shots
+        const own = await voiceTrackFor(deps, job.projectId);
+        const perShot = own ? undefined : await shotVoiceTrack(deps, ordered, edit.edl).catch((err: Error) => { log.warn({ err: err.message }, "per-shot voice track not built: the clips keep their own sound"); return undefined; });
+        const voice = own ?? (perShot ? { audio: perShot.audio, source: "per_shot" } : undefined);
+        const m = await soundMix(film, edit.edl, { music: sound.music, plan: sound.plan, keyOf, env: process.env, ...(voice ? { voice } : {}), ...(perShot ? { speechLines: perShot.lines } : {}) });
         film = m.film;
         Object.assign(sound.record, { applied: true, lufs: m.lufs, truePeak: m.truePeak, ambience: m.ambience, sfx: m.sfx, silence: m.silence, hits: m.hits, dips: m.dips, ...(m.ducking ? { ducking: m.ducking } : {}), ...(m.sfxLibrary ? { sfxLibrary: m.sfxLibrary } : {}), ...(voice ? { voice: { source: voice.source, offsetSec: voice.offsetSec ?? 0 } } : {}) });
         log.info({ lufs: m.lufs, truePeak: m.truePeak, music: !!sound.music, cues: m.ambience.length, sfx: m.sfx.length, silence: m.silence }, "sound mixed");
@@ -341,6 +345,8 @@ export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectI
       keyframe: await storage.get(kf.outputKey),
       clipFlaggedDrift: typeof last === "number" && last < LAST_FRAME_DRIFT,
       hasAudio: audio[i],
+      // lip-sync stream: the shot's spoken line (its window starts on the clip's first frame)
+      ...(() => { const sp = (v.params as { speech?: { inSec: number; outSec: number } } | null)?.speech; return sp && sp.outSec > sp.inSec ? { speechSec: sp.outSec - sp.inSec } : {}; })(),
     });
   }
   // one hero only: the first payoff shot (else buildEdl takes the last shot)
@@ -456,4 +462,30 @@ async function appendSpend(e: { app: string; item: string; guardUsd?: number | n
   const file = ledgerPath();
   await mkdir(dirname(file), { recursive: true });
   await appendFile(file, JSON.stringify({ time: new Date().toISOString(), app: e.app, item: e.item, guardUsd: e.guardUsd ?? null, jobUsd: e.jobUsd ?? null, source: e.source }) + "\n");
+}
+
+/**
+ * Lip-sync stream: the voice track built from the per-shot recordings (video params.speech, source "shot") placed under
+ * their entries of the cut (assembly/speech.ts), with the ducking ranges. Undefined when no shot speaks its own line
+ * or the recordings are not this film owner's.
+ */
+export async function shotVoiceTrack(deps: Pick<Deps, "prisma" | "storage">, ordered: { planKey: string | null; id: string; params: unknown; projectId?: string }[], edl: Edl): Promise<{ audio: Buffer; lines: { startSec: number; endSec: number }[] } | undefined> {
+  const lines = new Map<string, ShotLine>();
+  for (const v of ordered) {
+    const sp = (v.params as { speech?: ShotLine & { source?: string } } | null)?.speech;
+    if (sp && sp.source !== "track" && sp.outSec > sp.inSec) lines.set(v.planKey ?? v.id, { assetId: sp.assetId, inSec: sp.inSec, outSec: sp.outSec });
+  }
+  if (!lines.size) return undefined;
+  const placements = voicePlacements(edl, lines);
+  if (!placements.length) return undefined;
+  const ids = [...new Set(placements.map((p) => p.assetId))];
+  const assets = await deps.prisma.userAsset.findMany({ where: { id: { in: ids } }, select: { id: true, storageKey: true, userId: true } });
+  const projectId = ordered.find((o) => o.projectId)?.projectId;
+  const owner = projectId ? (await deps.prisma.project.findUnique({ where: { id: projectId }, select: { userId: true } }))?.userId : undefined;
+  const audio = new Map<string, Buffer>();
+  for (const a of assets) if (owner && a.userId === owner) audio.set(a.id, await deps.storage.get(a.storageKey));
+  const usable = placements.filter((p) => audio.has(p.assetId));
+  if (!usable.length) return undefined;
+  const total = entryFrames(edl).total / FILM_FPS;
+  return { audio: await buildVoiceTrack(usable, audio, total), lines: placementRanges(usable) };
 }

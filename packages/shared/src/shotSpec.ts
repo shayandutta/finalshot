@@ -4,6 +4,7 @@ import { blockingLines, COVERAGE_ROLES } from "./blocking";
 import { PlannedTextListSchema } from "./inPictureText";
 import { heldObjects, mergeStates, poseKey, wardrobeStatesIn } from "./shotStates";
 import { z } from "zod";
+import { ShotSpeechSchema } from "./voice/speechSchema";
 import { asksForCameraLook } from "./continuity";
 import { eyeLineFor } from "./realism";
 import { LifeSchema, placeLife, SurrealListSchema, SurrealSchema } from "./world";
@@ -300,6 +301,8 @@ export const ShotSpecSchema = z.object({
   // WORKFLOWS_PLAN §4h (Phase 6d, set by code): this shot IS a segment of the user's real video (M1/M2, world A): its
   // keyframe is the segment's last frame and its clip the segment itself, cut by ffmpeg at $0; never generated
   realFootage: z.object({ assetId: z.string().min(1).max(40), assetKey: z.string().min(1).max(300), inSec: z.number().min(0), outSec: z.number().positive() }).optional(),
+  // lip-sync stream (set by code): this shot's spoken line in the user's own recorded voice (voice/speech.ts)
+  speech: ShotSpeechSchema.optional(),
   wipe: z.enum(WIPE_STYLES).optional(), // object_wipe only: which template sweeps across
   // the edit lock: the spec fields the user edited on the card; they win over the script and the planner and a
   // re-plan never changes them (mergeUserEdits)

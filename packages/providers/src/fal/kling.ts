@@ -49,7 +49,7 @@ export class KlingAdapter implements ProviderAdapter {
 
   describeRequest(input: GenInput): Record<string, unknown> {
     const neg = typeof input.params.negativePrompt === "string" && input.params.negativePrompt ? { negative_prompt: input.params.negativePrompt } : {};
-    return { model: this.model, prompt: input.prompt, duration: String(klingSeconds(this.model, input.durationSec)), generate_audio: this.audio, ...neg };
+    return { model: this.model, prompt: input.prompt, duration: String(klingSeconds(this.model, input.durationSec)), generate_audio: this.audio && !input.params.speech, ...neg };
   }
 
   async submit(input: GenInput): Promise<{ providerJobId: string }> {

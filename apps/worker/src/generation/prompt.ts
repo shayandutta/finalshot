@@ -1,5 +1,5 @@
 import type { GenInput } from "@frameloop/providers";
-import { anchorEditLine, asksForCameraLook, compileKeyframePrompt, compileGeminiKeyframePrompt, compileVideoPrompt, eraLine, extrasLine, eyeLineFor, lifeLine, motionPrompt, realisticPrompt, withRetakeNote, type Camera, type Life, type NodeType, type ResolvedSpec } from "@frameloop/shared";
+import { anchorEditLine, asksForCameraLook, compileKeyframePrompt, compileGeminiKeyframePrompt, compileVideoPrompt, eraLine, extrasLine, eyeLineFor, lifeLine, motionPrompt, realisticPrompt, withRetakeNote, withSpeakingLine, type Camera, type Life, type NodeType, type ResolvedSpec } from "@frameloop/shared";
 
 /**
  * Graph-derived context for a keyframe (never params: params are hashed). lastFrame: the first input image is
@@ -187,7 +187,8 @@ export function buildGenInput(node: NodeLike, parents: NodeLike[], refImages: Bu
   const params = node.params as Record<string, unknown>;
   return {
     nodeType: node.type as NodeType,
-    prompt: buildPrompt(node, parents, ctx),
+    // lip-sync stream: a speaking shot shows a readable, moving mouth (keyframe: params.speaking; clip: params.speech)
+    prompt: withSpeakingLine(buildPrompt(node, parents, ctx), node.type, params),
     seed: node.seed,
     width: size.width,
     height: size.height,
