@@ -5,6 +5,7 @@ import type { ConceptOffer } from "./concept";
 import { getWorkflow, isWorkflowId, planStyleFor, workflowLook } from "./workflows/index";
 import { WORKFLOW_IDS, type WorkflowId } from "./workflows/types";
 import { FilmInputsSchema, type FilmInputs } from "./inputs/filmInputs";
+import { STYLE_BIBLE_IDS, type StyleBibleId } from "./style/bibles";
 
 /**
  * Film aspect ratios -> the assembled film's size (SD routes; Modal clips use the HD table below). Gap #13 (ads):
@@ -137,6 +138,7 @@ export interface ChatMessage {
   style?: "calm_wide" | "social" | "ad" | "transition"; // Part B / Part 8 / E3: the planner style picked for this session (default = none)
   adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; // E3: the ad's look
   fps?: 25 | 30; // gap #13: the film's output frame rate (absent = 24)
+  styleBible?: StyleBibleId; // gap #7: the style bible picked in the composer (packages/shared/src/style)
   concepts?: true; // Part 1: the Creative Director stage runs first (3 concepts, the user picks one)
   offer?: ConceptOffer; // kind "concepts": the 3 concepts, their scores, the pre-selected one and the user's pick
   steps?: StepState[];
@@ -166,6 +168,8 @@ export const SessionCreateBody = z.object({
   aspect: z.enum(ASPECT_IDS).default("16:9"),
   // gap #13: output frame rate (24 default: the editor cuts at 24; 25 / 30 are conformed after the edit)
   fps: z.union([z.literal(24), z.literal(25), z.literal(30)]).optional(),
+  // gap #7: a style bible (framing, palette, lenses, moves, acting, grade); stored on the first message for the planner
+  styleBible: z.enum(STYLE_BIBLE_IDS).optional(),
   durationSec: z.number().int().min(4).max(60).default(30),
   // ViMax's two ways in: a short idea (story -> script -> shots) or a full script the user pastes (script -> shots)
   inputKind: z.enum(["idea", "script"]).default("idea"),
@@ -192,7 +196,7 @@ export const SessionCreateBody = z.object({
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, fps: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, fps: true, styleBible: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true }).partial({ fictional: true });
 
 /** Part 1: the user's pick on the concepts card (or a new set of 3, optionally steered by a note). */
 export const ConceptChooseBody = z.union([z.object({ index: z.number().int().min(0).max(2) }), z.object({ skip: z.literal(true) })]);

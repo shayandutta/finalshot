@@ -1,6 +1,6 @@
 "use client";
 import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Sparkles, Timer, X } from "lucide-react";
-import { ASPECT_IDS, DURATIONS, FILM_FPS_OPTIONS, getWorkflow, listWorkflows, parseMentions, suggestWorkflow, VIDEO_CHOICES, type WorkflowId } from "@frameloop/shared";
+import { ASPECT_IDS, DURATIONS, FILM_FPS_OPTIONS, getStyleBible, getWorkflow, listStyleBibles, type StyleBibleId, listWorkflows, parseMentions, suggestWorkflow, VIDEO_CHOICES, type WorkflowId } from "@frameloop/shared";
 import type { LibraryItemView, RefVideoAnalysisView } from "@/lib/api";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -97,10 +97,11 @@ export const Composer = forwardRef<ComposerHandle, {
   workflow?: WorkflowId; onWorkflow?: (w: WorkflowId) => void;
   adLook?: AdLookChoice; onAdLook?: (l: AdLookChoice) => void;
   fps?: 24 | 25 | 30; onFps?: (f: 24 | 25 | 30) => void;
+  styleBible?: StyleBibleId | null; onStyleBible?: (s: StyleBibleId | null) => void;
   concepts?: boolean; onConcepts?: (on: boolean) => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
   onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }, inputs?: FilmInputs) => Promise<void>;
-}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, workflow = "cinematic", onWorkflow, adLook = "ugc-phone", onAdLook, fps = 24, onFps, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
+}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, workflow = "cinematic", onWorkflow, adLook = "ugc-phone", onAdLook, fps = 24, onFps, styleBible = null, onStyleBible, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
   const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
@@ -351,6 +352,16 @@ export const Composer = forwardRef<ComposerHandle, {
               options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />}
             {showPills && <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
               options={(hero && onWorkflow ? preset.aspects : ASPECT_IDS).map((a) => ({ value: a, label: a, ...(ASPECT_TITLE[a] ? { title: ASPECT_TITLE[a] } : {}) }))} />}
+            {showPills && hero && onStyleBible && (
+              // gap #7: a style bible (framing, palette, lenses, moves, acting); picking one suggests its frame
+              <Pill icon={<Sparkles size={14} aria-hidden />} label="Film style" value={styleBible ?? "none"} onChange={(v) => {
+                const id = v === "none" ? null : (v as StyleBibleId);
+                onStyleBible(id);
+                const want = id ? getStyleBible(id).defaultAspect : null;
+                if (want && (!onWorkflow || (preset.aspects as string[]).includes(want))) onAspect(want);
+              }}
+                options={[{ value: "none", label: "No film style", title: "The planner picks the look" }, ...listStyleBibles().map((b) => ({ value: b.id, label: b.label, title: b.blurb }))]} />
+            )}
             {showPills && hero && onFps && (
               // gap #13: output frame rate; the edit is cut at 24 and conformed to 25 / 30 after it
               <Pill icon={<Timer size={14} aria-hidden />} label="Frame rate" value={String(fps)} onChange={(v) => onFps(Number(v) as 24 | 25 | 30)}

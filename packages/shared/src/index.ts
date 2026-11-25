@@ -44,3 +44,4 @@ export * from "./voice";
 export * from "./identity";
 export * from "./inputs";
 export * from "./action";
+export * from "./style";
