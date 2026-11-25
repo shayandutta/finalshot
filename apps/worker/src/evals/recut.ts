@@ -99,7 +99,7 @@ export async function recut(deps: { prisma: PrismaClient; storage: Storage }, pr
   await writeFile(files[1]!, formatEdl(r.edl) + "\n");
   await writeFile(files[2]!, JSON.stringify(r.edl, null, 2));
   const contacts = r.edl.contacts ?? [];
-  await writeFile(files[3]!, JSON.stringify({ projectId, at: new Date().toISOString(), shots: shots.map((s) => s.planKey ?? s.id), contacts, photosensitivity: r.photosensitivity ?? null, actionShots: edit.shots.filter((s) => s.contact || s.intensity === "fast").map((s) => s.id) }, null, 2));
+  await writeFile(files[3]!, JSON.stringify({ projectId, at: new Date().toISOString(), shots: shots.map((s) => s.planKey ?? s.id), contacts, photosensitivity: r.photosensitivity ?? null, actionShots: edit.shots.filter((s) => s.contact).map((s) => s.id) }, null, 2));
   if (contacts.length) {
     const sheet = join(dir, "contacts.png");
     await contactSheet(r.film, sheetFrames(contacts, entryFrames(r.edl).total), sheet);
@@ -122,8 +122,8 @@ export async function contactSheet(film: Buffer, rows: number[][], out: string):
 
 /**
  * File mode (`pnpm action:recut --files a.mp4 b.mp4 ...`): re-cut any clips on disk (Wan, Veo, a downloaded take), no
- * DB or storage. Each clip is one shot in the given order, treated as action (intensity fast, no planned contact: the
- * contact is measured), its keyframe = its first frame. Writes a BEFORE cut (today's edit: no contact, no effects) and
+ * DB or storage. Pass ACTION clips only: each clip is one shot in the given order, treated as a contact shot (the
+ * contact time is measured), its keyframe = its first frame. Writes a BEFORE cut (today's edit: no contact, no effects) and
  * an AFTER cut (contact cuts + impact effects + contact hit sound) side by side under out/action/files-<stamp>/. $0.
  */
 export async function recutFiles(paths: string[], opts: { shotSec?: number; outDir?: string; log?: (s: string) => void } = {}): Promise<{ dir: string; files: string[]; contacts: FilmContact[] }> {
@@ -136,7 +136,7 @@ export async function recutFiles(paths: string[], opts: { shotSec?: number; outD
   const size = { width: first.width - (first.width % 2), height: first.height - (first.height % 2) };
   const shotSec = opts.shotSec ?? 3;
   const shots = (action: boolean) => clips.map((clip, i) => ({ id: `s${i + 1}`, plannedSec: Math.min(shotSec, Math.max(1, Math.floor(probes[i]!.duration * 2) / 2 - 0.5)),
-    clip, keyframe: keyframes[i]!, hasAudio: probes[i]!.audio, ...(i === clips.length - 1 ? { payoff: true } : {}), ...(action ? { intensity: "fast" as const } : {}) }));
+    clip, keyframe: keyframes[i]!, hasAudio: probes[i]!.audio, ...(i === clips.length - 1 ? { payoff: true } : {}), ...(action ? { intensity: "fast" as const, contact: { what: "the hit" } } : {}) }));
   const dir = opts.outDir ?? recutDir(`files-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
   await mkdir(dir, { recursive: true });
   const env = { ...process.env, AMBIENCE_FALLBACK: process.env.AMBIENCE_FALLBACK ?? "silence" };

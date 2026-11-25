@@ -7,7 +7,7 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf, contactOf } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
@@ -286,12 +286,13 @@ export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectI
  */
 export function editFields(spec: ShotSpecInput | undefined, action?: string): Pick<EditShot, "cutSec" | "speed" | "silence" | "transitionOut" | "wipe" | "camera" | "contact" | "beat" | "intensity"> {
   const intensity = spec?.intensity ?? (action ? intensityOf(action) : undefined);
-  if (!spec) return intensity ? { intensity } : {};
+  const contact = contactOf(spec, action); // only a planned contact or named hit words: never speed alone (Shayan 2026-11-25)
+  if (!spec) return { ...(intensity ? { intensity } : {}), ...(contact ? { contact } : {}) };
   // Part 8: the shot's camera moves; the editor makes the POST ones (crash zoom, dolly zoom, handheld, whip pan, hyperlapse)
   const camera = [spec.move, spec.move2].filter((m): m is NonNullable<typeof m> => !!m && m !== "static");
   return {
     ...(intensity ? { intensity } : {}),
-    ...(spec.contact ? { contact: spec.contact } : {}),
+    ...(contact ? { contact } : {}),
     ...(spec.beat ? { beat: spec.beat } : {}),
     ...(camera.length ? { camera } : {}),
     ...(spec.cutSec !== undefined ? { cutSec: spec.cutSec } : {}),

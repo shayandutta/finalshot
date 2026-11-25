@@ -100,3 +100,36 @@ export function findContact(motion: readonly number[], fps: number, o: { shotId:
   if (strength < ACTION_TUNING.minStrength) return { ...base, clipSec: planned, source: "plan", strength };
   return { ...base, clipSec: Math.min(clipSec, (best + 1) / fps), source: "flow", strength };
 }
+
+/**
+ * Shayan 2026-11-25: the hit treatment (contact cuts, impact effects, hit sound) only on a REAL hit, never at random:
+ * speed alone (running, skating, a fast camera, intensity "fast") is not a hit. A shot is a contact shot when the plan
+ * gives it `spec.contact`, or its action words name a hit below. First match wins (order = most specific first).
+ */
+export const HIT_WORDS: readonly (readonly [RegExp, HitKind])[] = [
+  [/\b(explod(?:es|ed|ing)|explosion|detonat(?:es|ed|ing|ion))\b/i, "explosion"],
+  [/\b(crash(?:es|ed|ing)? into|collid(?:es|ed|ing)|smash(?:es|ed|ing)? into|rams? into)\b/i, "crash"],
+  [/\b(punch(?:es|ed|ing)?|jabs?|jabbed|uppercuts?|haymaker|slaps?|slapped|elbows? (?:him|her|them)|headbutts?)\b/i, "punch"],
+  [/\b(kick(?:s|ed|ing)? (?:him|her|them|the (?:man|woman|guy|attacker|door|bag|pad))|roundhouse|knees? (?:him|her|them)|stomps? on)\b/i, "kick"],
+  [/\b(tackl(?:es|ed|ing)|body[- ]?slams?|shoulder[- ]charg(?:es|ed|ing)|(?:throws?|threw|thrown|slams?) (?:him|her|them) (?:to|into|onto|against|down))\b/i, "body"],
+  [/\b(swords? clash|blades? clash|parr(?:ies|ied|y)|(?:swings?|strikes?) (?:the |a |his |her )?(?:sword|blade|bat|baton|staff|club|axe))\b/i, "weapon"],
+  [/\b(lands? hard|slams? into the (?:ground|floor|wall)|hits the (?:ground|floor|water|wall)|crash(?:es)? (?:down|onto the ground))\b/i, "landing"],
+  [/\b(strikes? (?:him|her|them)|hits? (?:him|her|them)|blocks? the (?:punch|kick|blow|strike))\b/i, "punch"],
+] as const;
+
+/** The hit the action words name, if any. Pure. */
+export function hitIn(action: string | undefined): { what: string; hit: HitKind } | undefined {
+  if (!action) return undefined;
+  for (const [re, hit] of HIT_WORDS) {
+    const m = re.exec(action);
+    if (m) return { what: m[0], hit };
+  }
+  return undefined;
+}
+
+/** The shot's contact: the plan's, else one derived from hit words in the action, else none (no hit treatment). Pure. */
+export function contactOf(spec: { contact?: ContactPlan; action?: string } | undefined, action?: string): ContactPlan | undefined {
+  if (spec?.contact) return spec.contact;
+  const h = hitIn(spec?.action) ?? hitIn(action);
+  return h ? { what: h.what, hit: h.hit } : undefined;
+}

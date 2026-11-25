@@ -225,7 +225,7 @@ export const CONTACT_MOTION_FLOOR = MOTION_BAND[0];
 
 /** Action motion: a shot is an action shot when the plan gives it a contact or its intensity is fast. Pure. */
 export function isActionShot(s: Pick<ShotPlan, "contact" | "intensity">): boolean {
-  return !!s.contact || s.intensity === "fast";
+  return !!s.contact; // Shayan 2026-11-25: a planned contact or named hit words (contactOf), never speed alone
 }
 
 /**

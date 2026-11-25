@@ -20,17 +20,18 @@ const shot = (id: string, m: ClipMeasure, extra: Partial<ShotPlan> = {}): In => 
 const own = (edl: ReturnType<typeof buildEdl>, id: string) => edl.entries.find((e) => e.shotId === id && !e.kind)!;
 
 describe("action shots", () => {
-  it("a shot is action when it has a planned contact or its intensity is fast", () => {
+  it("a shot is action only with a planned contact or named hit words (never speed alone)", () => {
     expect(isActionShot({})).toBe(false);
     expect(isActionShot({ intensity: "brisk" })).toBe(false);
-    expect(isActionShot({ intensity: "fast" })).toBe(true);
+    expect(isActionShot({ intensity: "fast" })).toBe(false); // Shayan 2026-11-25: speed alone is never a hit
     expect(isActionShot({ contact: { what: "the fist meets the pad" } })).toBe(true);
   });
   it("the assembly reads contact / beat / intensity from the plan (intensity from the action words for older plans)", async () => {
     const { editFields } = await import("./processor");
     const contact = { what: "the fist meets the pad", hit: "punch" as const };
     expect(editFields({ intensity: "fast", beat: "impact", contact })).toEqual({ intensity: "fast", beat: "impact", contact });
-    expect(editFields(undefined, "She sprints down the stairs and leaps onto the bus.")).toEqual({ intensity: "fast" });
+    expect(editFields(undefined, "She sprints down the stairs and leaps onto the bus.")).toEqual({ intensity: "fast" }); // running + leaping: fast, but no hit
+    expect(editFields(undefined, "He punches the attacker.")).toMatchObject({ contact: { hit: "punch" } });
     expect(editFields({ move: "static" }, "He walks to the kiosk.")).toEqual({ intensity: "brisk" });
   });
   it("a film without action shots gives the same EDL, byte for byte (calm / brisk / a beat alone change nothing)", () => {
@@ -68,8 +69,8 @@ describe("contact-aware windows (the Jackie Chan rule: let the hit land)", () =>
     expect(contactLimits({ fps: 24, ssim: new Array(192).fill(1) }, 4).minEnd).toBe(96 + 1 + 3);
     expect(contactLimits(m, 4.375, 0.5).minEnd).toBe(72); // half speed: 1 source frame fills the 3-frame hold
   });
-  it("fast intensity without a plan: contact near the default point, measured from the motion peak", () => {
-    const edl = buildEdl([shot("a", clip({ spikes: { 45: 6 } }), { intensity: "fast" }), shot("b", clip(), { plannedSec: 5, payoff: true })]);
+  it("a planned contact with no time: contact near the default point, measured from the motion peak", () => {
+    const edl = buildEdl([shot("a", clip({ spikes: { 45: 6 } }), { intensity: "fast", contact: { what: "the punch lands" } }), shot("b", clip(), { plannedSec: 5, payoff: true })]);
     expect(own(edl, "a").contactSec).toBe(45 / 16);
     expect(edl.contacts![0]).toMatchObject({ shotId: "a", strength: 1 });
     expect(edl.contacts![0]!.hero).toBeUndefined();
@@ -81,7 +82,7 @@ describe("contact-aware windows (the Jackie Chan rule: let the hit land)", () =>
   });
   it("a near-still clip (median motion ~0) never reads a tiny wobble as a hit: the noise floor gives source plan", () => {
     const still: ClipMeasure = { ...clip(), motion: Array.from({ length: 81 }, (_, i) => (i === 0 ? 0 : i === 50 ? 0.12 : 0.01)) };
-    const edl = buildEdl([shot("a", still, { intensity: "fast" }), shot("b", clip(), { plannedSec: 5, payoff: true })]);
+    const edl = buildEdl([shot("a", still, { intensity: "fast", contact: { what: "the punch lands" } }), shot("b", clip(), { plannedSec: 5, payoff: true })]);
     expect(own(edl, "a").reason).toMatch(/contact 2\.78 s \(plan\)/);
     expect(CONTACT_MOTION_FLOOR).toBe(0.15);
   });
@@ -95,9 +96,9 @@ describe("contact-aware windows (the Jackie Chan rule: let the hit land)", () =>
     expect(edl.contacts).toBeUndefined();
   });
   it("the payoff's contact is the hero hit unless the plan names one", () => {
-    const edl = buildEdl([shot("a", clip({ spikes: { 45: 6 } }), { intensity: "fast" }), shot("b", clip({ spikes: { 40: 6 } }), { plannedSec: 5, payoff: true, contact: { what: "the door gives", hit: "body" } })]);
+    const edl = buildEdl([shot("a", clip({ spikes: { 45: 6 } }), { intensity: "fast", contact: { what: "the punch lands" } }), shot("b", clip({ spikes: { 40: 6 } }), { plannedSec: 5, payoff: true, contact: { what: "the door gives", hit: "body" } })]);
     expect(edl.contacts!.map((c) => [c.shotId, !!c.hero])).toEqual([["a", false], ["b", true]]);
-    const planned = buildEdl([shot("a", clip({ spikes: { 45: 6 } }), { contact: { what: "x", hero: true } }), shot("b", clip({ spikes: { 40: 6 } }), { plannedSec: 5, payoff: true, intensity: "fast" })]);
+    const planned = buildEdl([shot("a", clip({ spikes: { 45: 6 } }), { contact: { what: "x", hero: true } }), shot("b", clip({ spikes: { 40: 6 } }), { plannedSec: 5, payoff: true, intensity: "fast", contact: { what: "the punch lands" } })]);
     expect(planned.contacts!.map((c) => [c.shotId, !!c.hero])).toEqual([["a", true], ["b", false]]);
   });
   it("cut on action never ends before the contact + hold", () => {
@@ -107,7 +108,7 @@ describe("contact-aware windows (the Jackie Chan rule: let the hit land)", () =>
     expect(w.inSec).toBeLessThanOrEqual(50 / 16);
   });
   it("contacts follow the cuts: re-timed after an earlier entry changes length, dropped when outside the window", () => {
-    const edl = buildEdl([shot("a", clip()), shot("b", clip({ spikes: { 45: 6 } }), { intensity: "fast" }), shot("c", clip(), { plannedSec: 5, payoff: true })]);
+    const edl = buildEdl([shot("a", clip()), shot("b", clip({ spikes: { 45: 6 } }), { intensity: "fast", contact: { what: "the punch lands" } }), shot("c", clip(), { plannedSec: 5, payoff: true })]);
     const before = edl.contacts![0]!.filmSec;
     const moved = { ...edl, entries: edl.entries.map((e, i) => (i === 0 ? { ...e, outSec: e.outSec - 0.5 } : e)) };
     expect(filmContacts(moved, edl.contacts!)[0]!.filmSec).toBeCloseTo(before - 0.5, 4);

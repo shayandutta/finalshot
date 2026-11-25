@@ -84,17 +84,18 @@ describe("the judge on a series", () => {
     expect(judgeMotionSeries(still, 320, 180, fps, { spec: { move: "orbit" } }).camera.fits).toBeNull();
     expect(judgeMotionSeries(still, 320, 180, fps, { cameraMove: "static" }).camera.fits).toBe(true);
   });
-  it("contact: action shots only (a planned contact or intensity fast); a sharp peak near the plan's point is found", () => {
+  it("contact: action shots only (a planned contact or named hit words; never speed alone); a sharp peak near the plan's point is found", () => {
     const hit = series(80, (i) => ({ mean: i === 44 ? 2 : 0.3 }));
     const r = judgeMotionSeries(hit, 320, 180, fps, { shotId: "s4", spec: { intensity: "brisk", contact: { what: "the fist meets the pad", at: 0.55, hit: "punch", hero: true } } });
     expect(r.contact).toMatchObject({ shotId: "s4", source: "flow", strength: 1, hit: "punch", hero: true });
     expect(r.contact!.clipSec).toBeCloseTo(45 / 16);
     expect(judgeMotionSeries(hit, 320, 180, fps, { spec: { intensity: "calm" } }).contact).toBeUndefined();
-    expect(judgeMotionSeries(hit, 320, 180, fps, { spec: { intensity: "fast" } }).contact?.source).toBe("flow");
+    expect(judgeMotionSeries(hit, 320, 180, fps, { spec: { intensity: "fast" } }).contact).toBeUndefined(); // fast alone: no hit treatment
+    expect(judgeMotionSeries(hit, 320, 180, fps, { spec: { intensity: "fast", contact: { what: "the punch lands" } } }).contact?.source).toBe("flow");
   });
   it("a near-frozen clip's codec flicker is not a hit (the noise floor)", () => {
     const frozen = series(80, (i) => ({ mean: i === 44 ? 0.02 : 0.001 }));
-    const r = judgeMotionSeries(frozen, 320, 180, fps, { spec: { intensity: "fast" } });
+    const r = judgeMotionSeries(frozen, 320, 180, fps, { spec: { intensity: "fast", contact: { what: "the punch lands" } } });
     expect(r.contact).toMatchObject({ source: "plan", strength: 0 });
     expect(r.notes.join()).toMatch(/no clear hit/);
   });

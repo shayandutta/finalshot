@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { ACTION_TUNING, findContact, type ContactMoment, type ContactPlan } from "@frameloop/shared";
+import { ACTION_TUNING, contactOf, findContact, type ContactMoment, type ContactPlan } from "@frameloop/shared";
 import { blur, greyFrames } from "../media/motion";
 
 const run = promisify(execFile);
@@ -211,7 +211,7 @@ export function classifyCamera(series: PairMotion[], fps: number, w: number, h: 
 }
 
 /** An action shot: a planned contact, or intensity fast (ACTION_MOTION_PLAN: older films re-cut as action). */
-export const isActionShot = (p: MotionJudgePlan) => !!p.spec?.contact || p.spec?.intensity === "fast";
+export const isActionShot = (p: MotionJudgePlan) => !!contactOf(p.spec as { contact?: ContactPlan; action?: string } | undefined); // never speed alone
 
 /**
  * Pure: 0-1, higher = more dynamic and on-plan. Half energy (the ratio to the planned band, capped at 1), a quarter
