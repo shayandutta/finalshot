@@ -1,7 +1,8 @@
 import { QuotaExceededError } from "@frameloop/llm";
 import { checkProducts, type ProductCheck } from "./productGate";
+import { checkRealism, type RealismResult } from "./realismGate";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, identityLockFor, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, productExpectation, type ProductReading, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, findPlacePack, realismChecksForShot, workflowPresetFor, identityLockFor, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, productExpectation, type ProductReading, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -31,6 +32,8 @@ export interface GateResult {
   duplicateOf?: { nodeId: string; similarity: number };
   /** E2: one reading per product reference of the shot */
   products?: { name: string; reading: ProductReading; problems: string[]; model: string }[];
+  /** WORKFLOWS_PLAN Phase 6: the realism reads (crowd, traffic, signs) and their problems */
+  realism?: RealismResult[];
   /** a hard fail (wrong medium, people count, indoor/outdoor, duplicate): never picked */
   hard: boolean;
 }
@@ -231,14 +234,32 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       throw err;
     }
   }
+  // WORKFLOWS_PLAN Phase 6: the preset's realism checks (crowd, traffic side, signs), only where they make sense for
+  // this shot; the place pack's rules decide (Tokyo: left-hand traffic, Japanese generic signs)
+  const spec = (args.node.params as { spec?: ResolvedSpec }).spec;
+  let realism: RealismResult[] | undefined;
+  if (spec) {
+    const place = spec.place;
+    const pack = place ? findPlacePack(`${place.name} ${place.description}`) : undefined;
+    const checks = realismChecksForShot(workflowPresetFor(spec).frameChecks, { interior: place?.interior, crowd: place?.crowd, people: planned, ...(pack ? { pack } : {}) });
+    if (checks.length) {
+      try {
+        realism = await checkRealism(deps.llm, checks, { frame: args.image, ...(pack ? { pack } : {}), projectId: args.projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}) });
+        problems.push(...realism.flatMap((c) => c.problems));
+      } catch (err) {
+        if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`realism check waiting for judge quota: ${err.message}`, err.retryAfterMs);
+        throw err;
+      }
+    }
+  }
   const r = result(problems, planned, verdict, await hueWarnings(args.image));
   logJudged(deps, args, "keyframe", r);
-  return { ...r, hard: r.hard || !!duplicateOf, ...(duplicateOf ? { duplicateOf } : {}), ...(products ? { products: products.map((c) => ({ name: c.name, reading: c.reading, problems: c.problems, model: c.model })) } : {}) };
+  return { ...r, hard: r.hard || !!duplicateOf, ...(duplicateOf ? { duplicateOf } : {}), ...(products ? { products: products.map((c) => ({ name: c.name, reading: c.reading, problems: c.problems, model: c.model })) } : {}), ...(realism ? { realism } : {}) };
 }
 
 /** One gate try as the job record keeps it (request.gate[]): the verdict, its problems and who judged it (item 8). */
 export function gateRecord(t: GateResult) {
-  return { ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict, judgedBy: judgedBy(t.verdict.model), ...(t.products ? { products: t.products } : {}) };
+  return { ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict, judgedBy: judgedBy(t.verdict.model), ...(t.products ? { products: t.products } : {}), ...(t.realism ? { realism: t.realism } : {}) };
 }
 
 /** Item 8: one log line per judged image saying which model judged it (the job record keeps it in request.gate). */
@@ -421,7 +442,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 export const LITE_JUDGES = new Set(["gemini-3.5-flash-lite"]);
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
-export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal|anchorLock) doesn't match the plan|^accessory missing|^prop missing/.test(p);
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal|anchorLock|signage|crowd check|traffic check) doesn't match the plan|^accessory missing|^prop missing/.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition, subjectHeightPct, identityDrift } = v;

@@ -83,3 +83,15 @@ describe("presetCapProblem (refuse above the preset's cap)", () => {
     expect(presetCapProblem(base(), 30, { usd: 6.5, free: false })).toBeDefined();
   });
 });
+
+describe("Phase 6: realism judge calls in the estimate", () => {
+  it("the transition film's Tokyo shots count their checks; other presets count none", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { realismJudgeCalls, REALISM_TRIES } = await import("./estimate");
+    const tokyo = ShotListSchema.parse(JSON.parse(readFileSync(join(__dirname, "../../../../fixtures/llm/shotlist/transition-tokyo.json"), "utf8")));
+    // room shots (interior, 1 person): 0; Tokyo crossing (crowd, outdoor, pack): 3 checks x 4 shots
+    expect(realismJudgeCalls({ ...tokyo, style: "transition" })).toBe(12 * REALISM_TRIES);
+    expect(realismJudgeCalls({ ...tokyo, style: "default" })).toBe(0);
+  });
+});

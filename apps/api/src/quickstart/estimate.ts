@@ -1,7 +1,7 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
-import { bestOfShot, capFor, morphBridges, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
@@ -101,10 +101,31 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
     const wanPlan = { ...plan, shots: [...wanShots, ...wanShots.filter((s) => twice.has(s.id))] };
     const bridges = bridgeEstimate(plan, env);
     const images = geminiImagesUsd(plan, env);
-    return { usd: Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, await spendRates(db), veo, twice, bridges, images)), free: false, ...eta };
+    const rates = await spendRates(db);
+    // WORKFLOWS_PLAN Phase 6: the preset's realism reads (crowd / traffic / signs), one judge call each per keyframe try
+    const realism = realismJudgeCalls(plan) * rates.judgeCallUsd;
+    return { usd: round4(Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, rates, veo, twice, bridges, images)) + realism), free: false, ...eta };
   }
   const paid = family === "fal";
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
+}
+
+/**
+ * WORKFLOWS_PLAN Phase 6: how many realism judge calls the plan's keyframes make: per shot, the checks its preset lists
+ * that apply there (realismChecksForShot: crowd where people are around, traffic + signs outdoors in a place with a
+ * pack), x REALISM_TRIES for gate redraws. Flash, ~$0.003-0.005 per call (NOT MEASURED). 0 for every preset but the
+ * transition film.
+ */
+export const REALISM_TRIES = 1.5; // NOT MEASURED: a planning constant (half the keyframes redraw once)
+export function realismJudgeCalls(plan: ShotList): number {
+  const listed = workflowPresetFor(plan).frameChecks;
+  let calls = 0;
+  for (const s of plan.shots) {
+    const loc = plan.locations.find((l) => l.id === s.locationId);
+    const pack = loc ? findPlacePack(`${loc.name} ${loc.description}`) : undefined;
+    calls += realismChecksForShot(listed, { ...(loc?.interior !== undefined ? { interior: loc.interior } : {}), ...(loc?.crowd ? { crowd: true } : {}), people: s.characterIds.length, ...(pack ? { pack } : {}) }).length;
+  }
+  return calls * REALISM_TRIES;
 }
 
 /**
