@@ -45,7 +45,7 @@ if (process.argv.includes("--build")) {
     console.log("refusing to rebuild while work is live (a rebuild restarts the API and the worker)");
     process.exit(1);
   }
-  const r = spawnSync("pnpm", ["build:packages"], { cwd: ROOT, stdio: "inherit" });
+  const r = spawnSync("pnpm", ["build:packages"], { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" });
   process.exit(r.status ?? 1);
 }
 process.exit(busy ? 1 : 0);

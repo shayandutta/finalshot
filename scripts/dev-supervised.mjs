@@ -16,9 +16,11 @@ const HEALTH_FAIL_MS = 20_000; // down this long -> restart
 const STARTUP_GRACE_MS = 120_000; // first compile/boot may take a while before it ever answers
 let stopping = false;
 const children = new Map();
+// Windows: pnpm is pnpm.cmd (needs a shell), there are no process groups (taskkill /T kills the tree instead)
+const WIN = process.platform === "win32";
 
 console.log("building packages…");
-const build = spawnSync("pnpm", ["build:packages"], { stdio: "inherit" });
+const build = spawnSync("pnpm", ["build:packages"], { stdio: "inherit", shell: WIN });
 if (build.status !== 0) {
   console.error("package build failed; fix it and run again");
   process.exit(1);
@@ -32,7 +34,7 @@ function start(app, attempt = 0) {
   if (stopping) return;
   const startedAt = Date.now();
   // own process group, so a restart also kills what nest/next started (the hung server itself)
-  const child = spawn("pnpm", ["--filter", `@frameloop/${app}`, "dev"], { stdio: ["ignore", "pipe", "pipe"], env: process.env, detached: true });
+  const child = spawn("pnpm", ["--filter", `@frameloop/${app}`, "dev"], { stdio: ["ignore", "pipe", "pipe"], env: process.env, detached: !WIN, shell: WIN });
   child.startedAt = startedAt;
   children.set(app, child);
   child.stdout.on("data", (c) => prefix(app, c));
@@ -49,6 +51,10 @@ function start(app, attempt = 0) {
 }
 
 function killGroup(child, signal) {
+  if (WIN) {
+    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    return;
+  }
   try {
     process.kill(-child.pid, signal);
   } catch {
