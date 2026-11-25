@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { LAST_FRAME_DRIFT } from "@frameloop/shared";
 import { driftFrames, frameMotion, type ClipMeasure } from "./edl";
@@ -56,8 +56,10 @@ export function parseSsimStats(text: string): number[] {
  */
 export async function frameSsim(file: string, keyframe: string, statsFile: string): Promise<number[]> {
   const g = "scale=256:256,format=gray";
-  await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-loop", "1", "-i", keyframe,
-    "-lavfi", `[0:v]${g}[a];[1:v]${g}[b];[a][b]ssim=stats_file=${statsFile.replace(/[\\:']/g, "\\$&")}:shortest=1`, "-f", "null", "-"], { maxBuffer: BIG });
+  // the stats file is named relative to ffmpeg's working directory: a Windows path (C:\...) does not survive the
+  // filter graph's two escaping levels (the editor tests failed on Windows with "Error parsing filterchain")
+  await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", resolve(file), "-loop", "1", "-i", resolve(keyframe),
+    "-lavfi", `[0:v]${g}[a];[1:v]${g}[b];[a][b]ssim=stats_file=${basename(statsFile).replace(/[\\:',;[\]]/g, "\\$&")}:shortest=1`, "-f", "null", "-"], { maxBuffer: BIG, cwd: dirname(resolve(statsFile)) });
   return parseSsimStats(await readFile(statsFile, "utf8"));
 }
 

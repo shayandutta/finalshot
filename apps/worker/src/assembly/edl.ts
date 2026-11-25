@@ -1,4 +1,4 @@
-import { type FilmContact, bridgeMaxSec, CAMERA_LIBRARY, HYPERLAPSE_SPEED, isAnchorLocked, isBridged, isPostCamera, type CameraPreset, type Transition as SharedTransition } from "@frameloop/shared";
+import { ACTION_TUNING, type ActionBeat, type ContactMoment, type ContactPlan, findContact, type FilmContact, type Intensity, bridgeMaxSec, CAMERA_LIBRARY, HYPERLAPSE_SPEED, isAnchorLocked, isBridged, isPostCamera, type CameraPreset, type Transition as SharedTransition } from "@frameloop/shared";
 import { cameraTiming, seedOf, type EntryCamera } from "./camera";
 
 /**
@@ -36,6 +36,8 @@ export interface EdlEntry {
   // Part 8 (optional)
   camera?: EntryCamera; // an editor camera move on this entry (crash zoom, dolly-zoom feel, handheld)
   overlay?: { text: string }; // a text overlay over this entry (social format)
+  // action motion (optional): the measured contact moment, in the clip's own (source) seconds, inside [inSec, outSec)
+  contactSec?: number;
 }
 /** Part 8 sound sync: where a big camera move peaks, in film seconds (Part 5 music snaps its hits to these). */
 export interface CameraPeak { shotId: string; move: CameraPreset; filmSec: number }
@@ -54,6 +56,19 @@ export const HANDLE_SEC = 1;
 export const MAX_SHOT_SEC = 4;
 /** Only the payoff shot may use the full clip (up to 5 s). */
 export const PAYOFF_MAX_SEC = 5;
+/**
+ * Model-agnostic clip lengths (action motion, docs/ACTION_MOTION_PLAN.md item 2): the constants above are Wan's (81
+ * frames at 16 fps = 5.0625 s); the rules derive from each clip's real length so Veo's 4 / 6 / 8 s clips and 24 fps
+ * clips cut the same way. On a Wan clip both give exactly the old values (1 s handle, a 5 s payoff).
+ * The handle: a fifth of the clip, at most HANDLE_SEC (Wan 5.06 s -> 1 s, Veo 4 s -> 0.8 s, Veo 8 s -> 1 s).
+ */
+export function handleSec(clipSec: number): number {
+  return Math.min(HANDLE_SEC, Math.max(0, clipSec) / 5);
+}
+/** The payoff may use its whole clip in whole seconds, never less than PAYOFF_MAX_SEC (Wan 5.06 s -> 5 s, Veo 8 s -> 8 s). */
+export function payoffMaxSec(clipSec: number): number {
+  return Math.max(PAYOFF_MAX_SEC, Math.floor(clipSec + 1e-6));
+}
 /** Every frame of the window must stay this close to the keyframe (SSIM at 256x256 gray, §2). */
 export const SSIM_FLOOR = 0.35;
 /**
@@ -166,6 +181,10 @@ export interface ShotPlan {
   transitionOut?: Transition; // Part 3: how this shot hands over to the next one
   wipe?: WipeStyle;
   camera?: CameraPreset[]; // Part 8: the shot's camera moves (spec.move + spec.move2); the editor makes the POST ones
+  // action motion (optional, from spec.contact / spec.beat / spec.intensity): an action shot keeps its contact moment
+  contact?: ContactPlan;
+  beat?: ActionBeat;
+  intensity?: Intensity;
 }
 
 /**
@@ -175,12 +194,14 @@ export interface ShotPlan {
  * no drift). The peak is the largest frame step into the window's last frame; a tie goes to the end nearest
  * the default. null = no candidate passes (the default window is kept).
  */
-export function cutOnAction(m: ClipMeasure, w: Pick<Window, "start" | "frames">): { start: number; end: number; peak: number } | null {
+export function cutOnAction(m: ClipMeasure, w: Pick<Window, "start" | "frames">, limits?: { maxStart: number; minEnd: number }): { start: number; end: number; peak: number } | null {
   const total = m.ssim.length;
-  const handle = Math.round(HANDLE_SEC * m.fps);
+  const handle = Math.round(handleSec(total / m.fps) * m.fps);
   const def = w.start + w.frames; // exclusive
   let best: { start: number; end: number; peak: number } | null = null;
   for (let e = Math.max(w.frames, def - handle); e <= Math.min(total, def + handle); e++) {
+    // action motion: a window that must keep its contact (+ the hold after it) never ends before it
+    if (limits && (e - w.frames > limits.maxStart || e < limits.minEnd)) continue;
     const cand = scoreWindow(m, e - w.frames, w.frames);
     if (cand.broken) continue;
     const peak = m.motion[e - 1] ?? 0;
@@ -194,11 +215,52 @@ export function lastSourceFrame(outSec: number, fps: number): number {
   return Math.max(0, Math.ceil(outSec * fps - 1e-6) - 1);
 }
 
+/** Action motion: a shot is an action shot when the plan gives it a contact or its intensity is fast. Pure. */
+export function isActionShot(s: Pick<ShotPlan, "contact" | "intensity">): boolean {
+  return !!s.contact || s.intensity === "fast";
+}
+
+/**
+ * Where a window must sit to keep a contact at `contactSec` (source seconds): it starts on or before the contact's
+ * frame and ends (exclusive, source frames) no earlier than the contact frame + ACTION_TUNING.holdAfterContactFrames
+ * film frames of hold (in source frames: a speed change shows source time at 1/speed). Pure.
+ */
+export function contactLimits(m: Pick<ClipMeasure, "fps" | "ssim">, contactSec: number, speed = 1): { frame: number; minEnd: number } {
+  const total = m.ssim.length;
+  const frame = Math.min(total - 1, Math.max(0, Math.floor(contactSec * m.fps + 1e-6)));
+  const hold = Math.ceil((ACTION_TUNING.holdAfterContactFrames / FILM_FPS) * speed * m.fps - 1e-6);
+  return { frame, minEnd: Math.min(total, frame + 1 + hold) };
+}
+
+/**
+ * The best window of `sec` (same score and rules as bestWindow: SSIM floor, no drift) among those that keep the contact
+ * and its hold (contactLimits). None passes (the planned length is too short, or a rule breaks) -> no window, and the
+ * reason says why: the caller keeps the plain best window (the rules and the pacing floor win). Pure.
+ */
+export function contactWindow(m: ClipMeasure, sec: number, contactSec: number, speed = 1): { window?: Window & { reason: string }; limits: { frame: number; minEnd: number }; reason: string } {
+  const total = m.ssim.length;
+  const frames = Math.min(total, Math.max(1, Math.round(sec * m.fps)));
+  const limits = contactLimits(m, contactSec, speed);
+  const at = `contact ${contactSec.toFixed(2)} s`;
+  let best: Window | null = null;
+  let broken: Window | null = null;
+  for (let s = 0; s + frames <= total && s <= limits.frame; s++) {
+    // the cut keeps exactly `sec` from the window start: it must reach the hold's end (half a source frame of slack)
+    if ((s + 0.5) / m.fps + sec < limits.minEnd / m.fps - 1e-6) continue;
+    const w = scoreWindow(m, s, frames);
+    if (w.broken) { broken ??= w; continue; }
+    if (!best || w.score > best.score + 1e-9) best = w;
+  }
+  if (!best) return { limits, reason: `${at} not kept (${broken?.broken ?? "the window is too short to hold it"}): kept the best window` };
+  const fmt = `window ${best.inSec.toFixed(2)}-${best.outSec.toFixed(2)} s, score ${best.score.toFixed(2)} (min SSIM ${best.minSsim.toFixed(2)}, motion ${best.motion.toFixed(1)}%, ${Math.round(best.inBand * 100)}% of steps in band)`;
+  return { window: { ...best, reason: fmt }, limits, reason: `${at} kept + ${ACTION_TUNING.holdAfterContactFrames} frames after it` };
+}
+
 /**
  * One shot's cut window: the best window (§2) of `sec` inside the clip, or (cutOnAction) the window ending at the
  * motion peak near the tail. The window is whole source frames; the cut keeps exactly `sec` of it.
  */
-export function shotWindow(m: ClipMeasure, sec: number, opts: { cutOnAction?: boolean; fromStart?: boolean; atEnd?: boolean } = {}): { inSec: number; outSec: number; score: number; reason: string } {
+export function shotWindow(m: ClipMeasure, sec: number, opts: { cutOnAction?: boolean; fromStart?: boolean; atEnd?: boolean; contactSec?: number; speed?: number } = {}): { inSec: number; outSec: number; score: number; reason: string } {
   const clipEnd = m.ssim.length / m.fps;
   // portal film: the shot after a world swap / turn reveal starts on its first frame (the anchor-locked keyframe);
   // a world swap ends on its clip's last frame (the bridge starts there, or the anchor jumps)
@@ -208,10 +270,13 @@ export function shotWindow(m: ClipMeasure, sec: number, opts: { cutOnAction?: bo
     const s = scoreWindow(m, Math.min(f0, Math.max(0, m.ssim.length - frames)), Math.min(frames, m.ssim.length));
     return { inSec: round(inSec, 4), outSec: round(Math.min(inSec + sec, clipEnd), 4), score: s.score, reason: opts.fromStart ? "anchor lock: starts on its first frame (the anchor-locked keyframe)" : "world swap: ends on the clip's last frame (the anchor holds still into the next world)" };
   }
-  const w = bestWindow(m, sec);
+  const best = bestWindow(m, sec);
+  // action motion: the window keeps the contact and the hold after it (Jackie Chan: let the hit land), within the rules
+  const cw = opts.contactSec !== undefined ? contactWindow(m, sec, opts.contactSec, opts.speed) : undefined;
+  const w = cw?.window ? { ...cw.window, reason: `${cw.window.reason}; ${cw.reason}` } : cw ? { ...best, reason: `${best.reason}; ${cw.reason}` } : best;
   const plain = { inSec: round(w.inSec, 4), outSec: round(Math.min(w.inSec + sec, clipEnd), 4), score: w.score, reason: w.reason };
   if (!opts.cutOnAction) return plain;
-  const c = cutOnAction(m, w);
+  const c = cutOnAction(m, w, cw?.window ? { maxStart: cw.limits.frame, minEnd: cw.limits.minEnd } : undefined);
   if (!c) return { ...plain, reason: `${plain.reason}; cut on action: no window near the tail passes, kept the default end` };
   const outSec = Math.min(c.end / m.fps, clipEnd);
   const inSec = Math.max(0, outSec - sec);
@@ -229,7 +294,7 @@ export function plainShotSec(plannedSec: number, clipSec: number, opts: { cutSec
   const speed = opts.speed ?? 1;
   const screen = clipSec / speed;
   const sec = opts.cutSec !== undefined ? Math.min(opts.cutSec, screen)
-    : Math.min(Math.max(plannedSec - PACING_FLOOR_SEC, Math.min(plannedSec, (clipSec - HANDLE_SEC) / speed)), screen + MAX_HOLD_SEC);
+    : Math.min(Math.max(plannedSec - PACING_FLOOR_SEC, Math.min(plannedSec, (clipSec - handleSec(clipSec)) / speed)), screen + MAX_HOLD_SEC);
   return Math.max(1, Math.floor(sec * FILM_FPS + 1e-6)) / FILM_FPS;
 }
 
@@ -244,8 +309,8 @@ export function transitionInto(shots: Pick<ShotPlan, "timePasses" | "transitionO
 }
 
 /**
- * Each shot's cut length, in film frames (24 fps): the planned length capped at MAX_SHOT_SEC and at the
- * clip minus its handle; the payoff (or the last shot) may use up to PAYOFF_MAX_SEC of its clip and takes
+ * Each shot's cut length, in film frames (24 fps): the planned length capped at the clip minus its handle
+ * (handleSec); the payoff (or the last shot) may use up to payoffMaxSec of its clip and takes
  * any shortfall, plus what the dissolves overlap, so the total stays on the plan (§3). `shortSec` > 0 when
  * the clips cannot reach the plan.
  */
@@ -263,7 +328,7 @@ export function shotLengths(shots: ShotPlan[]): { frames: number[]; dissolveFram
   const want = Math.round(plannedSec * FILM_FPS) - frames.reduce((a, b) => a + b, 0) + dissolveFrames.reduce((a, b) => a + b, 0);
   const hScreen = h.clipSec / (h.speed ?? 1);
   // the hero takes the rest, within its clip (+ the 0.5 s hold), never below its own pacing floor
-  const hCap = F(h.cutSec ?? Math.min(PAYOFF_MAX_SEC, hScreen + (planned(h) > hScreen ? MAX_HOLD_SEC : 0)));
+  const hCap = F(h.cutSec ?? Math.min(payoffMaxSec(h.clipSec), hScreen + (planned(h) > hScreen ? MAX_HOLD_SEC : 0)));
   const hFloor = F(Math.min(h.cutSec ?? Math.max(1 / FILM_FPS, planned(h) - PACING_FLOOR_SEC), hCap / FILM_FPS));
   frames[heroIndex] = Math.max(1, hFloor, Math.min(want, hCap));
   const filmFrames = frames.reduce((a, b) => a + b, 0) - dissolveFrames.reduce((a, b) => a + b, 0);
@@ -306,6 +371,7 @@ export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: P
   const shots = input.map(withCameraMoves);
   const L = shotLengths(shots);
   const entries: EdlEntry[] = [];
+  const moments: ContactMoment[] = [];
   let extraSec = 0;
   const cold = opts.coldOpen ? shots.findIndex((s) => s.id === opts.coldOpen!.shotId) : -1;
   if (cold > 0) {
@@ -320,9 +386,16 @@ export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: P
     // the next shot picks up this one's action: end this one on its motion peak (cut on action)
     // the next shot picks up this one's action, or this one turns around into a turn reveal: cut on the motion peak
     const anchoredIn = i > 0 && isAnchorLocked(shots[i - 1]!.transitionOut);
-    const w = shotWindow(s.measure, sec, { cutOnAction: shots[i + 1]?.continues === true || (s.transitionOut === "turn_reveal" && !!shots[i + 1]), fromStart: anchoredIn, atEnd: s.transitionOut === "world_swap" && !!shots[i + 1] && !anchoredIn });
+    const atEnd = s.transitionOut === "world_swap" && !!shots[i + 1] && !anchoredIn;
+    // action motion: an action shot's contact moment (the motion peak near the planned point, else the plan's point);
+    // an anchored start / a world-swap end fixes the window, so the contact is only recorded there
+    const contact = isActionShot(s) ? findContact(s.measure.motion.slice(1), s.measure.fps, { shotId: s.id, ...(s.contact ? { plan: s.contact } : {}), clipSec: s.measure.ssim.length / s.measure.fps }) : undefined;
+    const w = shotWindow(s.measure, sec, { cutOnAction: shots[i + 1]?.continues === true || (s.transitionOut === "turn_reveal" && !!shots[i + 1]), fromStart: anchoredIn, atEnd,
+      ...(contact && !anchoredIn && !atEnd ? { contactSec: contact.clipSec, ...(speed ? { speed } : {}) } : {}) });
     const { inSec } = w;
     const outSec = round(inSec + sec, 4); // may run past the clip end: the cut holds its last frame (<= 0.5 s)
+    const contactIn = contact && contact.clipSec >= inSec - 1e-6 && contact.clipSec < outSec ? contact : undefined;
+    if (contactIn) moments.push(contactIn);
     const into = transitionInto(shots, i);
     // a morph bridge sits between the shots: it starts on this shot's first frame, so the cut into it is hard
     const bridged = i > 0 && isBridged(shots[i - 1]!.transitionOut) && opts.bridges?.has(shots[i - 1]!.id);
@@ -338,9 +411,10 @@ export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: P
     const post = s.camera?.find(isPostCamera);
     const camera = post ? cameraTiming(post, L.frames[i]! / FILM_FPS, post === "handheld" ? seedOf(s.id) : undefined) : undefined;
     const overlay = opts.overlays?.find((o) => o.shotId === s.id);
-    entries.push({ shotId: s.id, ...(cold > 0 || opts.bridges?.size ? { clip: i } : {}), inSec, outSec, cutIn, ...(cutInSec ? { cutInSec } : {}), reason: [why, post ? `camera: ${post} (editor)` : ""].filter(Boolean).join("; "), score: round(w.score, 3),
+    const hit = contact ? `contact ${contact.clipSec.toFixed(2)} s (${contact.source}${contact.source === "flow" ? `, strength ${contact.strength.toFixed(2)}` : ""}${contactIn ? "" : ", outside the window: not recorded"})` : "";
+    entries.push({ shotId: s.id, ...(cold > 0 || opts.bridges?.size ? { clip: i } : {}), inSec, outSec, cutIn, ...(cutInSec ? { cutInSec } : {}), reason: [why, post ? `camera: ${post} (editor)` : "", hit].filter(Boolean).join("; "), score: round(w.score, 3),
       ...(speed ? { speed } : {}), ...(s.silence ? { silence: true } : {}), ...(cutIn === "object_wipe" ? { wipe: shots[i - 1]!.wipe ?? "page" } : {}),
-      ...(camera ? { camera } : {}), ...(overlay ? { overlay: { text: overlay.text } } : {}) });
+      ...(camera ? { camera } : {}), ...(overlay ? { overlay: { text: overlay.text } } : {}), ...(contactIn ? { contactSec: round(contactIn.clipSec, 4) } : {}) });
     const bridge = isBridged(s.transitionOut) && shots[i + 1] ? opts.bridges?.get(s.id) : undefined;
     if (bridge) {
       // a world swap's bridge runs up to 4 s (the world transforms around the still anchor); a morph's up to 2 s
@@ -364,7 +438,30 @@ export function buildEdl(input: (ShotPlan & { measure: ClipMeasure })[], look: P
   if (extraSec) edl.filmSec = entryFrames(edl).total / FILM_FPS;
   const peaks = cameraPeaks(edl, shots);
   if (peaks.length) edl.peaks = peaks;
+  if (moments.length) {
+    // one hero hit: the plan's; else the contact on the film's hero shot (its sub-bass, its strongest effects)
+    const heroId = moments.some((c) => c.hero) ? undefined : shots[L.heroIndex]!.id;
+    const contacts = filmContacts(edl, moments.map((c) => (c.shotId === heroId ? { ...c, hero: true } : c)));
+    if (contacts.length) edl.contacts = contacts;
+  }
   return edl;
+}
+
+/**
+ * Action motion: each entry's contact (entry.contactSec, source seconds) in film time, with its strength / hit / hero
+ * from `info` (by shot id). Also re-times edl.contacts after anything moved the cuts (Part 5 beat snapping): call it
+ * with edl.contacts. A contact that no longer lies inside its entry's window is dropped. Pure.
+ */
+export function filmContacts(edl: Edl, info: readonly Pick<FilmContact, "shotId" | "strength" | "hit" | "hero">[]): FilmContact[] {
+  const starts = entryStarts(edl);
+  const out: FilmContact[] = [];
+  for (const [i, e] of edl.entries.entries()) {
+    if (e.kind || e.contactSec === undefined || e.contactSec < e.inSec - 1e-6 || e.contactSec >= e.outSec) continue;
+    const c = info.find((x) => x.shotId === e.shotId);
+    if (!c) continue;
+    out.push({ shotId: e.shotId, filmSec: round(starts[i]! / FILM_FPS + (e.contactSec - e.inSec) / (e.speed ?? 1), 4), strength: round(c.strength, 3), ...(c.hit ? { hit: c.hit } : {}), ...(c.hero ? { hero: true } : {}) });
+  }
+  return out;
 }
 
 /** Film frames of each entry (what the assembly cuts: on screen, after a speed change) and the overlap of each cross-transition. */
@@ -407,6 +504,7 @@ export function formatEdl(edl: Edl): string {
   const lines = edl.entries.map((e, i) =>
     `${i + 1}. ${e.shotId}${e.kind ? ` [${e.kind}]` : ""}  in ${e.inSec.toFixed(3)} s  out ${e.outSec.toFixed(3)} s  (${(e.outSec - e.inSec).toFixed(3)} s${e.speed ? ` at x${e.speed}` : ""})  ${e.cutIn}${e.cutInSec ? ` ${e.cutInSec.toFixed(2)} s` : ""}${e.silence ? "  silence" : ""}  | ${e.reason}`);
   if (edl.peaks?.length) lines.push(`camera peaks: ${edl.peaks.map((p) => `${p.shotId} ${p.move} @ ${p.filmSec.toFixed(2)} s`).join(", ")}`);
+  if (edl.contacts?.length) lines.push(`contacts: ${edl.contacts.map((c) => `${c.shotId}${c.hit ? ` ${c.hit}` : ""}${c.hero ? " (hero)" : ""} @ ${c.filmSec.toFixed(2)} s, strength ${c.strength.toFixed(2)}`).join(", ")}`);
   lines.push(`fade out ${edl.fadeOutSec.toFixed(2)} s · hero ${edl.look.heroShotId} · grade ${edl.look.grade} · grain ${edl.look.grain}${edl.look.match !== undefined ? ` · match ${edl.look.match}` : ""}${edl.plannedSec !== undefined ? ` · planned ${edl.plannedSec.toFixed(2)} s, film ${(edl.filmSec ?? 0).toFixed(3)} s` : ""}`);
   return lines.join("\n");
 }

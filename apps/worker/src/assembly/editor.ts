@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { isBridged } from "@frameloop/shared";
 import { FILM } from "./assemble";
-import { AUDIO_XFADE_SEC, buildEdl, entryFrames, FILM_FPS, OVERLAP_CUTS, SWITCH_CUT_FRAMES, SWITCH_CUTS, switchCutColour, type Edl, type EdlOptions, type ShotPlan, type WipeStyle } from "./edl";
+import { AUDIO_XFADE_SEC, buildEdl, entryFrames, filmContacts, FILM_FPS, OVERLAP_CUTS, SWITCH_CUT_FRAMES, SWITCH_CUTS, switchCutColour, type Edl, type EdlOptions, type ShotPlan, type WipeStyle } from "./edl";
 import { BRAND, brandFontFile, rasterizeWordmark } from "./endCard";
 import { overlayTop } from "@frameloop/shared";
 import { loadFont, rasterizeLine, type Font } from "./textRaster";
@@ -304,11 +304,18 @@ export async function editFilm(shots: EditShot[], opts: { size?: { width: number
   }
   let edl = buildEdl(
     shots.map((s, i) => ({ id: s.id, plannedSec: s.plannedSec, payoff: s.payoff, timePasses: s.timePasses, continues: s.continues, clipSec: measures[i]!.ssim.length / measures[i]!.fps, measure: measures[i]!,
-      ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}), ...(s.speed !== undefined ? { speed: s.speed } : {}), ...(s.silence ? { silence: true } : {}), ...(s.transitionOut ? { transitionOut: s.transitionOut } : {}), ...(s.wipe ? { wipe: s.wipe } : {}), ...(s.camera?.length ? { camera: s.camera } : {}) })),
+      ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}), ...(s.speed !== undefined ? { speed: s.speed } : {}), ...(s.silence ? { silence: true } : {}), ...(s.transitionOut ? { transitionOut: s.transitionOut } : {}), ...(s.wipe ? { wipe: s.wipe } : {}), ...(s.camera?.length ? { camera: s.camera } : {}),
+      ...(s.contact ? { contact: s.contact } : {}), ...(s.beat ? { beat: s.beat } : {}), ...(s.intensity ? { intensity: s.intensity } : {}) })),
     { grade: grade ? "a7-v2" : "none", match: doMatch ? MATCH_STRENGTH_MAX : 0 },
     { ...opts.structure, ...(bridges.size ? { bridges } : {}) },
   );
   if (opts.beforeCut) edl = await opts.beforeCut(edl, new Map(shots.map((s, i) => [s.id, { plannedSec: s.plannedSec, clipSec: measures[i]!.ssim.length / measures[i]!.fps, ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}) }])));
+  // action motion: beat snapping may move the cuts; the contacts follow them (one dropped if its window no longer holds it)
+  if (edl.contacts?.length) {
+    const { contacts: _old, ...rest } = edl;
+    const contacts = filmContacts(edl, edl.contacts);
+    edl = contacts.length ? { ...rest, contacts } : rest;
+  }
   // WORKFLOWS_PLAN §4h-4: with real footage in the film, every generated shot is graded toward the REAL clip (colour,
   // contrast), so the switch from reality is seamless; otherwise toward the hero shot
   const realIndex = shots.findIndex((s) => s.real);

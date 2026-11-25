@@ -7,7 +7,7 @@ import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
 import { completeJob, failJob } from "../generation/finalize";
-import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC } from "@frameloop/shared";
+import { EDITING_MESSAGE, FINISHING_MESSAGE, LAST_FRAME_DRIFT, videoSizeFor, type ShotList, type ShotSpecInput, brandSteps, TRANSITION_BRIDGE_MAX_SEC, intensityOf } from "@frameloop/shared";
 import { probeVideo } from "../media/frames";
 import { pauseForNetwork } from "../network";
 import { assembleFilm } from "./assemble";
@@ -243,7 +243,7 @@ export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }
 export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<{ shots: EditShot[]; structure: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec"> } | { skipped: string }> {
   const { prisma, storage } = deps;
   const session = await prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand" | "style"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
+  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand" | "style"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; action?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
   const out: EditShot[] = [];
   for (const [i, v] of ordered.entries()) {
     const kf = (await prisma.edge.findFirst({ where: { toNodeId: v.id, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
@@ -260,7 +260,7 @@ export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectI
       timePasses: shot?.timePasses === true,
       continues: shot?.continues === true, // the shot before it is cut on action (§2)
       // Part 2 rhythm + Part 3 transitions, from the plan's spec
-      ...editFields(shot?.spec),
+      ...editFields(shot?.spec, shot?.action),
       clip: clips[i]!,
       keyframe: await storage.get(kf.outputKey),
       clipFlaggedDrift: typeof last === "number" && last < LAST_FRAME_DRIFT,
@@ -272,12 +272,20 @@ export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectI
   return { shots: out.map((s, i) => ({ ...s, payoff: i === hero })), structure: structureOf(plan, out.map((s) => s.id)) };
 }
 
-/** Part 2 / Part 3: what the editor takes from a shot's spec (rhythm, speed, silence, transition). Pure. */
-export function editFields(spec: ShotSpecInput | undefined): Pick<EditShot, "cutSec" | "speed" | "silence" | "transitionOut" | "wipe" | "camera"> {
-  if (!spec) return {};
+/**
+ * Part 2 / Part 3: what the editor takes from a shot's spec (rhythm, speed, silence, transition). Action motion: the
+ * planned contact and beat, and the intensity (the spec's, else from the shot's action words as resolveSpec does, so
+ * older plans re-cut with their fast shots treated as action). Pure.
+ */
+export function editFields(spec: ShotSpecInput | undefined, action?: string): Pick<EditShot, "cutSec" | "speed" | "silence" | "transitionOut" | "wipe" | "camera" | "contact" | "beat" | "intensity"> {
+  const intensity = spec?.intensity ?? (action ? intensityOf(action) : undefined);
+  if (!spec) return intensity ? { intensity } : {};
   // Part 8: the shot's camera moves; the editor makes the POST ones (crash zoom, dolly zoom, handheld, whip pan, hyperlapse)
   const camera = [spec.move, spec.move2].filter((m): m is NonNullable<typeof m> => !!m && m !== "static");
   return {
+    ...(intensity ? { intensity } : {}),
+    ...(spec.contact ? { contact: spec.contact } : {}),
+    ...(spec.beat ? { beat: spec.beat } : {}),
     ...(camera.length ? { camera } : {}),
     ...(spec.cutSec !== undefined ? { cutSec: spec.cutSec } : {}),
     ...(spec.speed !== undefined && spec.speed !== 1 ? { speed: spec.speed } : {}),
