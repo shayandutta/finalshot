@@ -5,14 +5,18 @@
  *  2. logo: the brand's logo in the top-left safe zone for the whole film;
  *  3. aspects: 9:16 / 1:1 / 16:9 versions from the same film (crop around the subject, never stretched);
  *  4. provenance: a C2PA manifest "created by AI" (c2patool, Apache-2.0 OR MIT) when the tool is installed.
+ * Gap #14: with the user's brand kit the packshot line uses the kit's font and a contrast-checked kit colour, the kit's
+ * logo stands in when the plan has none, and an ad without a product photo ends on a brand card (kit background, logo,
+ * tagline) instead of the farsight end card. Without a kit nothing changes.
  * Each step is optional and never fails the film: a failure is reported and the film goes on without it.
  */
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { overlayTop, SAFE_ZONES } from "@frameloop/shared";
+import { brandCardColours, BrandKitBody, hexRgb, overlayTop, readableText, SAFE_ZONES, type BrandFontId, type BrandKit } from "@frameloop/shared";
 import { brandFontFile } from "./endCard";
 import { brandFonts } from "./editor";
 import { probeFps } from "./format";
@@ -70,7 +74,7 @@ export function edgeColour(rgb: Buffer, n: number): string {
  * The packshot card (video, PACKSHOT_SEC): the product photo fitted in the upper part of the safe zone, the CTA line
  * below it, a fade in. Silent audio when the film has sound, so the two can be joined.
  */
-export async function packshotCard(photo: Buffer, opts: { width: number; height: number; cta?: string; audio: boolean; fps?: number }): Promise<Buffer> {
+export async function packshotCard(photo: Buffer, opts: { width: number; height: number; cta?: string; audio: boolean; fps?: number; kit?: Pick<BrandKit, "colours" | "font"> }): Promise<Buffer> {
   const { width: W, height: H } = opts;
   const FPS = opts.fps ?? DEFAULT_FPS; // gap #13: the film's own rate (25 / 30 films are conformed before brand finishing)
   const zone = SAFE_ZONES[H > W ? "9:16" : W === H ? "1:1" : "16:9"]!;
@@ -84,10 +88,12 @@ export async function packshotCard(photo: Buffer, opts: { width: number; height:
     const inputs = ["-f", "lavfi", "-i", `color=c=0x${bg}:s=${W}x${H}:r=${FPS}:d=${PACKSHOT_SEC}`, "-loop", "1", "-t", String(PACKSHOT_SEC), "-i", p];
     const filters = [`[1:v]scale=w=${boxW}:h=${boxH}:force_original_aspect_ratio=decrease,format=rgba[prod]`, `[0:v][prod]overlay=x=(W-w)/2:y=${top}+(${boxH}-h)/2[v0]`];
     let last = "v0";
-    const font = brandFontFile();
+    const font = opts.kit ? brandFontFor(opts.kit.font) : brandFontFile();
     if (opts.cta && font) {
       const px = Math.round(Math.min(H / 14, W / 11));
-      const line = rasterizeLine(opts.cta, brandFonts(font), px, Math.round(W * 0.86), textOn(bg));
+      // gap #14: the kit's text colour when it reads on the photo's backdrop (contrast-checked), else ink / bone
+      const rgb = opts.kit ? hexRgb(packshotText(bg, opts.kit)) : textOn(bg);
+      const line = rasterizeLine(opts.cta, brandFonts(font), px, Math.round(W * 0.86), rgb);
       if (line) {
         const f = join(dir, "cta.rgba");
         await writeFile(f, line.rgba);
@@ -105,15 +111,20 @@ export async function packshotCard(photo: Buffer, opts: { width: number; height:
   });
 }
 
+/** The packshot line's colour on the photo's backdrop: the kit's text / primary / secondary that reads, else ink or bone. */
+export function packshotText(bg: string, kit: Pick<BrandKit, "colours">): string {
+  return readableText(bg, [kit.colours.text, kit.colours.primary, kit.colours.secondary]).hex;
+}
+
 /** The film + the packshot card, one file (same size, fps and audio layout). */
-export async function appendPackshot(film: Buffer, photo: Buffer, cta?: string): Promise<Buffer> {
+export async function appendPackshot(film: Buffer, photo: Buffer, cta?: string, kit?: Pick<BrandKit, "colours" | "font">): Promise<Buffer> {
   return inTemp(async (dir) => {
     const f = join(dir, "film.mp4");
     await writeFile(f, film);
     const m = await probe(f);
     const card = join(dir, "card.mp4");
     const fps = await probeFps(f);
-    await writeFile(card, await packshotCard(photo, { width: m.width, height: m.height, cta, audio: m.audio, fps }));
+    await writeFile(card, await packshotCard(photo, { width: m.width, height: m.height, cta, audio: m.audio, fps, ...(kit ? { kit } : {}) }));
     const out = join(dir, "out.mp4");
     const concat = m.audio ? "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]" : "[0:v][1:v]concat=n=2:v=1:a=0[v]";
     await run("ffmpeg", ["-v", "error", "-y", "-i", f, "-i", card, "-filter_complex", concat, "-map", "[v]", ...(m.audio ? ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", String(fps), "-movflags", "+faststart", out]);
@@ -202,4 +213,110 @@ export async function c2paSign(film: Buffer, title: string, env: Record<string, 
     await run("c2patool", [f, "-m", m, "-o", out, "-f"]);
     return { film: await readFile(out), signer: prod ? "production" : "test" };
   });
+}
+
+// ---- gap #14: brand kit cards (end card, title card) ----
+
+export const BRAND_CARD_SEC = 2.5;
+
+/** The font file for a kit font (bundled OFL Instrument Serif; END_CARD_FONT overrides the regular cut). */
+export function brandFontFor(font: BrandFontId, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const regular = brandFontFile(env);
+  if (font !== "instrument-serif-italic" || !regular) return regular;
+  const italic = regular.replace("-400-normal.", "-400-italic.");
+  return italic !== regular && existsSync(italic) ? italic : regular;
+}
+
+/**
+ * A brand card (video): the kit's background, the logo (fitted in the upper half) and/or one line in the kit's font in a
+ * contrast-checked colour, a short fade in. Same size / fps / audio layout as the film it joins. Used as the end card
+ * (tagline + logo) and as a title card (the title).
+ */
+export async function brandCard(kit: Pick<BrandKit, "colours" | "font">, opts: { width: number; height: number; fps: number; audio: boolean; line?: string; logo?: Buffer; sec?: number }): Promise<Buffer> {
+  const { width: W, height: H } = opts;
+  const sec = opts.sec ?? BRAND_CARD_SEC;
+  const c = brandCardColours(kit);
+  const zone = SAFE_ZONES[H > W ? "9:16" : W === H ? "1:1" : "16:9"]!;
+  return inTemp(async (dir) => {
+    const inputs = ["-f", "lavfi", "-i", `color=c=0x${c.bg}:s=${W}x${H}:r=${opts.fps}:d=${sec}`];
+    const filters: string[] = [];
+    let last = "0:v";
+    let n = 1;
+    const hasLine = !!opts.line?.trim();
+    if (opts.logo) {
+      const l = join(dir, "logo.png");
+      await writeFile(l, opts.logo);
+      inputs.push("-loop", "1", "-t", String(sec), "-i", l);
+      const boxW = Math.round(W * (zone.right - zone.left) * 0.4);
+      const boxH = Math.round(H * (zone.bottom - zone.top) * (hasLine ? 0.4 : 0.55));
+      const y = hasLine ? `H*${zone.top.toFixed(4)}+(H*${((zone.bottom - zone.top) * 0.6).toFixed(4)}-h)/2` : "(H-h)/2";
+      filters.push(`[${n}:v]scale=w=${boxW}:h=${boxH}:force_original_aspect_ratio=decrease,format=rgba[lg]`, `[${last}][lg]overlay=x=(W-w)/2:y=${y}[c${n}]`);
+      last = `c${n}`; n++;
+    }
+    const font = brandFontFor(kit.font);
+    if (hasLine && font) {
+      const px = Math.round(Math.min(H / (opts.logo ? 13 : 9), W / 11));
+      const line = rasterizeLine(opts.line!, brandFonts(font), px, Math.round(W * 0.86), hexRgb(c.text));
+      if (line) {
+        const f = join(dir, "line.rgba");
+        await writeFile(f, line.rgba);
+        inputs.push("-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${line.width}x${line.height}`, "-i", f);
+        const y = opts.logo ? `H*${overlayTop(W, H, line.height).toFixed(4)}` : "(H-h)/2";
+        filters.push(`[${n}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/${opts.fps}/TB[ln]`, `[${last}][ln]overlay=x=(W-w)/2:y=${y}:shortest=1[c${n}]`);
+        last = `c${n}`; n++;
+      }
+    }
+    filters.push(`[${last}]fade=t=in:st=0:d=0.3,format=yuv420p,trim=duration=${sec},setpts=PTS-STARTPTS[v]`);
+    const audio = opts.audio ? ["-f", "lavfi", "-t", String(sec), "-i", "anullsrc=r=48000:cl=stereo"] : [];
+    const out = join(dir, "card.mp4");
+    await run("ffmpeg", ["-v", "error", "-y", ...inputs, ...audio, "-filter_complex", filters.join(";"), "-map", "[v]", ...(opts.audio ? ["-map", `${n}:a`, "-c:a", "aac", "-b:a", "192k"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", String(opts.fps), "-t", String(sec), out]);
+    return readFile(out);
+  });
+}
+
+/** The film with a brand card joined at its end (end card) or start (title card); same size, fps and audio layout. */
+export async function joinBrandCard(film: Buffer, kit: Pick<BrandKit, "colours" | "font">, at: "start" | "end", card: { line?: string; logo?: Buffer; sec?: number }): Promise<Buffer> {
+  return inTemp(async (dir) => {
+    const f = join(dir, "film.mp4");
+    await writeFile(f, film);
+    const m = await probe(f);
+    const fps = await probeFps(f);
+    const c = join(dir, "card.mp4");
+    await writeFile(c, await brandCard(kit, { width: m.width, height: m.height, fps, audio: m.audio, ...card }));
+    const [a, b] = at === "end" ? [f, c] : [c, f];
+    const out = join(dir, "out.mp4");
+    const concat = m.audio ? "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]" : "[0:v][1:v]concat=n=2:v=1:a=0[v]";
+    await run("ffmpeg", ["-v", "error", "-y", "-i", a, "-i", b, "-filter_complex", concat, "-map", "[v]", ...(m.audio ? ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", String(fps), "-movflags", "+faststart", out]);
+    return readFile(out);
+  });
+}
+
+/** The kit's end card line: the plan's end-card line, else the kit's tagline (empty -> logo only). */
+export const kitEndLine = (kit: Pick<BrandKit, "tagline">, planLine?: string) => (planLine?.trim() || kit.tagline.trim() || undefined);
+
+/**
+ * The user's brand kit for a project, with its logo's storage key. Never throws: no kit, a bad row or a missing table
+ * (the BrandKit migration not applied yet) -> null, and brand finishing goes on as before.
+ */
+export interface KitPrisma {
+  project: { findUnique(a: { where: { id: string }; select: { userId: true } }): Promise<{ userId: string } | null> };
+  brandKit: { findUnique(a: { where: { userId: string } }): Promise<{ name: string; colours: unknown; font: string; logoItemId: string | null; tagline: string } | null> };
+  libraryItem: { findFirst(a: { where: { id: string; userId: string; kind: string } }): Promise<{ assetId: string } | null> };
+  userAsset: { findFirst(a: { where: { id: string; userId: string } }): Promise<{ storageKey: string } | null> };
+}
+export async function brandKitFor(prisma: KitPrisma, projectId: string): Promise<{ kit: BrandKit; logoKey?: string } | null> {
+  try {
+    const p = await prisma.project.findUnique({ where: { id: projectId }, select: { userId: true } });
+    if (!p) return null;
+    const row = await prisma.brandKit.findUnique({ where: { userId: p.userId } });
+    if (!row) return null;
+    const parsed = BrandKitBody.safeParse({ name: row.name, colours: row.colours, font: row.font, logoItemId: row.logoItemId, tagline: row.tagline });
+    if (!parsed.success) return null;
+    const kit = parsed.data;
+    const item = kit.logoItemId ? await prisma.libraryItem.findFirst({ where: { id: kit.logoItemId, userId: p.userId, kind: "logo" } }) : null;
+    const asset = item ? await prisma.userAsset.findFirst({ where: { id: item.assetId, userId: p.userId } }) : null;
+    return { kit, ...(asset ? { logoKey: asset.storageKey } : {}) };
+  } catch {
+    return null;
+  }
 }

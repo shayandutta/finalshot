@@ -1,4 +1,4 @@
-import type { FilmInputs, StyleBibleId, WorkflowId } from "@frameloop/shared";
+import type { BrandKit, FilmInputs, StyleBibleId, WorkflowId } from "@frameloop/shared";
 import type { ChatMessage, ClipTake, OutputLimits, VideoChoice, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
 import type { ApiNode, ApiProject, ProjectSummary } from "./types";
 
@@ -108,6 +108,9 @@ export const api = {
   // WORKFLOWS_PLAN Phase 6c: an actor's extra reference photos (angle + expression)
   addActorPhoto: (id: string, b: { assetId: string; angle: string; expression: string; consent?: boolean }) => request<LibraryItemView>("POST", `/library/${id}/photos`, b),
   removeActorPhoto: (id: string, assetId: string) => request<LibraryItemView>("DELETE", `/library/${id}/photos/${assetId}`),
+  // gap #14: the user's brand kit (one per user); card = the colours the brand cards will use (contrast-checked)
+  brandKit: () => request<BrandKitView>("GET", "/library/brand-kit"),
+  saveBrandKit: (kit: BrandKitInput) => request<BrandKitView>("PUT", "/library/brand-kit", kit),
   removeLibraryItem: async (id: string) => { await fetch(`${API_URL}/library/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${API_TOKEN}` } }); },
   creditEntries: () => request<{ available: number; entries: { id: string; type: string; amount: number; createdAt: string; jobId: string | null }[] }>("GET", "/credits"),
   credits: () => request<{ available: number }>("GET", "/credits"),
@@ -125,3 +128,7 @@ export interface RefVideoAnalysisView {
 
 export type LibraryKindView = "actor" | "product" | "location" | "style" | "logo";
 export interface LibraryItemView { photos?: { assetId: string; angle: string; expression: string; url: string | null }[]; id: string; kind: LibraryKindView; handle: string; name: string; description: string; labelText: string | null; assetId: string; imageUrl: string | null; consent: boolean; hasFace: boolean | null }
+
+/** Gap #14: the brand kit as the API returns it (kit null = none saved yet). */
+export type BrandKitInput = Omit<BrandKit, "font" | "tagline"> & Partial<Pick<BrandKit, "font" | "tagline">>;
+export interface BrandKitView { kit: BrandKit | null; card?: { bg: string; text: string; ratio: number; fromKit: boolean }; logoUrl?: string | null }
