@@ -287,7 +287,15 @@ export const GRAPHICS_SOUND = { bedDb: -4, tailSec: 1.5, tailDb: -8 } as const;
  * audio, each segment carries the music bed (opts.bed) or the film's own tail sound (GRAPHICS_SOUND), not silence.
  */
 export async function insertGraphics(film: Buffer, inserts: GraphicsInsert[], opts: { bed?: Buffer } = {}): Promise<Buffer> {
-  if (!inserts.length) return film;
+  return (await insertGraphicsTimed(film, inserts, opts)).film;
+}
+
+/**
+ * insertGraphics plus where each segment landed in the output (seconds, input order; a cross transition's overlap
+ * counts as the segment's): the brand logo overlay leaves these ranges clean.
+ */
+export async function insertGraphicsTimed(film: Buffer, inserts: GraphicsInsert[], opts: { bed?: Buffer } = {}): Promise<{ film: Buffer; ranges: [number, number][] }> {
+  if (!inserts.length) return { film, ranges: [] };
   return inTemp(async (dir) => {
     const f = join(dir, "film.mp4");
     await writeFile(f, film);
@@ -318,7 +326,7 @@ export async function insertGraphics(film: Buffer, inserts: GraphicsInsert[], op
       return `[fa${fparts + t}]atrim=start=${(at(g) - w).toFixed(4)}:end=${at(g).toFixed(4)},asetpts=PTS-STARTPTS,${fmt},volume=${S.tailDb}dB,aloop=loop=-1:size=${Math.max(1, Math.round(w * 48000))},atrim=end=${g.sec.toFixed(4)},asetpts=PTS-STARTPTS[${out}]`;
     };
     let k = 0;
-    const labels: { v: string; a: string; sec: number; transition?: MotionTransition }[] = [];
+    const labels: { v: string; a: string; sec: number; transition?: MotionTransition; graphic?: number }[] = [];
     pieces.forEach((p, i) => {
       if ("film" in p) {
         const [s, e] = p.film;
@@ -330,11 +338,14 @@ export async function insertGraphics(film: Buffer, inserts: GraphicsInsert[], op
         const g = inserts[p.graphic]!;
         filters.push(`[${p.graphic + 1}:v]setpts=PTS-STARTPTS,${norm}[pv${i}]`);
         if (m.audio) filters.push(segAudio(p.graphic, `pa${i}`));
-        labels.push({ v: `pv${i}`, a: `pa${i}`, sec: g.sec, transition: g.transition });
+        labels.push({ v: `pv${i}`, a: `pa${i}`, sec: g.sec, transition: g.transition, graphic: p.graphic });
       }
     });
     // chain the pieces: a cross transition (xfade / acrossfade) or a cut (concat) at each join
     let v = labels[0]!.v, a = labels[0]!.a, length = labels[0]!.sec;
+    const ranges: [number, number][] = inserts.map(() => [0, 0]);
+    const r3 = (x: number) => Math.round(x * 1000) / 1000;
+    if (labels[0]!.graphic !== undefined) ranges[labels[0]!.graphic] = [0, r3(labels[0]!.sec)];
     for (let i = 1; i < labels.length; i++) {
       const cur = labels[i]!, prev = labels[i - 1]!;
       // a graphic's transition is used into it and out of it
@@ -347,10 +358,11 @@ export async function insertGraphics(film: Buffer, inserts: GraphicsInsert[], op
         filters.push(`[${v}][${cur.v}]concat=n=2:v=1:a=0[jv${i}]`);
         if (m.audio) filters.push(`[${a}][${cur.a}]concat=n=2:v=0:a=1[ja${i}]`);
       }
+      if (cur.graphic !== undefined) ranges[cur.graphic] = [r3(length - d), r3(length - d + cur.sec)];
       v = `jv${i}`; a = `ja${i}`; length += cur.sec - d;
     }
     const out = join(dir, "out.mp4");
     await run("ffmpeg", ["-v", "error", "-y", ...inputs, "-filter_complex", filters.join(";"), "-map", `[${v}]`, ...(m.audio ? ["-map", `[${a}]`, "-c:a", "aac", "-b:a", "192k"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", String(m.fps), "-movflags", "+faststart", out], { maxBuffer: 1 << 24 });
-    return readFile(out);
+    return { film: await readFile(out), ranges };
   });
 }

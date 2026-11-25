@@ -133,7 +133,26 @@ export async function appendPackshot(film: Buffer, photo: Buffer, cta?: string, 
 }
 
 /** The brand logo, top-left inside the safe zone, about a sixth of the frame's short side wide, slightly see-through. */
-export async function overlayLogo(film: Buffer, logo: Buffer): Promise<Buffer> {
+/**
+ * The time ranges (s, final film before the packshot) the logo must leave clean: the opening title card, then each
+ * motion-graphics segment shifted by it (records job.request.titleCard / job.request.graphics). Pure, tested.
+ */
+export function logoSkipRanges(request: unknown): [number, number][] {
+  const r = (request && typeof request === "object" ? request : {}) as { titleCard?: { sec?: unknown; problem?: unknown }; graphics?: { inserted?: { outSec?: unknown }[] } };
+  const title = r.titleCard && !r.titleCard.problem && typeof r.titleCard.sec === "number" ? r.titleCard.sec : 0;
+  const out: [number, number][] = title > 0 ? [[0, title]] : [];
+  for (const g of r.graphics?.inserted ?? []) {
+    const s = g.outSec;
+    if (Array.isArray(s) && s.length === 2 && typeof s[0] === "number" && typeof s[1] === "number" && s[1] > s[0]) out.push([s[0] + title, s[1] + title]);
+  }
+  return out;
+}
+
+/**
+ * The brand logo in the safe-zone corner, except over `skip` ranges (title card, graphics) and the last `tailSec`
+ * (the packshot card): those carry the brand themselves.
+ */
+export async function overlayLogo(film: Buffer, logo: Buffer, opts: { skip?: [number, number][]; tailSec?: number } = {}): Promise<Buffer> {
   return inTemp(async (dir) => {
     const f = join(dir, "film.mp4");
     const l = join(dir, "logo.png");
@@ -143,7 +162,9 @@ export async function overlayLogo(film: Buffer, logo: Buffer): Promise<Buffer> {
     const zone = SAFE_ZONES[m.height > m.width ? "9:16" : m.width === m.height ? "1:1" : "16:9"]!;
     const w = Math.round(Math.min(m.width, m.height) / 6 / 2) * 2;
     const out = join(dir, "out.mp4");
-    await run("ffmpeg", ["-v", "error", "-y", "-i", f, "-loop", "1", "-i", l, "-filter_complex", `[1:v]scale=${w}:-2,format=rgba,colorchannelmixer=aa=0.9[lg];[0:v][lg]overlay=x=${Math.round(m.width * zone.left)}:y=${Math.round(m.height * zone.top)}:shortest=1,format=yuv420p[v]`, "-map", "[v]", ...(m.audio ? ["-map", "0:a", "-c:a", "copy"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-movflags", "+faststart", out]);
+    const skip = [...(opts.skip ?? []), ...(opts.tailSec ? [[Math.max(0, m.duration - opts.tailSec), m.duration + 1] as [number, number]] : [])];
+    const enable = skip.length ? `:enable='not(${skip.map(([s, e]) => `between(t,${s.toFixed(3)},${e.toFixed(3)})`).join("+")})'` : "";
+    await run("ffmpeg", ["-v", "error", "-y", "-i", f, "-loop", "1", "-i", l, "-filter_complex", `[1:v]scale=${w}:-2,format=rgba,colorchannelmixer=aa=0.9[lg];[0:v][lg]overlay=x=${Math.round(m.width * zone.left)}:y=${Math.round(m.height * zone.top)}:shortest=1${enable},format=yuv420p[v]`, "-map", "[v]", ...(m.audio ? ["-map", "0:a", "-c:a", "copy"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-movflags", "+faststart", out]);
     return readFile(out);
   });
 }

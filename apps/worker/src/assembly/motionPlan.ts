@@ -14,12 +14,13 @@ import { planGraphicsOf, type BrandKit, type PlanGraphic } from "@frameloop/shar
 import type { Deps } from "../deps";
 import { brandKitFor, type KitPrisma } from "./brand";
 import type { Edl } from "./edl";
-import { insertGraphics, probeMotionFilm, renderScene, type GraphicsInsert, type MotionRecord } from "./motion";
+import { insertGraphicsTimed, probeMotionFilm, renderScene, type GraphicsInsert, type MotionRecord } from "./motion";
 import { entrySpans } from "./sound";
 
 const run = promisify(execFile);
 
-export interface GraphicsRecord { inserted: (MotionRecord & { atSec: number; transition: PlanGraphic["transition"] })[]; problems: string[]; kit?: string; sound?: string }
+/** outSec: where the segment sits in the film after insertion (before the title card / packshot are joined). */
+export interface GraphicsRecord { inserted: (MotionRecord & { atSec: number; transition: PlanGraphic["transition"]; outSec?: [number, number] })[]; problems: string[]; kit?: string; sound?: string }
 
 /** Film times of the plan's graphics (pure, tested). afterShotId needs the editor's EDL; atEnd goes before an end card. */
 export function graphicsInserts(graphics: PlanGraphic[], edl: Pick<Edl, "entries"> | undefined, filmSec: number): { at: { atSec: number; graphic: PlanGraphic }[]; problems: string[] } {
@@ -68,7 +69,10 @@ export async function applyPlanGraphics(film: Buffer, plan: unknown, ctx: { edl?
       record.inserted.push({ ...r.record, atSec: Math.round(atSec * 1000) / 1000, transition: graphic.transition });
     }
     if (inserts.length && m.audio) record.sound = ctx.bed ? "music bed carried on" : "film's own sound before the insert, looped";
-    return { film: inserts.length ? await insertGraphics(film, inserts, ctx.bed ? { bed: ctx.bed } : {}) : film, record };
+    if (!inserts.length) return { film, record };
+    const done = await insertGraphicsTimed(film, inserts, ctx.bed ? { bed: ctx.bed } : {});
+    done.ranges.forEach((r, i) => { record.inserted[i]!.outSec = r; });
+    return { film: done.film, record };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

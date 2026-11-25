@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appendPackshot, edgeColour, textOn, c2paAvailable, c2paManifest, c2paSign, cropFor, overlayLogo, PACKSHOT_SEC, reframe, variantAspects } from "./brand";
+import { SAFE_ZONES } from "@frameloop/shared";
+import { appendPackshot, edgeColour, textOn, c2paAvailable, c2paManifest, c2paSign, cropFor, logoSkipRanges, overlayLogo, PACKSHOT_SEC, reframe, variantAspects } from "./brand";
 
 const dir = mkdtempSync(join(tmpdir(), "brand-test-"));
 const probe = (b: Buffer) => {
@@ -63,6 +64,31 @@ describe("ffmpeg chain (real files, synthetic video)", () => {
     const v = probe(sq).streams.find((s) => s.codec_type === "video")!;
     expect([v.width, v.height]).toEqual([540, 540]);
   }, 60_000);
+  it("logo stays off the cards: absent over the title card / graphics / packshot ranges, present on live action", async () => {
+    const f = join(dir, "blue4.mp4");
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x0000ff:s=960x540:r=24:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", f]);
+    // title card 0-0.8 s, a graphic at 1.5-2.2 s (title-shifted), packshot = the last 0.8 s
+    const skip = logoSkipRanges({ titleCard: { sec: 0.8 }, graphics: { inserted: [{ outSec: [0.7, 1.4] }] } });
+    expect(skip).toEqual([[0, 0.8], [1.5, 2.2]]);
+    const out = join(dir, "logo-skip.mp4");
+    writeFileSync(out, await overlayLogo(readFileSync(f), png(200, 80, "red"), { skip, tailSec: 0.8 }));
+    const zone = SAFE_ZONES["16:9"]!;
+    const at = (t: number) => {
+      const raw = execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", out, "-frames:v", "1", "-vf", `crop=8:8:${Math.round(960 * zone.left) + 20}:${Math.round(540 * zone.top) + 10},scale=1:1:flags=area,format=rgb24`, "-f", "rawvideo", "-"]);
+      return [raw[0]!, raw[1]!, raw[2]!];
+    };
+    const isRed = (c: number[]) => c[0]! > 180 && c[2]! < 80;
+    const isBlue = (c: number[]) => c[2]! > 180 && c[0]! < 80;
+    expect(isBlue(at(0.4))).toBe(true); // title card
+    expect(isRed(at(1.1))).toBe(true); // live action
+    expect(isBlue(at(1.85))).toBe(true); // graphic
+    expect(isRed(at(2.8))).toBe(true); // live action
+    expect(isBlue(at(3.6))).toBe(true); // packshot tail
+  }, 60_000);
+  it("logoSkipRanges: nothing recorded -> none; a failed title card shifts nothing", () => {
+    expect(logoSkipRanges(null)).toEqual([]);
+    expect(logoSkipRanges({ titleCard: { text: "x", problem: "boom" }, graphics: { inserted: [{ outSec: [1, 2] }, { kind: "headline" }] } })).toEqual([[1, 2]]);
+  });
   it("C2PA: signs with the test certificate when no production cert is set", async () => {
     if (!(await c2paAvailable())) return;
     const r = await c2paSign(synth(320, 240, 1, false), "test ad", {});

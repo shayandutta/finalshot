@@ -14,7 +14,7 @@ import { assembleFilm } from "./assemble";
 import { formatEdl, type Edl, type EdlOptions } from "./edl";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import type { PhotosensitivityRecord } from "./impactFx";
-import { appendPackshot, brandKitFor, c2paSign, joinBrandCard, joinTitleCard, kitEndLine, overlayLogo, reframe, variantAspects, type KitPrisma, type TitleCardRecord } from "./brand";
+import { appendPackshot, brandKitFor, c2paSign, joinBrandCard, joinTitleCard, kitEndLine, logoSkipRanges, overlayLogo, PACKSHOT_SEC, reframe, variantAspects, type KitPrisma, type TitleCardRecord } from "./brand";
 import { conformFps } from "./format";
 import { planGraphicsStep } from "./motionPlan";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
@@ -261,7 +261,8 @@ async function brandFinishing(deps: Deps, job: { id: string; projectId: string; 
     try { film = await fn(); return true; } catch (err) { rec.problems.push(`${name}: ${(err as Error).message.slice(0, 200)}`); return false; }
   };
   if (steps.packshot && plan.brand?.productKey) rec.packshot = await step("packshot", async () => appendPackshot(film, await deps.storage.get(plan.brand!.productKey!), plan.brand!.cta ?? (brand?.kit.tagline || undefined), brand?.kit));
-  if (steps.logo && logoKey) rec.logo = await step("logo", async () => overlayLogo(film, await deps.storage.get(logoKey)));
+  // the logo stays off the title card, the motion-graphics segments and the packshot card (they carry the brand)
+  if (steps.logo && logoKey) rec.logo = await step("logo", async () => overlayLogo(film, await deps.storage.get(logoKey), { skip: logoSkipRanges(job.request), ...(rec.packshot ? { tailSec: PACKSHOT_SEC } : {}) }));
   // gap #14: an ad without a product photo ends on the kit's brand card (the editor left out the farsight end card)
   if (kitEndCardOn(plan, !!brand) && brand) rec.endCard = await step("brand end card", async () => joinBrandCard(film, brand.kit, "end", { line: kitEndLine(brand.kit, plan.endCard?.text), ...(logoKey ? { logo: await deps.storage.get(logoKey) } : {}) }));
   // provenance last on the main film; each aspect version is signed too

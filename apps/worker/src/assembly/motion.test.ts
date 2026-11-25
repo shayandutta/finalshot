@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { cardLayout, headlineLayout, motionPalette, splitLayout, stingLayout, hexRgb, type MotionSceneInput } from "@frameloop/shared";
-import { easeOut, insertGraphics, piecesFor, positionExprs, renderScene } from "./motion";
+import { easeOut, insertGraphics, insertGraphicsTimed, piecesFor, positionExprs, renderScene } from "./motion";
 import { blank, blit, glassPanel, roundedRectSdf } from "./motionRaster";
 
 /** Ads gap #9 on generated media only (lavfi colours / test patterns, no people). $0. */
@@ -152,6 +152,15 @@ describe("gap #9 motion graphics: joined into live action", () => {
     const m = info(await insertGraphics(film, [{ atSec: 1, clip: g.clip, sec: 1, transition: "cut" }]));
     expect(m.duration).toBeGreaterThan(2.9);
     expect(m.duration).toBeLessThan(3.1);
+  }, 90_000);
+
+  it("insertGraphicsTimed: where each segment lands in the output (cut and dissolve overlaps)", async () => {
+    const film = synth(320, 240, 4, false);
+    const g = await renderScene({ kind: "headline", lines: ["Hi"], sec: 1 }, { width: 320, height: 240, fps: 24, audio: false, kit });
+    const cut = await insertGraphicsTimed(film, [{ atSec: 1, clip: g.clip, sec: 1, transition: "cut" }, { atSec: 3, clip: g.clip, sec: 1, transition: "cut" }]);
+    expect(cut.ranges).toEqual([[1, 2], [4, 5]]);
+    const dis = await insertGraphicsTimed(film, [{ atSec: 2, clip: g.clip, sec: 1, transition: "dissolve" }]);
+    expect(dis.ranges).toEqual([[1.6, 2.6]]); // overlaps the shot before by 0.4 s
   }, 90_000);
 
   /** mean volume (dB) of the film's sound between t0 and t1 (volumedetect); -91 = digital silence */
