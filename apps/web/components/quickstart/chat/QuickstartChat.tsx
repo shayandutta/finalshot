@@ -74,7 +74,8 @@ function HeroCard({ film, slot, center, onPick }: { film: HeroFilm; slot: (typeo
     <button type="button" onClick={center ? undefined : onPick} aria-label={center ? film.title : `Show ${film.title}`} tabIndex={center ? -1 : 0}
       className={`absolute top-1/2 overflow-hidden rounded-[14px] border border-line bg-ink p-0 shadow-[0_24px_50px_-24px_rgba(20,18,16,0.45)] transition-[left,width,height,filter] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${center ? "cursor-default" : "cursor-pointer brightness-75 hover:brightness-100"}`}
       style={{ width: slot.w, height: slot.h, left: `calc(50% + ${slot.x}px - ${slot.w / 2}px)`, transform: "translateY(-50%)", zIndex: 10 - Math.abs(slot.offset) }}>
-      <video ref={video} src={film.url} poster={film.poster} muted loop playsInline preload="metadata" className="pointer-events-none h-full w-full object-cover" />
+      {/* no poster: show the frame 1.5 s in (films open on a fade from black, so the first frame is black) */}
+      <video ref={video} src={film.poster ? film.url : `${film.url}#t=1.5`} poster={film.poster} muted loop playsInline preload={film.poster ? "metadata" : "auto"} className="pointer-events-none h-full w-full object-cover" />
     </button>
   );
 }
