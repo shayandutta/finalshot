@@ -33,7 +33,7 @@ function Brackets() {
   );
 }
 
-export function ViewfinderPicker({ presets, value, onChange }: { presets: WorkflowPreset[]; value: WorkflowId; onChange: (id: WorkflowId) => void }) {
+export function ViewfinderPicker({ presets, value, onChange, className = "mb-5" }: { presets: WorkflowPreset[]; value: WorkflowId; onChange: (id: WorkflowId) => void; className?: string }) {
   const reduced = useReducedMotion();
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const move = (from: number, step: number) => {
@@ -42,7 +42,7 @@ export function ViewfinderPicker({ presets, value, onChange }: { presets: Workfl
     refs.current[next]?.focus();
   };
   return (
-    <div role="radiogroup" aria-label="What are you making?" className="mb-5 grid grid-cols-2 gap-3 px-[7px] sm:grid-cols-3 lg:grid-cols-5">
+    <div role="radiogroup" aria-label="What are you making?" className={`${className} grid grid-cols-2 gap-3 px-[7px] sm:grid-cols-3 lg:grid-cols-5`}>
       {presets.map((p, i) => {
         const on = p.id === value;
         return (

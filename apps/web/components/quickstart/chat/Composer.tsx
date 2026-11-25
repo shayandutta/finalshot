@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Portal } from "@/components/shell/Portal";
 import { ViewfinderPicker } from "./ViewfinderPicker";
-import { RoomSteps, roomInputs, type FilmInputs, type RoomState } from "./RoomSteps";
+import { RoomCarousel, roomInputs, type FilmInputs, type RoomState } from "./RoomSteps";
 
 /** Drag-and-drop and paste accept the same files as the Upload button: images, and one reference video. */
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -237,8 +237,10 @@ export const Composer = forwardRef<ComposerHandle, {
         </div>
       )}
       {/* the preset picker: ViewfinderPicker (stills + viewfinder brackets); FilmStrip is the film-strip alternative */}
-      {hero && onWorkflow && <ViewfinderPicker presets={listWorkflows()} value={workflow} onChange={onWorkflow} />}
-      {roomFlow && <RoomSteps library={library} state={room} onState={setRoom} text={text} />}
+      {hero && onWorkflow && (roomFlow
+        // Room to anywhere: its steps continue the picker row to the right (RoomCarousel), nothing underneath
+        ? <RoomCarousel library={library} state={room} onState={setRoom} text={text} picker={<ViewfinderPicker className="py-[7px]" presets={listWorkflows()} value={workflow} onChange={onWorkflow} />} />
+        : <ViewfinderPicker presets={listWorkflows()} value={workflow} onChange={onWorkflow} />)}
       {showSuggestion && onWorkflow && (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-[12px] border border-line bg-ink-2 px-3 py-2 text-[13px] text-bone/85">
           <Sparkles size={14} className="text-saffron" aria-hidden />

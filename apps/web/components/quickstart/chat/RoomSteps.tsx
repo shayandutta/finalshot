@@ -1,20 +1,20 @@
 "use client";
 /**
- * WORKFLOWS_PLAN §4i (Phase 6e): the "Room to anywhere" flow in at most three steps, each plain:
- *   1. Who's in it?    pick yourself from the Library (or add yourself), with photo coaching when the face may drift
- *   2. What do you have?  one drop zone (a video, voice recordings, or nothing) + the "What happens?" box below
- *   3. Check the plan   the usual plan card with the estimate, then Make it
- * The input mode (M1-M5) is worked out from what was dropped; one follow-up question at most, as buttons. No jargon.
+ * WORKFLOWS_PLAN §4i (Phase 6e): the "Room to anywhere" flow, in the picker's own row (nothing underneath it). Picking the
+ * preset slides the row left to step 1, "Who's in it?"; choosing yourself slides on to step 2, "What do you have?"; the
+ * composer's box is step 3, "What happens?". Every option is a square, rounded tile with an orange border, the height of
+ * the preset cards. A Back tile slides back. Motion answers the click (the row slides); reduced motion: it jumps.
+ * The input mode (M1-M5) is worked out from what was dropped; one follow-up question at most, as tiles. No jargon.
  */
-import { Check, Mic, Upload, Video, X } from "lucide-react";
+import { ArrowLeft, Check, Clapperboard, Mic, PenLine, Plus, Video, X } from "lucide-react";
 import Link from "next/link";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useRef, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { inputsFromDrops, needsFromShots, photoCoach, type CoachPhoto, type Dropped, type FilmInputs, type VideoUseChoice } from "@frameloop/shared";
 import { api, type LibraryItemView } from "@/lib/api";
 
-export interface RoomState { actorId?: string; drops: (Dropped & { name: string })[]; videoUse?: VideoUseChoice }
+export interface RoomState { actorId?: string; drops: (Dropped & { name: string })[]; videoUse?: VideoUseChoice; nothing?: boolean }
 
 /** The FilmInputs for the session, or the one question still open (the composer shows it instead of sending). */
 export function roomInputs(state: RoomState, library: LibraryItemView[], text: string): ReturnType<typeof inputsFromDrops> {
@@ -23,109 +23,99 @@ export function roomInputs(state: RoomState, library: LibraryItemView[], text: s
   return inputsFromDrops({ drops: state.drops, text, photos, ...(state.videoUse ? { videoUse: state.videoUse } : {}), transition: true });
 }
 
-export function RoomSteps({ library, state, onState, text }: { library: LibraryItemView[]; state: RoomState; onState: (s: RoomState) => void; text: string }) {
+/** A square option tile: rounded, orange border; filled softly when picked. */
+function Tile({ on, onClick, children, label, dashed, as = "button", href }: { on?: boolean; onClick?: () => void; children: ReactNode; label: string; dashed?: boolean; as?: "button" | "link"; href?: string }) {
+  const cls = `relative flex aspect-square h-full shrink-0 flex-col items-center justify-center gap-2 rounded-[14px] border-2 p-2 text-center text-[13px] font-medium leading-tight transition-colors ${dashed ? "border-dashed" : ""} ${on ? "border-[#FF8A1F] bg-[#FF8A1F]/12 text-bone" : "border-[#FF8A1F]/70 bg-white text-bone hover:bg-[#FF8A1F]/8"}`;
+  if (as === "link" && href) return <Link href={href} aria-label={label} className={cls}>{children}</Link>;
+  return <button type="button" aria-pressed={on} aria-label={label} onClick={onClick} className={cls}>{children}{on && <Check size={14} aria-hidden className="absolute right-2 top-2 text-[#C2410C]" />}</button>;
+}
+
+/** One page of the row: a step title on the left edge, then its tiles. */
+function Page({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="flex h-full w-full shrink-0 items-stretch gap-3 overflow-x-auto px-[7px] py-[7px] [scrollbar-width:none]">
+      {children}
+    </section>
+  );
+}
+
+export function RoomCarousel({ picker, library, state, onState, text }: { picker: ReactNode; library: LibraryItemView[]; state: RoomState; onState: (s: RoomState) => void; text: string }) {
+  const reduced = useReducedMotion();
+  // 0 = the presets, 1 = Who's in it?, 2 = What do you have? (picking Room to anywhere lands on step 1)
+  const [page, setPage] = useState(1);
   const actors = library.filter((i) => i.kind === "actor");
   const actor = actors.find((a) => a.id === state.actorId);
   const [busy, setBusy] = useState(false);
-  // the steps as slides (Phase 6e flow): which one shows, and which way the last move went (+1 forward, -1 back)
-  const [step, setStep] = useState(0);
-  const [dir, setDir] = useState(1);
-  const reduced = useReducedMotion();
-  const go = (n: number) => { setDir(n >= step ? 1 : -1); setStep(n); };
-  const slide = { enter: (d: number) => (reduced ? { opacity: 0 } : { x: d * 56, opacity: 0 }), center: { x: 0, opacity: 1 }, exit: (d: number) => (reduced ? { opacity: 0 } : { x: -d * 56, opacity: 0 }) };
   const file = useRef<HTMLInputElement>(null);
-  // the main photo counts as the front, neutral reference
   const coachPhotos: CoachPhoto[] = actor ? [{ angle: "front", expression: "neutral" }, ...(actor.photos ?? []).map((p) => ({ angle: p.angle as CoachPhoto["angle"], expression: p.expression as CoachPhoto["expression"] }))] : [];
-  const talks = state.drops.some((d) => d.kind === "audio" || d.kind === "video") || /\b(?:says?|talks?|tells?|speaks?|recording|vlog)\b/i.test(text);
+  const talks = state.drops.length > 0 || /\b(?:says?|talks?|tells?|speaks?|recording|vlog)\b/i.test(text);
   const coach = actor ? photoCoach(coachPhotos, needsFromShots([{ facing: "three_quarter", size: "close", talking: talks }, { facing: "left", size: "medium" }])) : null;
   const pending = roomInputs(state, library, text);
+  const accept = useRef("video/mp4,video/quicktime");
+  const pick = (kinds: string) => { accept.current = kinds; requestAnimationFrame(() => file.current?.click()); };
   const drop = async (files: FileList | null) => {
     setBusy(true);
     const added: RoomState["drops"] = [];
     try {
       for (const f of Array.from(files ?? [])) {
         const kind = f.type.startsWith("audio/") ? "audio" : f.type.startsWith("video/") ? "video" : null;
-        if (!kind) { toast.error("Drop a video (MP4 / MOV) or a voice recording (MP3 / WAV / M4A)"); continue; }
+        if (!kind) { toast.error("Choose a video (MP4 / MOV) or a voice recording (MP3 / WAV / M4A)"); continue; }
         const a = await api.uploadReference(f);
         added.push({ assetId: a.id, kind, name: f.name, ...(a.durationSec ? { durationSec: a.durationSec } : {}) });
       }
     } catch (e) { toast.error((e as Error).message); } finally {
-      if (added.length) onState({ ...state, drops: [...state.drops, ...added] });
+      if (added.length) onState({ ...state, nothing: false, drops: [...state.drops, ...added] });
       setBusy(false); if (file.current) file.current.value = "";
     }
   };
-  const steps = ["Who's in it?", "What do you have?"];
+  const back = (to: number) => <Tile label="Back" onClick={() => setPage(to)}><ArrowLeft size={18} aria-hidden /><span>Back</span></Tile>;
+  const titles = ["What are you making?", "Who's in it?", "What do you have?"];
   return (
-    <div className="mb-3">
-      <div role="tablist" aria-label="Steps" className="mb-2 flex flex-wrap items-center gap-1 px-1 text-[13px]">
-        {steps.map((s, i) => (
-          <button key={s} type="button" role="tab" aria-selected={step === i} onClick={() => go(i)}
-            className={`rounded-full px-2.5 py-1 ${step === i ? "bg-ink-2 font-medium text-bone" : "text-smoke hover:text-bone"}`}>{i + 1}. {s}</button>
-        ))}
-        <span className="px-2.5 py-1 text-smoke">3. What happens? <span className="text-smoke/80">(the box below)</span></span>
-      </div>
-      {/* the steps as slides: forward slides in from the right, back from the left (motion answering the click) */}
-      <div className="relative overflow-hidden px-1 pb-1">
-        <AnimatePresence initial={false} mode="popLayout" custom={dir}>
-          <motion.section key={step} role="tabpanel" aria-label={steps[step]} custom={dir} variants={slide} initial="enter" animate="center" exit="exit" transition={{ duration: reduced ? 0 : 0.32, ease: [0.2, 0.7, 0.2, 1] }}>
-            {step === 0 ? (
-              <>
-                <div className="flex flex-wrap gap-2">
-                  {actors.map((a) => (
-                    <button key={a.id} type="button" aria-pressed={a.id === state.actorId} onClick={() => onState({ ...state, actorId: a.id === state.actorId ? undefined : a.id })}
-                      className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-[13px] ${a.id === state.actorId ? "border-saffron/70 bg-ink-2 text-bone" : "border-line bg-ink text-bone/80 hover:bg-ink-2"}`}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      {a.imageUrl ? <img src={a.imageUrl} alt="" className="h-7 w-7 rounded-full object-cover" /> : <span className="h-7 w-7 rounded-full bg-ink-3" />}
-                      {a.name}{a.id === state.actorId && <Check size={13} aria-hidden />}
-                    </button>
-                  ))}
-                  <Link href="/assets" className="flex items-center rounded-full border border-dashed border-line px-3 text-[13px] text-smoke hover:text-bone">Add yourself</Link>
-                </div>
-                {coach && coach.level !== "ok" && (
-                  <div role="status" className={`mt-2 rounded-[12px] border px-3 py-2 text-[13px] ${coach.level === "block" ? "border-bad/60" : "border-line"} bg-ink-2`}>
-                    <p className="text-bone">{coach.message}</p>
-                    <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-smoke">{coach.checklist.map((c) => <span key={c.label} className={c.ok ? "text-bone/80" : ""}>{c.ok ? "✓" : "✗"} {c.label}</span>)}</p>
-                    <p className="mt-1 text-smoke">{coach.tips[0]}</p>
-                    <Link href="/assets" className="mt-1.5 inline-block rounded-full bg-bone px-3 py-1 text-[12px] font-medium text-kohl hover:opacity-90">Add photos</Link>
-                    {coach.level === "warn" && <span className="ml-2 text-[12px] text-smoke">or continue anyway</span>}
-                  </div>
-                )}
-        
-                <div className="mt-3 flex justify-end">
-                  <button type="button" onClick={() => go(1)} className="h-8 rounded-full px-4 text-[13px] font-medium bg-bone text-kohl hover:opacity-90">Next</button>
-                </div>
-              </>
-            ) : (
-              <>
-                <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void drop(e.dataTransfer.files); }}
-                  className="flex flex-wrap items-center gap-2 rounded-[12px] border border-dashed border-line bg-ink px-3 py-2.5">
-                  {state.drops.map((d) => (
-                    <span key={d.assetId} className="flex items-center gap-1.5 rounded-full bg-ink-2 py-1 pl-2.5 pr-1.5 text-[12px] text-bone">
-                      {d.kind === "video" ? <Video size={13} aria-hidden /> : <Mic size={13} aria-hidden />}{d.name}{d.durationSec ? ` · ${Math.round(d.durationSec)} s` : ""}
-                      <button aria-label={`Remove ${d.name}`} onClick={() => onState({ ...state, drops: state.drops.filter((x) => x.assetId !== d.assetId), ...(d.kind === "video" ? { videoUse: undefined } : {}) })} className="rounded-full p-0.5 text-smoke hover:text-bone"><X size={12} /></button>
-                    </span>
-                  ))}
-                  <button type="button" disabled={busy} onClick={() => file.current?.click()} className="flex items-center gap-1.5 text-[13px] text-smoke hover:text-bone"><Upload size={14} aria-hidden />{busy ? "Uploading…" : "Drop or choose files"}</button>
-                  <input ref={file} type="file" multiple accept="video/mp4,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac" className="sr-only" tabIndex={-1} onChange={(e) => void drop(e.target.files)} />
-                </div>
-                {"ask" in pending && (
-                  <div role="group" aria-label={pending.ask.question} className="mt-2 flex flex-wrap items-center gap-2 text-[13px]">
-                    <span className="text-bone">{pending.ask.question}</span>
-                    {pending.ask.options.map((o) => (
-                      <button key={o.id} type="button" onClick={() => onState({ ...state, videoUse: o.id as VideoUseChoice })} className="h-7 rounded-full bg-ink-2 px-3 text-bone hover:bg-ink-3">{o.label}</button>
-                    ))}
-                  </div>
-                )}
-        
-                <div className="mt-3 flex items-center justify-between gap-3">
-                  <button type="button" onClick={() => go(0)} className="h-8 rounded-full px-4 text-[13px] font-medium border border-line text-bone hover:bg-ink">Back</button>
-                  <span className="text-[13px] text-smoke">A video of you, voice recordings, or nothing. Then write what happens below.</span>
-                </div>
-              </>
+    <div className="mb-5">
+      <p aria-live="polite" className="mb-2 px-[7px] text-[13px] text-smoke">{page === 0 ? "" : `Step ${page} of 3: ${titles[page]}`}</p>
+      <div className="overflow-hidden">
+        <motion.div className="flex h-[134px] w-full" animate={{ x: `-${page * 100}%` }} transition={reduced ? { duration: 0 } : { duration: 0.45, ease: [0.16, 1, 0.3, 1] }}>
+          <div className="h-full w-full shrink-0" onClickCapture={() => setTimeout(() => setPage(1), 0)}>{picker}</div>
+          <Page title="Who's in it?">
+            {back(0)}
+            {actors.map((a) => (
+              <Tile key={a.id} label={a.name} on={a.id === state.actorId} onClick={() => { onState({ ...state, actorId: a.id }); setPage(2); }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {a.imageUrl ? <img src={a.imageUrl} alt="" className="h-12 w-12 rounded-full object-cover" /> : <span className="h-12 w-12 rounded-full bg-ink-2" />}
+                <span className="line-clamp-1">{a.name}</span>
+              </Tile>
+            ))}
+            <Tile as="link" href="/assets" label="Add yourself" dashed><Plus size={18} aria-hidden /><span>Add yourself</span></Tile>
+            {coach && coach.level !== "ok" && (
+              <Link href="/assets" className="flex h-full min-w-0 flex-1 flex-col justify-center rounded-[14px] border-2 border-[#FF8A1F]/70 bg-white px-3.5 text-[12px] hover:bg-[#FF8A1F]/8">
+                <span className="text-[13px] font-medium text-bone">{coach.message}</span>
+                <span className="mt-1 truncate text-smoke">{coach.checklist.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}`).join("   ")}</span>
+                <span className="mt-1 font-medium text-[#C2410C]">Add photos</span>
+              </Link>
             )}
-          </motion.section>
-        </AnimatePresence>
+          </Page>
+          <Page title="What do you have?">
+            {back(1)}
+            <Tile label="A video of me" on={state.drops.some((d) => d.kind === "video")} onClick={() => pick("video/mp4,video/quicktime")}><Video size={20} aria-hidden /><span>A video of me</span></Tile>
+            <Tile label="My voice" on={state.drops.some((d) => d.kind === "audio")} onClick={() => pick("audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac")}><Mic size={20} aria-hidden /><span>My voice</span></Tile>
+            <Tile label="Nothing, I'll write it" on={!!state.nothing && !state.drops.length} onClick={() => onState({ ...state, nothing: true, drops: [], videoUse: undefined })}><PenLine size={20} aria-hidden /><span>Nothing, I&apos;ll write it</span></Tile>
+            {"ask" in pending && pending.ask.options.map((o) => (
+              <Tile key={o.id} label={o.label} on={state.videoUse === o.id} onClick={() => onState({ ...state, videoUse: o.id as VideoUseChoice })}><Clapperboard size={18} aria-hidden /><span>{o.label}</span></Tile>
+            ))}
+            {state.drops.map((d) => (
+              <div key={d.assetId} className="relative flex aspect-square h-full shrink-0 flex-col items-center justify-center gap-1.5 rounded-[14px] border-2 border-[#FF8A1F] bg-[#FF8A1F]/12 p-2 text-center text-[12px] text-bone">
+                {d.kind === "video" ? <Video size={18} aria-hidden /> : <Mic size={18} aria-hidden />}
+                <span className="line-clamp-2 break-all">{d.name}</span>
+                {d.durationSec ? <span className="text-smoke">{Math.round(d.durationSec)} s</span> : null}
+                <button aria-label={`Remove ${d.name}`} onClick={() => onState({ ...state, drops: state.drops.filter((x) => x.assetId !== d.assetId), ...(d.kind === "video" ? { videoUse: undefined } : {}) })} className="absolute right-1.5 top-1.5 rounded-full p-0.5 text-smoke hover:text-bone"><X size={13} /></button>
+              </div>
+            ))}
+            {busy && <div className="flex aspect-square h-full shrink-0 items-center justify-center rounded-[14px] border-2 border-dashed border-[#FF8A1F]/70 text-[13px] text-smoke">Uploading…</div>}
+            {"ask" in pending && <p className="self-center text-[13px] text-bone">{pending.ask.question}</p>}
+          </Page>
+        </motion.div>
       </div>
+      <input ref={file} type="file" multiple accept={accept.current} className="sr-only" tabIndex={-1} onChange={(e) => void drop(e.target.files)} />
     </div>
   );
 }
