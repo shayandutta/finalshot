@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { Edl } from "./edl";
 import { ACTION_TUNING, HIT_KINDS } from "@frameloop/shared";
@@ -35,7 +35,7 @@ describe("C6 SFX manifest (CC0, no downloads)", () => {
     expect(resolveSfx("whoosh", 0.4, { SFX_DIR: "/nonexistent" })).toMatchObject({ kind: "synth", reason: expect.stringMatching(/not in/) });
     expect(resolveSfx("impact", 0.6, { SFX_DIR: "/x" }, () => true)).toMatchObject({ kind: "synth", reason: expect.stringMatching(/no CC0 source/) });
     const cleared = SFX.map((e) => ({ ...e, source: { url: "https://example.org/x", licence: "CC0-1.0" as const, checkedOn: "2026-11-23" } }));
-    expect(resolveSfx("hit", 1, { SFX_DIR: "/x" }, () => true, cleared)).toEqual({ key: "hit", kind: "file", path: "/x/hit.flac", gainDb: -15 });
+    expect(resolveSfx("hit", 1, { SFX_DIR: "/x" }, () => true, cleared)).toEqual({ key: "hit", kind: "file", path: resolve("/x/hit.flac"), gainDb: -15 });
     for (const k of ["whoosh", "impact", "hit"] as const) expect(synthSfx(k, 0.5)).not.toMatch(/\(\s*[^)]*,[^)]*\)/); // no commas inside expressions
   });
 });

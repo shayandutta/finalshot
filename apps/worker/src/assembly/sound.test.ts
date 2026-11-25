@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { MusicComposer } from "@frameloop/providers";
 import { NetworkDownError } from "@frameloop/providers";
@@ -126,7 +126,7 @@ describe("ambience library", () => {
     expect(resolveAmbience("sea_waves", env, () => true)).toMatchObject({ kind: "pink", reason: expect.stringMatching(/no CC0 source/) });
     expect(resolveAmbience("sea_waves", { ...env, AMBIENCE_FALLBACK: "silence" }, () => false).kind).toBe("silence");
     const cleared = AMBIENCE.map((e) => (e.key === "sea_waves" ? { ...e, source: { url: "https://example.org/x", licence: "CC0-1.0" as const, checkedOn: "2026-11-23" } } : e));
-    expect(resolveAmbience("sea_waves", env, () => true, cleared)).toEqual({ key: "sea_waves", kind: "file", path: "/amb/sea_waves.flac", gainDb: -24 });
+    expect(resolveAmbience("sea_waves", env, () => true, cleared)).toEqual({ key: "sea_waves", kind: "file", path: resolve("/amb/sea_waves.flac"), gainDb: -24 });
     // nothing ships cleared: every source is filled by hand
     expect(AMBIENCE.every((e) => e.source === null)).toBe(true);
   });
