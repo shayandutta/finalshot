@@ -55,10 +55,9 @@ export function ViewfinderPicker({ presets, value, onChange, className = "mb-5" 
             <span className="absolute inset-0 overflow-hidden rounded-[10px] bg-[#141210]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={STILL[p.id] ?? STILL.cinematic} alt="" className={`h-full w-full object-cover transition-[filter,transform] duration-300 ${on ? "" : "saturate-[0.55] brightness-[0.82] group-hover:saturate-100 group-hover:brightness-100"}`} />
-              <span aria-hidden className="absolute inset-x-0 bottom-0 h-[62%] bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
+              <span aria-hidden className="absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
               <span className="absolute inset-x-0 bottom-0 px-3 pb-2.5">
                 <span className="block truncate text-[14px] font-semibold leading-tight text-white">{p.label}</span>
-                <span className="mt-0.5 block truncate text-[12px] text-white/75">{p.tagline}</span>
               </span>
             </span>
             {on && (

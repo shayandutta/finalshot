@@ -30,7 +30,7 @@ function Tile({ on, onClick, children, label, dashed, as = "button", href }: { o
   return <button type="button" aria-pressed={on} aria-label={label} onClick={onClick} className={cls}>{children}{on && <Check size={14} aria-hidden className="absolute right-2 top-2 text-[#C2410C]" />}</button>;
 }
 
-export function RoomCarousel({ picker, library, state, onState, text }: { picker: ReactNode; library: LibraryItemView[]; state: RoomState; onState: (s: RoomState) => void; text: string }) {
+export function RoomCarousel({ library, state, onState, text }: { library: LibraryItemView[]; state: RoomState; onState: (s: RoomState) => void; text: string }) {
   const reduced = useReducedMotion();
   // 0 = the presets, 1 = Who's in it?, 2 = What do you have? (picking Room to anywhere lands on step 1)
   const [page, setPage] = useState(1);
@@ -93,16 +93,15 @@ export function RoomCarousel({ picker, library, state, onState, text }: { picker
   return (
     // the presets keep their size in the column; the step's tiles sit outside it, to the right of the last preset, at the
     // same height (narrower screens: in a row under the presets)
-    <div className="relative mb-5">
-      {picker}
-      <div className="relative mt-6 flex h-[120px] items-stretch gap-3 px-[7px] xl:absolute xl:left-full xl:top-0 xl:mt-0 xl:h-full xl:px-0 xl:py-[7px]">
+    <>
+      <div className="relative mt-6 flex h-[120px] items-stretch gap-3 px-[7px] xl:absolute xl:left-full xl:top-0 xl:mt-0 xl:h-full xl:px-0">
           <p aria-live="polite" className="absolute -top-5 left-0 whitespace-nowrap text-[13px] text-smoke">Step {page} of 3: {titles[page]}{"ask" in pending && page === 2 ? ` ${pending.ask.question}` : ""}</p>
           <AnimatePresence mode="popLayout" initial={true}>
             {tiles.map((x, i) => <motion.div key={x.key + page} className="h-full" {...pop(i)}>{x.node}</motion.div>)}
           </AnimatePresence>
       </div>
       <input ref={file} type="file" multiple accept={accept.current} className="sr-only" tabIndex={-1} onChange={(e) => void drop(e.target.files)} />
-    </div>
+    </>
   );
 }
 

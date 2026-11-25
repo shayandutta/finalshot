@@ -238,10 +238,14 @@ export const Composer = forwardRef<ComposerHandle, {
         </div>
       )}
       {/* the preset picker: ViewfinderPicker (stills + viewfinder brackets); FilmStrip is the film-strip alternative */}
-      {hero && onWorkflow && (roomFlow
-        // Room to anywhere: its steps continue the picker row to the right (RoomCarousel), nothing underneath
-        ? <RoomCarousel library={library} state={room} onState={setRoom} text={text} picker={<ViewfinderPicker className="py-[7px]" presets={listWorkflows()} value={workflow} onChange={onWorkflow} />} />
-        : <ViewfinderPicker presets={listWorkflows()} value={workflow} onChange={onWorkflow} />)}
+      {hero && onWorkflow && (
+        // one structure for every preset (the picker never remounts, so nothing jumps); Room to anywhere adds its step
+        // tiles beside the presets (RoomCarousel), nothing underneath
+        <div className="relative mb-5">
+          <ViewfinderPicker className="" presets={listWorkflows()} value={workflow} onChange={onWorkflow} />
+          {roomFlow && <RoomCarousel library={library} state={room} onState={setRoom} text={text} />}
+        </div>
+      )}
       {showSuggestion && onWorkflow && (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-[12px] border border-line bg-ink-2 px-3 py-2 text-[13px] text-bone/85">
           <Sparkles size={14} className="text-saffron" aria-hidden />
@@ -294,7 +298,7 @@ export const Composer = forwardRef<ComposerHandle, {
         )}
         <textarea
           ref={area} rows={hero ? 2 : 1} value={text} aria-label={hero ? "Describe your idea" : "Message"}
-          placeholder={roomFlow ? "3. What happens? (\"I'm in my room talking to my phone, then I snap and I'm in Tokyo at night\")" : hero ? "Describe your idea or paste your script" : "Type your message..."}
+          placeholder={roomFlow ? "3. What happens? (I'm in my room, I snap, and I'm in Tokyo at night)" : hero ? "Describe your idea or paste your script" : "Type your message..."}
           onChange={(e) => { setText(e.target.value); grow(e.target); findMention(e.target); }}
           onKeyDown={(e) => {
             if (mention && matches.length) {
