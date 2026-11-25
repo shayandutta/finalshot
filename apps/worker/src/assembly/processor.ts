@@ -18,6 +18,7 @@ import { appendPackshot, c2paSign, overlayLogo, reframe, variantAspects } from "
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { ambienceKeyFor, type AmbienceKey } from "./ambience";
 import { audioEnabled, composeAndSnap, soundMix, type SoundPlan, type SoundRecord } from "./sound";
+import { editProfileOf, roleOf, type EditProfile, type GrammarLine } from "./grammar";
 import { clipTiming, edlSegments, filmSegments, finishEnabled, finishFilm, finishOptions, finisherFromEnv, rawFilmKey, shotLook, withLooks } from "./finish";
 
 const WAIT_MS = 3_000;
@@ -86,7 +87,7 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
       sound.record.snapped = r.snapped;
       return r.edl;
     } : undefined;
-    edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn.shots, { size, grade: !finishOn, structure: shotsIn.structure, ...(beforeCut ? { beforeCut } : {}) }).catch((err: Error) => {
+    edit = "skipped" in shotsIn ? shotsIn : await editFilm(shotsIn.shots, { size, grade: !finishOn, structure: shotsIn.structure, ...(shotsIn.grammar ? { grammar: shotsIn.grammar } : {}), ...(beforeCut ? { beforeCut } : {}) }).catch((err: Error) => {
       if (err instanceof NetworkDownError) throw err; // the music call never reached Modal: pause, redo the film later
       return { skipped: `editor pass failed: ${err.message.slice(0, 300)}` };
     });
@@ -247,10 +248,10 @@ export async function handleAssembly(deps: Deps, bull: BullJob<{ jobId: string }
  * whether time passes before it (plan field, step 4: read if present) and whether the clip check flagged
  * drift. Any shot without a keyframe -> { skipped } and the plain stitch.
  */
-export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[]): Promise<{ shots: EditShot[]; structure: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec"> } | { skipped: string }> {
+export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectId: string, ordered: { id: string; planKey: string | null; params: unknown }[], clips: Buffer[], audio: boolean[], env: NodeJS.ProcessEnv = process.env): Promise<{ shots: EditShot[]; structure: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec">; grammar?: { profile?: EditProfile; dialogue?: GrammarLine[] } } | { skipped: string }> {
   const { prisma, storage } = deps;
   const session = await prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
-  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand" | "style"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; action?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput }[] }) | null;
+  const plan = (session?.plan ?? null) as (Pick<ShotList, "coldOpen" | "endCard" | "overlays" | "brand" | "style"> & { beats?: { id: string; kind?: string; importance?: number }[]; shots?: { id: string; beatId?: string; action?: string; timePasses?: boolean; continues?: boolean; spec?: ShotSpecInput; role?: unknown }[]; dialogue?: GrammarLine[]; voiceTrack?: unknown; editProfile?: unknown }) | null;
   const out: EditShot[] = [];
   for (const [i, v] of ordered.entries()) {
     const kf = (await prisma.edge.findFirst({ where: { toNodeId: v.id, from: { type: "shot_keyframe" } }, include: { from: true } }))?.from;
@@ -268,6 +269,8 @@ export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectI
       continues: shot?.continues === true, // the shot before it is cut on action (§2)
       // Part 2 rhythm + Part 3 transitions, from the plan's spec
       ...editFields(shot?.spec, shot?.action),
+      // commercial edit grammar: a reaction / insert shot (shot.role or spec.beat, read defensively: no schema field)
+      ...(roleOf(shot as Parameters<typeof roleOf>[0]) ? { role: roleOf(shot as Parameters<typeof roleOf>[0])! } : {}),
       clip: clips[i]!,
       keyframe: await storage.get(kf.outputKey),
       clipFlaggedDrift: typeof last === "number" && last < LAST_FRAME_DRIFT,
@@ -276,7 +279,11 @@ export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectI
   }
   // one hero only: the first payoff shot (else buildEdl takes the last shot)
   const hero = out.findIndex((s) => s.payoff);
-  return { shots: out.map((s, i) => ({ ...s, payoff: i === hero })), structure: structureOf(plan, out.map((s) => s.id)) };
+  // commercial edit grammar: the profile (EDIT_PROFILE, else plan.editProfile) and, with the voice lane, its timed lines
+  const profile = editProfileOf(env, plan);
+  const dialogue = plan?.voiceTrack && Array.isArray(plan.dialogue) && plan.dialogue.length ? plan.dialogue : undefined;
+  const grammar = profile || dialogue ? { ...(profile ? { profile } : {}), ...(dialogue ? { dialogue } : {}) } : undefined;
+  return { shots: out.map((s, i) => ({ ...s, payoff: i === hero })), structure: structureOf(plan, out.map((s) => s.id)), ...(grammar ? { grammar } : {}) };
 }
 
 /**

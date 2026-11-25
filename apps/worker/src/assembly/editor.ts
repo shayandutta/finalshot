@@ -13,6 +13,7 @@ import { loadFont, rasterizeLine, type Font } from "./textRaster";
 import { gradeLut, lutToCube, matchLut, MATCH_STRENGTH_MAX, type LabStats } from "./look";
 import { measureClip, windowLabStats } from "./measure";
 import { cameraFilter, cameraSource } from "./camera";
+import { cutGrammar, grammarLengths, payoffHold, type EditProfile, type GrammarLine } from "./grammar";
 import { actionFxEnabled, checkPhotosensitivity, entryImpacts, impactFilter, type PhotosensitivityRecord } from "./impactFx";
 
 const run = promisify(execFile);
@@ -295,11 +296,16 @@ async function probeDuration(clip: Buffer): Promise<number> {
  * colour, then cut (colour match toward the hero + one grade). $0: ffmpeg only, no model, no LLM.
  * Parts 2 + 3: the cold-open flash, the end card and morph bridges come in through `structure`.
  */
-export async function editFilm(shots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean; structure?: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec">;
+export async function editFilm(planShots: EditShot[], opts: { size?: { width: number; height: number }; grade?: boolean; match?: boolean; structure?: Pick<EdlOptions, "coldOpen" | "endCard" | "overlays" | "switchFallback" | "bridgeMaxSec">;
   /** Part 5: runs on the EDL before the cut (the music bed + beat snapping); gets each shot's planned length, clip length and planned cutSec */
   beforeCut?: (edl: Edl, limits: Map<string, { plannedSec: number; clipSec: number; cutSec?: number }>) => Promise<Edl>;
   /** action motion item 5: the impact effects on each contact; default ACTION_FX=1 (off) */
-  actionFx?: boolean } = {}): Promise<{ film: Buffer; edl: Edl; cardTextSkipped?: string; overlaySkipped?: string[]; photosensitivity?: PhotosensitivityRecord }> {
+  actionFx?: boolean;
+  /** commercial edit grammar (grammar.ts): the ASL profile + payoff hold, and the voice lane's dialogue for J / L cuts */
+  grammar?: { profile?: EditProfile; dialogue?: GrammarLine[] } } = {}): Promise<{ film: Buffer; edl: Edl; cardTextSkipped?: string; overlaySkipped?: string[]; photosensitivity?: PhotosensitivityRecord }> {
+  // commercial edit grammar, length half: inserts 0.6-1.5 s, the ASL profile (no roles, no profile = the same shots)
+  const lengths = grammarLengths(planShots, opts.grammar?.profile);
+  const shots = lengths.shots;
   const measures = await Promise.all(shots.map((s) => measureClip(s.clip, s.keyframe, s.clipFlaggedDrift)));
   const grade = opts.grade ?? true, doMatch = opts.match ?? true;
   // bridge clips go after the shot clips (clip index = shots.length + k)
@@ -317,7 +323,14 @@ export async function editFilm(shots: EditShot[], opts: { size?: { width: number
     { grade: grade ? "a7-v2" : "none", match: doMatch ? MATCH_STRENGTH_MAX : 0 },
     { ...opts.structure, ...(bridges.size ? { bridges } : {}) },
   );
-  if (opts.beforeCut) edl = await opts.beforeCut(edl, new Map(shots.map((s, i) => [s.id, { plannedSec: s.plannedSec, clipSec: measures[i]!.ssim.length / measures[i]!.fps, ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}) }])));
+  // commercial edit grammar, cut half: reaction cut-ins, J / L cuts on the voice lane, the payoff hold (roll edits)
+  const gShots = shots.map((s, i) => ({ id: s.id, plannedSec: s.plannedSec, clipSec: measures[i]!.ssim.length / measures[i]!.fps, ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : {}), ...(s.role ? { role: s.role } : {}), ...(s.camera?.length ? { camera: s.camera } : {}) }));
+  if (lengths.changes.length) edl = { ...edl, grammar: { ...edl.grammar, lengths: lengths.changes } };
+  edl = cutGrammar(edl, gShots, opts.grammar?.dialogue ?? []);
+  if (opts.grammar?.profile) edl = payoffHold(edl, gShots);
+  // a cut the grammar placed (a J / L / reaction cut, the payoff hold) is not moved again by beat snapping
+  const locked = new Set([...(edl.grammar?.rolls ?? []).filter((r) => r.frames).map((r) => r.from), ...(edl.grammar?.payoffHoldSec ? [edl.entries[edl.entries.findIndex((e) => !e.kind && e.shotId === edl.look.heroShotId) - 1]?.shotId] : [])]);
+  if (opts.beforeCut) edl = await opts.beforeCut(edl, new Map(shots.map((s, i) => { const e = edl.entries.find((x) => !x.kind && x.shotId === s.id); return [s.id, { plannedSec: s.plannedSec, clipSec: measures[i]!.ssim.length / measures[i]!.fps, ...(s.cutSec !== undefined ? { cutSec: s.cutSec } : locked.has(s.id) && e ? { cutSec: Math.round((e.outSec - e.inSec) * 1e4) / 1e4 } : {}) }]; })));
   // action motion: beat snapping may move the cuts; the contacts follow them (one dropped if its window no longer holds it)
   if (edl.contacts?.length) {
     const { contacts: _old, ...rest } = edl;

@@ -49,7 +49,10 @@ export interface Edl {
   filmSec?: number; // the cut's length (frames / 24): within ±TOTAL_TOLERANCE_SEC of plannedSec
   peaks?: CameraPeak[]; // Part 8: big-move peaks in film time (set only when the film has a big move)
   contacts?: FilmContact[]; // action motion: measured contact moments in film time (set only when a shot has one)
+  grammar?: { rolls?: GrammarRoll[]; payoffHoldSec?: number; lengths?: { shotId: string; cutSec: number; why: string }[] }; // commercial edit grammar (grammar.ts): set only when it changed something
 }
+/** Commercial edit grammar: one cut moved as a roll edit (frames: + = later; 0 = already there or not allowed). */
+export interface GrammarRoll { from: string; to: string; kind: "reaction" | "j_cut" | "l_cut"; frames: number; slip?: boolean; why: string }
 
 /** Wan clips are 81 frames at 16 fps (5 s); shots are <= 4 s so every clip keeps a 1 s handle (§2, revised). */
 export const HANDLE_SEC = 1;
@@ -185,6 +188,8 @@ export interface ShotPlan {
   contact?: ContactPlan;
   beat?: ActionBeat;
   intensity?: Intensity;
+  // commercial edit grammar (optional, grammar.ts): a reaction shot / an insert; buildEdl itself never reads it
+  role?: "reaction" | "insert";
 }
 
 /**
@@ -513,6 +518,7 @@ export function formatEdl(edl: Edl): string {
     `${i + 1}. ${e.shotId}${e.kind ? ` [${e.kind}]` : ""}  in ${e.inSec.toFixed(3)} s  out ${e.outSec.toFixed(3)} s  (${(e.outSec - e.inSec).toFixed(3)} s${e.speed ? ` at x${e.speed}` : ""})  ${e.cutIn}${e.cutInSec ? ` ${e.cutInSec.toFixed(2)} s` : ""}${e.silence ? "  silence" : ""}  | ${e.reason}`);
   if (edl.peaks?.length) lines.push(`camera peaks: ${edl.peaks.map((p) => `${p.shotId} ${p.move} @ ${p.filmSec.toFixed(2)} s`).join(", ")}`);
   if (edl.contacts?.length) lines.push(`contacts: ${edl.contacts.map((c) => `${c.shotId}${c.hit ? ` ${c.hit}` : ""}${c.hero ? " (hero)" : ""} @ ${c.filmSec.toFixed(2)} s, strength ${c.strength.toFixed(2)}`).join(", ")}`);
+  if (edl.grammar) lines.push(`grammar: ${[...(edl.grammar.lengths ?? []).map((l) => `${l.shotId} ${l.cutSec.toFixed(2)} s (${l.why})`), ...(edl.grammar.rolls ?? []).map((r) => `${r.from}|${r.to} ${r.kind} ${r.frames > 0 ? "+" : ""}${r.frames} f`), ...(edl.grammar.payoffHoldSec ? [`payoff hold ${edl.grammar.payoffHoldSec.toFixed(2)} s`] : [])].join(", ")}`);
   lines.push(`fade out ${edl.fadeOutSec.toFixed(2)} s · hero ${edl.look.heroShotId} · grade ${edl.look.grade} · grain ${edl.look.grain}${edl.look.match !== undefined ? ` · match ${edl.look.match}` : ""}${edl.plannedSec !== undefined ? ` · planned ${edl.plannedSec.toFixed(2)} s, film ${(edl.filmSec ?? 0).toFixed(3)} s` : ""}`);
   return lines.join("\n");
 }
