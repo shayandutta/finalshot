@@ -272,11 +272,21 @@ async function probeFilm(file: string): Promise<{ width: number; height: number;
 export { probeFilm as probeMotionFilm };
 
 /**
+ * Sound under a graphics segment (TUNING, NOT MEASURED by ear). With the film's music bed (the composer's bed, on the
+ * film's timeline): the bed carries on from the insert point (its own time atSec .. atSec + sec) at `bedDb`; the film's
+ * own sound after the segment is untouched (the bed in it resumes at atSec: the out-transition's cross-fade covers the
+ * step). Without a bed: the last `tailSec` of the film's sound before the insert, looped at `tailDb` (room tone / the
+ * music under the shot), so a graphic never drops to silence. Film pieces keep their audio whole: no line is cut.
+ */
+export const GRAPHICS_SOUND = { bedDb: -4, tailSec: 1.5, tailDb: -8 } as const;
+
+/**
  * The film with graphics segments inserted (each at a film time; the film after it moves later), joined by a
  * cross-dissolve, a push or a cut, in one ffmpeg pass. The segments must match the film (size, fps, audio layout:
- * renderScene with the film's values). A cross transition overlaps both sides by MOTION_TIMING.transitionSec.
+ * renderScene with the film's values). A cross transition overlaps both sides by MOTION_TIMING.transitionSec. With
+ * audio, each segment carries the music bed (opts.bed) or the film's own tail sound (GRAPHICS_SOUND), not silence.
  */
-export async function insertGraphics(film: Buffer, inserts: GraphicsInsert[]): Promise<Buffer> {
+export async function insertGraphics(film: Buffer, inserts: GraphicsInsert[], opts: { bed?: Buffer } = {}): Promise<Buffer> {
   if (!inserts.length) return film;
   return inTemp(async (dir) => {
     const f = join(dir, "film.mp4");
@@ -288,23 +298,38 @@ export async function insertGraphics(film: Buffer, inserts: GraphicsInsert[]): P
     const fparts = pieces.filter((p) => "film" in p).length;
     const norm = `fps=${m.fps},scale=${m.width}:${m.height},setsar=1,format=yuv420p,settb=AVTB`;
     const filters: string[] = [];
-    if (fparts) {
-      filters.push(`[0:v]split=${fparts}${Array.from({ length: fparts }, (_, k) => `[fv${k}]`).join("")}`);
-      if (m.audio) filters.push(`[0:a]asplit=${fparts}${Array.from({ length: fparts }, (_, k) => `[fa${k}]`).join("")}`);
-    }
+    // the sound under each segment: the bed carried on, else the film's tail before the insert (never silence)
+    const at = (g: GraphicsInsert) => Math.min(Math.max(0, g.atSec), m.duration);
+    const S = GRAPHICS_SOUND;
+    const bedIdx = m.audio && opts.bed ? inserts.length + 1 : -1;
+    if (bedIdx > 0) { const b = join(dir, "bed.audio"); await writeFile(b, opts.bed!); inputs.push("-stream_loop", "-1", "-i", b); }
+    const tails = m.audio && bedIdx < 0 ? inserts.map((g, i) => (at(g) > 0.05 ? i : -1)).filter((i) => i >= 0) : [];
+    const aparts = fparts + tails.length;
+    if (fparts) filters.push(`[0:v]split=${fparts}${Array.from({ length: fparts }, (_, k) => `[fv${k}]`).join("")}`);
+    if (m.audio && aparts) filters.push(`[0:a]asplit=${aparts}${Array.from({ length: aparts }, (_, k) => `[fa${k}]`).join("")}`);
+    if (bedIdx > 0) filters.push(`[${bedIdx}:a]asplit=${inserts.length}${inserts.map((_, i) => `[bd${i}]`).join("")}`);
+    const segAudio = (i: number, out: string) => {
+      const g = inserts[i]!;
+      const fmt = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo";
+      if (bedIdx > 0) return `[bd${i}]atrim=start=${at(g).toFixed(4)}:end=${(at(g) + g.sec).toFixed(4)},asetpts=PTS-STARTPTS,${fmt},volume=${S.bedDb}dB,apad,atrim=end=${g.sec.toFixed(4)}[${out}]`;
+      const t = tails.indexOf(i);
+      if (t < 0) return `[${i + 1}:a]asetpts=PTS-STARTPTS,${fmt}[${out}]`; // at the very start: nothing before it
+      const w = Math.min(S.tailSec, at(g));
+      return `[fa${fparts + t}]atrim=start=${(at(g) - w).toFixed(4)}:end=${at(g).toFixed(4)},asetpts=PTS-STARTPTS,${fmt},volume=${S.tailDb}dB,aloop=loop=-1:size=${Math.max(1, Math.round(w * 48000))},atrim=end=${g.sec.toFixed(4)},asetpts=PTS-STARTPTS[${out}]`;
+    };
     let k = 0;
     const labels: { v: string; a: string; sec: number; transition?: MotionTransition }[] = [];
     pieces.forEach((p, i) => {
       if ("film" in p) {
         const [s, e] = p.film;
         filters.push(`[fv${k}]trim=start=${s.toFixed(4)}:end=${e.toFixed(4)},setpts=PTS-STARTPTS,${norm}[pv${i}]`);
-        if (m.audio) filters.push(`[fa${k}]atrim=start=${s.toFixed(4)}:end=${e.toFixed(4)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[pa${i}]`);
+        if (m.audio) filters.push(`[fa${k}]atrim=start=${s.toFixed(4)}:end=${e.toFixed(4)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[pa${i}]`);
         k++;
         labels.push({ v: `pv${i}`, a: `pa${i}`, sec: e - s });
       } else {
         const g = inserts[p.graphic]!;
         filters.push(`[${p.graphic + 1}:v]setpts=PTS-STARTPTS,${norm}[pv${i}]`);
-        if (m.audio) filters.push(`[${p.graphic + 1}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[pa${i}]`);
+        if (m.audio) filters.push(segAudio(p.graphic, `pa${i}`));
         labels.push({ v: `pv${i}`, a: `pa${i}`, sec: g.sec, transition: g.transition });
       }
     });

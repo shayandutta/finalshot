@@ -197,7 +197,8 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   const fps = filmFpsOf((await prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { messages: true } }))?.messages);
   if (fps !== 24) output = await conformFps(output, fps).catch((err: Error) => { log.warn({ fps, err: err.message.slice(0, 200) }, "fps conform failed: the film stays at 24 fps"); return output; });
   // ads gap #9: plan.graphics (motion-graphics segments) into the cut; a plan without graphics -> the film untouched
-  output = await planGraphicsStep(deps, job, output, edit && "edl" in edit ? edit.edl : undefined, log);
+  // the music bed (when the film has one) carries on under the graphics, else the film's own sound before each insert
+  output = await planGraphicsStep(deps, job, output, edit && "edl" in edit ? edit.edl : undefined, log, sound?.record.applied ? sound.music?.bytes : undefined);
   // ads gap #14: the opening title card (only when the user's text asks for a title); before brand finishing, so the
   // aspect versions and the C2PA signature include it; never fails the film
   output = await titleCardFinishing(deps, job, output, log);

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -152,5 +152,37 @@ describe("gap #9 motion graphics: joined into live action", () => {
     const m = info(await insertGraphics(film, [{ atSec: 1, clip: g.clip, sec: 1, transition: "cut" }]));
     expect(m.duration).toBeGreaterThan(2.9);
     expect(m.duration).toBeLessThan(3.1);
+  }, 90_000);
+
+  /** mean volume (dB) of the film's sound between t0 and t1 (volumedetect); -91 = digital silence */
+  const meanDb = (file: string, t0: number, t1: number): number => {
+    const r = spawnSync("ffmpeg", ["-v", "info", "-ss", String(t0), "-t", String(t1 - t0), "-i", file, "-vn", "-af", "volumedetect", "-f", "null", "-"]);
+    const m = /mean_volume: (-?[\d.]+) dB/.exec(r.stderr.toString());
+    return m ? Number(m[1]) : -91;
+  };
+
+  it("sound under graphics: the film's own sound (a tone) carries on looped, not silence; the film's sound after it is kept", async () => {
+    const film = synth(320, 240, 4, true); // 440 Hz tone under a test pattern
+    const g = await renderScene({ kind: "headline", lines: ["Hi"], sec: 1.5 }, { width: 320, height: 240, fps: 24, audio: true, kit });
+    const out = info(await insertGraphics(film, [{ atSec: 2, clip: g.clip, sec: 1.5, transition: "cut" }]));
+    expect(out.duration).toBeGreaterThan(5.4);
+    // the graphic sits at 2.0-3.5 s (a cut): its middle is not silent
+    expect(meanDb(out.file, 2.2, 3.3)).toBeGreaterThan(-45);
+    // the tone after the graphic is the film's own level (the tail under the graphic is quieter: GRAPHICS_SOUND.tailDb)
+    expect(meanDb(out.file, 3.7, 5.3)).toBeGreaterThan(meanDb(out.file, 2.2, 3.3));
+    // the old behaviour for reference: the graphic's own track is silence
+    expect(meanDb(info(g.clip).file, 0.2, 1.3)).toBeLessThan(-80);
+  }, 90_000);
+
+  it("sound under graphics: with a music bed, the bed carries on through the segment (a film with a silent track)", async () => {
+    const f = join(dir, "silent-track.mp4");
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=24:d=4", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", f]);
+    const bedFile = join(dir, "bed.flac");
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=220:d=4", "-ac", "2", bedFile]);
+    const g = await renderScene({ kind: "headline", lines: ["Hi"], sec: 1.5 }, { width: 320, height: 240, fps: 24, audio: true, kit });
+    // inserted at 3.0 s: the bed runs 3.0-4.5 s of its time (past its 4 s end: looped)
+    const out = info(await insertGraphics(readFileSync(f), [{ atSec: 3, clip: g.clip, sec: 1.5, transition: "dissolve" }], { bed: readFileSync(bedFile) }));
+    expect(meanDb(out.file, 2.0, 2.4)).toBeLessThan(-80); // the film's own (silent) sound before it, untouched
+    expect(meanDb(out.file, 2.9, 3.8)).toBeGreaterThan(-35); // the bed under the graphic
   }, 90_000);
 });

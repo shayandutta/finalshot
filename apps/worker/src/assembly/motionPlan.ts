@@ -19,7 +19,7 @@ import { entrySpans } from "./sound";
 
 const run = promisify(execFile);
 
-export interface GraphicsRecord { inserted: (MotionRecord & { atSec: number; transition: PlanGraphic["transition"] })[]; problems: string[]; kit?: string }
+export interface GraphicsRecord { inserted: (MotionRecord & { atSec: number; transition: PlanGraphic["transition"] })[]; problems: string[]; kit?: string; sound?: string }
 
 /** Film times of the plan's graphics (pure, tested). afterShotId needs the editor's EDL; atEnd goes before an end card. */
 export function graphicsInserts(graphics: PlanGraphic[], edl: Pick<Edl, "entries"> | undefined, filmSec: number): { at: { atSec: number; graphic: PlanGraphic }[]; problems: string[] } {
@@ -50,7 +50,7 @@ async function frameAt(film: string, sec: number, dir: string): Promise<Buffer> 
 }
 
 /** The film with the plan's graphics (none -> the same Buffer and a null record). */
-export async function applyPlanGraphics(film: Buffer, plan: unknown, ctx: { edl?: Pick<Edl, "entries">; kit?: Pick<BrandKit, "colours" | "font"> | null; logo?: Buffer } = {}): Promise<{ film: Buffer; record: GraphicsRecord | null }> {
+export async function applyPlanGraphics(film: Buffer, plan: unknown, ctx: { edl?: Pick<Edl, "entries">; kit?: Pick<BrandKit, "colours" | "font"> | null; logo?: Buffer; bed?: Buffer } = {}): Promise<{ film: Buffer; record: GraphicsRecord | null }> {
   const { graphics, invalid } = planGraphicsOf(plan);
   if (!graphics.length) return { film, record: invalid ? { inserted: [], problems: [`plan.graphics invalid: ${invalid}`] } : null };
   const dir = await mkdtemp(join(tmpdir(), "graphics-"));
@@ -67,7 +67,8 @@ export async function applyPlanGraphics(film: Buffer, plan: unknown, ctx: { edl?
       inserts.push({ atSec, clip: r.clip, sec: r.record.sec, transition: graphic.transition });
       record.inserted.push({ ...r.record, atSec: Math.round(atSec * 1000) / 1000, transition: graphic.transition });
     }
-    return { film: inserts.length ? await insertGraphics(film, inserts) : film, record };
+    if (inserts.length && m.audio) record.sound = ctx.bed ? "music bed carried on" : "film's own sound before the insert, looped";
+    return { film: inserts.length ? await insertGraphics(film, inserts, ctx.bed ? { bed: ctx.bed } : {}) : film, record };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -77,7 +78,7 @@ export async function applyPlanGraphics(film: Buffer, plan: unknown, ctx: { edl?
  * The processor's hook (after the finish / loudness / fps steps, before brand finishing): reads the plan; no graphics ->
  * the film untouched (one plan read, nothing else). Records what it did on job.request.graphics.
  */
-export async function planGraphicsStep(deps: Pick<Deps, "prisma" | "storage" | "logger">, job: { id: string; projectId: string; request: unknown }, film: Buffer, edl: Edl | undefined, log: Pick<Deps["logger"], "info" | "warn">): Promise<Buffer> {
+export async function planGraphicsStep(deps: Pick<Deps, "prisma" | "storage" | "logger">, job: { id: string; projectId: string; request: unknown }, film: Buffer, edl: Edl | undefined, log: Pick<Deps["logger"], "info" | "warn">, bed?: Buffer): Promise<Buffer> {
   const session = await deps.prisma.quickstartSession.findFirst({ where: { projectId: job.projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
   const plan = session?.plan ?? null;
   if (!planGraphicsOf(plan).graphics.length && !planGraphicsOf(plan).invalid) return film;
@@ -87,7 +88,7 @@ export async function planGraphicsStep(deps: Pick<Deps, "prisma" | "storage" | "
     const brand = await brandKitFor(deps.prisma as unknown as KitPrisma, job.projectId);
     const logoKey = (plan as { brand?: { logoKey?: string } } | null)?.brand?.logoKey ?? brand?.logoKey;
     const logo = logoKey ? await deps.storage.get(logoKey) : undefined;
-    const r = await applyPlanGraphics(film, plan, { ...(edl ? { edl } : {}), kit: brand?.kit ?? null, ...(logo ? { logo } : {}) });
+    const r = await applyPlanGraphics(film, plan, { ...(edl ? { edl } : {}), kit: brand?.kit ?? null, ...(logo ? { logo } : {}), ...(bed ? { bed } : {}) });
     out = r.film;
     record = { ...(r.record ?? { inserted: [], problems: [] }), ...(brand ? { kit: brand.kit.name } : {}) };
     log.info({ graphics: record.inserted.map((g) => `${g.kind}@${g.atSec}s`), problems: record.problems }, "motion graphics inserted");
