@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { setShotSpeech, ShotListSchema, type ShotList } from "@frameloop/shared";
+import { seedanceUsd, setShotSpeech, ShotListSchema, type ShotList } from "@frameloop/shared";
 import { geminiImageEstimateUsd } from "@frameloop/llm";
 import { bestOfShots, falClipsUsd, lipSyncPlanUsd, GEMINI_KEYFRAME_REDRAWS, geminiImagesUsd, presetCapProblem, veoEstimate } from "./estimate";
 import { computeRates, filmUsdFromRates } from "./spendRates";
@@ -105,6 +105,18 @@ describe("falClipsUsd", () => {
     expect(falClipsUsd(plan, "16:9", "bytedance/seedance-2.0/fast/image-to-video")).toBeLessThan(1.1);
     const short = base({ shots: base().shots.map((s) => ({ ...s, durationSec: 2 })) });
     expect(falClipsUsd(short, "16:9", "bytedance/seedance-2.0/image-to-video")).toBeCloseTo(3.024 * 4 / 5, 3); // billed 4 s
+  });
+});
+
+describe("falClipsUsd: the user's reference video (GAPS #1)", () => {
+  it("bills the reference seconds on Seedance reference-to-video only", () => {
+    const refVideo = { assetId: "v1", role: "motion" as const, segments: [{ shotId: "sh1", inSec: 0, outSec: 3 }] };
+    const r2v = "bytedance/seedance-2.0/reference-to-video";
+    const plain = falClipsUsd(base(), "16:9", r2v);
+    const withRef = falClipsUsd(base({ refVideo }), "16:9", r2v);
+    // sh1 = 1280x720 x (5 + 3) s at the video-ref rate; sh2 unchanged
+    expect(withRef).toBeCloseTo(plain / 2 + seedanceUsd(r2v, 1280, 720, 5, { inputVideoSec: 3 }), 4);
+    expect(falClipsUsd(base({ refVideo }), "16:9", "bytedance/seedance-2.0/image-to-video")).toBeCloseTo(falClipsUsd(base(), "16:9", "bytedance/seedance-2.0/image-to-video"), 6);
   });
 });
 

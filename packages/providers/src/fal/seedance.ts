@@ -1,10 +1,12 @@
-import { aspectOf, compileSeedancePrompt, estimateCredits, seedanceDims, seedanceReferenceLegend, seedanceUsd, shapeableSpec, withRetakeNote, withSpeakingLine, type ResolvedSpec, type SeedanceRef, type SeedanceResolution } from "@frameloop/shared";
+import { aspectOf, compileSeedancePrompt, estimateCredits, refVideoSecOf, seedanceDims, seedanceReferenceLegend, seedanceUsd, shapeableSpec, withRetakeNote, withSpeakingLine, type ResolvedSpec, type SeedanceRef, type SeedanceResolution } from "@frameloop/shared";
 import { z } from "zod";
 import { PermanentError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
 import { falResult, falStatus, falSubmit, parseFalJobId, type FalAuth } from "./queue";
 import { checkFalBudget, type FalBudget } from "./spend";
+import { falUpload } from "./storage";
 
-const Result = z.object({ video: z.object({ url: z.string().url() }) }).passthrough();
+// last_frame: returned when the request sets return_last_frame (both endpoints' llms.txt, read 2026-11-26)
+const Result = z.object({ video: z.object({ url: z.string().url() }), last_frame: z.object({ url: z.string().url() }).nullish() }).passthrough();
 
 /** Seedance needs 4-15 s. */
 const secondsFor = (input: GenInput) => Math.min(15, Math.max(4, Math.round(input.durationSec ?? 5)));
@@ -18,8 +20,13 @@ export function seedanceRefusal(message: string): string | undefined {
   return REFUSAL.test(message) ? `Seedance refused this shot (content rules: ${message.slice(0, 200)}). Change the shot or its reference photos; it is not retried automatically.` : undefined;
 }
 
-/** Extra inputs a shot may carry for reference-to-video (HTTPS links: fal fetches them). */
-interface RefParams { refVideoUrls?: string[]; refAudioUrls?: string[]; refVideoSec?: number }
+/**
+ * Job-time inputs (set by the worker on GenInput.params, never on node params: they are not hashed):
+ * - refVideoUrls / refAudioUrls / refVideoSec: the user's uploads on fal storage (reference-to-video only; GAPS_1126 #1);
+ * - chainedFrame: the image just before the keyframe is the previous shot's last frame (reference-to-video; GAPS #2);
+ * - returnLastFrame: ask image-to-video for the last frame too (the next shot continues from it; GAPS #2).
+ */
+interface RefParams { refVideoUrls?: string[]; refAudioUrls?: string[]; refVideoSec?: number; chainedFrame?: boolean; returnLastFrame?: boolean; speech?: unknown }
 
 const isReferenceModel = (model: string) => model.includes("reference-to-video");
 
@@ -50,8 +57,8 @@ export class SeedanceAdapter implements ProviderAdapter {
 
   estimateUsd(input: GenInput): number {
     const d = seedanceDims(this.resolution, aspectOf(input.width, input.height));
-    const p = input.params as RefParams;
-    const inputVideoSec = this.reference && p.refVideoUrls?.length ? Math.min(15, p.refVideoSec ?? 15) : 0;
+    // reference video seconds are billed too: the uploaded length at job time, the planned one (params.refMedia) before
+    const inputVideoSec = this.reference ? refVideoSecOf(input.params) : 0;
     return seedanceUsd(this.model, d.width, d.height, secondsFor(input), { inputVideoSec });
   }
 
@@ -69,7 +76,9 @@ export class SeedanceAdapter implements ProviderAdapter {
 
   /** The reference legend put before the prompt: what each @ImageN is (the keyframe is sorted last by the worker). */
   private referencePrompt(input: GenInput, images: number, videos: number, audios: number, labels?: SeedanceRef[]): string {
-    return `${seedanceReferenceLegend(images, labels, { videos, audios })}\n\n${this.shapedPrompt(input)}`;
+    const p = input.params as RefParams;
+    // gap #7 legend (named people / products / places) + GAPS #2 chained frame + the shot's own spoken line (GAPS #1)
+    return `${seedanceReferenceLegend(images, labels, { videos, audios, chained: !!p.chainedFrame, speech: !!p.speech })}\n\n${this.shapedPrompt(input)}`;
   }
 
   private references(input: GenInput) {
@@ -81,27 +90,37 @@ export class SeedanceAdapter implements ProviderAdapter {
     const all = input.refImages.filter((b) => b.length > 0);
     const images = all.slice(-Math.min(SEEDANCE_REF_LIMITS.images, room));
     // the roles of the images before the keyframe (worker order); kept only when they line up with the images sent
-    const named = input.refLabels && input.refLabels.length === all.length - 1 ? input.refLabels.slice(input.refLabels.length - (images.length - 1)) : undefined;
+    // a chained previous frame (GAPS #2) sits before the keyframe and has no label
+    const extra = (input.params as RefParams).chainedFrame ? 1 : 0;
+    const named = input.refLabels && input.refLabels.length === all.length - 1 - extra ? input.refLabels.slice(Math.max(0, input.refLabels.length - (images.length - 1 - extra))) : undefined;
     return { images, videos, audios, labels: images.length ? named : undefined };
   }
 
-  /** The exact fal request (minus the image bytes), stored per job. */
+  /**
+   * The exact fal request (minus the image bytes and the uploaded files' links), stored per job. Reference files are
+   * named by count only (referenceVideos / referenceAudios): links are never written to job records or logs.
+   */
   describeRequest(input: GenInput): Record<string, unknown> {
     const base = { model: this.model, resolution: this.resolution, duration: String(secondsFor(input)), aspect_ratio: aspectOf(input.width, input.height), generate_audio: !input.params.speech }; // a speaking shot: the user's own voice is lip-synced in afterwards
-    if (!this.reference) return { ...base, prompt: this.shapedPrompt(input) };
+    if (!this.reference) return { ...base, prompt: this.shapedPrompt(input), ...((input.params as RefParams).returnLastFrame ? { return_last_frame: true } : {}) };
     const r = this.references(input);
-    return { ...base, prompt: this.referencePrompt(input, r.images.length, r.videos.length, r.audios.length, r.labels), imageRefs: r.images.length, ...(r.videos.length ? { video_urls: r.videos } : {}), ...(r.audios.length ? { audio_urls: r.audios } : {}), return_last_frame: true };
+    return { ...base, prompt: this.referencePrompt(input, r.images.length, r.videos.length, r.audios.length, r.labels), imageRefs: r.images.length, ...(r.videos.length ? { referenceVideos: r.videos.length } : {}), ...(r.audios.length ? { referenceAudios: r.audios.length } : {}), return_last_frame: true };
+  }
+
+  /** GAPS_1126 #1: put one of the user's files on fal storage (at job time); returns the link fal fetches. */
+  upload(bytes: Buffer, contentType: string, fileName: string): Promise<string> {
+    return falUpload(this.auth, bytes, contentType, fileName);
   }
 
   async submit(input: GenInput): Promise<{ providerJobId: string }> {
     checkFalBudget(this.budget, this.estimateUsd(input));
-    const { model: _m, imageRefs: _n, ...params } = this.describeRequest(input);
+    const { model: _m, imageRefs: _n, referenceVideos: _v, referenceAudios: _a, ...params } = this.describeRequest(input);
     const dataUri = (b: Buffer) => `data:image/png;base64,${b.toString("base64")}`;
     let body: Record<string, unknown>;
     if (this.reference) {
       const r = this.references(input);
       if (!r.images.length && !r.videos.length) throw new PermanentError("reference-to-video needs at least one reference image or video");
-      body = { ...params, image_urls: r.images.map(dataUri) };
+      body = { ...params, image_urls: r.images.map(dataUri), ...(r.videos.length ? { video_urls: r.videos } : {}), ...(r.audios.length ? { audio_urls: r.audios } : {}) };
     } else {
       const keyframe = input.refImages[0];
       if (this.model.includes("image-to-video") && !keyframe?.length) throw new PermanentError("image-to-video needs the keyframe");
@@ -130,13 +149,12 @@ export class SeedanceAdapter implements ProviderAdapter {
     }
     const parsed = Result.safeParse(raw);
     if (!parsed.success) return { state: "failed", error: "fal returned no video" };
-    return { state: "succeeded", outputUrl: parsed.data.video.url };
+    return { state: "succeeded", outputUrl: parsed.data.video.url, ...(parsed.data.last_frame?.url ? { lastFrameUrl: parsed.data.last_frame.url } : {}) };
   }
 
   /** ProviderAdapter.actualUsd: the real clip's pixels x seconds (+ reference video seconds) x rate. */
   actualUsd(providerJobId: string, clip: { width: number; height: number; seconds: number }, params: Record<string, unknown>): number {
-    const p = params as RefParams;
-    const refSec = this.reference && p.refVideoUrls?.length ? Math.min(15, p.refVideoSec ?? 15) : 0;
+    const refSec = this.reference ? refVideoSecOf(params) : 0;
     return SeedanceAdapter.actualUsd(providerJobId, clip.width, clip.height, clip.seconds, refSec);
   }
 

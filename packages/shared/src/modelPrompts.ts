@@ -216,9 +216,12 @@ export function compileKlingPrompt(spec: ResolvedSpec, x: ShapeExtras = {}): { p
 export interface SeedanceRef { kind: string; name: string }
 
 /** The @ImageN role sentences ("@Image1 is the hero product." style, fal Seedance guide); generic when roles are unknown. */
-export function seedanceReferenceLegend(images: number, refs?: SeedanceRef[], counts: { videos?: number; audios?: number } = {}): string {
+export function seedanceReferenceLegend(images: number, refs?: SeedanceRef[], counts: { videos?: number; audios?: number; chained?: boolean; speech?: boolean } = {}): string {
   const lines: string[] = [];
-  if (refs && refs.length === images - 1) {
+  // GAPS #2: with a chained frame, the previous shot's last instant sits just before the keyframe (both made the cap)
+  const chained = !!counts.chained && images >= 2;
+  const own = chained ? images - 2 : images - 1; // the people / products / places images before them
+  if (refs && refs.length === own && own >= 0) {
     refs.forEach((r, i) => {
       const n = `@Image${i + 1}`;
       const name = trim(r.name);
@@ -227,14 +230,15 @@ export function seedanceReferenceLegend(images: number, refs?: SeedanceRef[], co
         : r.kind === "place" ? `${n} is the place (${name}): set the scene there, with its layout and light.`
         : `${n} is the ${r.kind} (${name}): keep its exact look.`);
     });
-    if (images) lines.push(`@Image${images} is this shot's planned first frame: start from its framing, positions and light.`);
-  } else {
-    if (images === 1) lines.push("@Image1 is this shot's planned first frame: match its people, clothes, products, place and framing.");
-    if (images > 1) lines.push(`@Image1 to @Image${images - 1} show the people, products and places in this shot: keep faces, clothes and products exactly as shown. @Image${images} is this shot's planned first frame: match its framing and light.`);
-  }
+  } else if (own === 1) lines.push("@Image1 shows the people, products and places in this shot: keep faces, clothes and products exactly as shown.");
+  else if (own > 1) lines.push(`@Image1 to @Image${own} show the people, products and places in this shot: keep faces, clothes and products exactly as shown.`);
+  if (chained) lines.push(`@Image${images - 1} is the last instant of the previous shot: this shot continues that moment in the same place, with the same people, clothes and light.`);
+  const labelled = !!refs && refs.length === own;
+  if (images === 1) lines.push(labelled ? "@Image1 is this shot's planned first frame: start from its framing, positions and light." : "@Image1 is this shot's planned first frame: match its people, clothes, products, place and framing.");
+  else if (images > 1) lines.push(`@Image${images} is this shot's planned first frame: ${labelled ? "start from its framing, positions and light" : "match its framing and light"}.`);
   const v = counts.videos ?? 0, a = counts.audios ?? 0;
   if (v) lines.push(`@Video1${v > 1 ? ` to @Video${v}` : ""}: follow the motion and performance shown.`);
-  if (a) lines.push(`@Audio1${a > 1 ? ` to @Audio${a}` : ""}: use this voice and sound.`);
+  if (a) lines.push(counts.speech ? `@Audio1${a > 1 ? ` to @Audio${a}` : ""}: the line the person speaks in this shot; time the mouth and gestures to it.` : `@Audio1${a > 1 ? ` to @Audio${a}` : ""}: use this voice and sound.`);
   return lines.join(" ");
 }
 

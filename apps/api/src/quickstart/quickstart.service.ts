@@ -1,9 +1,10 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { anchorLockedPairs, bridgePrompt, morphBridges, renderRouteFor, TRANSITION_BRIDGE_NEGATIVE, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, resolveSpec, ShotListSchema, speechForShot, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
+import { anchorLockedPairs, bridgePrompt, morphBridges, renderRouteFor, TRANSITION_BRIDGE_NEGATIVE, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, refMediaFor, resolveSpec, ShotListSchema, speechForShot, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
+import { SEEDANCE_REFERENCE_MODEL } from "@frameloop/providers";
 import { llmHttpError, LlmService } from "../llm/llm.service";
 import { PipelineService } from "../pipeline/pipeline.service";
 import { PrismaService } from "../prisma.service";
@@ -140,7 +141,9 @@ const UPLOAD = "upload:reference";
 /** WORKFLOWS_PLAN §4h: a real-footage shot's keyframe (its last frame) and clip (the segment), cut by ffmpeg at $0 */
 export const REAL_FRAME = "real:frame";
 export const REAL_CLIP = "real:clip";
-const videoParams = (shot: ShotList["shots"][number], list: ShotList) => ({
+/** GAPS_1126 #1: the only video model that takes the user's reference video / audio (Seedance i2v and Kling 3 take none). */
+export const takesRefMedia = (modelId: string | null | undefined) => modelId === `fal:${SEEDANCE_REFERENCE_MODEL}`;
+const videoParams = (shot: ShotList["shots"][number], list: ShotList, modelId?: string | null) => ({
   motionPrompt: shot.action, durationSec: shot.durationSec,
   // light lock: the scene's light line, word for word as in the keyframe; and the shot size for the lens
   ...(() => { const light = list.locations.find((l) => l.id === shot.locationId)?.light; return light ? { light } : {}; })(),
@@ -155,6 +158,10 @@ const videoParams = (shot: ShotList["shots"][number], list: ShotList) => ({
   ...(usesSpec(list) ? { spec: resolveSpec(list, shot) } : {}),
   // lip-sync stream: the slice of the user's recording this clip is lip-synced to after it is made (worker)
   ...(() => { const sp = speechForShot(list, shot.id); return sp ? { speech: { assetId: sp.assetId, ...(sp.assetKey ? { assetKey: sp.assetKey } : {}), inSec: sp.inSec, outSec: sp.outSec, source: sp.source } } : {}; })(),
+  // GAPS_1126 #1: the user's reference video segment / recording slice, only on a Seedance reference-to-video node and
+  // only for a shot that has one (every other node: no key, so its params and hash are unchanged). The files go to fal
+  // at job time (worker generation/refMedia.ts), never here.
+  ...(() => { const refMedia = refMediaFor(list, shot.id, takesRefMedia(modelId)); return refMedia ? { refMedia } : {}; })(),
 });
 /** A place: description + its own light + indoor/outdoor (ROADMAP R2: no fixed lighting phrase). */
 const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
@@ -177,13 +184,13 @@ const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
 async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number], list: ShotList) {
   const next: Record<string, unknown> = { ...(node.params as Record<string, unknown>), motionPrompt: shot.action, durationSec: shot.durationSec };
   if (shot.motion === "ambient") next.motion = "ambient"; else delete next.motion;
-  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera", "eyeLine", "spec", "speech"] as const) delete next[k];
-  Object.assign(next, videoParams(shot, list));
-  if (stableJson(next) !== stableJson(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
+  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera", "eyeLine", "spec", "speech", "refMedia"] as const) delete next[k];
   // every shot is a video-model clip (supervisor review P0.2: the living still jittered and moved off its
   // keyframe); a node left on the still from an older plan goes back to the live model (gap 3: asked only then, so an
   // unavailable pick refuses only when a node would really move to it)
   const want = node.modelId === LIVING_STILL ? defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId) : null;
+  Object.assign(next, videoParams(shot, list, want?.modelId ?? node.modelId));
+  if (stableJson(next) !== stableJson(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
   if (want && want.modelId !== node.modelId) await tx.node.update({ where: { id: node.id }, data: want });
 }
 type NodeRow = Awaited<ReturnType<Tx["node"]["findMany"]>>[number];
@@ -312,6 +319,7 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
   for (const sh of shots) if (!byId.get(sh.id) && free.length) { const p = free.shift()!; claimed.add(p.video.id); byId.set(sh.id, p); }
   const videos: { id: string; type: string }[] = [];
   const keyframes: { id: string; type: string }[] = [];
+  const projectVideoModel = (await tx.project.findUnique({ where: { id: projectId }, select: { videoModelId: true } }))?.videoModelId;
   for (const shot of shots) {
     const old = byId.get(shot.id);
     let kf: { id: string; type: string }, video: { id: string; type: string };
@@ -323,7 +331,7 @@ async function syncGraph(tx: Tx, projectId: string, list: ShotList) {
     } else {
       if (old) await remove([old.video.id]);
       kf = await createNodeIn(tx, projectId, "shot_keyframe", keyframeParams(shot, list), undefined, shot.id);
-      video = await createNodeIn(tx, projectId, "shot_video", videoParams(shot, list), undefined, shot.id);
+      video = await createNodeIn(tx, projectId, "shot_video", videoParams(shot, list, defaultModel("shot_video", projectVideoModel).modelId), undefined, shot.id);
       await connectIn(tx, projectId, kf, video);
     }
     // the keyframe's inputs: exactly this shot's characters + place

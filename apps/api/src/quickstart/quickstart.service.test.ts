@@ -69,6 +69,28 @@ describe("quickstart", () => {
     expect(p.nodes.every((n) => n.status === "idle")).toBe(true); // nothing generated
   });
 
+  it("GAPS #1: refMedia only on a Seedance reference-to-video node of a shot that has one; other params unchanged", async () => {
+    const id = await newProject();
+    const { shotList } = await quickstart.breakDown(user, id, "A keeper and a stranger relight an old lighthouse.");
+    const [s1, s2] = [...shotList.shots].sort((a, b) => a.order - b.order);
+    const refVideo = { assetId: "vid-1", role: "motion" as const, segments: [{ shotId: s1!.id, inSec: 1, outSec: 4 }] };
+    const withRef = { ...shotList, refVideo, shots: shotList.shots.map((s) => (s.id === s2!.id ? { ...s, spec: { ...s.spec, speech: { assetId: "aud-1", inSec: 0, outSec: 2 } } } : s)) } as typeof shotList;
+    await quickstart.approve(user, id, shotList);
+    const videos = async () => Object.fromEntries((await prisma.node.findMany({ where: { projectId: id, type: "shot_video" } })).map((n) => [n.planKey, n.params as Record<string, unknown>]));
+    const before = await videos();
+    // a model without reference inputs (here mock): the plan's reference video changes nothing (same params = same hash)
+    await prisma.$transaction((tx) => quickstart.syncIn(tx, id, { ...shotList, refVideo }));
+    expect(await videos()).toEqual(before);
+    // on Seedance reference-to-video: shot 1 gets the video segment, shot 2 (speaking) its recording slice, the rest nothing
+    await prisma.node.updateMany({ where: { projectId: id, type: "shot_video" }, data: { modelId: "fal:bytedance/seedance-2.0/reference-to-video", provider: "fal" } });
+    await prisma.$transaction((tx) => quickstart.syncIn(tx, id, withRef));
+    const after = await videos();
+    expect(after[s1!.id]!.refMedia).toEqual({ videos: [{ assetId: "vid-1", role: "motion", inSec: 1, outSec: 4 }] });
+    expect(after[s2!.id]!.refMedia).toEqual({ audios: [{ assetId: "aud-1", inSec: 0, outSec: 2 }] });
+    expect(after[s2!.id]!.speech).toMatchObject({ assetId: "aud-1", inSec: 0, outSec: 2 });
+    for (const s of shotList.shots.filter((x) => x.id !== s1!.id && x.id !== s2!.id)) expect(after[s.id]).toEqual(before[s.id]);
+  });
+
   it("refuses an edited list with a broken reference, and a non-empty canvas", async () => {
     const id = await newProject();
     const { shotList } = await quickstart.breakDown(user, id, "A keeper and a stranger relight an old lighthouse.");

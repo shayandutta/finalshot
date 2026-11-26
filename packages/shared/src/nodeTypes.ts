@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ResolvedSpecSchema } from "./shotSpec";
+import { RefMediaSchema } from "./falRefsSchema";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 
 /** The five node types and their params (SPEC §5.1). */
@@ -54,6 +55,7 @@ export const ParamsSchemas = {
     cameraMoveText: z.string().max(300).optional(), // the user's camera words, verbatim: the keyframe is the move's first instant
     scriptText: z.string().max(2000).optional(), // Part C: the user's script for this shot, verbatim
     spec: ResolvedSpecSchema.optional(), // Part B: the shot's resolved spec; when set, the prompt is compiled from it
+    speaking: z.boolean().optional(), // lip-sync stream: a speaking shot's first frame shows a readable mouth
   }),
   shot_video: z.object({
     motionPrompt: z.string().min(1).max(2000),
@@ -72,6 +74,11 @@ export const ParamsSchemas = {
     camera: z.enum(CAMERAS).optional(), // the shot size, for the lens line
     eyeLine: z.string().max(200).optional(), // where the people look (never the camera), for the Wan prompt
     spec: ResolvedSpecSchema.optional(), // Part B: the shot's resolved spec; when set, the Wan prompt is compiled from it
+    // lip-sync stream: the slice of the user's recording this clip is lip-synced to (was stripped on a fresh build: the
+    // schema did not list it, so createNodeIn dropped it; GAPS_1126 #1 found it)
+    speech: z.object({ assetId: z.string().min(1).max(80), assetKey: z.string().max(300).optional(), inSec: z.number().min(0), outSec: z.number().positive(), source: z.enum(["shot", "track"]).optional() }).optional(),
+    // GAPS_1126 #1: the user's uploads sent as Seedance reference-to-video @Video / @Audio (only on shots that have them)
+    refMedia: RefMediaSchema.optional(),
   }),
   final_film: z.object({
     // ordered shot_video node ids; empty means "use edge order"

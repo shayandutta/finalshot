@@ -18,6 +18,7 @@ import { checkTransition } from "./transitionFilm";
 import { DialogueSchema } from "./voice/dialogue";
 import { PlacePackSchema } from "./places/types";
 import { WORKFLOW_IDS } from "./workflows/types";
+import { RefVideoPlanSchema } from "./falRefsSchema";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
 const Entity = z.object({
@@ -252,6 +253,9 @@ export const ShotListSchema = z.object({
   // WORKFLOWS_PLAN §4d (Phase 6c, set by code): the place pack of world B when no hand-written pack fits (placeResearch)
   placePack: PlacePackSchema.optional(),
   voiceTrack: z.object({ assetId: z.string().min(1).max(80), source: z.enum(["world_a", "audio", "tts"]), offsetSec: z.number().min(0).default(0) }).optional(),
+  // GAPS_1126 #1 (set by code, never by the LLM): the user's reference video (role motion / structure) and the segment of it
+  // that matches each shot; sent to fal as @Video only on Seedance reference-to-video shots (falRefs.ts)
+  refVideo: RefVideoPlanSchema.optional(),
   // E5 brand kit (set by code from the mentioned library items, never by the LLM): the real product photo for the
   // packshot, the logo, the call to action; the finished ad gets them (apps/worker/src/assembly/brand.ts)
   brand: z.object({ productKey: z.string().max(300).optional(), productName: z.string().max(60).optional(), logoKey: z.string().max(300).optional(), cta: z.string().max(80).optional() }).optional(),
