@@ -206,6 +206,9 @@ export const ShotListSchema = z.object({
   logline: z.string().max(500).optional(), // one or two sentences for the plan card
   // real, identifiable people the idea asks to show (we only make films with fictional people)
   realPeople: z.array(z.string().min(1).max(80)).max(10).default([]),
+  // Round 2c: contradictions in the user's own request the planner noticed (time of day, place, who is there...), asked
+  // on the plan card with 2-3 short answers; never a refusal (the plan is made anyway, with its best reading)
+  questions: z.array(z.object({ text: z.string().min(3).max(200), options: z.array(z.string().min(1).max(80)).min(2).max(3) })).max(3).optional(),
   characters: z.array(Character).max(4).default([]), // people only; [] for films without people
   subjects: z.array(Subject).max(4).default([]),
   // Idea mode plans 1 to 3; Script mode one per place the user's script names (Part C: Lantern has 5)
