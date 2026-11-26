@@ -153,9 +153,11 @@ describe("composeAndSnap", () => {
 });
 
 describe("loudness gain", () => {
-  it("to -14 LUFS, but never past -1.5 dBTP; silence gets none", () => {
+  it("to -14 LUFS; the limiter takes at most 6 dB past the -1.5 dBTP headroom; silence gets none", () => {
     expect(loudnessGainDb(-31, -20)).toBe(17);
-    expect(loudnessGainDb(-20, -4)).toBe(2.5); // peak-capped: lands at -17.5 LUFS
+    expect(loudnessGainDb(-20, -4)).toBe(6); // 3.5 dB into the limiter: lands on -14 LUFS
+    expect(loudnessGainDb(-30, -2)).toBe(6.5); // a quiet film with one loud hit: limiting capped at 6 dB, lands at -23.5 LUFS
+    expect(loudnessGainDb(-20, -4, { lufs: -14, truePeak: -1.5 }, 0)).toBe(2.5); // no limiting: peak-capped as before
     expect(loudnessGainDb(-Infinity, -Infinity)).toBeNull();
     expect(loudnessGainDb(-80, -60)).toBeNull();
   });
