@@ -23,7 +23,15 @@ export interface FaceRefineProvider {
 /** A trained / multi-reference identity at a vendor (an element id), reused across shots. Provider-scoped, not portable. */
 export interface IdentityElementProvider {
   readonly id: string;
-  /** limits the vendor states: images per element, the video length it takes */
-  readonly limits: { minImages: number; maxImages: number; videoSec?: [number, number] };
-  create(input: { name: string; images: Buffer[]; video?: Buffer }): Promise<{ elementId: string; costUsd?: number }>;
+  /**
+   * limits the vendor states: images per element (the first image is the frontal / main view), the video length it takes,
+   * and how many elements one generation request may carry (`maxPerRequest`)
+   */
+  readonly limits: { minImages: number; maxImages: number; videoSec?: [number, number]; maxPerRequest?: number };
+  /**
+   * `elementId` names the element (a vendor id, or our own stable id when the vendor takes elements inline);
+   * `request` = what goes into a generation request for this element when the vendor takes it inline (fal Kling:
+   * frontal_image_url + reference_image_urls); undefined = refer to it by elementId.
+   */
+  create(input: { name: string; images: Buffer[]; video?: Buffer }): Promise<{ elementId: string; costUsd?: number; request?: Record<string, unknown> }>;
 }
