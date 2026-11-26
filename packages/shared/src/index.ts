@@ -50,6 +50,8 @@ export * from "./brandKit";
 export * from "./creative";
 export * from "./blocking";
 export * from "./setContinuity";
+export * from "./sceneAxis";
+export * from "./surrealClip";
 export * from "./inPictureText";
 export * from "./titleCard";
 export * from "./motionGraphics";
