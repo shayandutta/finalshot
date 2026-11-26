@@ -20,6 +20,7 @@ export const ProviderStatusSchema = z.object({
   outputUrl: z.string().optional(),
   error: z.string().optional(),
   costUsd: z.number().optional(), // actual cost when the provider reports it
+  lastFrameUrl: z.string().optional(), // GAPS_1126 #2: the clip's last frame as an image, when the provider returns one (Seedance)
 });
 export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
 
