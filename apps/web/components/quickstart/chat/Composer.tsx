@@ -72,7 +72,7 @@ function WorkflowPicker({ value, onChange }: { value: WorkflowId; onChange: (id:
 
 /** A select that looks like a pill (native select underneath: keyboard + screen readers just work). */
 function Pill({ icon, label, value, options, disabled, onChange }: {
-  icon: React.ReactNode; label: string; value: string; options: { value: string; label: string; title?: string }[]; disabled?: boolean; onChange: (v: string) => void;
+  icon: React.ReactNode; label: string; value: string; options: { value: string; label: string; title?: string; off?: string }[]; disabled?: boolean; onChange: (v: string) => void;
 }) {
   return (
     <label title={options.find((o) => o.value === value)?.title} className={`relative inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-ink-2 pl-3 pr-8 text-[13px] text-bone/85 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-saffron ${disabled ? "opacity-60" : "hover:border-line-strong hover:bg-ink-3"}`}>
@@ -80,7 +80,7 @@ function Pill({ icon, label, value, options, disabled, onChange }: {
       <span aria-hidden>{options.find((o) => o.value === value)?.label ?? value}</span>
       <ChevronDown size={13} className="pointer-events-none absolute right-2.5 text-smoke" aria-hidden />
       <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default">
-        {options.map((o) => <option key={o.value} value={o.value} title={o.title}>{o.title ? `${o.label} · ${o.title}` : o.label}</option>)}
+        {options.map((o) => <option key={o.value} value={o.value} title={o.title} disabled={!!o.off}>{o.off ? `${o.label} · ${o.off}` : o.title ? `${o.label} · ${o.title}` : o.label}</option>)}
       </select>
     </label>
   );
@@ -92,6 +92,8 @@ function Pill({ icon, label, value, options, disabled, onChange }: {
  */
 export const Composer = forwardRef<ComposerHandle, {
   hero: boolean; disabled: boolean; aspect: string; duration: number; videoModel: string; lockSettings?: boolean;
+  /** gap 3: why a video model cannot run here (id -> e.g. "needs FAL_KEY"); those options are disabled */
+  videoModelOff?: Record<string, string>;
   inputKind?: "idea" | "script"; onInputKind?: (k: "idea" | "script") => void;
   planStyle?: PlanStyleChoice; onPlanStyle?: (s: PlanStyleChoice) => void;
   workflow?: WorkflowId; onWorkflow?: (w: WorkflowId) => void;
@@ -101,7 +103,7 @@ export const Composer = forwardRef<ComposerHandle, {
   concepts?: boolean; onConcepts?: (on: boolean) => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
   onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }, inputs?: FilmInputs) => Promise<void>;
-}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, workflow = "cinematic", onWorkflow, adLook = "ugc-phone", onAdLook, fps = 24, onFps, styleBible = null, onStyleBible, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
+}>(function Composer({ hero, disabled, aspect, duration, videoModel, videoModelOff, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, workflow = "cinematic", onWorkflow, adLook = "ugc-phone", onAdLook, fps = 24, onFps, styleBible = null, onStyleBible, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
   const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
@@ -349,7 +351,7 @@ export const Composer = forwardRef<ComposerHandle, {
                 options={[{ value: "on", label: "Concepts", title: inputKind === "script" ? "3 concept layers for your script (your words stay as written); you pick one" : "3 concepts first, scored by a judge; you pick one" }, { value: "off", label: "No concepts", title: "Plan straight away" }]} />
             )}
             {showPills && <Pill icon={<Clapperboard size={14} aria-hidden />} label="Video model" value={videoModel} disabled={lockSettings} onChange={onVideoModel}
-              options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />}
+              options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note, ...(videoModelOff?.[c.id] ? { off: videoModelOff[c.id] } : {}) }))} />}
             {showPills && <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
               options={(hero && onWorkflow ? preset.aspects : ASPECT_IDS).map((a) => ({ value: a, label: a, ...(ASPECT_TITLE[a] ? { title: ASPECT_TITLE[a] } : {}) }))} />}
             {showPills && hero && onStyleBible && (

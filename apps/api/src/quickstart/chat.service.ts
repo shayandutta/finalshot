@@ -14,7 +14,8 @@ import { recomputeStatuses } from "../graph/stale";
 import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
 import { attachPerShotSpeech, lipSyncEstimateUsd, MIN_TALKING_SHOT_SEC, setShotSpeech as setShotSpeechIn, type ShotSpeech, stylePlannerBlock, checkInputs, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
-import { defaultModel } from "../graph/defaults";
+import { defaultModel, refuseUnavailablePick, videoModelFor } from "../graph/defaults";
+import { unavailableMessage } from "../graph/videoModel";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 
 const ROLLBACK = Symbol("rollback");
@@ -75,8 +76,8 @@ export class QuickstartChatService implements OnModuleDestroy {
     if (body.inputs) { const q = checkInputs(body.inputs); if (q.length) throw new UnprocessableEntityException(q[0]); }
     // a real video that opens the transition film = the world-A room clip (its audio is the voice track)
     if (body.inputs?.video && body.inputs.video.use !== "reference" && workflowPresetFor(body).id === "transition" && !body.referenceVideo) body.referenceVideo = { assetId: body.inputs.video.assetId, role: "world_a" };
-    // a fal model picked without FAL_KEY: say so now (instead of the film quietly using the default model)
-    if (body.videoModel?.startsWith("fal:") && !env.FAL_KEY) throw new UnprocessableEntityException("this video model runs on fal: add FAL_KEY to .env and restart, or pick another model");
+    // gap 3: a pick that cannot run here (a fal model without FAL_KEY, ...) is refused with the reason, never swapped
+    refuseUnavailablePick(body.videoModel);
     if (body.planner === "claude" && !this.llm.claude) throw new UnprocessableEntityException("planner \"claude\" needs ANTHROPIC_API_KEY on the server (see the .env line in the report)");
     if (body.referenceVideo) {
       const v = await this.prisma.db.userAsset.findFirst({ where: { id: body.referenceVideo.assetId, userId, kind: "video" } });
@@ -149,7 +150,9 @@ export class QuickstartChatService implements OnModuleDestroy {
       s = await this.prisma.db.quickstartSession.update({ where: { id: s.id }, data: { status: "done" } });
     }
     const project = await this.prisma.db.project.findUniqueOrThrow({ where: { id: s.projectId }, select: { videoModelId: true } });
-    const video = defaultModel("shot_video", project.videoModelId);
+    // gap 3: the model the film would use; a pick that stopped being available (the key was removed) is shown, and
+    // approving / adding shots is refused with the same reason (defaultModel), never swapped silently
+    const video = videoModelFor(project.videoModelId);
     const messages = s.messages as unknown as ChatMessage[];
     // attachments: short-lived URLs for thumbnails
     const ids = messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? []);
@@ -164,7 +167,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     const estimate = !plan?.success ? null
       : s.status === "ready" && (await this.hasGenerated(s.projectId)) ? await this.followUpEstimate(s.projectId, plan.data)
       : await planEstimate(this.prisma.db, plan.data, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL, video.modelId);
-    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits(video.modelId), estimate, videoModel: video.modelId };
+    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits(video.modelId), estimate, videoModel: video.modelId, ...(video.unavailable ? { videoModelNote: unavailableMessage(video.unavailable) } : {}) };
   }
 
   async latest(userId: string, projectId: string) {
@@ -471,7 +474,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       });
       // R7: live shots at the video model's native clip length (5 s on Wan 2.2)
       const project = await this.prisma.db.project.findUnique({ where: { id: projectId }, select: { videoModelId: true } });
-      const clipSec = nativeClipSec(defaultModel("shot_video", project?.videoModelId).modelId);
+      const clipSec = nativeClipSec(videoModelFor(project?.videoModelId).modelId);
       // A2.5 reference video: wait for its analysis (it starts on upload), then copy its role
       const refVideo = previous ? undefined : (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.referenceVideo;
       const video = refVideo ? await step("video", async () => { const v = await this.waitForAnalysis(refVideo.assetId); return { value: v, note: `${refVideo.role}: ${v.shots.length} shots in ${Math.round(v.durationSec)} s` }; }) : null;

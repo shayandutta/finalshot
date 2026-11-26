@@ -180,10 +180,10 @@ async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number], 
   for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera", "eyeLine", "spec", "speech"] as const) delete next[k];
   Object.assign(next, videoParams(shot, list));
   if (stableJson(next) !== stableJson(node.params)) await tx.node.update({ where: { id: node.id }, data: { params: next as Prisma.InputJsonValue } });
-  const live = defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId);
   // every shot is a video-model clip (supervisor review P0.2: the living still jittered and moved off its
-  // keyframe); a node left on the still from an older plan goes back to the live model
-  const want = node.modelId === LIVING_STILL ? live : null;
+  // keyframe); a node left on the still from an older plan goes back to the live model (gap 3: asked only then, so an
+  // unavailable pick refuses only when a node would really move to it)
+  const want = node.modelId === LIVING_STILL ? defaultModel("shot_video", (await tx.project.findUnique({ where: { id: node.projectId }, select: { videoModelId: true } }))?.videoModelId) : null;
   if (want && want.modelId !== node.modelId) await tx.node.update({ where: { id: node.id }, data: want });
 }
 type NodeRow = Awaited<ReturnType<Tx["node"]["findMany"]>>[number];

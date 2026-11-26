@@ -124,6 +124,16 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
       if (v && VIDEO_CHOICES.some((c) => c.id === v)) setVideoModelState(v);
     } catch { /* storage blocked: keep the default */ }
   }, []);
+  // gap 3: models this server cannot run (e.g. fal without FAL_KEY) are disabled with the reason; a remembered pick
+  // that cannot run here moves to the first one that can (visible on the pill, the stored pick is kept)
+  const [videoModelOff, setVideoModelOff] = useState<Record<string, string>>({});
+  useEffect(() => {
+    api.videoModels().then(({ choices }) => {
+      setVideoModelOff(Object.fromEntries(choices.filter((c) => !c.available).map((c) => [c.id, c.reason ?? "not available"])));
+      const first = choices.find((c) => c.available);
+      setVideoModelState((v) => (first && !choices.find((c) => c.id === v)?.available ? first.id : v));
+    }).catch(() => { /* older API: keep every choice; the API still refuses an unavailable one */ });
+  }, []);
   const setVideoModel = (v: string) => {
     setVideoModelState(v);
     try { localStorage.setItem("fl:videoModel", v); } catch { /* ignore */ }
@@ -217,7 +227,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 <button onClick={() => setTutorials(true)} className={card}><span className={icon}><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-smoke">Learn by making an example</span></span></button>
               </div>
               <div className="relative mx-auto mt-6 w-full max-w-[860px]">
-                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={pickInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} workflow={workflow} onWorkflow={pickWorkflow} adLook={adLook} onAdLook={setAdLook} fps={fps} onFps={setFps} styleBible={styleBible} onStyleBible={setStyleBible} concepts={concepts} onConcepts={setConcepts} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
+                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} videoModelOff={videoModelOff} inputKind={inputKind} onInputKind={pickInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} workflow={workflow} onWorkflow={pickWorkflow} adLook={adLook} onAdLook={setAdLook} fps={fps} onFps={setFps} styleBible={styleBible} onStyleBible={setStyleBible} concepts={concepts} onConcepts={setConcepts} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
               </div>
             </div>
           ) : (
@@ -265,6 +275,8 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
         {!empty && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-kohl via-kohl/90 to-transparent pb-5 pt-16">
             <div className="pointer-events-auto mx-auto max-w-[820px] px-4">
+              {/* gap 3: the film's picked model cannot run here (e.g. FAL_KEY removed): said, never swapped silently */}
+              {session?.videoModelNote && <p role="status" className="mb-2 text-center text-[12px] text-smoke">{session.videoModelNote}</p>}
               <Composer ref={composer} hero={false} disabled={session?.status === "planning" || session?.status === "generating"} lockSettings aspect={session?.aspect ?? aspect} duration={session?.durationSec ?? duration} videoModel={session?.videoModel ?? videoModel} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
             </div>
           </div>

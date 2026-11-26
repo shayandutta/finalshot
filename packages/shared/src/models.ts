@@ -104,3 +104,36 @@ export const VIDEO_CHOICES = [
 ] as const;
 export type VideoChoice = (typeof VIDEO_CHOICES)[number]["id"];
 export const DEFAULT_VIDEO_MODEL: VideoChoice = "modal:wan22";
+
+/** The env a video choice's availability depends on (the API passes its own; the worker registers the same way). */
+export interface VideoModelEnv {
+  PROVIDER_MODE?: string;
+  FAL_KEY?: string;
+  MODAL_VIDEO_URL?: string;
+  MODAL_PROXY_KEY?: string;
+  MODAL_PROXY_SECRET?: string;
+}
+
+/**
+ * Gap 3 (docs/GAPS_1126_PLAN.md): why a composer choice cannot run in this environment, or null when it can. Mirrors
+ * ProviderRegistry: fal models need FAL_KEY (any real mode), Modal needs its URL + proxy key + secret, Kaggle runs in
+ * free mode only. Mock mode makes every clip a mock clip, so every choice is "available" there. Pure.
+ */
+export function videoChoiceUnavailable(id: string, env: VideoModelEnv): string | null {
+  if (!VIDEO_CHOICES.some((c) => c.id === id)) return "not a video model the composer offers";
+  if (env.PROVIDER_MODE === "mock") return null;
+  if (id.startsWith("fal:")) return env.FAL_KEY ? null : "needs FAL_KEY";
+  if (id.startsWith("modal:")) return env.MODAL_VIDEO_URL && env.MODAL_PROXY_KEY && env.MODAL_PROXY_SECRET ? null : "needs MODAL_VIDEO_URL";
+  if (id.startsWith("kaggle:")) return env.PROVIDER_MODE === "free" ? null : "free mode only";
+  return null;
+}
+
+/** One composer choice with its availability here (GET /quickstart/video-models). */
+export interface VideoChoiceStatus { id: VideoChoice; label: string; note: string; available: boolean; reason?: string }
+
+export function videoChoicesFor(env: VideoModelEnv): VideoChoiceStatus[] {
+  return VIDEO_CHOICES.map((c) => {
+    const reason = videoChoiceUnavailable(c.id, env);
+    return { id: c.id, label: c.label, note: c.note, available: !reason, ...(reason ? { reason } : {}) };
+  });
+}

@@ -6,6 +6,7 @@ import { getWorkflow, isWorkflowId, planStyleFor, workflowLook } from "./workflo
 import { WORKFLOW_IDS, type WorkflowId } from "./workflows/types";
 import { FilmInputsSchema, type FilmInputs } from "./inputs/filmInputs";
 import { STYLE_BIBLE_IDS, type StyleBibleId } from "./style/bibles";
+import { VIDEO_CHOICES, type VideoChoice } from "./models";
 
 /**
  * Film aspect ratios -> the assembled film's size (SD routes; Modal clips use the HD table below). Gap #13 (ads):
@@ -200,7 +201,9 @@ export const SessionCreateBody = z.object({
   // ads gaps #2/#3: plan a blocking map per scene and cover it from many angles (on by default for the action preset
   // and whenever the creative step ran)
   coverage: z.boolean().optional(),
-  videoModel: z.enum(["modal:wan22", "modal:ltx2", "kaggle:wan2.2-ti2v-5b"]).optional(), // the picker; empty = the default
+  // the picker (every VIDEO_CHOICES id, fal ones included); empty = the default. Whether it can run HERE is the
+  // API's check (videoChoiceUnavailable: e.g. a fal model without FAL_KEY is refused with the reason, never swapped)
+  videoModel: z.enum(VIDEO_CHOICES.map((c) => c.id) as [VideoChoice, ...VideoChoice[]]).optional(),
   // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),

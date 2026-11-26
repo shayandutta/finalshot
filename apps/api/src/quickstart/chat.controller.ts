@@ -5,6 +5,7 @@ import { AUDIO_UPLOAD, checkUserUpload, ConceptChooseBody, ConceptRegenerateBody
 import { z } from "zod";
 import { UserId } from "../common/user-id.decorator";
 import { validate } from "../common/validate";
+import { videoModelChoices } from "../graph/defaults";
 import { PrismaService } from "../prisma.service";
 import { StorageService } from "../storage.service";
 import { QuickstartChatService } from "./chat.service";
@@ -64,6 +65,8 @@ export class QuickstartChatController {
   @Get("projects/:id/film/download") download(@UserId() u: string, @Param("id") id: string) { return this.chat.download(u, id); }
   /** Films for the empty-state hero (showcase + your own; empty if none). */
   @Get("quickstart/hero") hero(@UserId() u: string) { return this.chat.hero(u); }
+  /** Gap 3: the composer's video models with whether each can run here (e.g. fal ones need FAL_KEY). */
+  @Get("quickstart/video-models") videoModels() { return videoModelChoices(); }
 }
 
 /** Reference images attached in Quickstart (images only, fictional subjects). Presigned upload like the CMS. */
