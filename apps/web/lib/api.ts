@@ -63,8 +63,8 @@ export const api = {
   fixConfirm: (projectId: string, shots: { keyframeNodeId: string; newPrompt: string }[]) =>
     request<{ jobIds: string[]; estimatedCredits: number }>("POST", `/projects/${projectId}/fix-drifted?confirm=true`, { shots }, idem()),
   report: (projectId: string) => request<RunReport>("GET", `/projects/${projectId}/report`),
-  usage: () => request<{ providerMode: string; cloudflare: { neuronsToday: number; neuronBudget: number }; kaggle?: { gpuMinutesThisWeek: number; gpuMinutesBudget: number; runInProgress: boolean } }>("GET", "/usage"),
-  pipeline: (projectId: string) => request<{ runId: string | null; events: PublicPipelineEvent[]; stats: null | { elapsedSec: number; retries: number; kaggleMinutes: number; cloudflareImages: number; llmCalls: number; stages: Record<string, { first: string; last: string; count: number }> } }>("GET", `/projects/${projectId}/pipeline`),
+  usage: () => request<{ providerMode: string; cloudflare: { neuronsToday: number; neuronBudget: number } }>("GET", "/usage"),
+  pipeline: (projectId: string) => request<{ runId: string | null; events: PublicPipelineEvent[]; stats: null | { elapsedSec: number; retries: number; cloudflareImages: number; llmCalls: number; stages: Record<string, { first: string; last: string; count: number }> } }>("GET", `/projects/${projectId}/pipeline`),
   useCurrentModels: (projectId: string) => request<{ switched: number; staleNodeIds: string[]; estimatedCredits: number }>("POST", `/projects/${projectId}/use-current-models`),
   createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice; inputKind?: "idea" | "script"; style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; concepts?: boolean; workflow?: WorkflowId; inputs?: FilmInputs; fps?: 24 | 25 | 30; styleBible?: StyleBibleId; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; acks?: string[]; scriptFit?: "tighten" | "best_parts" }) => request<Session>("POST", "/quickstart/sessions", b),
   // Round 2c: the answer to a "Before we start" / approve question (the option is looked up on the server)
@@ -81,7 +81,7 @@ export const api = {
   regenerateConcepts: (id: string, note?: string) => request<Session>("POST", `/quickstart/sessions/${id}/concepts/regenerate`, note ? { note } : {}),
   editPlan: (id: string, plan: ShotList) => request<Session>("PUT", `/quickstart/sessions/${id}/plan`, { plan }),
   approveSession: (id: string) => request<Session & { jobs: number }>("POST", `/quickstart/sessions/${id}/approve`),
-  remake: (id: string) => request<Session & { jobs: number; skipped: number }>("POST", `/quickstart/sessions/${id}/remake`, undefined, idem()),
+  remake: (id: string) => request<Session & { jobs: number; skipped: number; queued?: boolean }>("POST", `/quickstart/sessions/${id}/remake`, undefined, idem()),
   /** Part D storyboard: approve a keyframe (or a shot video for Re-render final) */
   setApproval: (nodeId: string, approved: boolean | null) => request<{ nodeId: string; approved: boolean | null; effective: boolean }>("PATCH", `/nodes/${nodeId}/approval`, { approved }),
   /** a new take of one keyframe only (its approval is cleared) */

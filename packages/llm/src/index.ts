@@ -12,6 +12,8 @@ export * from "./prompts/continuity";
 export * from "./prompts/clipCheck";
 export * from "./prompts/contactCheck";
 export * from "./prompts/setContinuity";
+export * from "./prompts/sceneAxis";
+export * from "./prompts/surrealCheck";
 export * from "./prompts/fixplan";
 export * from "./prompts/screenwriter";
 export * from "./prompts/concepts";

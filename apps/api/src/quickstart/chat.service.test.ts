@@ -77,7 +77,6 @@ describe("Quickstart session (Q2)", () => {
   it("Remake makes new video takes from the same plan and images, then Download is named after the film", async () => {
     const s = await planned();
     await chat.approve(user, s.id);
-    await expect(chat.remake(user, s.id)).rejects.toMatchObject({ status: 409 }); // still generating
 
     await finishAll(s.projectId);
     expect((await chat.get(user, s.id)).status).toBe("done"); // generating -> done once nothing is in flight
@@ -466,5 +465,140 @@ describe("never reject, ask instead (Round 2c)", () => {
     const prev = process.env.OWNER_USER_IDS;
     process.env.OWNER_USER_IDS = "someone-else";
     try { await expect(chat2.answer(user, s.id, { questionId: "money:preset", option: 0 })).rejects.toMatchObject({ status: 403 }); } finally { if (prev === undefined) delete process.env.OWNER_USER_IDS; else process.env.OWNER_USER_IDS = prev; }
+  });
+});
+
+/** Leftovers L3: the card edits and Remake ask or queue instead of a 422 / 409 (DB + MinIO + local ffmpeg, $0). */
+describe("never reject, ask instead (Leftovers L3: card edits, Remake)", () => {
+  /** ffmpeg into a real file (a piped WAV has no length in its header) */
+  const ffmpeg = async (args: string[], ext: string) => {
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const dir = await mkdtemp(join(tmpdir(), "l3-"));
+    try {
+      await promisify(execFile)("ffmpeg", ["-hide_banner", "-loglevel", "error", ...args, join(dir, `out.${ext}`)]);
+      return await readFile(join(dir, `out.${ext}`));
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  };
+  /** A real file in storage, owned by the user, so the server measures it. */
+  async function upload(kind: "audio" | "video", sec: number, consent = false) {
+    const bytes = kind === "audio"
+      ? await ffmpeg(["-f", "lavfi", "-i", `sine=frequency=440:duration=${sec}`], "wav")
+      : await ffmpeg(["-f", "lavfi", "-i", `testsrc=size=160x120:rate=10:duration=${sec}`, "-pix_fmt", "yuv420p"], "mp4");
+    const key = `uploads/${user}/l3-${randomUUID()}.${kind === "audio" ? "wav" : "mp4"}`;
+    const mimeType = kind === "audio" ? "audio/wav" : "video/mp4";
+    await storage.storage.put(key, bytes, mimeType);
+    return prisma.userAsset.create({ data: { userId: user, storageKey: key, mimeType, sizeBytes: bytes.length, status: "ready", kind, ...(consent ? { consentAt: new Date() } : {}) } });
+  }
+  type PlanView = { plan: { shots: { id: string; spec?: { speech?: { inSec: number; outSec: number }; performance?: { inSec: number; outSec: number } } }[] } };
+  const planCard = async (id: string) => [...(await chat.get(user, id)).messages].reverse().find((m) => m.kind === "plan" && !m.superseded)!;
+
+  it("an edited plan that breaks a rule -> 200 needsAnswer on the plan card; nothing saved; Undo / Save it as it is / Fix it for me", async () => {
+    const s = await planned();
+    const broken = structuredClone(s.plan!) as NonNullable<typeof s.plan>;
+    broken.shots[0]!.firstFrame = "She slowly turns to the sea";
+    const r = await chat.editPlan(user, s.id, broken);
+    expect(r.needsAnswer?.map((q) => q.id)).toEqual(["edit:plan"]);
+    expect(r.needsAnswer![0]!.options.map((o) => o.label)).toEqual(["Fix it for me", "Save it as it is", "Undo my edit"]);
+    expect(JSON.stringify(r.plan)).not.toContain("slowly turns"); // nothing saved until the user picks
+    expect((await planCard(s.id)).questions?.some((q) => q.id === "edit:plan")).toBe(true);
+    // Undo my edit: the question goes, the plan stays
+    const undo = await chat.answer(user, s.id, { questionId: "edit:plan", option: 2 });
+    expect(JSON.stringify(undo.plan)).not.toContain("slowly turns");
+    expect((await planCard(s.id)).questions?.some((q) => q.id === "edit:plan") ?? false).toBe(false);
+    // Save it as it is: saved, the problem marked on the card
+    await chat.editPlan(user, s.id, broken);
+    const kept = await chat.answer(user, s.id, { questionId: "edit:plan", option: 1 });
+    expect(JSON.stringify(kept.plan)).toContain("slowly turns");
+    expect((await planCard(s.id)).problems?.[0]).toMatch(/describes ongoing action/);
+    // Fix it for me: re-planned from the edited plan (a follow-up)
+    await chat.editPlan(user, s.id, broken);
+    const fix = await chat.answer(user, s.id, { questionId: "edit:plan", option: 0 });
+    expect(fix.status).toBe("planning");
+    expect(fix.messages.some((m) => m.role === "user" && /^Keep my edits and fix this: shot .* describes ongoing action/.test(m.text ?? ""))).toBe(true);
+    expect((await settle(s.id)).status).toBe("ready");
+  });
+
+  it("an edit that is not a plan at all -> a question, never a 422", async () => {
+    const s = await planned();
+    const r = await chat.editPlan(user, s.id, { title: 5 });
+    expect(r.needsAnswer?.[0]).toMatchObject({ id: "edit:plan", options: [{ label: "Undo my edit" }, { label: "Keep editing" }] });
+  });
+
+  it("a voice line too long -> [Use the first 14 s] [Split it over this shot and the next]; the answer applies it; another user's file stays a 404", async () => {
+    const s = await planned();
+    const rec = await upload("audio", 20);
+    const [first, second] = [...s.plan!.shots].sort((a, b) => a.order - b.order);
+    const r = await chat.setShotSpeech(user, s.id, first!.id, { assetId: rec.id });
+    expect(r.needsAnswer?.[0]).toMatchObject({ id: `edit:speech:${first!.id}`, text: "That line is 20 s; one shot speaks at most 14 s." });
+    expect(r.needsAnswer![0]!.options.map((o) => o.label)).toEqual(["Use the first 14 s", "Split it over this shot and the next", "Set in / out"]);
+    // Split: the line runs on over the next shot
+    const split = (await chat.answer(user, s.id, { questionId: `edit:speech:${first!.id}`, option: 1 })) as unknown as PlanView;
+    const sp = (id: string) => split.plan.shots.find((x) => x.id === id)!.spec?.speech;
+    expect([sp(first!.id)?.inSec, sp(first!.id)?.outSec, sp(second!.id)?.inSec, sp(second!.id)?.outSec]).toEqual([0, 10, 10, 20]);
+    // Use the first 14 s
+    const again = await chat.setShotSpeech(user, s.id, first!.id, { assetId: rec.id, inSec: 2 });
+    expect(again.needsAnswer).toBeDefined();
+    const used = (await chat.answer(user, s.id, { questionId: `edit:speech:${first!.id}`, option: 0 })) as unknown as PlanView;
+    expect(used.plan.shots.find((x) => x.id === first!.id)!.spec?.speech).toMatchObject({ inSec: 2, outSec: 16 });
+    const other = await prisma.userAsset.create({ data: { userId: `someone-${randomUUID()}`, storageKey: "x", mimeType: "audio/wav", sizeBytes: 1, status: "ready", kind: "audio" } });
+    await expect(chat.setShotSpeech(user, s.id, first!.id, { assetId: other.id })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("a performance video without consent -> [It's me, or I have their permission]: consent recorded, clip applied", async () => {
+    const s = await planned();
+    const vid = await upload("video", 6);
+    const shot = s.plan!.shots[0]!;
+    const r = await chat.setShotPerformance(user, s.id, shot.id, { assetId: vid.id });
+    expect(r.needsAnswer?.[0]?.options.map((o) => o.label)).toEqual(["It's me, or I have their permission", "Pick another video"]);
+    const ok = (await chat.answer(user, s.id, { questionId: `edit:performance:${shot.id}`, option: 0 })) as unknown as PlanView;
+    expect(ok.plan.shots.find((x) => x.id === shot.id)!.spec?.performance).toMatchObject({ inSec: 0 });
+    expect((await prisma.userAsset.findUniqueOrThrow({ where: { id: vid.id } })).consentAt).not.toBeNull();
+  });
+
+  it("Remake while generating is queued (never a 409) and starts when the take finishes; a second press adds nothing", async () => {
+    const s = await planned();
+    await chat.approve(user, s.id);
+    const q = await chat.remake(user, s.id);
+    expect(q).toMatchObject({ status: "generating", queued: true, jobs: 0, alreadyQueued: false });
+    expect(q.messages.at(-1)).toMatchObject({ text: "Remake queued: new takes start when this take finishes.", remake: true, queued: true });
+    expect(await chat.remake(user, s.id)).toMatchObject({ queued: true, alreadyQueued: true });
+    const jobsBefore = await prisma.job.count({ where: { projectId: s.projectId } });
+    await finishAll(s.projectId);
+    const after = await chat.get(user, s.id); // generating -> done, then the queued Remake runs
+    expect(after.status).toBe("generating");
+    expect(after.messages.some((m) => m.remake && m.queued)).toBe(false);
+    expect(after.messages.at(-1)?.text).toBe("Making new takes from the same plan and images.");
+    const newJobs = await prisma.job.findMany({ where: { projectId: s.projectId }, orderBy: { createdAt: "asc" }, skip: jobsBefore, include: { node: true } });
+    expect(newJobs.length).toBeGreaterThan(0);
+    expect(newJobs.every((j) => j.node.type === "shot_video" || j.node.type === "final_film")).toBe(true);
+  });
+});
+
+/** Kaggle removed (Shayan 2026-11-26): an older film that still names a Kaggle model moves to the default, said and recorded. */
+describe("Kaggle removed: older projects map to the default model (never a crash, never silent)", () => {
+  it("a Kaggle pick is shown on the session; its shot videos move to the default on the next jobs, the swap on each job record", async () => {
+    const s = await planned();
+    await chat.approve(user, s.id);
+    await finishAll(s.projectId);
+    expect((await chat.get(user, s.id)).status).toBe("done");
+    // what a project from before the removal looks like
+    await prisma.project.update({ where: { id: s.projectId }, data: { videoModelId: "kaggle:wan2.2-ti2v-5b" } });
+    await prisma.node.updateMany({ where: { projectId: s.projectId, type: "shot_video" }, data: { modelId: "kaggle:wan2.2-ti2v-5b", provider: "kaggle" } });
+    const before = await chat.get(user, s.id);
+    expect(before.videoModelNote).toBe('video model "kaggle:wan2.2-ti2v-5b" is not available here (Kaggle was removed (2026-11-26)): pick another model');
+    const jobsBefore = await prisma.job.count({ where: { projectId: s.projectId } });
+    const r = await chat.remake(user, s.id);
+    expect(r.jobs).toBeGreaterThan(0);
+    const videos = await prisma.node.findMany({ where: { projectId: s.projectId, type: "shot_video" } });
+    expect(videos.every((v) => v.modelId === "mock:video" && v.provider === "mock")).toBe(true); // this server's default (mock mode)
+    expect((await prisma.project.findUniqueOrThrow({ where: { id: s.projectId } })).videoModelId).toBeNull();
+    const newJobs = await prisma.job.findMany({ where: { projectId: s.projectId, kind: "generation" }, orderBy: { createdAt: "asc" }, skip: Math.max(0, jobsBefore - (await prisma.job.count({ where: { projectId: s.projectId, kind: "assembly" } }))) });
+    const swapped = newJobs.filter((j) => (j.request as { modelSwap?: unknown } | null)?.modelSwap);
+    expect(swapped.length).toBe(videos.length);
+    expect(swapped[0]!.request).toMatchObject({ modelSwap: { from: "kaggle:wan2.2-ti2v-5b", to: "mock:video", reason: "Kaggle was removed (2026-11-26)" } });
+    expect((await chat.get(user, s.id)).videoModelNote).toBeUndefined();
   });
 });

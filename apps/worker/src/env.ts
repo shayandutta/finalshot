@@ -34,7 +34,7 @@ const EnvSchema = z.object({
   // 4b camera control (modal/frameloop_wancam.py): its endpoint; used only with WAN_CAM_ENABLED=1 (read from process.env)
   MODAL_WANCAM_URL: z.string().default(""),
   WANCAM_SIZE: z.enum(["480p", "720p"]).default("480p"), // 720p on one H100: memory and time NOT MEASURED
-  // R2: temporary transfer storage for Kaggle (private bucket, presigned URLs, objects deleted after 1 day)
+  // R2: temporary transfer storage for Cloudflare video image links (private bucket, presigned URLs, objects deleted after 1 day)
   R2_ACCOUNT_ID: z.string().default(""),
   R2_ACCESS_KEY_ID: z.string().default(""),
   R2_SECRET_ACCESS_KEY: z.string().default(""),
@@ -47,11 +47,6 @@ const EnvSchema = z.object({
   CF_API_TOKEN: z.string().default(""),
   CF_IMAGE_MODEL: z.string().default("@cf/black-forest-labs/flux-2-klein-4b"),
   CF_DAILY_NEURON_BUDGET: z.coerce.number().positive().default(9000),
-  KAGGLE_MAX_SHOTS_PER_RUN: z.coerce.number().int().min(1).max(20).default(8),
-  KAGGLE_WEEKLY_GPU_MINUTES_BUDGET: z.coerce.number().positive().default(1500),
-  KAGGLE_MAX_CLIP_SECONDS: z.coerce.number().min(1).max(5).default(3),
-  KAGGLE_POLL_SECONDS: z.coerce.number().int().min(5).default(20),
-  KAGGLE_SMOKE: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
 });
 
 

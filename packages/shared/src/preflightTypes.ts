@@ -29,6 +29,28 @@ export interface PreflightPatch {
   client?: "attach" | "library" | "focus";
   /** nothing to patch: a line to show (e.g. the .env line only the owner can add) */
   info?: string;
+  /**
+   * Leftovers L3: a card edit the server stored with its question (never sent by the client): the edited plan the user
+   * saved (applied by the answer; with `replan` it is saved first, then re-planned from it)
+   */
+  planEdit?: unknown;
+  /** Leftovers L3: a shot's voice / performance edit, fixed (in / out, consent, split over the next shot), applied by the answer */
+  shotEdit?: ShotEditPatch;
+}
+
+/** Leftovers L3: what a one-tap fix re-applies on a shot ("Use the first 14 s", "It's me", "Split it over the next shot"). */
+export interface ShotEditPatch {
+  kind: "speech" | "performance";
+  shotId: string;
+  assetId: string;
+  inSec?: number;
+  outSec?: number;
+  text?: string;
+  part?: "face" | "body";
+  /** speech: the line runs on over the next shot from `splitAtSec` (each part its own shot) */
+  splitAtSec?: number;
+  /** performance: the user confirmed the video is them, or they have the person's permission */
+  consent?: true;
 }
 
 export interface PreflightOption {

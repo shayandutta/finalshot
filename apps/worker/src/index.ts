@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { env } from "./env";
 import { createPrisma, createStorage, createTransfer, transferConfigured } from "@frameloop/db";
-import { createKaggleBudget, createNeuronBudget, FalKlingElements, FalKlingMotionControl, FalKlingVideoEdit, FalLoraFaceRefine, falSpentUsd, KAGGLE_MODEL_ID, kaggleConfigFromEnv, KlingLipSync, ProviderRegistry, SyncLipSync, type KaggleVideoAdapter } from "@frameloop/providers";
+import { createNeuronBudget, FalKlingElements, FalKlingMotionControl, FalKlingVideoEdit, FalLoraFaceRefine, falSpentUsd, KlingLipSync, ProviderRegistry, SyncLipSync } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
-import { join } from "node:path";
 import { faceModelOn, performanceTransferOn, QUEUES, worldEditOn } from "@frameloop/shared";
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { handleAssembly } from "./assembly/processor";
-import { createKaggleBatcher } from "./kaggle/batcher";
 import { handleContinuity } from "./continuity/processor";
 import { handleMedia, requeueStuckMedia } from "./media/processMedia";
 import type { Deps } from "./deps";
@@ -44,7 +42,6 @@ async function main() {
         model: env.CF_IMAGE_MODEL,
         budget: createNeuronBudget(redis, env.CF_DAILY_NEURON_BUDGET),
       },
-      kaggle: kaggleConfigFromEnv(process.env),
       modal: { url: env.MODAL_VIDEO_URL, proxyKey: env.MODAL_PROXY_KEY, proxySecret: env.MODAL_PROXY_SECRET },
       wancam: { url: env.MODAL_WANCAM_URL, proxyKey: env.MODAL_PROXY_KEY, proxySecret: env.MODAL_PROXY_SECRET, size: env.WANCAM_SIZE },
       // LTX-2.5 on Cloudflare needs an HTTPS link to the keyframe: a short-lived R2 presigned URL
@@ -59,7 +56,7 @@ async function main() {
     }),
     llm: createWorkerLlm(prisma, env, logger, redis), // the shared quota registry lives in Redis
     logger,
-    transfer, // R2 for Kaggle (early start + clip-by-clip) and Cloudflare LTX image links
+    transfer, // R2: Cloudflare LTX image links
     gimage: geminiImageAdapterFromEnv(), // parity P1: KEYFRAME_ENGINE=gemini + Vertex -> Gemini 3 Pro Image (3.1 Flash on 429)
     veo: veoAdapterFromEnv(), // A1/Part 6: PREMIUM_VIDEO=all|hero (PREMIUM_HERO=1 = hero) + Vertex -> Veo 3.1 Fast
     // trained face model (FACE_MODEL=1 + FAL_KEY): the LoRA face-refine pass, under the same FAL_MAX_USD cap
@@ -104,33 +101,12 @@ async function main() {
   media.on("error", (err) => logger.error({ err }, "media worker error"));
   await requeueStuckMedia(deps, queues.media);
 
-  // Kaggle video runs (free mode): one batch at a time, polled on a timer, never overlapping ticks
-  let stopKaggle = () => {};
-  if (deps.registry.has(KAGGLE_MODEL_ID)) {
-    const batcher = createKaggleBatcher(deps, {
-      adapter: deps.registry.get(KAGGLE_MODEL_ID) as KaggleVideoAdapter,
-      budget: createKaggleBudget(redis, env.KAGGLE_WEEKLY_GPU_MINUTES_BUDGET),
-      maxShots: env.KAGGLE_MAX_SHOTS_PER_RUN,
-      maxClipSeconds: env.KAGGLE_MAX_CLIP_SECONDS,
-      smoke: env.KAGGLE_SMOKE,
-      runsDir: join(process.cwd(), "../../.kaggle-runs"),
-    });
-    let busy = false;
-    const timer = setInterval(() => {
-      if (busy) return;
-      busy = true;
-      batcher.tick().catch((err) => logger.error({ err }, "kaggle batcher failed")).finally(() => (busy = false));
-    }, env.KAGGLE_POLL_SECONDS * 1000);
-    stopKaggle = () => clearInterval(timer);
-  }
-
-  logger.info({ providerMode: env.PROVIDER_MODE, kaggle: deps.registry.has(KAGGLE_MODEL_ID) }, "worker ready");
+  logger.info({ providerMode: env.PROVIDER_MODE }, "worker ready");
 
   const shutdown = async () => {
     logger.info("worker shutting down");
     stopRelay();
     stopSweeper();
-    stopKaggle();
     await Promise.all([generation.close(), continuity.close(), assembly.close(), media.close()]);
     await Promise.all(Object.values(queues).map((q) => q.close()));
     await Promise.all([deps.prisma.$disconnect(), redis.quit()]);

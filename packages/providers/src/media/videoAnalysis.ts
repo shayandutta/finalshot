@@ -32,7 +32,8 @@ export async function probe(file: string): Promise<{ durationSec: number; width:
   const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate:format=duration", "-of", "json", file]);
   const j = JSON.parse(stdout.toString()) as { streams: { width: number; height: number; r_frame_rate: string }[]; format: { duration: string } };
   const [n, d] = (j.streams[0]?.r_frame_rate ?? "25/1").split("/").map(Number);
-  return { durationSec: Number(j.format.duration), width: j.streams[0]!.width, height: j.streams[0]!.height, fps: d ? n! / d : 25 };
+  // an audio-only file (a voice recording) has no video stream: its length still counts (width / height 0)
+  return { durationSec: Number(j.format.duration), width: j.streams[0]?.width ?? 0, height: j.streams[0]?.height ?? 0, fps: d ? n! / d : 25 };
 }
 
 /** Cut times (s) from ffmpeg's scene detector. */

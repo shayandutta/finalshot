@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEV_USER_ID } from "@frameloop/db";
 import type { ShotList } from "@frameloop/shared";
-import { aiVoiceQuestion, capFromError, fixPlanQuestion, headroom, isOwner, modelQuestion, moneyQuestion, planFailedQuestion, plannerQuestions, premiumCount, realPeopleQuestion, shorterToFit, SpendCapError, withFewerPremium } from "./askInstead";
+import { aiVoiceQuestion, capFromError, fixPlanQuestion, headroom, isOwner, modelQuestion, moneyQuestion, performanceFix, planEditQuestion, planFailedQuestion, plannerQuestions, planSchemaQuestion, premiumCount, realPeopleQuestion, shorterToFit, speechFix, SpendCapError, withFewerPremium, type EditAsset } from "./askInstead";
 
 /** Round 2c: every former approve / animate refusal is a question with ways in (no DB, no server). */
 describe("ask instead of refusing (approve / animate)", () => {
@@ -70,5 +70,74 @@ describe("ask instead of refusing (approve / animate)", () => {
     expect(isOwner(DEV_USER_ID, "")).toBe(true);
     expect(isOwner("someone-else", "")).toBe(false);
     expect(isOwner("u2", "u1, u2")).toBe(true);
+  });
+
+  it("owner = the explicit OWNER_USER_IDS list; DEV_USER_ID only when it is unset in local dev", () => {
+    expect(isOwner("u1", "u1,u2", "production")).toBe(true);
+    expect(isOwner(DEV_USER_ID, "u1,u2", "development")).toBe(false); // a list set: only the list
+    expect(isOwner(DEV_USER_ID, undefined, "development")).toBe(true);
+    expect(isOwner(DEV_USER_ID, undefined, undefined)).toBe(true); // local dev runs without NODE_ENV
+    expect(isOwner(DEV_USER_ID, " ", "production")).toBe(false); // unset in production: nobody
+    expect(isOwner(DEV_USER_ID, undefined, "production")).toBe(false);
+  });
+});
+
+/** Leftovers L3: the card edits (plan, voice, performance) ask with one-tap fixes instead of a 422 (no DB, no server). */
+describe("ask instead of refusing (card edits)", () => {
+  const shots = [{ id: "s1", order: 1, spec: {} }, { id: "s2", order: 2, spec: {} }, { id: "s3", order: 3, spec: { realFootage: { assetId: "r" } } }] as unknown as ShotList["shots"];
+  const plan = { shots };
+  const audio = (durationSec: number, more: Partial<EditAsset> = {}): EditAsset => ({ id: "a1", kind: "audio", status: "ready", durationSec, ...more });
+  const video = (durationSec: number, more: Partial<EditAsset> = {}): EditAsset => ({ id: "v1", kind: "video", status: "ready", consent: true, durationSec, ...more });
+  const q = (r: object) => (r as { question: { id: string; text: string; options: { label: string; patch: Record<string, unknown> }[] } }).question;
+
+  it("an edited plan that breaks a rule: [Fix it for me] keeps the edit, [Save it as it is] only before approval, [Undo my edit]", () => {
+    const edited = { title: "x" } as unknown as ShotList;
+    const ready = planEditQuestion(["shot s1 is too long", "shot s2 has no place"], edited, true);
+    expect(ready.id).toBe("edit:plan");
+    expect(ready.text).toBe("Your edit breaks a rule: shot s1 is too long (+1 more)");
+    expect(ready.options.map((o) => o.label)).toEqual(["Fix it for me", "Save it as it is", "Undo my edit"]);
+    expect(ready.options[0]!.patch).toMatchObject({ planEdit: edited, replan: "Keep my edits and fix this: shot s1 is too long; shot s2 has no place" });
+    expect(ready.options[2]!.patch).toEqual({ ack: "edit:plan" });
+    expect(planEditQuestion(["p"], edited, false).options.map((o) => o.label)).toEqual(["Fix it for me", "Undo my edit"]);
+    expect(planSchemaQuestion("shots.0.durationSec: too big").options.map((o) => o.label)).toEqual(["Undo my edit", "Keep editing"]);
+  });
+
+  it("voice: a fitting range passes; too long -> [Use the first 14 s] [Split it over this shot and the next] [Set in / out]", () => {
+    expect(speechFix(plan, "s1", { assetId: "a1" }, audio(6))).toEqual({ inSec: 0, outSec: 6 });
+    const long = q(speechFix(plan, "s1", { assetId: "a1", text: "hi" }, audio(20)));
+    expect(long.id).toBe("edit:speech:s1");
+    expect(long.text).toBe("That line is 20 s; one shot speaks at most 14 s.");
+    expect(long.options.map((o) => o.label)).toEqual(["Use the first 14 s", "Split it over this shot and the next", "Set in / out"]);
+    expect(long.options[0]!.patch.shotEdit).toEqual({ kind: "speech", shotId: "s1", assetId: "a1", text: "hi", inSec: 0, outSec: 14 });
+    const split = long.options[1]!.patch.shotEdit as { splitAtSec: number };
+    expect(split).toMatchObject({ inSec: 0, outSec: 20, splitAtSec: 10 });
+    // the split, answered: both parts fit; the line runs on into the next shot
+    expect(speechFix(plan, "s1", { assetId: "a1", inSec: 0, outSec: 20, splitAtSec: 10 }, audio(20))).toEqual({ inSec: 0, outSec: 20, splitAtSec: 10, nextShotId: "s2" });
+    // the last shot has no next one: no split offered
+    expect(q(speechFix(plan, "s3", { assetId: "a1" }, audio(20))).options.map((o) => o.label)).toEqual(["Use the first 14 s", "Set in / out"]);
+  });
+
+  it("voice: too short, not a recording, still being prepared, unreadable -> fixes, never a refusal", () => {
+    const short = q(speechFix(plan, "s1", { assetId: "a1", inSec: 3, outSec: 3.5 }, audio(4)));
+    expect(short.options.map((o) => o.label)).toEqual(["Use 1.2 s from 2.8 s", "Use the whole recording (4 s)", "Set in / out"]);
+    expect(short.options[0]!.patch.shotEdit).toMatchObject({ inSec: 2.8, outSec: 4 });
+    expect(q(speechFix(plan, "s1", { assetId: "a1" }, audio(0.8))).options.map((o) => o.label)).toEqual(["Pick another recording"]);
+    expect(q(speechFix(plan, "s1", { assetId: "a1" }, audio(5, { kind: "image" }))).text).toMatch(/not a recording/);
+    expect(q(speechFix(plan, "s1", { assetId: "a1" }, audio(NaN, { status: "processing" }))).options.map((o) => o.label)).toEqual(["Try again", "Pick another recording"]);
+    expect(q(speechFix(plan, "s1", { assetId: "a1" }, audio(NaN))).text).toBe("I couldn't read the recording's length.");
+  });
+
+  it("performance: consent asked inline; a range that does not fit is fixed in one tap; real footage is kept", () => {
+    expect(performanceFix(plan, "s1", { assetId: "v1", inSec: 1 }, video(8))).toEqual({ inSec: 1, outSec: 8 });
+    const consent = q(performanceFix(plan, "s1", { assetId: "v1" }, video(8, { consent: false })));
+    expect(consent.options.map((o) => o.label)).toEqual(["It's me, or I have their permission", "Pick another video"]);
+    expect(consent.options[0]!.patch.shotEdit).toMatchObject({ kind: "performance", shotId: "s1", assetId: "v1", consent: true });
+    expect(performanceFix(plan, "s1", { assetId: "v1", consent: true }, video(8, { consent: false }))).toEqual({ inSec: 0, outSec: 8 });
+    const long = q(performanceFix(plan, "s1", { assetId: "v1", inSec: 0, outSec: 15 }, video(20)));
+    expect(long.options[0]).toMatchObject({ label: "Use the first 10 s", patch: { shotEdit: { inSec: 0, outSec: 10 } } });
+    const short = q(performanceFix(plan, "s1", { assetId: "v1", inSec: 7, outSec: 8 }, video(8)));
+    expect(short.options[0]).toMatchObject({ label: "Use 2 s from 6 s", patch: { shotEdit: { inSec: 6, outSec: 8 } } });
+    expect(q(performanceFix(plan, "s1", { assetId: "v1" }, video(5, { kind: "audio" }))).options.map((o) => o.label)).toEqual(["Pick another video"]);
+    expect(q(performanceFix(plan, "s3", { assetId: "v1" }, video(5))).options).toEqual([{ label: "Keep the footage", patch: { ack: "edit:performance:s3" } }]);
   });
 });

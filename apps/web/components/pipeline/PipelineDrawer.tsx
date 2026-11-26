@@ -27,7 +27,6 @@ export function PipelineDrawer({ projectId, onClose }: { projectId: string; onCl
           {stat("Elapsed", `${Math.floor(s.elapsedSec / 60)}m ${s.elapsedSec % 60}s`)}
           {stat("Retries", s.retries)}
           {stat("Gemini calls", s.llmCalls)}
-          {stat("Kaggle minutes", s.kaggleMinutes)}
           {stat("CF images", s.cloudflareImages)}
           {stat("Stages", Object.keys(s.stages).length)}
         </div>

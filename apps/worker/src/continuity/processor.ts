@@ -14,6 +14,7 @@ import { clipMotion } from "../media/motion";
 import { nearStillRule, type MotionPlanParams, type NearStillResult } from "./nearStill";
 import { judgeClipMotion, type MotionJudgePlan, type MotionJudgeResult } from "./motionJudge";
 import { checkClipContact, contactSoftProblem, type ContactCheckRecord, type ContactShotPlan } from "./contactJudge";
+import { checkClipSurreal, surrealSoftProblem, type SurrealCheckRecord, type SurrealShotPlan } from "./surrealJudge";
 
 /** How long to wait before retrying when the free LLM quota is used up. */
 export const QUOTA_RETRY_MS = 30 * 60_000;
@@ -33,6 +34,8 @@ export interface ClipCheck {
   motionJudge?: MotionJudgeResult | null;
   /** gap #6: "did the hit land" (contact-v1) on contact shots only; undefined = not a contact shot; no verdict = error / quota */
   contact?: ContactCheckRecord;
+  /** gap #17: did the planned mid-shot impossible event happen (surreal-v1)? undefined = no such event in the shot */
+  surreal?: SurrealCheckRecord;
 }
 
 /**
@@ -106,7 +109,9 @@ export async function checkClip(deps: Deps, args: { projectId: string; videoNode
   const motionJudge = await judgeClipMotion(args.video, { ...((node?.params ?? {}) as MotionJudgePlan), shotId: node?.planKey ?? args.videoNodeId }).catch(() => null);
   // gap #6: the hit check around the measured contact (free judge chain; never throws, never blocks)
   const contact = await checkClipContact(deps.llm, args.video, (node?.params ?? {}) as ContactShotPlan, motionJudge?.contact, { projectId: args.projectId });
-  return { verdict, cacheKey, framesKeys, cached: !!cached, judgedBy: judgedBy(verdict.model), motion, motionJudge, ...(contact ? { contact } : {}) };
+  // gap #17: the planned impossible event, frames before / after its moment (free judge chain; never throws, never blocks)
+  const surreal = await checkClipSurreal(deps.llm, args.video, (node?.params ?? {}) as SurrealShotPlan, { projectId: args.projectId });
+  return { verdict, cacheKey, framesKeys, cached: !!cached, judgedBy: judgedBy(verdict.model), motion, motionJudge, ...(contact ? { contact } : {}), ...(surreal ? { surreal } : {}) };
 }
 
 /** The ContinuityResult row of one clip check (the verdict, which model judged it, which prompt versions). */
@@ -125,6 +130,8 @@ export function clipJudgeRecord(c: ClipCheck) {
     ...(c.motionJudge ? { motionJudge: c.motionJudge } : {}),
     // gap #6: the hit check (verdict, or why there is none)
     ...(c.contact ? { contact: c.contact } : {}),
+    // gap #17: the surreal-event check (verdicts, or why there are none)
+    ...(c.surreal ? { surreal: c.surreal } : {}),
   };
 }
 
@@ -146,15 +153,16 @@ export function takeAxes(c: Pick<ClipCheck, "verdict" | "motion">): TakeAxes {
 }
 
 /** What the CLIP_RETAKE rule needs from a clip check. */
-export function takeCheckOf(c: Pick<ClipCheck, "verdict" | "motion" | "motionJudge" | "contact" | "judgedBy">): TakeCheck {
+export function takeCheckOf(c: Pick<ClipCheck, "verdict" | "motion" | "motionJudge" | "contact" | "surreal" | "judgedBy">): TakeCheck {
   const v = c.verdict;
   const clipHard = v.clip?.hard.length ?? 0;
   const still = c.motion?.fail ? 1 : 0; // near-still while the shot plans a camera move or an action: one more hard problem
   const failed = clipFailed(v) || !!still;
   const missedHit = contactSoftProblem(c.contact) ? 1 : 0; // gap #6: a hit that did not land is one soft problem (never fails the clip)
+  const missedEvent = surrealSoftProblem(c.surreal) ? 1 : 0; // gap #17: a planned impossible event that did not happen: one soft problem
   const reason = still && !clipFailed(v) ? c.motion!.reason! : v.reason;
   return {
-    failed, score: still ? "red" : v.score, hard: clipHard + (v.score === "red" && clipHard === 0 ? 1 : 0) + still, soft: (v.clip?.soft.length ?? 0) + (c.motion?.flag ? 1 : 0) + missedHit, reason, judgedBy: c.judgedBy,
+    failed, score: still ? "red" : v.score, hard: clipHard + (v.score === "red" && clipHard === 0 ? 1 : 0) + still, soft: (v.clip?.soft.length ?? 0) + (c.motion?.flag ? 1 : 0) + missedHit + missedEvent, reason, judgedBy: c.judgedBy,
     axes: takeAxes(c),
     ...(c.motion ? { flowMean: c.motion.flowMean, ...(c.motion.nearStill ? { nearStill: c.motion.fail ? "fail" as const : "flag" as const } : {}) } : {}),
     // item 1: best-of-2 tie-break (betterTake) and the clipTakes record

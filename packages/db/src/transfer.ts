@@ -4,7 +4,7 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 /**
- * Temporary transfer storage on Cloudflare R2 (Kaggle can't reach the local MinIO): a private
+ * Temporary transfer storage on Cloudflare R2 (cloud providers can't reach the local MinIO): a private
  * bucket, presigned URLs only, every object deleted after 1 day by a lifecycle rule. MinIO stays
  * the main store; nothing here is kept.
  */
@@ -13,9 +13,9 @@ export interface Transfer {
   get(key: string): Promise<Buffer | null>;
   exists(key: string): Promise<boolean>;
   remove(key: string): Promise<void>;
-  /** Kaggle reads with this (valid for `seconds`). Works before the object exists. */
+  /** A provider reads with this (valid for `seconds`). Works before the object exists. */
   getUrl(key: string, seconds: number): Promise<string>;
-  /** Kaggle uploads a finished clip with this. */
+  /** A provider uploads a file with this. */
   putUrl(key: string, contentType: string, seconds: number): Promise<string>;
   /** Lifecycle rule: delete everything after 1 day. */
   expireAfterOneDay(): Promise<void>;
@@ -72,9 +72,3 @@ export function createTransfer(env: TransferEnv): Transfer {
   };
 }
 
-/** Object keys: keyframes go up as they pass, clips come back as they finish. */
-export const transferKeys = {
-  keyframe: (videoJobId: string) => `kf/${videoJobId}.png`,
-  clip: (videoJobId: string) => `clip/${videoJobId}.mp4`,
-  preview: (videoJobId: string) => `preview/${videoJobId}.mp4`,
-};

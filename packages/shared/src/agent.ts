@@ -35,7 +35,7 @@ export const renderAspect = (aspect: string | null | undefined): Aspect => {
 /** The assembled film's size (SD routes). */
 export const sizeFor = (aspect: string | null | undefined) => ASPECTS[(aspect ?? "16:9") as Aspect] ?? ASPECTS["16:9"];
 
-/** Modal (H100) renders clips at 720p, as in the bake-off; Kaggle and the rest stay at sizeFor(). */
+/** Modal (H100) renders clips at 720p, as in the bake-off; the rest stay at sizeFor(). */
 const HD: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1280, height: 720 }, "9:16": { width: 720, height: 1280 }, "1:1": { width: 960, height: 960 }, "4:3": { width: 960, height: 720 }, "2.39:1": { width: 1280, height: 536 } };
 /** The size a CLIP is rendered at (the render aspect: a scope film's clips are 16:9). */
 export function videoSizeFor(aspect: string | null | undefined, modelId?: string | null): { width: number; height: number } {
@@ -159,6 +159,7 @@ export interface ChatMessage {
   acks?: string[]; // first user message: the questions accepted as they are
   scriptFit?: "tighten" | "best_parts"; // first user message: how to fit a script longer than the film
   queued?: true; // a user message sent while planning / generating: applied once that finishes
+  remake?: true; // Leftovers L3: an assistant note for a Remake pressed while generating (with queued: run when this take finishes)
   problems?: string[]; // kind "plan": checks still failing after the repairs (marked on the card: Fix it / Keep it)
   ok?: ("cap" | "realPeople" | "noAiVoice" | "noPremium")[]; // kind "plan": what the user accepted at approve
 }

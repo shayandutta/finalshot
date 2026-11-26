@@ -105,7 +105,7 @@ export async function modalCancel(opts: Pick<ModalOptions, "url" | "proxyKey" | 
 /**
  * Image-to-video on the user's own Modal account (modal/frameloop_video.py). The keyframe goes in
  * the request, the mp4 comes back in the response: no public storage needed. Proxy-auth headers
- * protect the endpoint. Out of Modal credit -> ProviderQuotaError (the caller falls back to Kaggle).
+ * protect the endpoint. Out of Modal credit -> ProviderQuotaError (the caller falls back to the living still).
  */
 export class ModalVideoAdapter implements ProviderAdapter {
   readonly id: string;

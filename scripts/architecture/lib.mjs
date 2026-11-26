@@ -17,7 +17,7 @@ export const C = {
   zone: { blue: "#1971c2", green: "#2f9e44", yellow: "#f08c00", purple: "#7048e8", orange: "#e8590c", grey: "#868e96", red: "#e03131", teal: "#0c8599" },
 };
 
-const BRAND = { postgresql: "#4169E1", redis: "#FF4438", prisma: "#2D3748", nextdotjs: "#000000", nestjs: "#E0234E", minio: "#C72E49", googlegemini: "#8E75B2", claude: "#D97757", anthropic: "#191919", ffmpeg: "#007808", cloudflare: "#F38020", googlecloud: "#4285F4", kaggle: "#20BEFF", python: "#3776AB" };
+const BRAND = { postgresql: "#4169E1", redis: "#FF4438", prisma: "#2D3748", nextdotjs: "#000000", nestjs: "#E0234E", minio: "#C72E49", googlegemini: "#8E75B2", claude: "#D97757", anthropic: "#191919", ffmpeg: "#007808", cloudflare: "#F38020", googlecloud: "#4285F4", python: "#3776AB" };
 
 export function scene(iconDir, seedStart = 7) {
   let s = seedStart;

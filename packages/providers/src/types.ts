@@ -32,7 +32,7 @@ export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
 /** SPEC §5.5. The core code only ever talks to this interface. */
 export interface ProviderAdapter {
   id: string;
-  capabilities: { kind: "image" | "video"; imageRefs: number; maxDurationSec?: number; audio?: boolean; batch?: boolean; pollMs?: number[] };
+  capabilities: { kind: "image" | "video"; imageRefs: number; maxDurationSec?: number; audio?: boolean; pollMs?: number[] };
   estimateCost(input: GenInput): number;
   /** Paid providers: USD estimate before the call (budget caps). Free/mock: undefined = $0. */
   estimateUsd?(input: GenInput): number;

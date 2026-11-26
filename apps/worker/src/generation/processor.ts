@@ -1,4 +1,4 @@
-import { appendFalSpend, KAGGLE_MODEL_ID, KlingAdapter, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
+import { appendFalSpend, KlingAdapter, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { clipFrameAt, probeVideo } from "../media/frames";
 import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, multiShotOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, setContinuityRetryLine, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
@@ -21,7 +21,7 @@ import { pickBetter } from "../continuity/judge";
 import { renderPreviews } from "./preview";
 import { previousShotLastFrame, type LastFrame } from "./lastFrame";
 import { anchorParent } from "./anchorLock";
-import { outputKey, projectHashes, transferKeys } from "@frameloop/db";
+import { outputKey, projectHashes } from "@frameloop/db";
 import { env } from "../env";
 import { pauseForNetwork } from "../network";
 import { wanCamRoute } from "./wanCamRoute";
@@ -120,11 +120,6 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   let veoFallback = (job.request as { veoFallback?: { reason: string; at: string } } | null)?.veoFallback;
   if (heroRoute.route === "veo") log.info({ modelId: adapter.id, wan: job.node.modelId, scope: veoScope }, veoScope === "all" ? "clip: Veo route (PREMIUM_VIDEO=all)" : "hero close-up: premium route (Veo)");
   else if (useCam && camRoute.route === "wancam") log.info({ move: camRoute.move, pose: camRoute.code }, "clip routed to camera control (modal:wancam)");
-  if (adapter.capabilities.batch) {
-    // Kaggle video: inputs are ready; the Kaggle batcher picks this job up in its next run
-    await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "queued", message: "waiting for the next Kaggle run" });
-    return;
-  }
   // GAPS_1126 #2: a shot that continues the previous one in the same place, on a fal model, waits for the previous clip
   // (a soft dependency: no graph edge, no hash change) and then uses its last frame (chainFrame.ts). Waited too long:
   // it goes on without it (recorded).
@@ -729,7 +724,6 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png", costUsd });
   if (job.node.type === "shot_keyframe") {
     await renderPreviews(deps, job.nodeId, bytes); // watch the film as stills right away
-    await shareWithKaggle(deps, job.nodeId, bytes); // R2: a Kaggle run started on Approve picks it up now
   }
 }
 
@@ -760,8 +754,8 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
       throw new DelayedError();
     }
     if (err instanceof ProviderQuotaError) {
-      // Modal credit used up: the shot moves to the free Kaggle tier instead of waiting for next month
-      if (await fallBackToKaggle(deps, bull.data.jobId, message)) return;
+      // Modal credit used up: a shot video becomes a living still of its keyframe (Kaggle removed 2026-11-26)
+      if (await fallBackToStill(deps, bull, message, token)) throw new DelayedError();
       if (await fallBackToCloudflare(deps, bull, message, token)) throw new DelayedError();
       await waitForQuota(deps, bull, message, token);
       throw new DelayedError();
@@ -794,33 +788,6 @@ async function waitForQuota(deps: Deps, bull: BullJob<{ jobId: string }>, messag
   deps.logger.warn({ jobId: job.id, nodeId: job.nodeId, projectId: job.projectId, resumeAt }, "quota reached, job waiting");
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "waiting_quota", message: `${message} · resumes ${resumeAt.toISOString().slice(0, 16).replace("T", " ")} UTC` });
   await bull.moveToDelayed(resumeAt.getTime(), token);
-}
-
-/** A Kaggle run that started on Approve is waiting for this keyframe: put it in R2 under its video job's key. */
-async function shareWithKaggle(deps: Deps, keyframeNodeId: string, bytes: Buffer): Promise<void> {
-  if (!deps.transfer) return;
-  const videos = await deps.prisma.edge.findMany({ where: { fromNodeId: keyframeNodeId, to: { type: "shot_video" } }, select: { toNodeId: true } });
-  const jobs = await deps.prisma.job.findMany({ where: { nodeId: { in: videos.map((v) => v.toNodeId) }, kind: "generation", provider: { startsWith: "kaggle:" }, status: { in: ["queued", "running"] } } });
-  for (const j of jobs) {
-    await deps.transfer.put(transferKeys.keyframe(j.id), bytes, "image/png").catch((err: Error) => deps.logger.warn({ jobId: j.id, err: err.message }, "could not share the keyframe with Kaggle"));
-  }
-}
-
-/**
- * Modal is the main free video provider; Kaggle is the fallback when the Modal credit runs out.
- * The node switches to the Kaggle model and the job is handed to the Kaggle batcher (it picks up
- * queued Kaggle jobs on its next tick). Returns false when this job cannot fall back.
- */
-async function fallBackToKaggle(deps: Deps, jobId: string, reason: string): Promise<boolean> {
-  const job = await deps.prisma.job.findUnique({ where: { id: jobId }, include: { node: true } });
-  if (!job || !job.node.modelId.startsWith("modal:") || !deps.registry.has(KAGGLE_MODEL_ID)) return false;
-  await deps.prisma.$transaction([
-    deps.prisma.node.update({ where: { id: job.nodeId }, data: { modelId: KAGGLE_MODEL_ID, provider: "kaggle", status: "queued" } }),
-    deps.prisma.job.update({ where: { id: jobId }, data: { provider: KAGGLE_MODEL_ID, providerJobId: null, status: "queued", error: `fell back to Kaggle: ${reason.slice(0, 200)}` } }),
-  ]);
-  deps.logger.warn({ jobId, reason }, "Modal credit used up: falling back to Kaggle");
-  await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId, status: "queued", message: "Modal credit used up · continuing on the free Kaggle GPU" });
-  return true;
 }
 
 /**

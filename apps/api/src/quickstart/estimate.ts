@@ -8,18 +8,15 @@ import { aiVoiceShotsLipSync, pendingLines } from "./aiVoice";
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
 type Db = Prisma.TransactionClient;
-export type VideoFamily = "kaggle" | "fal" | "modal" | "other";
+export type VideoFamily = "fal" | "modal" | "other";
 
 /**
  * A film's wall time ~ fixed start-up + one "round" per batch of live shots rendered in parallel.
- * Kaggle FastWan, measured 2026-11-20: 4 shots in 7.3 min, 3 in 7.7, 1 in 7.4 on 2 T4s (setup ~3.5 min
- * + ~1.2 min per pair of clips), plus ~1 min of keyframes before Kaggle starts. Ambient shots are
- * living stills (seconds, local) and add nothing.
+ * Ambient shots are living stills (seconds, local) and add nothing.
  * Modal Wan2.2 (bake-off 2026-11-20): one warm H100 renders clips one after another (~2.2 min per
  * 5 s clip at 720p), after ~1 min of keyframes and a ~2 min cold start.
  */
 const MODEL: Record<VideoFamily, { fixed: number; perRound: number; parallel: number }> = {
-  kaggle: { fixed: 6, perRound: 1.2, parallel: 2 },
   fal: { fixed: 1.5, perRound: 1.2, parallel: 4 },
   modal: { fixed: 3, perRound: 2.2, parallel: 1 },
   other: { fixed: 0.5, perRound: 0.2, parallel: 4 },
@@ -27,14 +24,12 @@ const MODEL: Record<VideoFamily, { fixed: number; perRound: number; parallel: nu
 const rounds = (family: VideoFamily, liveShots: number) => Math.ceil(Math.max(0, liveShots) / MODEL[family].parallel);
 
 export function familyOf(modelId: string): VideoFamily {
-  return modelId.startsWith("kaggle:") ? "kaggle" : modelId.startsWith("fal:") ? "fal" : modelId.startsWith("modal:") ? "modal" : "other";
+  return modelId.startsWith("fal:") ? "fal" : modelId.startsWith("modal:") ? "modal" : "other";
 }
 
 /**
  * Minutes for a film with `liveShots` real clips. The fixed part comes from our own last 10 finished
  * films on the same provider (first job -> film assembled, minus their rounds), else the default.
- * Kaggle history only counts FastWan runs (request.steps = 3): the old 30-step Wan took 40+ min and
- * would make every estimate wrong.
  */
 export async function etaMinutes(db: Db, family: VideoFamily, liveShots: number): Promise<{ minutes: number; basis: "history" | "default"; runs: number }> {
   const m = MODEL[family];
@@ -51,7 +46,6 @@ export async function etaMinutes(db: Db, family: VideoFamily, liveShots: number)
     });
     const real = videos.filter((v) => familyOf(v.provider) === family);
     if (!real.length) continue;
-    if (family === "kaggle" && !real.some((v) => (v.request as { steps?: number } | null)?.steps === 3)) continue; // FastWan only
     // a clean run only: no failed or retried shot (a retry includes the user's own waiting time)
     if (real.length !== new Set(real.map((v) => v.nodeId)).size) continue;
     if (await db.job.count({ where: { projectId: f.projectId, kind: "generation", status: "failed" } })) continue;

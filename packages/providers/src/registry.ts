@@ -12,7 +12,6 @@ import type { FalBudget } from "./fal/spend";
 import { KLING_MODELS, KlingAdapter, type KlingModel } from "./fal/kling";
 import { FalMixAdapter } from "./fal/mix";
 import type { FalAuth } from "./fal/queue";
-import { KaggleVideoAdapter, type KaggleConfig } from "./kaggle/kaggleVideo";
 import { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";
 import { MockImageAdapter } from "./mock/mockImage";
 import { MockVideoAdapter } from "./mock/mockVideo";
@@ -32,14 +31,14 @@ export const KLING_VALUE_MODEL: KlingModel = "fal-ai/kling-video/v3/pro/image-to
 /**
  * Maps a node's modelId to its adapter (SPEC §5.5). Mock adapters are always
  * registered (old projects keep working); free-tier adapters only when
- * PROVIDER_MODE=free: Cloudflare images (9a), Kaggle video (9b).
+ * PROVIDER_MODE=free: Cloudflare images (9a); video on the user's Modal or the living still (Kaggle removed 2026-11-26).
  */
 export class ProviderRegistry {
   private readonly adapters = new Map<string, ProviderAdapter>();
 
   constructor(
     readonly mode: ProviderMode,
-    opts: { cloudflare?: CloudflareOptions; kaggle?: KaggleConfig; paid?: PaidOptions; modal?: Omit<ModalOptions, "model">; wancam?: WanCamOptions; cloudflareVideo?: { imageUrl?: (png: Buffer) => Promise<string> } } = {},
+    opts: { cloudflare?: CloudflareOptions; paid?: PaidOptions; modal?: Omit<ModalOptions, "model">; wancam?: WanCamOptions; cloudflareVideo?: { imageUrl?: (png: Buffer) => Promise<string> } } = {},
   ) {
     this.register(new MockImageAdapter());
     this.register(new MockVideoAdapter());
@@ -63,7 +62,6 @@ export class ProviderRegistry {
       // higher-quality Free options: selectable (bake-off, Settings), never defaults (non-commercial licences)
       for (const model of CF_EXTRA_MODELS) if (model !== opts.cloudflare.model) this.register(new CloudflareImageAdapter({ ...opts.cloudflare, model }));
     }
-    if (mode === "free" && opts.kaggle) this.register(new KaggleVideoAdapter(opts.kaggle)); // legacy
     // Seedance on fal (PAID_MODELS.md): registered in ANY real mode once FAL_KEY is set, so a free-mode film (Gemini
     // keyframes) can pick it per film; every submit checks the fal cap (FAL_MAX_USD). Draft = Fast 480p, final = 720p.
     if (mode !== "mock" && opts.paid?.fal.key) {
