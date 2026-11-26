@@ -30,7 +30,7 @@ export function falTarget(adapter: ProviderAdapter, params: Record<string, unkno
   return a instanceof SeedanceAdapter || a instanceof KlingAdapter ? a : undefined;
 }
 
-async function planOf(deps: Pick<Deps, "prisma">, projectId: string): Promise<Pick<ShotList, "shots"> | undefined> {
+export async function planOf(deps: Pick<Deps, "prisma">, projectId: string): Promise<Pick<ShotList, "shots"> | undefined> {
   const s = await deps.prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
   const plan = s?.plan as Pick<ShotList, "shots"> | null | undefined;
   return plan && Array.isArray(plan.shots) ? plan : undefined;
