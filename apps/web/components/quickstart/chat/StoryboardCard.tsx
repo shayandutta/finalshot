@@ -96,7 +96,7 @@ export function StoryboardCard({ session, onSession }: { session: Session; onSes
               {s.video && <ClipTakes videoId={s.video.id} videoStatus={s.video.status} filmExists={filmExists} order={s.order} ratio={ratio} onChanged={() => void refresh()} />}
               {editing === s.shotId && draftShot && (
                 <div className="border-t border-line p-3">
-                  <ShotCard shot={draftShot} index={s.order - 1} count={draft.shots.length} list={draft} fixedOrder openSpec
+                  <ShotCard shot={draftShot} index={s.order - 1} count={draft.shots.length} list={draft} fixedOrder openSpec sessionId={session.id}
                     onChange={(patch) => setDraft({ ...draft, shots: draft.shots.map((x) => (x.id === s.shotId ? { ...x, ...patch } : x)) })}
                     onListChange={setDraft} />
                   <div className="mt-3 flex flex-wrap items-center gap-3">

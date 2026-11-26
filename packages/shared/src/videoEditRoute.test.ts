@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseParams } from "./nodeTypes";
 import { ShotListSchema, type ShotList } from "./shotList";
-import { altClipUsd, performanceFor, performancePrompt, setShotPerformance, worldEditFor, worldEditPrompt, worldEditSkip, worldEditUsd } from "./videoEditRoute";
+import { altClipUsd, performanceFor, performanceOptions, performancePrompt, setShotPerformance, worldEditFor, worldEditPrompt, worldEditSkip, worldEditUsd } from "./videoEditRoute";
 
 const looks = { face: "f", hair: "h", build: "b", outfit: "o", footwear: "w" };
 const real = { assetId: "vid1", assetKey: "uploads/u1/vid1.mp4", inSec: 0, outSec: 4 };
@@ -100,5 +100,16 @@ describe("performance clip (gap #20)", () => {
     expect(parseParams("shot_video", { motionPrompt: "x", durationSec: 5, performance: clip }).performance).toEqual(clip);
     expect(performancePrompt("face")).toMatch(/facial expressions, head movements and mouth movements/);
     expect(performancePrompt("body", "She waves.")).toMatch(/body movements.*She waves\.$/);
+  });
+});
+
+describe("performanceOptions (Leftovers L2: the card's availability)", () => {
+  it("off unless PERFORMANCE_TRANSFER=1; needs FAL_KEY outside mock mode; never the key", () => {
+    expect(performanceOptions({})).toMatchObject({ available: false, reason: expect.stringMatching(/PERFORMANCE_TRANSFER/) });
+    expect(performanceOptions({ PERFORMANCE_TRANSFER: "1", PROVIDER_MODE: "paid" })).toMatchObject({ available: false, reason: "needs FAL_KEY" });
+    const on = performanceOptions({ PERFORMANCE_TRANSFER: "1", PROVIDER_MODE: "paid", FAL_KEY: "secret-key" });
+    expect(on).toEqual({ available: true, usdPerSec: 0.126, minSec: 2, maxSec: 10 });
+    expect(JSON.stringify(on)).not.toContain("secret-key");
+    expect(performanceOptions({ PERFORMANCE_TRANSFER: "1", PROVIDER_MODE: "mock" }).available).toBe(true);
   });
 });

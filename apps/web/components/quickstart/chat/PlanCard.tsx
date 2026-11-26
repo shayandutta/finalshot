@@ -12,11 +12,13 @@ type Shot = ShotList["shots"][number];
  * "Approve · price · time" and "Edit" (the shot list opens inside the card).
  * After approval the actions fold into one muted line; a replaced plan says "Updated below".
  */
-export function PlanCard({ msg, aspect, limits, estimate, live, status, balance, onSave, onApprove, onMakeFictional, onAnswer, onFix }: {
+export function PlanCard({ msg, aspect, limits, estimate, live, status, balance, onSave, onApprove, onMakeFictional, onAnswer, onFix, sessionId }: {
   msg: ChatMessage; aspect: string; limits?: OutputLimits; estimate?: PlanEstimate | null; live: boolean; status: string; balance: number | null;
   onSave: (plan: ShotList) => Promise<void>; onApprove: () => Promise<void>; onMakeFictional?: (names: string[]) => Promise<void>;
   /** Round 2c: the planner's own questions (and the place photo vs the text) on the card; a problem left after the repairs */
   onAnswer?: (q: PreflightQuestion, o: PreflightOption, i: number) => Promise<void>; onFix?: (problem: string) => Promise<void>;
+  /** gap #20: the session, for a card's "Use my performance" */
+  sessionId?: string;
 }) {
   const [kept, setKept] = useState<string[]>([]);
   const problemsLeft = (msg.problems ?? []).filter((p) => !kept.includes(p));
@@ -99,7 +101,7 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
       {edit && (
         <div className="mt-5 grid gap-3 md:grid-cols-2">
           {draft.shots.map((shot, i) => (
-            <ShotCard key={shot.id} shot={shot} index={i} count={draft.shots.length} list={draft}
+            <ShotCard key={shot.id} shot={shot} index={i} count={draft.shots.length} list={draft} sessionId={sessionId}
               onChange={(patch) => setShots(draft.shots.map((s, j) => (j === i ? { ...s, ...patch } : s)))}
               onListChange={setDraft}
               onMove={(d) => { const n = [...draft.shots]; [n[i], n[i + d]] = [n[i + d]!, n[i]!]; setShots(n); }}

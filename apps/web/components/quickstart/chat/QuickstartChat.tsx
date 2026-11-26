@@ -265,7 +265,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                     onRegenerate={act(() => api.regenerateConcepts(session.id))}
                     onSkip={m.offer.mode === "script" ? act(() => api.chooseConcept(session.id, { skip: true })) : undefined} />;
                 }
-                if (m.kind === "plan") return <PlanCard key={m.id} msg={m} aspect={session.aspect} limits={session.limits} estimate={m.id === latestPlan ? session.estimate : null} live={m.id === latestPlan} status={session.status} balance={balance}
+                if (m.kind === "plan") return <PlanCard key={m.id} msg={m} aspect={session.aspect} limits={session.limits} estimate={m.id === latestPlan ? session.estimate : null} live={m.id === latestPlan} status={session.status} balance={balance} sessionId={session.id}
                   onAnswer={answer}
                   onFix={async (problem) => { try { setSession(await api.sendMessage(session.id, `Fix this in the plan, keep everything else: ${problem}`, [])); } catch (e) { toast.error((e as Error).message); } }}
                   onSave={async (plan) => { try { setSession(await api.editPlan(session.id, plan)); toast.success("Plan updated"); } catch (e) { toast.error((e as Error).message); } }}

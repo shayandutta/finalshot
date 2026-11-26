@@ -2,7 +2,7 @@ import { Query, BadRequestException, Body, Controller, Delete, Get, Headers, Htt
 import { voiceOptions } from "./voiceProviders";
 import { FACE_CHECK_SYSTEM } from "@frameloop/llm";
 import { LlmService } from "../llm/llm.service";
-import { AUDIO_UPLOAD, checkUserUpload, CONVERT_UPLOAD, USER_UPLOAD_MAX_SEC, ConceptChooseBody, ConceptRegenerateBody, SessionAnswerBody, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
+import { AUDIO_UPLOAD, checkUserUpload, CONVERT_UPLOAD, performanceOptions, USER_UPLOAD_MAX_SEC, ConceptChooseBody, ConceptRegenerateBody, SessionAnswerBody, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
 import { z } from "zod";
 import { UserId } from "../common/user-id.decorator";
 import { validate } from "../common/validate";
@@ -88,6 +88,8 @@ export class QuickstartChatController {
   @Get("quickstart/video-models") videoModels() { return videoModelChoices(); }
   /** GAPS_1126 #9 / #5: whether the AI voice and transcripts can run here, and why not (never the key). */
   @Get("quickstart/voice-options") voiceOptions() { return voiceOptions(); }
+  /** Leftovers L2: whether the card's "Use my performance" can run here (PERFORMANCE_TRANSFER=1 + FAL_KEY), the $ per second. */
+  @Get("quickstart/performance-options") performanceOptions() { return performanceOptions(process.env); }
 }
 
 /** Reference images attached in Quickstart (images only, fictional subjects). Presigned upload like the CMS. */
@@ -210,6 +212,7 @@ export class UserAssetsController {
   @Get()
   async list(@UserId() userId: string) {
     const rows = await this.prisma.db.userAsset.findMany({ where: { userId, status: "ready" }, orderBy: { createdAt: "desc" }, take: 100 });
-    return Promise.all(rows.map(async (r) => ({ id: r.id, description: r.description, createdAt: r.createdAt, url: await this.storage.storage.presignedUrl(r.storageKey, 3600) })));
+    // Leftovers L2: kind, consent and (a video's analysed) length, so a card can offer only your own consented videos
+    return Promise.all(rows.map(async (r) => ({ id: r.id, description: r.description, createdAt: r.createdAt, kind: r.kind, consent: !!r.consentAt, ...((r.analysis as { durationSec?: number } | null)?.durationSec ? { durationSec: (r.analysis as { durationSec: number }).durationSec } : {}), url: await this.storage.storage.presignedUrl(r.storageKey, 3600) })));
   }
 }

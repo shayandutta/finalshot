@@ -30,6 +30,16 @@ export const PERFORMANCE_USD_PER_SEC = 0.126;
 export const worldEditOn = (env: Record<string, string | undefined> = process.env) => env.WORLD_EDIT === "1";
 export const performanceTransferOn = (env: Record<string, string | undefined> = process.env) => env.PERFORMANCE_TRANSFER === "1";
 
+/**
+ * Leftovers L2: GET /quickstart/performance-options, for the card's "Use my performance": available only with
+ * PERFORMANCE_TRANSFER=1 and a fal key (mock mode: the card works, the worker records "no provider" and makes the
+ * generated clip). Never the key. Pure.
+ */
+export function performanceOptions(env: Record<string, string | undefined> = process.env): { available: boolean; reason?: string; usdPerSec: number; minSec: number; maxSec: number } {
+  const reason = !performanceTransferOn(env) ? "off on this server (PERFORMANCE_TRANSFER is not 1)" : env.PROVIDER_MODE !== "mock" && !env.FAL_KEY ? "needs FAL_KEY" : undefined;
+  return { available: !reason, ...(reason ? { reason } : {}), usdPerSec: PERFORMANCE_USD_PER_SEC, minSec: PERFORMANCE_LIMITS.minSec, maxSec: PERFORMANCE_LIMITS.maxSec };
+}
+
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 
