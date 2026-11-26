@@ -7,7 +7,8 @@ import { labelMatch } from "./productCheck";
  * correctly ("EXCHANGE YOUR WEIGHT", a boxed "HUSBAND"). The planner writes spec.text per shot when the story needs
  * readable words; the keyframe prompt carries the exact words; a vision judge READS the frame back (it is never told the
  * words, as in E2's product check) and code compares with labelMatch / editDistance (productCheck.ts). Pure; the judge
- * prompt lives in packages/llm/src/prompts/textCheck.ts. No live call is wired yet: TextJudge is the interface.
+ * prompt lives in packages/llm/src/prompts/textCheck.ts. TextJudge is the interface; the worker's keyframe gate wires it to
+ * the judge chain (apps/worker/src/generation/textGate.ts, gap #4).
  */
 
 export const TEXT_PLACES = ["sign", "label", "screen", "title"] as const;
