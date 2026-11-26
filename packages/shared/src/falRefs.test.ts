@@ -36,6 +36,8 @@ describe("refMediaFor", () => {
     expect(refVideoSecOf({ refMedia: { videos: [{ assetId: "v", role: "motion", inSec: 1, outSec: 4 }] } })).toBe(3);
     expect(refVideoSecOf({ refMedia: { videos: [{ assetId: "v", role: "motion", inSec: 0, outSec: 40 }] } })).toBe(15);
     expect(refVideoSecOf({ refVideoUrls: ["u"], refVideoSec: 6.5 })).toBe(6.5);
+    // planned, but nothing was sent at job time (no consent): $0 for reference seconds
+    expect(refVideoSecOf({ refVideoUrls: [], refMedia: { videos: [{ assetId: "v", role: "motion", inSec: 1, outSec: 4 }] } })).toBe(0);
   });
 });
 

@@ -53,7 +53,8 @@ export function refMediaFor(list: Pick<ShotList, "shots" | "refVideo" | "voiceTr
 /** Reference video seconds a shot's params bring (billed by fal): the uploaded length if known, else the planned one. */
 export function refVideoSecOf(params: Record<string, unknown>): number {
   const p = params as { refVideoUrls?: string[]; refVideoSec?: number; refMedia?: RefMedia };
-  if (p.refVideoUrls?.length) return Math.min(REF_MEDIA_LIMITS.maxSec, p.refVideoSec ?? REF_MEDIA_LIMITS.maxSec);
+  // set at job time (even empty: nothing was sent, e.g. no consent): what was really uploaded
+  if (Array.isArray(p.refVideoUrls)) return p.refVideoUrls.length ? Math.min(REF_MEDIA_LIMITS.maxSec, p.refVideoSec ?? REF_MEDIA_LIMITS.maxSec) : 0;
   const planned = (p.refMedia?.videos ?? []).reduce((t, v) => t + Math.max(0, v.outSec - v.inSec), 0);
   return planned > 0 ? Math.min(REF_MEDIA_LIMITS.maxSec, Math.max(REF_MEDIA_LIMITS.minVideoSec, planned)) : 0;
 }

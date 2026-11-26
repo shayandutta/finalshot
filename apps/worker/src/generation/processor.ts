@@ -30,6 +30,8 @@ import { premiumVideoRoute, veoFallbackRecord, veoScopeForJob, veoFallsBack } fr
 import { realFrame, realSegment } from "../media/realFootage";
 import { needsPhoto } from "./identityGate";
 import { geminiImageRoute } from "./geminiImageAdapter";
+import { chainedFrame, falTarget, nextShotContinues, type ChainRecord } from "./chainFrame";
+import { uploadRefMedia } from "./refMedia";
 
 const PARENT_WAIT_MS = 2_000;
 type Gate = Awaited<ReturnType<typeof gateKeyframe>>;
@@ -118,6 +120,28 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "queued", message: "waiting for the next Kaggle run" });
     return;
   }
+  // GAPS_1126 #2: a shot that continues the previous one in the same place, on a fal model, waits for the previous clip
+  // (a soft dependency: no graph edge, no hash change) and then uses its last frame (chainFrame.ts). Waited too long:
+  // it goes on without it (recorded).
+  const falClip = job.node.type === "shot_video" && !onGemini ? falTarget(adapter, job.node.params as Record<string, unknown>) : undefined;
+  let chain = falClip ? await chainedFrame(deps, job.node, falClip) : undefined;
+  if (chain?.kind === "wait") {
+    if (Date.now() - job.createdAt.getTime() <= MAX_PARENT_WAIT_MS) {
+      await bull.moveToDelayed(Date.now() + PARENT_WAIT_MS, token);
+      throw new DelayedError();
+    }
+    chain = { kind: "skip", record: { fromShotId: "previous", fromNodeId: chain.prevNodeId, notUsed: "waited too long for the previous clip" } };
+  }
+  const chainRecord: ChainRecord | undefined = chain?.kind === "use" || chain?.kind === "skip" ? chain.record : undefined;
+  // Seedance image-to-video: ask for the last frame only when the next shot continues from this one (other requests unchanged)
+  const returnLastFrame = falClip instanceof SeedanceAdapter && !falClip.reference ? await nextShotContinues(deps, job.node) : false;
+  // GAPS_1126 #1: the user's reference video / audio, uploaded to fal storage once per job (retakes reuse the links)
+  const takesRefs = falClip instanceof SeedanceAdapter && falClip.reference;
+  const hasRefMedia = !!(job.node.params as { refMedia?: unknown }).refMedia;
+  let refMemo: ReturnType<typeof uploadRefMedia> | undefined;
+  const refsOf = () => (refMemo ??= takesRefs && hasRefMedia ? uploadRefMedia(deps, job.node, (b, t, n) => (falClip as SeedanceAdapter).upload(b, t, n)) : Promise.resolve(undefined));
+  let refJobParams: Record<string, unknown> = {};
+
   // only an open job starts: "Cancel film" may have closed it since it was read above
   const started = await prisma.job.updateMany({ where: { id: job.id, status: { in: ["queued", "running", "waiting_quota"] } }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
   if (started.count === 0) return;
@@ -174,7 +198,19 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
     // Seedance reference-to-video: the shot's people/places/products go in as @Image1..N before the keyframe (last)
-    const withRefs = adapter instanceof SeedanceAdapter && adapter.reference && job.node.type === "shot_video" ? { ...built, refImages: [...(await seedanceReferenceImages(deps, parents)), ...built.refImages] } : built;
+    const seeded = (adapter instanceof SeedanceAdapter && adapter.reference) || takesRefs;
+    let withRefs = seeded && job.node.type === "shot_video" ? { ...built, refImages: [...(await seedanceReferenceImages(deps, parents)), ...built.refImages] } : built;
+    if (falClip) {
+      // GAPS #1: the uploaded reference files' links (job time only: not node params, not hashed)
+      const refs = await refsOf();
+      if (refs) refJobParams = { ...refs.params };
+      // GAPS #2: the previous shot's last frame: an extra reference just before the keyframe, or (same set-up) the start image
+      let refImages = withRefs.refImages;
+      if (chain?.kind === "use" && chain.use === "reference image") refImages = [...refImages.slice(0, -1), chain.png, ...refImages.slice(-1)];
+      if (chain?.kind === "use" && chain.use === "start image") refImages = [chain.png];
+      const extra = { ...refJobParams, ...(chain?.kind === "use" && chain.use === "reference image" ? { chainedFrame: true } : {}), ...(returnLastFrame ? { returnLastFrame: true } : {}) };
+      withRefs = { ...withRefs, refImages, params: { ...withRefs.params, ...extra } };
+    }
     return useCam && camRoute.route === "wancam" ? { ...withRefs, params: { ...withRefs.params, wanCamMove: camRoute.move } } : withRefs;
   };
 
@@ -183,7 +219,10 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const referenceAssetKeys = [...assetKeys, ...uploadedParents];
     const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
     const lf = lastFrameMemo ? await lastFrameMemo : undefined;
-    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...(bridge && adapter.describeFirstLastFrame ? { bridge: { ...bridge, ...adapter.describeFirstLastFrame({ ...input, first: Buffer.alloc(0), last: Buffer.alloc(0) }) } } : adapter.describeRequest?.(input)), ...extra };
+    // GAPS #1/#2 records: the reference files by asset id + seconds (never their links), and the chained frame (or why not)
+    const rm = refMemo ? await refMemo : undefined;
+    const refRecord = rm ? { refMedia: rm.record } : hasRefMedia ? { refMedia: { notSent: takesRefs ? "nothing to send" : `${falClip?.model ?? adapter.id} takes no reference video or audio (fal llms.txt, 2026-11-26): not sent` } } : {};
+    const request = { ...(kept ? { batch: kept } : {}), ...refRecord, ...(chainRecord ? { chainedFrame: chainRecord } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...(bridge && adapter.describeFirstLastFrame ? { bridge: { ...bridge, ...adapter.describeFirstLastFrame({ ...input, first: Buffer.alloc(0), last: Buffer.alloc(0) }) } } : adapter.describeRequest?.(input)), ...extra };
     // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
     // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log
     const spec = (input.params as { spec?: ResolvedSpec } | undefined)?.spec;
@@ -241,17 +280,24 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   };
   // every attempt's provider cost (retries and rejected candidates are paid too), by provider job id
   const attemptCost = new Map<string, number>();
+  // GAPS #2: each take's returned last frame (Seedance return_last_frame), by provider job id; the kept take's is stored
+  const lastFrames = new Map<string, Buffer>();
   const fetchFinished = async (id: string) => {
     const status = await pollUntilDone(adapter, id, undefined, { cancelled });
     if (status.costUsd != null) attemptCost.set(id, status.costUsd);
     if (status.state === "failed") throw new PermanentError(status.error ?? "provider reported failure");
     if (!status.outputUrl) throw new PermanentError("provider succeeded without an output URL");
     const bytes = await fetchOutput(status.outputUrl);
+    if (status.lastFrameUrl) {
+      // a missing last frame never fails the clip (the next shot then uses the clip's own last frame)
+      try { lastFrames.set(id, await fetchOutput(status.lastFrameUrl)); } catch (err) { log.warn({ err: (err as Error).message }, "returned last frame not downloaded"); }
+    }
     // fal returns no price: every take (retakes and rejected best-of candidates too) is costed from the real clip and
     // gets its own ledger line, so the FAL_MAX_USD cap and the film's spend never under-count
     if (status.costUsd == null && adapter.actualUsd && adapter.capabilities.kind === "video") {
       const p = await probeVideo(bytes);
-      const usd = adapter.actualUsd(id, { width: p.width, height: p.height, seconds: p.duration }, job.node.params as Record<string, unknown>);
+      // the uploaded reference seconds (GAPS #1) when this job sent any, else the planned ones on the node
+      const usd = adapter.actualUsd(id, { width: p.width, height: p.height, seconds: p.duration }, { ...(job.node.params as Record<string, unknown>), ...refJobParams });
       attemptCost.set(id, usd);
       if (adapter.spendApp === "fal") {
         try { appendFalSpend(ledgerPath(), { item: `${id.slice(id.indexOf("@") + 1)} ${p.duration.toFixed(1)}s ${p.width}x${p.height} shot ${job.node.planKey ?? job.nodeId} (${job.id})`, costUsd: usd }); } catch (err) { log.warn({ err: (err as Error).message }, "fal ledger line not written"); }
@@ -572,6 +618,15 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       if (ls.record.synced) log.info({ lipSync: ls.record }, "clip lip-synced to the user's voice");
       else log.warn({ lipSync: ls.record }, "clip kept unsynced");
     }
+  }
+  // GAPS #2: the kept take's returned last frame is stored with the take (the next continuing shot reads it from here)
+  const lastPng = video ? lastFrames.get(providerJobId) : undefined;
+  if (lastPng) {
+    const key = outputKey(job.projectId, job.nodeId, job.id, "mp4").replace(/\.mp4$/, ".last.png");
+    await deps.storage.put(key, lastPng, "image/png");
+    const req = (await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request;
+    const base = req && typeof req === "object" && !Array.isArray(req) ? (req as Record<string, unknown>) : {};
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...base, returnedLastFrame: { key, providerJobId } } as object } });
   }
   await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png", costUsd });
   if (job.node.type === "shot_keyframe") {
