@@ -14,7 +14,6 @@ import { assembleFilm } from "./assemble";
 import { entryFrames, FILM_FPS, formatEdl, type Edl, type EdlOptions } from "./edl";
 import { buildVoiceTrack, placementRanges, voicePlacements, type ShotLine } from "./speech";
 import { editFilm, editorPassEnabled, type EditShot } from "./editor";
-import type { PhotosensitivityRecord } from "./impactFx";
 import { appendPackshot, brandKitFor, c2paSign, joinBrandCard, joinTitleCard, kitEndLine, logoSkipRanges, overlayLogo, PACKSHOT_SEC, reframe, variantAspects, type KitPrisma, type TitleCardRecord } from "./brand";
 import { conformFps } from "./format";
 import { planGraphicsStep } from "./motionPlan";
@@ -78,7 +77,7 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   const size = filmSizeFor(project?.aspect, live?.modelId);
   const finishOn = finishEnabled(process.env, filmParams.finish);
   // editor pass (docs/EDITOR_PASS.md): off by default (EDITOR_PASS=1 or params.editorPass); off -> the plain stitch
-  let edit: { film: Buffer; edl: Edl; photosensitivity?: PhotosensitivityRecord } | { skipped: string } | null = null;
+  let edit: { film: Buffer; edl: Edl } | { skipped: string } | null = null;
   const sound = audioEnabled(process.env, filmParams.audio) ? { plan: await soundPlanFor(deps, job.projectId), record: { applied: false } as SoundRecord, music: undefined as MusicResult | undefined } : null;
   if (editorPassEnabled(process.env, filmParams.editorPass)) {
     const made = await Promise.all(bridgeNodes.filter((b) => b.status === "succeeded" && b.outputKey).map(async (b) => ({ from: (b.params as { bridge: { from: string } }).bridge.from, clip: await deps.storage.get(b.outputKey!) })));
@@ -101,9 +100,6 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
     if (overlaySkipped?.length) log.warn({ reasons: overlaySkipped }, "text overlays not drawn");
     if ("skipped" in edit) log.warn({ reason: edit.skipped }, "editor pass skipped; plain stitch");
     else log.info({ edl: formatEdl(edit.edl) }, "film cut from the EDL");
-    // action motion item 5 (ACTION_FX=1): the photosensitivity check on the impact flashes (recorded below with the EDL)
-    const photo = "edl" in edit ? edit.photosensitivity : undefined;
-    if (photo && (!photo.checked || photo.nearContacts > 0)) log.warn({ photosensitivity: photo }, photo.checked ? "impact effects: photosensitivity flags frames near a contact" : "impact effects: photosensitivity not checked");
     // action motion item 6 (stream C): soundMix reads edit.edl.contacts (FilmContact[], film seconds) itself and places
     // the hit layers; its hits / dips are recorded on sound.record below
   }
@@ -140,7 +136,7 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   }
   if (edit) {
     const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
-    const rec = "edl" in edit ? { edl: edit.edl, ...(edit.photosensitivity ? { photosensitivity: edit.photosensitivity } : {}) } : { edlSkipped: edit.skipped };
+    const rec = "edl" in edit ? { edl: edit.edl } : { edlSkipped: edit.skipped };
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, ...rec } as object } });
     job.request = { ...request, ...rec } as typeof job.request;
   }

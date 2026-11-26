@@ -1,7 +1,7 @@
 /**
  * Action motion item R (docs/ACTION_MOTION_PLAN.md): re-cut an existing film's clips with the action edit at $0.
  * Reads ONLY: the project's final_film node and its shot videos (same order rules as the assembly job), each shot's
- * keyframe and the latest plan (editShots), the clips from storage. Then editFilm with the impact effects on, no music,
+ * keyframe and the latest plan (editShots), the clips from storage. Then editFilm (contact-aware cuts), no music,
  * no finisher, no judge. Never creates jobs, nodes or spend; writes only under out/action/<projectId>/.
  * The CLI is actionRecut.ts (`pnpm action:recut <projectId>`); this file holds its testable parts.
  */
@@ -90,8 +90,8 @@ export async function recut(deps: { prisma: PrismaClient; storage: Storage }, pr
   const made = await Promise.all(bridges.filter((b) => b.status === "succeeded" && b.outputKey).map(async (b) => ({ from: (b.params as { bridge: { from: string } }).bridge.from, clip: await storage.get(b.outputKey!) })));
   const live = shots.find((s) => s.modelId !== "still:ffmpeg");
   const size = filmSizeFor(project.aspect, live?.modelId);
-  log(`re-cutting ${shots.length} shots (${size.width}x${size.height}), ACTION_FX on, no music / finisher / judge: $0`);
-  const r = await editFilm(withBridges(edit, made).shots, { size, structure: edit.structure, actionFx: true });
+  log(`re-cutting ${shots.length} shots (${size.width}x${size.height}), contact cuts, no music / finisher / judge: $0`);
+  const r = await editFilm(withBridges(edit, made).shots, { size, structure: edit.structure });
   const dir = recutDir(projectId);
   await mkdir(dir, { recursive: true });
   const files = [join(dir, "film.mp4"), join(dir, "film.edl.txt"), join(dir, "edl.json"), join(dir, "report.json")];
@@ -99,7 +99,7 @@ export async function recut(deps: { prisma: PrismaClient; storage: Storage }, pr
   await writeFile(files[1]!, formatEdl(r.edl) + "\n");
   await writeFile(files[2]!, JSON.stringify(r.edl, null, 2));
   const contacts = r.edl.contacts ?? [];
-  await writeFile(files[3]!, JSON.stringify({ projectId, at: new Date().toISOString(), shots: shots.map((s) => s.planKey ?? s.id), contacts, photosensitivity: r.photosensitivity ?? null, actionShots: edit.shots.filter((s) => s.contact).map((s) => s.id) }, null, 2));
+  await writeFile(files[3]!, JSON.stringify({ projectId, at: new Date().toISOString(), shots: shots.map((s) => s.planKey ?? s.id), contacts, actionShots: edit.shots.filter((s) => s.contact).map((s) => s.id) }, null, 2));
   if (contacts.length) {
     const sheet = join(dir, "contacts.png");
     await contactSheet(r.film, sheetFrames(contacts, entryFrames(r.edl).total), sheet);
@@ -123,8 +123,8 @@ export async function contactSheet(film: Buffer, rows: number[][], out: string):
 /**
  * File mode (`pnpm action:recut --files a.mp4 b.mp4 ...`): re-cut any clips on disk (Wan, Veo, a downloaded take), no
  * DB or storage. Pass ACTION clips only: each clip is one shot in the given order, treated as a contact shot (the
- * contact time is measured), its keyframe = its first frame. Writes a BEFORE cut (today's edit: no contact, no effects) and
- * an AFTER cut (contact cuts + impact effects + contact hit sound) side by side under out/action/files-<stamp>/. $0.
+ * contact time is measured), its keyframe = its first frame. Writes a BEFORE cut (today's edit: no contact) and
+ * an AFTER cut (contact cuts + contact hit sound) side by side under out/action/files-<stamp>/. $0.
  */
 export async function recutFiles(paths: string[], opts: { shotSec?: number; outDir?: string; log?: (s: string) => void } = {}): Promise<{ dir: string; files: string[]; contacts: FilmContact[] }> {
   const log = opts.log ?? console.log;
@@ -143,14 +143,14 @@ export async function recutFiles(paths: string[], opts: { shotSec?: number; outD
   const mix = (film: Buffer, edl: Edl) => soundMix(film, edl, { plan: null, keyOf: () => null, env }).then((m) => m.film, (err: Error) => { log(`sound mix skipped: ${err.message.slice(0, 200)}`); return film; });
   log(`BEFORE: today's edit of ${clips.length} clips (${size.width}x${size.height}), $0`);
   const before = await editFilm(shots(false), { size });
-  log("AFTER: contact cuts + impact effects + contact hit sound, $0");
-  const after = await editFilm(shots(true), { size, actionFx: true });
+  log("AFTER: contact cuts + contact hit sound, $0");
+  const after = await editFilm(shots(true), { size });
   const files = [join(dir, "before.mp4"), join(dir, "after.mp4"), join(dir, "after.edl.txt"), join(dir, "report.json")];
   await writeFile(files[0]!, await mix(before.film, before.edl));
   await writeFile(files[1]!, await mix(after.film, after.edl));
   await writeFile(files[2]!, formatEdl(after.edl) + "\n");
   const contacts = after.edl.contacts ?? [];
-  await writeFile(files[3]!, JSON.stringify({ clips: paths, at: new Date().toISOString(), contacts, photosensitivity: after.photosensitivity ?? null }, null, 2));
+  await writeFile(files[3]!, JSON.stringify({ clips: paths, at: new Date().toISOString(), contacts }, null, 2));
   if (contacts.length) {
     const sheet = join(dir, "contacts.png");
     await contactSheet(after.film, sheetFrames(contacts, entryFrames(after.edl).total), sheet);

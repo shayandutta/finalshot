@@ -84,7 +84,7 @@ describe("re-cut end to end (generated clips, fake read-only DB + storage, ffmpe
       expect(r.contacts[0]).toMatchObject({ shotId: "s1", hit: "punch", strength: 1 });
       expect(readFileSync(r.files[1]!, "utf8")).toMatch(/contacts: s1 punch @/);
       const report = JSON.parse(readFileSync(r.files[3]!, "utf8"));
-      expect(report.photosensitivity.checked).toBe(true);
+      expect(report.photosensitivity).toBeUndefined();
       expect(report.actionShots).toEqual(["s1"]);
     } finally {
       if (prev === undefined) delete process.env.INIT_CWD; else process.env.INIT_CWD = prev;
