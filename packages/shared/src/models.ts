@@ -97,7 +97,7 @@ export const VIDEO_CHOICES = [
   { id: "modal:wan22", label: "Wan2.2", note: "Best quality · 720p · ~$0.14 per 5s clip" },
   { id: "modal:ltx2", label: "LTX-2", note: "Faster, with audio · ~$0.07 per 5s clip · licence not yet checked for commercial use" },
   { id: "kaggle:wan2.2-ti2v-5b", label: "Kaggle (free)", note: "Free, slow · 480p · 3s clips" },
-  { id: "fal:mix", label: "Best value (Kling + Seedance)", note: "Hero, hit and impossible-moment shots on Seedance, the rest on Kling 3 · 720p · ~$5 per 20s film (fal)" },
+  { id: "fal:mix", label: "Best value (Kling + Seedance)", note: "Hero, hit and impossible-moment shots on Seedance (with your motion video: Seedance + references), the rest on Kling 3 · 720p · ~$5 per 20s film (fal)" },
   { id: "fal:fal-ai/kling-video/v3/pro/image-to-video", label: "Kling 3", note: "Good motion and faces · 720p · ~$0.56 per 5s clip (fal)" },
   { id: "fal:bytedance/seedance-2.0/image-to-video", label: "Seedance 2.0", note: "Big motion, native audio · 720p · ~$1.50 per 5s clip (fal)" },
   { id: "fal:bytedance/seedance-2.0/reference-to-video", label: "Seedance 2.0 + references", note: "Faces, products and place sent as references · 720p · ~$1.50 per 5s clip (fal)" },

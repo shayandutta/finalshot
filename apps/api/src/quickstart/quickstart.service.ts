@@ -4,7 +4,7 @@ import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
 import { anchorLockedPairs, bridgePrompt, morphBridges, renderRouteFor, TRANSITION_BRIDGE_NEGATIVE, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, altRouteParams, refMediaFor, resolveSpec, ShotListSchema, speechForShot, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
-import { SEEDANCE_REFERENCE_MODEL } from "@frameloop/providers";
+import { FAL_MIX_ID, mixReferenceShot, SEEDANCE_REFERENCE_MODEL } from "@frameloop/providers";
 import { llmHttpError, LlmService } from "../llm/llm.service";
 import { PipelineService } from "../pipeline/pipeline.service";
 import { PrismaService } from "../prisma.service";
@@ -144,6 +144,17 @@ export const REAL_FRAME = "real:frame";
 export const REAL_CLIP = "real:clip";
 /** GAPS_1126 #1: the only video model that takes the user's reference video / audio (Seedance i2v and Kling 3 take none). */
 export const takesRefMedia = (modelId: string | null | undefined) => modelId === `fal:${SEEDANCE_REFERENCE_MODEL}`;
+/**
+ * The node's refMedia: on Seedance reference-to-video, the shot's media; on "best value" (fal:mix, Shayan 2026-11-26,
+ * Leftovers L1) only a premium shot (hero / real hit / impossible element) that has a motion reference VIDEO: the mix then
+ * routes it to reference-to-video (mixReferenceShot). Every other node: none (params and hash unchanged).
+ */
+export function refMediaParam(list: ShotList, shot: ShotList["shots"][number], modelId: string | null | undefined) {
+  if (takesRefMedia(modelId)) return refMediaFor(list, shot.id, true);
+  if (modelId !== FAL_MIX_ID || !usesSpec(list)) return undefined;
+  const refMedia = refMediaFor(list, shot.id, true);
+  return refMedia && mixReferenceShot({ spec: resolveSpec(list, shot), refMedia }) ? refMedia : undefined;
+}
 const videoParams = (shot: ShotList["shots"][number], list: ShotList, modelId?: string | null) => ({
   motionPrompt: shot.action, durationSec: shot.durationSec,
   // light lock: the scene's light line, word for word as in the keyframe; and the shot size for the lens
@@ -163,7 +174,7 @@ const videoParams = (shot: ShotList["shots"][number], list: ShotList, modelId?: 
   // GAPS_1126 #1: the user's reference video segment / recording slice, only on a Seedance reference-to-video node and
   // only for a shot that has one (every other node: no key, so its params and hash are unchanged). The files go to fal
   // at job time (worker generation/refMedia.ts), never here.
-  ...(() => { const refMedia = refMediaFor(list, shot.id, takesRefMedia(modelId)); return refMedia ? { refMedia } : {}; })(),
+  ...(() => { const refMedia = refMediaParam(list, shot, modelId); return refMedia ? { refMedia } : {}; })(),
   // gaps #19 / #20 (off by default: WORLD_EDIT=1 / PERFORMANCE_TRANSFER=1): an M1 world-B shot edits the real video's
   // segment under it; a shot with the user's own performance clip drives its keyframe with it. Off, or a shot without
   // one: no key (params and hash unchanged). The worker falls back to the generated clip on any problem.

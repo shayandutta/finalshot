@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { createPrisma, createStorage, loadEnv, projectHashes } from "@frameloop/db";
 import { FixtureTransport, LlmClient } from "@frameloop/llm";
 import { falSpentUsd, ProviderRegistry, SEEDANCE_REFERENCE_MODEL } from "@frameloop/providers";
-import { seedanceUsd, ShotListSchema } from "@frameloop/shared";
+import { resolveSpec, seedanceUsd, ShotListSchema } from "@frameloop/shared";
 import type { Job as BullJob } from "bullmq";
 import { Redis } from "ioredis";
 import pino from "pino";
@@ -138,5 +138,37 @@ describe("GAPS #1 + #2 end to end (fake fal)", () => {
     expect((s3.job.request as Record<string, any>).chainedFrame).toBeUndefined();
     expect((s3.job.request as Record<string, any>).refMedia).toBeUndefined();
     expect(uploads).toHaveLength(1);
+  }, 180_000);
+
+  it("Leftovers L1: fal:mix hero shot with the user's motion reference -> Seedance REFERENCE-to-video (@Video1, keyframe as the last reference image); recorded", async () => {
+    const p = await prisma.project.create({ data: { userId, title: "fal mix refs", aspect: "16:9" } });
+    await prisma.quickstartSession.create({ data: { projectId: p.id, messages: [], plan: plan as never, status: "generating" } });
+    const assetKey = `falrefs/${randomUUID()}.mp4`;
+    await deps.storage.put(assetKey, refVideo, "video/mp4");
+    const asset = await prisma.userAsset.create({ data: { userId, storageKey: assetKey, mimeType: "video/mp4", sizeBytes: refVideo.length, status: "ready", kind: "video", consentAt: new Date() } });
+    const before = sent.length, uploadsBefore = uploads.length;
+    const s = await shot(p.id, "sh1", "fal:mix", { spec: { ...resolveSpec(plan, plan.shots[0]!), hero: true }, refMedia: { videos: [{ assetId: asset.id, role: "motion", inSec: 1, outSec: 4 }] } });
+    expect(s.job.status, s.job.error ?? "").toBe("succeeded");
+    expect(sent).toHaveLength(before + 1);
+    const req = sent[before]!;
+    expect(req.url).toContain(SEEDANCE_REFERENCE_MODEL);
+    expect(uploads.length).toBe(uploadsBefore + 1);
+    expect(req.body.video_urls).toEqual([`https://v3.fal.media/files/fake/${uploadsBefore + 1}.mp4`]);
+    // the approved keyframe is the LAST reference image (not a start_image_url / first-frame lock)
+    expect(req.body.start_image_url).toBeUndefined();
+    expect((req.body.image_urls as string[]).at(-1)).toBe(`data:image/png;base64,${s.png.toString("base64")}`);
+    expect(String(req.body.prompt)).toMatch(/@Video1/);
+    const r = s.job.request as Record<string, any>;
+    expect(r.route).toMatch(/premium reference-to-video/);
+    expect(r.refMedia.videos).toEqual([expect.objectContaining({ assetId: asset.id, sec: 3 })]);
+    expect(JSON.stringify(r)).not.toContain("fal.media");
+    expect(Number(s.job.costUsd)).toBeCloseTo(seedanceUsd(SEEDANCE_REFERENCE_MODEL, 1280, 720, 5, { inputVideoSec: 3 }), 3);
+    // a hero without an upload on the same route stays image-to-video (exact first frame)
+    const p2 = await prisma.project.create({ data: { userId, title: "fal mix hero", aspect: "16:9" } });
+    await prisma.quickstartSession.create({ data: { projectId: p2.id, messages: [], plan: plan as never, status: "generating" } });
+    const h = await shot(p2.id, "sh1", "fal:mix", { spec: { ...resolveSpec(plan, plan.shots[0]!), hero: true } });
+    expect(h.job.status, h.job.error ?? "").toBe("succeeded");
+    expect(sent.at(-1)!.url).toContain("bytedance/seedance-2.0/image-to-video");
+    expect((h.job.request as Record<string, any>).route).toMatch(/^premium \(/);
   }, 180_000);
 });
