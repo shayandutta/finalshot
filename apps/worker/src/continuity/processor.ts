@@ -13,6 +13,7 @@ import { fullError } from "../generation/finalize";
 import { clipMotion } from "../media/motion";
 import { nearStillRule, type MotionPlanParams, type NearStillResult } from "./nearStill";
 import { judgeClipMotion, type MotionJudgePlan, type MotionJudgeResult } from "./motionJudge";
+import { checkClipContact, contactSoftProblem, type ContactCheckRecord, type ContactShotPlan } from "./contactJudge";
 
 /** How long to wait before retrying when the free LLM quota is used up. */
 export const QUOTA_RETRY_MS = 30 * 60_000;
@@ -30,6 +31,8 @@ export interface ClipCheck {
   motion: NearStillResult | null;
   /** item 1 (ACTION_MOTION_PLAN): the motion judge (free, ffmpeg): energy vs intensity, slow-mo, camera fit, contact; null = could not run */
   motionJudge?: MotionJudgeResult | null;
+  /** gap #6: "did the hit land" (contact-v1) on contact shots only; undefined = not a contact shot; no verdict = error / quota */
+  contact?: ContactCheckRecord;
 }
 
 /**
@@ -101,7 +104,9 @@ export async function checkClip(deps: Deps, args: { projectId: string; videoNode
   const motion = await clipMotion(args.video).then((m) => nearStillRule(m, (node?.params ?? {}) as MotionPlanParams)).catch(() => null);
   // item 1: the motion judge (free; never blocks a clip: an error is null)
   const motionJudge = await judgeClipMotion(args.video, { ...((node?.params ?? {}) as MotionJudgePlan), shotId: node?.planKey ?? args.videoNodeId }).catch(() => null);
-  return { verdict, cacheKey, framesKeys, cached: !!cached, judgedBy: judgedBy(verdict.model), motion, motionJudge };
+  // gap #6: the hit check around the measured contact (free judge chain; never throws, never blocks)
+  const contact = await checkClipContact(deps.llm, args.video, (node?.params ?? {}) as ContactShotPlan, motionJudge?.contact, { projectId: args.projectId });
+  return { verdict, cacheKey, framesKeys, cached: !!cached, judgedBy: judgedBy(verdict.model), motion, motionJudge, ...(contact ? { contact } : {}) };
 }
 
 /** The ContinuityResult row of one clip check (the verdict, which model judged it, which prompt versions). */
@@ -118,6 +123,8 @@ export function clipJudgeRecord(c: ClipCheck) {
     ...(c.motion ? { motion: c.motion } : {}),
     // item 1: the motion judge, next to the near-still record
     ...(c.motionJudge ? { motionJudge: c.motionJudge } : {}),
+    // gap #6: the hit check (verdict, or why there is none)
+    ...(c.contact ? { contact: c.contact } : {}),
   };
 }
 
@@ -139,18 +146,21 @@ export function takeAxes(c: Pick<ClipCheck, "verdict" | "motion">): TakeAxes {
 }
 
 /** What the CLIP_RETAKE rule needs from a clip check. */
-export function takeCheckOf(c: ClipCheck): TakeCheck {
+export function takeCheckOf(c: Pick<ClipCheck, "verdict" | "motion" | "motionJudge" | "contact" | "judgedBy">): TakeCheck {
   const v = c.verdict;
   const clipHard = v.clip?.hard.length ?? 0;
   const still = c.motion?.fail ? 1 : 0; // near-still while the shot plans a camera move or an action: one more hard problem
   const failed = clipFailed(v) || !!still;
+  const missedHit = contactSoftProblem(c.contact) ? 1 : 0; // gap #6: a hit that did not land is one soft problem (never fails the clip)
   const reason = still && !clipFailed(v) ? c.motion!.reason! : v.reason;
   return {
-    failed, score: still ? "red" : v.score, hard: clipHard + (v.score === "red" && clipHard === 0 ? 1 : 0) + still, soft: (v.clip?.soft.length ?? 0) + (c.motion?.flag ? 1 : 0), reason, judgedBy: c.judgedBy,
+    failed, score: still ? "red" : v.score, hard: clipHard + (v.score === "red" && clipHard === 0 ? 1 : 0) + still, soft: (v.clip?.soft.length ?? 0) + (c.motion?.flag ? 1 : 0) + missedHit, reason, judgedBy: c.judgedBy,
     axes: takeAxes(c),
     ...(c.motion ? { flowMean: c.motion.flowMean, ...(c.motion.nearStill ? { nearStill: c.motion.fail ? "fail" as const : "flag" as const } : {}) } : {}),
     // item 1: best-of-2 tie-break (betterTake) and the clipTakes record
     ...(c.motionJudge ? { motion: { score: c.motionJudge.score, energy: c.motionJudge.energy, slowMo: c.motionJudge.slowMo, camera: c.motionJudge.camera.measured, cameraFits: c.motionJudge.camera.fits, ...(c.motionJudge.contact ? { contactStrength: c.motionJudge.contact.strength } : {}) } } : {}),
+    // gap #6: the hit verdict in the clipTakes record
+    ...(c.contact?.verdict ? { contact: { landed: c.contact.verdict.landed, ...(c.contact.verdict.problem ? { problem: c.contact.verdict.problem } : {}), reason: c.contact.verdict.reason } } : {}),
   };
 }
 

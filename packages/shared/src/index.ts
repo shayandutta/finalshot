@@ -49,6 +49,7 @@ export * from "./style";
 export * from "./brandKit";
 export * from "./creative";
 export * from "./blocking";
+export * from "./setContinuity";
 export * from "./inPictureText";
 export * from "./titleCard";
 export * from "./motionGraphics";

@@ -7,7 +7,8 @@ import { z } from "zod";
  * struck thing reacts. Video models often swing and miss, pass a fist through a body, or stop short with no reaction
  * (the research: contact physics is the weakest part of every benchmark).
  * The judge describes first, then answers (no yes on the plan's word alone); code decides what to do with it.
- * NOT called live and NOT wired into any paid path yet (Shayan's yes needed: Gemini free quota). Changing the text?
+ * Wired (gap #6, 2026-11-26): apps/worker/src/continuity/contactJudge.ts calls it from the clip check on contact shots
+ * only (free judge chain; never blocks). NOT run live yet. Changing the text?
  * Bump the version: it would be part of a cache key and a stored verdict.
  */
 export const CONTACT_CHECK_VERSION = "contact-v1"; // v1: 3-5 frames around the flow peak; describe each, then contactMade / passesThrough / reaction

@@ -16,6 +16,8 @@ export interface TakeCheck {
   axes?: TakeAxes;
   /** item 1 (ACTION_MOTION_PLAN): the motion judge's summary; score breaks best-of ties (a dynamic take beats a floaty one) */
   motion?: TakeMotion;
+  /** gap #6: the "did the hit land" verdict (contact shots only); missed / passes_through is already one of `soft` */
+  contact?: { landed: boolean; problem?: string; reason: string };
 }
 export interface TakeMotion { score: number; energy: number; slowMo: boolean; camera: string; cameraFits: boolean | null; contactStrength?: number }
 export type TakeAxes = Record<"motion" | "artifacts" | "identity" | "startState" | "action", boolean>;
