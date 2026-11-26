@@ -174,7 +174,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
     // Seedance reference-to-video: the shot's people/places/products go in as @Image1..N before the keyframe (last)
-    const withRefs = adapter instanceof SeedanceAdapter && adapter.reference && job.node.type === "shot_video" ? { ...built, refImages: [...(await seedanceReferenceImages(deps, parents)), ...built.refImages] } : built;
+    // gap #7: with their roles (refLabels), so the prompt names each @Image ("@Image1 is Mira")
+    const refs = adapter instanceof SeedanceAdapter && adapter.reference && job.node.type === "shot_video" ? await seedanceReferences(deps, parents) : undefined;
+    const withRefs = refs ? { ...built, refImages: [...refs.images, ...built.refImages], refLabels: refs.labels } : built;
     return useCam && camRoute.route === "wancam" ? { ...withRefs, params: { ...withRefs.params, wanCamMove: camRoute.move } } : withRefs;
   };
 
@@ -750,12 +752,25 @@ export async function isCancelled(deps: Pick<Deps, "prisma">, jobId: string): Pr
  * after them by buildGenInput, so it is the last @Image (the planned first frame). Missing outputs are skipped.
  */
 export async function seedanceReferenceImages(deps: Pick<Deps, "prisma" | "storage">, parents: { id: string; type: string }[]): Promise<Buffer[]> {
+  return (await seedanceReferences(deps, parents)).images;
+}
+
+/**
+ * The same images with their roles (gap #7): person / product / other kind (character sheets) or place (location), named
+ * by the node's description ("Mira: ..."), so the Seedance prompt says "@Image1 is Mira", "@Image3 is the place (Kitchen)".
+ */
+export async function seedanceReferences(deps: Pick<Deps, "prisma" | "storage">, parents: { id: string; type: string }[]): Promise<{ images: Buffer[]; labels: { kind: string; name: string }[] }> {
   const keyframes = parents.filter((p) => p.type === "shot_keyframe");
-  if (!keyframes.length) return [];
+  if (!keyframes.length) return { images: [], labels: [] };
   const edges = await deps.prisma.edge.findMany({ where: { toNodeId: { in: keyframes.map((k) => k.id) } }, include: { from: true } });
   const rank = { character_sheet: 0, location_ref: 1 } as Record<string, number>; // products are character_sheet (kind "product")
   const refs = edges.map((e) => e.from).filter((n) => n.type in rank && n.status === "succeeded" && n.outputKey?.endsWith(".png"));
   const seen = new Set<string>();
   const unique = refs.filter((n) => (seen.has(n.id) ? false : (seen.add(n.id), true))).sort((a, b) => rank[a.type]! - rank[b.type]!);
-  return Promise.all(unique.map((n) => deps.storage.get(n.outputKey!)));
+  const labels = unique.map((n) => {
+    const params = (n.params ?? {}) as { kind?: unknown; description?: unknown };
+    const name = String(params.description ?? "").split(":")[0]!.trim() || (n.type === "location_ref" ? "this shot's place" : "this shot's subject");
+    return { kind: n.type === "location_ref" ? "place" : String(params.kind ?? "person"), name };
+  });
+  return { images: await Promise.all(unique.map((n) => deps.storage.get(n.outputKey!))), labels };
 }

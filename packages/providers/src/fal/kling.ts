@@ -1,4 +1,4 @@
-import { estimateCredits, round4 } from "@frameloop/shared";
+import { compileKlingPrompt, estimateCredits, shapeableSpec, round4, withRetakeNote, withSpeakingLine, type ResolvedSpec } from "@frameloop/shared";
 import { z } from "zod";
 import { PermanentError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
 import { falResult, falStatus, falSubmit, parseFalJobId, type FalAuth } from "./queue";
@@ -47,9 +47,22 @@ export class KlingAdapter implements ProviderAdapter {
     return klingUsd(this.model, klingSeconds(this.model, input.durationSec), this.audio);
   }
 
+  /**
+   * Gap #7: what Kling gets. A planned shot clip (spec, not a bridge) gets the Kling-shaped prompt and negative prompt
+   * (shared modelPrompts.ts: Kling's image-to-video form), with the retake note and the speaking line as on Wan; anything
+   * else keeps the worker's prompt and a negative only when the job set one.
+   */
+  shaped(input: GenInput): { prompt: string; negative?: string } {
+    const params = input.params as { spec?: ResolvedSpec; motionPrompt?: unknown; retakeNote?: unknown; bridge?: unknown; negativePrompt?: unknown };
+    const own = typeof params.negativePrompt === "string" && params.negativePrompt ? params.negativePrompt : undefined;
+    if (!shapeableSpec(params.spec) || params.bridge || input.nodeType !== "shot_video") return { prompt: input.prompt, ...(own ? { negative: own } : {}) };
+    const k = compileKlingPrompt(params.spec, { action: String(params.motionPrompt ?? "") || undefined });
+    return { prompt: withSpeakingLine(withRetakeNote(k.prompt, params.retakeNote), input.nodeType, input.params), negative: own ?? k.negative };
+  }
+
   describeRequest(input: GenInput): Record<string, unknown> {
-    const neg = typeof input.params.negativePrompt === "string" && input.params.negativePrompt ? { negative_prompt: input.params.negativePrompt } : {};
-    return { model: this.model, prompt: input.prompt, duration: String(klingSeconds(this.model, input.durationSec)), generate_audio: this.audio && !input.params.speech, ...neg };
+    const s = this.shaped(input);
+    return { model: this.model, prompt: s.prompt, duration: String(klingSeconds(this.model, input.durationSec)), generate_audio: this.audio && !input.params.speech, ...(s.negative ? { negative_prompt: s.negative } : {}) };
   }
 
   async submit(input: GenInput): Promise<{ providerJobId: string }> {

@@ -272,3 +272,9 @@ export function compileSeedancePrompt(spec: ResolvedSpec, x: ShapeExtras & { ref
   ];
   return finish(lines, fast, SEEDANCE_PROMPT_SOFT_MAX);
 }
+
+/** A full v2 resolved spec (stored on the node by the planner); partial or older objects keep the worker's prompt. */
+export function shapeableSpec(spec: unknown): spec is ResolvedSpec {
+  const s = spec as Partial<ResolvedSpec> | undefined;
+  return !!s && s.v === 2 && typeof s.action === "string" && Array.isArray(s.wardrobe) && Array.isArray(s.subjects) && Array.isArray(s.negatives) && typeof s.move === "string";
+}
