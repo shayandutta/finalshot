@@ -1,6 +1,7 @@
 import type { ShotList } from "./shotList";
 import { worldsOf } from "./transitionFilm";
-import { shotSpans } from "./voice/dialogue";
+import { filmTimeline } from "./filmTimeline";
+import { renderRouteFor } from "./workflows/render";
 import { PERFORMANCE_LIMITS, WORLD_EDIT_LIMITS, type PerformanceClip, type WorldEditParam } from "./videoEditSchema";
 
 /**
@@ -10,8 +11,8 @@ import { PERFORMANCE_LIMITS, WORLD_EDIT_LIMITS, type PerformanceClip, type World
  * #19 WORLD_EDIT=1 (off by default): an M1 "Room to anywhere" film (a transition plan whose opening is the user's real
  * video and whose voice track is that video's own audio) makes each world-B shot by EDITING the real video's segment
  * under it (the person, motion and mouth stay real; the place becomes world B) on Kling O1 Edit. The segment is the
- * shot's span on the film's timeline + the voice track offset (the same mapping speechForShot uses), so the real mouth
- * stays on the voice. A shot outside the model's 3-10.05 s window gets no param (planned generated route).
+ * shot's span on the film's timeline as the editor cuts it (filmTimeline: cold open, bridges, cross-transitions and the
+ * hero's overlap make-up; Leftovers L2) + the voice track offset, so the real mouth stays on the voice laid under it. A shot outside the model's 3-10.05 s window gets no param (planned generated route).
  *
  * #20 PERFORMANCE_TRANSFER=1 (off by default): a shot with the user's own performance clip (spec.performance, set by the
  * card) is made by driving its approved keyframe with that clip on Kling 3 Motion Control.
@@ -35,7 +36,7 @@ const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 export const worldEditUsd = (sec: number) => round4(Math.max(0, sec) * WORLD_EDIT_USD_PER_SEC);
 export const performanceUsd = (sec: number) => round4(Math.max(0, sec) * PERFORMANCE_USD_PER_SEC);
 
-type PlanLike = Pick<ShotList, "shots" | "locations"> & Partial<Pick<ShotList, "voiceTrack" | "placePack">>;
+type PlanLike = Pick<ShotList, "shots" | "locations"> & Partial<Pick<ShotList, "voiceTrack" | "placePack" | "coldOpen" | "style" | "beats" | "adLook" | "workflow">>;
 
 /** The real video an M1 film opens with (the world-A shot cut from it), or undefined. */
 export function realSourceOf(list: Pick<ShotList, "shots">): { assetId: string; assetKey: string } | undefined {
@@ -61,12 +62,13 @@ export function worldEditSkip(list: PlanLike, shotId: string): string | undefine
 /**
  * The world-edit param for a shot, or undefined (the node then has no `worldEdit` key: params and hash unchanged).
  * Only with `on` (WORLD_EDIT=1). The segment may run past the end of the real video: the worker then falls back.
+ * `env` says whether bridges are made (renderRouteFor): they add their seconds to the timeline before the next shot.
  */
-export function worldEditFor(list: PlanLike, shotId: string, on: boolean): WorldEditParam | undefined {
+export function worldEditFor(list: PlanLike, shotId: string, on: boolean, env: Record<string, string | undefined> = {}): WorldEditParam | undefined {
   if (!on || worldEditSkip(list, shotId)) return undefined;
   const src = realSourceOf(list)!;
   const shot = list.shots.find((s) => s.id === shotId)!;
-  const span = shotSpans(list).find((s) => s.id === shotId)!;
+  const span = filmTimeline(list, { bridges: !!renderRouteFor(list, env).bridges }).find((s) => s.id === shotId)!;
   const inSec = round3(span.startSec + (list.voiceTrack?.offsetSec ?? 0));
   const loc = list.locations.find((l) => l.id === shot.locationId);
   const place = loc ? `${loc.name}: ${loc.description}` : list.placePack?.name ?? "the planned place";
@@ -92,7 +94,7 @@ export function performanceFor(list: Pick<ShotList, "shots">, shotId: string, on
  * the node's params and hash stay unchanged. A world-edit shot never also gets a performance clip.
  */
 export function altRouteParams(list: PlanLike, shotId: string, env: Record<string, string | undefined> = process.env): { worldEdit?: WorldEditParam; performance?: PerformanceClip } {
-  const worldEdit = worldEditFor(list, shotId, worldEditOn(env));
+  const worldEdit = worldEditFor(list, shotId, worldEditOn(env), env);
   const performance = performanceFor(list, shotId, performanceTransferOn(env), !!worldEdit);
   return { ...(worldEdit ? { worldEdit } : {}), ...(performance ? { performance } : {}) };
 }
