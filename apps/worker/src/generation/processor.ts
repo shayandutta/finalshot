@@ -1,7 +1,7 @@
 import { appendFalSpend, KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { clipFrameAt, probeVideo } from "../media/frames";
-import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
+import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, multiShotOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
 import { bestOfTwo, retakeOnce } from "../continuity/retake";
 import { DelayedError, type Job as BullJob } from "bullmq";
@@ -34,6 +34,7 @@ import { needsPhoto } from "./identityGate";
 import { geminiImageRoute } from "./geminiImageAdapter";
 import { chainedFrame, falTarget, nextShotContinues, type ChainRecord } from "./chainFrame";
 import { uploadRefMedia } from "./refMedia";
+import { callMultiShot, groupRecord, hashesOf, multiShotDecision, multiShotFor, useMultiShotPart, type MsDecision } from "./multiShot";
 
 const PARENT_WAIT_MS = 2_000;
 type Gate = Awaited<ReturnType<typeof gateKeyframe>>;
@@ -143,6 +144,15 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   let refMemo: ReturnType<typeof uploadRefMedia> | undefined;
   const refsOf = () => (refMemo ??= takesRefs && hasRefMedia ? uploadRefMedia(deps, job.node, (b, t, n) => (falClip as SeedanceAdapter).upload(b, t, n)) : Promise.resolve(undefined));
   let refJobParams: Record<string, unknown> = {};
+  // gap #10 (MULTI_SHOT=1, off by default; multiShot.ts): 2-3 continuing shots in one place made in ONE fal call
+  let ms: MsDecision | undefined = falClip && multiShotOn(process.env) ? await multiShotFor(deps, job.node).then((c) => (c ? multiShotDecision(deps, job, c) : undefined)) : undefined;
+  if (ms?.kind === "wait") {
+    if (Date.now() - job.createdAt.getTime() <= MAX_PARENT_WAIT_MS) {
+      await bull.moveToDelayed(Date.now() + PARENT_WAIT_MS, token);
+      throw new DelayedError();
+    }
+    ms = { kind: "solo", ctx: ms.ctx, reason: "waited too long for the group's first shot" };
+  }
 
   // only an open job starts: "Cancel film" may have closed it since it was read above
   const started = await prisma.job.updateMany({ where: { id: job.id, status: { in: ["queued", "running", "waiting_quota"] } }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
@@ -495,6 +505,18 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, gate: tries.map(gateRecord) } } }); // item 8: each try says who judged it
   };
 
+  // gap #10: a grouped shot keeps its part of the group's clip ("use") or makes the group call ("call"); else alone, recorded
+  let msExtra: Record<string, unknown> = {};
+  if (ms && ms.kind !== "solo") {
+    const io = { complete: (id: string, o: Parameters<typeof completeJob>[2]) => completeJob(deps, id, o), hashes: hashesOf(deps), cancelled, log: (m: string, d?: Record<string, unknown>) => log.info(d ?? {}, m),
+      room: (takeUsd: number) => filmHasRoom(deps, job.projectId, job.id, { takeUsd, spentThisJobUsd: 0, capUsd: env.FILM_BUDGET_USD }) };
+    if (ms.kind === "use") return useMultiShotPart(deps, job, ms, io);
+    const r = await callMultiShot(deps, job, ms, io, { size, ...(ms.ctx.index === 0 ? { ownInput: await buildInput() } : {}) });
+    if (r.done) return;
+    ms = { kind: "solo", ctx: ms.ctx, reason: r.reason };
+  }
+  if (ms?.kind === "solo") msExtra = { multiShot: { role: "solo", ...groupRecord(ms.ctx), reason: ms.reason } };
+
   let out: Generated;
   if (gated && !onGemini && batchedOnModal(job.node.modelId)) {
     // Batched (Modal keyframes): generate every candidate first, let the GPU scale down, judge them,
@@ -562,7 +584,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       await fallBackToWan(err);
       return generateOn(await buildInput());
     })
-    : await generate(await buildInput());
+    : await generate(await buildInput(), msExtra);
 
   // HOTFIX keyframe gate: no keyframe goes to video unless it is a photograph with exactly the
   // planned people (no copies of one person) and not red. Fails -> regenerate once with another
