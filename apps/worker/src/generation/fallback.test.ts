@@ -3,14 +3,14 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createPrisma, createStorage, loadEnv } from "@frameloop/db";
 import { FixtureTransport, LlmClient } from "@frameloop/llm";
-import { KAGGLE_MODEL_ID, ProviderQuotaError, ProviderRegistry, type ProviderAdapter } from "@frameloop/providers";
+import { ProviderQuotaError, ProviderRegistry, type ProviderAdapter } from "@frameloop/providers";
 import type { Job as BullJob } from "bullmq";
 import { Redis } from "ioredis";
 import pino from "pino";
 import type { Deps } from "../deps";
 import { handleGeneration } from "./processor";
 
-/** Q8: Modal is the main free video provider; when its credit runs out the shot moves to Kaggle. */
+/** Q8: Modal is the main free video provider; when its credit runs out the shot becomes a living still (Kaggle removed 2026-11-26). */
 loadEnv();
 const prisma = createPrisma();
 const redis = new Redis(process.env.REDIS_URL!);
@@ -23,9 +23,7 @@ const broke: ProviderAdapter = {
   submit: async () => { throw new ProviderQuotaError("Modal credit used up: insufficient balance"); },
   getStatus: async () => ({ state: "running" }),
 };
-const kaggleStandIn: ProviderAdapter = { ...broke, id: KAGGLE_MODEL_ID, capabilities: { kind: "video", imageRefs: 1, batch: true } };
 registry.register(broke);
-registry.register(kaggleStandIn);
 const deps: Deps = {
   prisma, redis, storage: createStorage(process.env as never), registry,
   llm: new LlmClient(new FixtureTransport(join(process.cwd(), "../../fixtures/llm"))), logger: pino({ level: "silent" }),
@@ -38,8 +36,8 @@ afterAll(async () => {
   await Promise.all([prisma.$disconnect(), redis.quit()]);
 });
 
-describe("Modal -> Kaggle fallback", () => {
-  it("Modal credit used up: the shot switches to Kaggle and waits for the batcher (not failed, not waiting a month)", async () => {
+describe("Modal credit used up -> living still", () => {
+  it("Modal credit used up: the shot becomes a living still of its keyframe and runs again (not failed, not waiting a month, never Kaggle)", async () => {
     const p = await prisma.project.create({ data: { userId, title: "fallback" } });
     const kf = await prisma.node.create({ data: { projectId: p.id, type: "shot_keyframe", params: { action: "x", camera: "wide" }, provider: "mock", modelId: "mock:image", seed: 1, status: "succeeded", approved: true, outputHash: "h", outputKey: "x.png" } });
     const vid = await prisma.node.create({ data: { projectId: p.id, type: "shot_video", params: { motionPrompt: "x", durationSec: 3 }, provider: "modal", modelId: "modal:ltx2", seed: 2, status: "queued" } });
@@ -48,14 +46,14 @@ describe("Modal -> Kaggle fallback", () => {
     const job = await prisma.job.create({ data: { projectId: p.id, nodeId: vid.id, kind: "generation", provider: "modal:ltx2", costEstimate: 0, inputHash: "h", idempotencyKey: randomUUID() } });
     const bull = { data: { jobId: job.id }, attemptsMade: 0, opts: { attempts: 3 }, moveToDelayed: async () => undefined } as unknown as BullJob<{ jobId: string }>;
 
-    await handleGeneration(deps, bull);
+    await handleGeneration(deps, bull).catch(() => undefined); // DelayedError: requeued as a still
 
     const after = await prisma.job.findUniqueOrThrow({ where: { id: job.id }, include: { node: true } });
     expect(after.status).toBe("queued");
-    expect(after.provider).toBe(KAGGLE_MODEL_ID);
-    expect(after.node.modelId).toBe(KAGGLE_MODEL_ID);
+    expect(after.provider).toBe("still:ffmpeg");
+    expect(after.node.modelId).toBe("still:ffmpeg");
     expect(after.providerJobId).toBeNull();
-    expect(after.error).toMatch(/fell back to Kaggle: Modal credit used up/);
+    expect(after.error).toMatch(/fell back to a living still: Modal credit used up/);
   });
 });
 

@@ -576,3 +576,29 @@ describe("never reject, ask instead (Leftovers L3: card edits, Remake)", () => {
     expect(newJobs.every((j) => j.node.type === "shot_video" || j.node.type === "final_film")).toBe(true);
   });
 });
+
+/** Kaggle removed (Shayan 2026-11-26): an older film that still names a Kaggle model moves to the default, said and recorded. */
+describe("Kaggle removed: older projects map to the default model (never a crash, never silent)", () => {
+  it("a Kaggle pick is shown on the session; its shot videos move to the default on the next jobs, the swap on each job record", async () => {
+    const s = await planned();
+    await chat.approve(user, s.id);
+    await finishAll(s.projectId);
+    expect((await chat.get(user, s.id)).status).toBe("done");
+    // what a project from before the removal looks like
+    await prisma.project.update({ where: { id: s.projectId }, data: { videoModelId: "kaggle:wan2.2-ti2v-5b" } });
+    await prisma.node.updateMany({ where: { projectId: s.projectId, type: "shot_video" }, data: { modelId: "kaggle:wan2.2-ti2v-5b", provider: "kaggle" } });
+    const before = await chat.get(user, s.id);
+    expect(before.videoModelNote).toBe('video model "kaggle:wan2.2-ti2v-5b" is not available here (Kaggle was removed (2026-11-26)): pick another model');
+    const jobsBefore = await prisma.job.count({ where: { projectId: s.projectId } });
+    const r = await chat.remake(user, s.id);
+    expect(r.jobs).toBeGreaterThan(0);
+    const videos = await prisma.node.findMany({ where: { projectId: s.projectId, type: "shot_video" } });
+    expect(videos.every((v) => v.modelId === "mock:video" && v.provider === "mock")).toBe(true); // this server's default (mock mode)
+    expect((await prisma.project.findUniqueOrThrow({ where: { id: s.projectId } })).videoModelId).toBeNull();
+    const newJobs = await prisma.job.findMany({ where: { projectId: s.projectId, kind: "generation" }, orderBy: { createdAt: "asc" }, skip: Math.max(0, jobsBefore - (await prisma.job.count({ where: { projectId: s.projectId, kind: "assembly" } }))) });
+    const swapped = newJobs.filter((j) => (j.request as { modelSwap?: unknown } | null)?.modelSwap);
+    expect(swapped.length).toBe(videos.length);
+    expect(swapped[0]!.request).toMatchObject({ modelSwap: { from: "kaggle:wan2.2-ti2v-5b", to: "mock:video", reason: "Kaggle was removed (2026-11-26)" } });
+    expect((await chat.get(user, s.id)).videoModelNote).toBeUndefined();
+  });
+});

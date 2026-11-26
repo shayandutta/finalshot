@@ -54,7 +54,7 @@ export const landing: Landing = LandingSchema.parse({
     nodes: [
       { name: "DAG", note: "content hashes · only stale nodes rerun" },
       { name: "Queue", note: "outbox → BullMQ · idempotent" },
-      { name: "Adapters", note: "Cloudflare images · Kaggle video" },
+      { name: "Adapters", note: "Cloudflare images · Modal video" },
       { name: "Checker", note: "frames vs sheet · cached verdicts" },
       { name: "Film", note: "normalised · joined in order" },
     ],

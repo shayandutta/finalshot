@@ -632,7 +632,7 @@ export function assignDurations(list: ShotList, targetSec: number, clipSec?: num
   return { ...list, shots: list.shots.map((s) => ({ ...s, durationSec: byId.get(s.id)! })) };
 }
 
-/** What the video provider will really deliver per clip (free Kaggle caps clips; Seedance needs 4-15s). */
+/** What the video provider will really deliver per clip (Modal caps clips; Seedance needs 4-15s). */
 export interface OutputLimits { mode: "mock" | "free" | "paid"; maxClipSec: number | null; smokeClipSec: number | null; minClipSec: number }
 
 export function deliveredSeconds(list: Pick<ShotList, "shots">, limits: OutputLimits): number {

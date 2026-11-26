@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IMAGE_MODELS, isShippableVideoModel, VIDEO_CHOICES, VIDEO_MODELS, videoChoicesFor, videoChoiceUnavailable } from "./models";
+import { IMAGE_MODELS, isShippableVideoModel, retiredVideoModel, VIDEO_CHOICES, VIDEO_MODELS, videoChoicesFor, videoChoiceUnavailable } from "./models";
 import { SessionCreateBody } from "./agent";
 
 /** Study-only models (OpenMontage, HoloCine) can never be defaulted or picked (ROADMAP / VIMAX_PORT). */
@@ -29,12 +29,17 @@ describe("video choice availability", () => {
       expect(videoChoiceUnavailable(id, { PROVIDER_MODE: mode, FAL_KEY: "x" })).toBeNull();
     }
   });
-  it("Modal needs its URL + proxy key + secret; Kaggle runs in free mode only", () => {
+  it("Modal needs its URL + proxy key + secret", () => {
     expect(videoChoiceUnavailable("modal:wan22", { PROVIDER_MODE: "free" })).toBe("needs MODAL_VIDEO_URL");
     expect(videoChoiceUnavailable("modal:wan22", { PROVIDER_MODE: "free", MODAL_VIDEO_URL: "https://m" })).toBe("needs MODAL_VIDEO_URL");
     expect(videoChoiceUnavailable("modal:ltx2", { PROVIDER_MODE: "paid", ...modal })).toBeNull();
-    expect(videoChoiceUnavailable("kaggle:wan2.2-ti2v-5b", { PROVIDER_MODE: "free" })).toBeNull();
-    expect(videoChoiceUnavailable("kaggle:wan2.2-ti2v-5b", { PROVIDER_MODE: "paid" })).toBe("free mode only");
+  });
+  it("Kaggle is retired (2026-11-26): never offered, never available in any mode; the reason names the removal", () => {
+    expect(VIDEO_CHOICES.some((c) => c.id.startsWith("kaggle:"))).toBe(false);
+    for (const mode of ["free", "paid", "mock"]) expect(videoChoiceUnavailable("kaggle:wan2.2-ti2v-5b", { PROVIDER_MODE: mode, ...modal })).toBe("Kaggle was removed (2026-11-26)");
+    expect(retiredVideoModel("kaggle:wan2.2-ti2v-5b")).toBe("Kaggle was removed (2026-11-26)");
+    expect(retiredVideoModel("modal:wan22")).toBeNull();
+    expect(retiredVideoModel(null)).toBeNull();
   });
   it("mock mode: every choice is a mock clip, so all are available; an unknown id never is", () => {
     for (const c of videoChoicesFor({ PROVIDER_MODE: "mock" })) expect(c).toMatchObject({ available: true });

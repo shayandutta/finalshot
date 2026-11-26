@@ -1,13 +1,14 @@
-import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
+import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, releaseCredits, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
-import { altClipUsd, CANCELLED_BY_USER, canApproveKeyframe, clipTakes, retakeBlockReason, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, lipSyncEstimateUsd, parentsOf, QUEUES, round4, videoSizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
+import { altClipUsd, CANCELLED_BY_USER, canApproveKeyframe, clipTakes, retakeBlockReason, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, lipSyncEstimateUsd, parentsOf, QUEUES, RETIRED_VIDEO_MODELS, retiredVideoModel, round4, videoSizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import { randomInt } from "node:crypto";
 import { assertBudget, spendSoFar } from "./budget";
 import { shotApprovals } from "./approval";
 import { recomputeStatuses } from "../graph/stale";
+import { videoModelFor } from "../graph/defaults";
 import { findRedShots } from "../fix/redShots";
 import { env } from "../env";
 import { PrismaService } from "../prisma.service";
@@ -109,6 +110,7 @@ export class JobsService implements OnModuleDestroy {
    * waits in the worker until its shot videos are done. Job keys are `<key>:<nodeId>`.
    */
   async createJobsIn(tx: Tx, userId: string, projectId: string, key: string, include: (node: Node) => boolean) {
+    const swaps = await retireVideoModels(tx, projectId);
     const { nodes, dagEdges, hashes } = await projectHashes(tx, projectId);
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const parentIds = parentsOf(dagEdges);
@@ -127,12 +129,12 @@ export class JobsService implements OnModuleDestroy {
         continue;
       }
       if (plan.kind !== "run") continue;
-      const job = await this.createJob(tx, userId, node, hashes.get(id)!, `${key}:${id}`);
+      const job = await this.createJob(tx, userId, node, hashes.get(id)!, `${key}:${id}`, swaps.get(id));
       estimatedCredits += job.estimate;
       jobIds.push(job.jobId);
       willBeDone.add(id);
     }
-    return { jobIds, skipped, estimatedCredits };
+    return { jobIds, skipped, estimatedCredits, ...(swaps.size ? { modelSwaps: [...swaps.entries()].map(([nodeId, s]) => ({ nodeId, ...s })) } : {}) };
   }
 
   /** POST /nodes/:id/continuity: re-check a finished shot video. Same frames -> cached verdict, no LLM call. */
@@ -454,7 +456,7 @@ export class JobsService implements OnModuleDestroy {
    * job + outbox + hold, inside the caller's transaction.
    * A final film is an ffmpeg assembly job (no provider), on its own queue.
    */
-  private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string) {
+  private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string, modelSwap?: ModelSwap) {
     if (node.type === "shot_video") {
       // last line of the storyboard gate (planNode checks it first): read the keyframe approvals fresh
       const into = await tx.edge.findMany({ where: { toNodeId: node.id }, include: { from: true } });
@@ -467,7 +469,8 @@ export class JobsService implements OnModuleDestroy {
     await assertBudget(tx, node.projectId, estimateUsd); // refuses (402) above FILM_BUDGET_USD / DAILY_SPEND_USD
 
     const job = await tx.job.create({
-      data: { projectId: node.projectId, nodeId: node.id, kind: assembly ? "assembly" : "generation", provider, costEstimate: estimate, estimateUsd, inputHash, idempotencyKey },
+      // Kaggle removed: a shot moved off a retired model says so on its job record (never a silent swap)
+      data: { projectId: node.projectId, nodeId: node.id, kind: assembly ? "assembly" : "generation", provider, costEstimate: estimate, estimateUsd, inputHash, idempotencyKey, ...(modelSwap ? { request: { modelSwap } as object } : {}) },
     });
     await tx.outbox.create({ data: { jobId: job.id, queue: assembly ? QUEUES.assembly : QUEUES.generation, payload: { jobId: job.id } } });
     await holdCredits(tx, { userId, jobId: job.id, amount: estimate });
@@ -500,4 +503,31 @@ export async function withIdempotency<T>(run: () => Promise<T>): Promise<T> {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") return run();
     throw err;
   }
+}
+
+/** A shot video moved off a retired video model: from what, to what, why. */
+export interface ModelSwap { from: string; to: string; reason: string }
+
+/**
+ * Kaggle removed (Shayan 2026-11-26): an older project whose shot videos (or whose pick) still name a retired model
+ * moves them to this server's default video model before any job is made, inside the caller's transaction. The swap is
+ * logged and returned (the job record keeps it as request.modelSwap); the nodes go stale (their model is part of the
+ * hash) so they are made again. A retired pick on the project is cleared. Nothing retired: nothing changes.
+ */
+export async function retireVideoModels(tx: Tx, projectId: string): Promise<Map<string, ModelSwap>> {
+  const out = new Map<string, ModelSwap>();
+  const nodes = await tx.node.findMany({ where: { projectId, type: "shot_video", OR: RETIRED_VIDEO_MODELS.map((r) => ({ modelId: { startsWith: r.prefix } })) }, select: { id: true, modelId: true } });
+  const project = await tx.project.findUnique({ where: { id: projectId }, select: { videoModelId: true } });
+  const pickRetired = retiredVideoModel(project?.videoModelId);
+  if (pickRetired) await tx.project.update({ where: { id: projectId }, data: { videoModelId: null } });
+  if (!nodes.length) return out;
+  const to = videoModelFor(pickRetired ? null : project?.videoModelId);
+  for (const n of nodes) {
+    const swap = { from: n.modelId, to: to.modelId, reason: retiredVideoModel(n.modelId)! };
+    await tx.node.update({ where: { id: n.id }, data: { modelId: to.modelId, provider: to.provider } });
+    out.set(n.id, swap);
+  }
+  await recomputeStatuses(tx, projectId);
+  Logger.warn(`${nodes.length} shot video(s) of project ${projectId} moved off a retired model to ${to.modelId} (${out.values().next().value!.reason})`, "Jobs");
+  return out;
 }

@@ -5,10 +5,6 @@ export { MockVideoAdapter } from "./mock/mockVideo";
 export { LivingStillAdapter, renderLivingStill, ambienceFor, type Ambience, type LivingStillOptions } from "./local/livingStill";
 export { CloudflareImageAdapter, CF_MAX_REFS, type CloudflareOptions } from "./cloudflare/cfImage";
 export * from "./cloudflare/neurons";
-export * from "./kaggle/kaggleVideo";
-export * from "./kaggle/cli";
-export * from "./kaggle/gpuBudget";
-export * from "./kaggle/paths";
 export * from "./fal/queue";
 export { SeedanceAdapter, SEEDANCE_REF_LIMITS, seedanceRefusal } from "./fal/seedance";
 export * from "./fal/spend";
@@ -34,3 +30,4 @@ export { CloudflareVideoAdapter, CF_VIDEO, type CfVideoModel, type CfVideoOption
 export * from "./media/videoAnalysis";
 export * from "./speech";
 export * from "./identity";
+export * from "./paths";

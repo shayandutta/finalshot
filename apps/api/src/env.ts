@@ -49,7 +49,7 @@ const EnvSchema = z.object({
   MODAL_VIDEO_URL: z.string().default(""),
   MODAL_PROXY_KEY: z.string().default(""),
   MODAL_PROXY_SECRET: z.string().default(""),
-  // R2: temporary transfer storage for Kaggle (private bucket, presigned URLs, objects deleted after 1 day)
+  // R2: temporary transfer storage for Cloudflare video image links (private bucket, presigned URLs, objects deleted after 1 day)
   R2_ACCOUNT_ID: z.string().default(""),
   R2_ACCESS_KEY_ID: z.string().default(""),
   R2_SECRET_ACCESS_KEY: z.string().default(""),
@@ -65,10 +65,6 @@ const EnvSchema = z.object({
   // where free-mode keyframes/reference images run: "modal" (FLUX.2 klein 4B on an L4, no daily cap,
   // Cloudflare as the fallback) when MODAL_VIDEO_URL is set, else Cloudflare
   KEYFRAME_PROVIDER: z.enum(["modal", "cloudflare"]).default("modal"),
-  // read here only to tell the user the real clip length (the worker applies them)
-  KAGGLE_MAX_CLIP_SECONDS: z.coerce.number().min(1).max(5).default(3),
-  KAGGLE_SMOKE: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
-  KAGGLE_WEEKLY_GPU_MINUTES_BUDGET: z.coerce.number().positive().default(1500),
 });
 
 

@@ -31,10 +31,10 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
   const parsed = ShotListSchema.safeParse(draft);
   const problems = parsed.success ? checkShotList(parsed.data) : parsed.error.issues.map((i) => i.message);
   const setShots = (shots: Shot[]) => setDraft({ ...draft, shots: shots.map((s, i) => ({ ...s, order: i + 1 })) });
-  // never promise more than the video provider delivers (free Kaggle caps clips, smoke mode)
+  // never promise more than the video provider delivers (Modal caps clips)
   const real = limits ? deliveredSeconds(plan, limits) : total;
   const shortBy = total - real >= 1;
-  const why = limits?.smokeClipSec ? `Test mode is on (KAGGLE_SMOKE=true): every clip is ~${limits.smokeClipSec.toFixed(1)}s.` : limits?.maxClipSec ? `The video model makes clips of up to ${limits.maxClipSec}s.` : "";
+  const why = limits?.maxClipSec ? `The video model makes clips of up to ${limits.maxClipSec}s.` : "";
   const approved = live && (status === "generating" || status === "done");
   const price = estimate ? (estimate.free ? "free" : `~${usd(estimate.usd)}`) : `~${credits} credits`;
   const time = estimate ? ` · ~${estimate.minutes} min` : "";
@@ -48,7 +48,6 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
         <h2 className="font-serif text-[36px] leading-[1.1]">{plan.title}</h2>
         <div className="flex flex-wrap items-center gap-4 pt-2">
           {msg.superseded && <span className={chip}>Updated below</span>}
-          {limits?.smokeClipSec && <span className="inline-flex items-center rounded-full border border-bad bg-bad/15 px-3 py-1 text-[13px] font-semibold tracking-wide text-bad" title="KAGGLE_SMOKE=true: tiny test clips (17 frames, 8 steps). Set KAGGLE_SMOKE=false in .env for real runs.">TEST MODE</span>}
           <span className={chip}><Clock size={14} aria-hidden /> {total}s</span>
           <span className={chip}><Crop size={14} aria-hidden /> {aspect}</span>
         </div>

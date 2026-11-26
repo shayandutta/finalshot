@@ -18,7 +18,7 @@ From Milestone 3 on, everything runs on free tiers: the claim is **fewer drifted
 | 7 | Fix drifted shots (planner, cost preview, confirm, max 2 rounds) | done |
 | 8 | Assembly + film player + run report | done |
 | 9a | Cloudflare Workers AI images (FLUX.2 klein) + daily neuron budget | done |
-| 9b | Kaggle video (Wan 2.2 TI2V-5B notebook), batches, GPU-minutes budget, one-run lock | done |
+| 9b | Kaggle video (Wan 2.2 TI2V-5B notebook), batches, GPU-minutes budget, one-run lock | removed 2026-11-26 |
 | 10 | Evals: `pnpm eval:shotlist`, `eval:continuity`, `compare -- --a --b`, `eval:samples` (see evals/README.md) | done |
 | 12 | CMS backend + admin auth (argon2, sessions, roles, rate limit, audit log, presigned uploads + ffmpeg media processing); minimal /admin | done |
 | 11 | Glass theme (tokens, 3 glass depths + fallbacks, X-ray toggle, quota chips) across all app screens | done |
@@ -157,21 +157,12 @@ queue, so a worker still in mock mode will pick up and fail Cloudflare jobs.
 - Each call reserves its estimated neurons in Redis first (26.05 per output 512² tile + 5.37 per reference; ~52 for a
   character sheet). Over the budget, or a Cloudflare 429 → `waiting_quota`, resumes after 00:05 UTC. `GET /usage` shows today's count.
 
-## Free mode: Kaggle video (Milestone 9b)
+## Free mode video
 
-One-time setup: Kaggle account → verify phone (GPU + internet) → Settings → API → **Generate New Token**. In `.env`:
-`KAGGLE_USERNAME`, `KAGGLE_KEY` (or `KAGGLE_API_TOKEN`; new `KGAT_…` tokens and legacy keys both work),
-`KAGGLE_DATASET_SLUG=<user>/frameloop-inputs` (a **private** dataset), `KAGGLE_KERNEL_SLUG=<user>/frameloop-video`.
-Install the CLI locally (nothing global): `python3 -m venv .venv-kaggle && .venv-kaggle/bin/pip install kaggle six`.
-
-How a run works: shot videos wait as "waiting for the next Kaggle run" → the worker's batcher (every
-`KAGGLE_POLL_SECONDS`) takes up to `KAGGLE_MAX_SHOTS_PER_RUN` ready shots of one project → uploads `manifest.json` +
-keyframes as a new dataset version → pushes `kaggle/frameloop_video.ipynb` (private, T4 GPU, internet) → polls → downloads
-the clips into MinIO → jobs succeed (credits captured) and go to the continuity checker. One run per account (Redis lock);
-GPU minutes per ISO week are counted and capped by `KAGGLE_WEEKLY_GPU_MINUTES_BUDGET` (`GET /usage`).
-
-Expect it to be slow: each run downloads the 34 GB model and a T4 takes minutes per clip. `KAGGLE_SMOKE=true` makes
-~0.7s clips with 12 steps for quick end-to-end tests; normal clips are capped at `KAGGLE_MAX_CLIP_SECONDS` (3).
+Kaggle video (Milestone 9b) was removed on 2026-11-26 (Shayan: no use case). Free mode makes clips on the user's own
+Modal (Wan2.2, `MODAL_VIDEO_URL`); without it, or when the Modal credit runs out, a shot becomes a living still of its
+keyframe (local ffmpeg, $0). An older project that still names a Kaggle model moves to the default model; the swap is
+shown on the session and kept on the job record (`request.modelSwap`).
 
 ## How generation works (Milestone 3)
 

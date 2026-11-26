@@ -112,7 +112,6 @@ export class PipelineService implements OnModuleDestroy {
         elapsedSec: Math.round((to.getTime() - from.getTime()) / 1000),
         stages: byStage,
         retries: jobs.reduce((n, j) => n + Math.max(0, j.attempts - 1), 0),
-        kaggleMinutes: Math.round(minutes("kaggle") * 10) / 10,
         cloudflareImages: jobs.filter((j) => j.provider.startsWith("cf:") && j.status === "succeeded").length,
         llmCalls: await this.prisma.db.llmCall.count({ where: { projectId, createdAt: { gte: from } } }),
       },

@@ -35,7 +35,7 @@ export const renderAspect = (aspect: string | null | undefined): Aspect => {
 /** The assembled film's size (SD routes). */
 export const sizeFor = (aspect: string | null | undefined) => ASPECTS[(aspect ?? "16:9") as Aspect] ?? ASPECTS["16:9"];
 
-/** Modal (H100) renders clips at 720p, as in the bake-off; Kaggle and the rest stay at sizeFor(). */
+/** Modal (H100) renders clips at 720p, as in the bake-off; the rest stay at sizeFor(). */
 const HD: Record<Aspect, { width: number; height: number }> = { "16:9": { width: 1280, height: 720 }, "9:16": { width: 720, height: 1280 }, "1:1": { width: 960, height: 960 }, "4:3": { width: 960, height: 720 }, "2.39:1": { width: 1280, height: 536 } };
 /** The size a CLIP is rendered at (the render aspect: a scope film's clips are 16:9). */
 export function videoSizeFor(aspect: string | null | undefined, modelId?: string | null): { width: number; height: number } {

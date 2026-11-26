@@ -105,7 +105,7 @@ export class GraphService {
 
   /**
    * Switch a project's nodes to the models the current PROVIDER_MODE uses
-   * (e.g. a project built in mock mode -> Cloudflare + Kaggle). A model change
+   * (e.g. a project built in mock mode -> Cloudflare + Modal). A model change
    * changes the content hash, so generated nodes go stale; nothing is regenerated
    * until the user presses Regenerate stale.
    */

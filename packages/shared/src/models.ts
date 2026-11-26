@@ -46,9 +46,9 @@ export const imageModel = (id: string) => IMAGE_MODELS.find((m) => m.id === id);
 
 export interface VideoModelInfo {
   id: string;
-  provider: "modal" | "kaggle" | "cloudflare" | "fal" | "local" | "study";
+  provider: "modal" | "cloudflare" | "fal" | "local" | "study";
   label: string;
-  usdPerSec: number | null; // null = your own credit/quota (Modal: H100 seconds; Kaggle: free GPU hours)
+  usdPerSec: number | null; // null = your own credit/quota (Modal: H100 seconds)
   licence: { name: string; commercial: boolean | null; note?: string };
   defaultable: boolean;
   /** false = study / bake-off only (vendor-study/): never registered, picked, defaulted or shipped */
@@ -58,7 +58,6 @@ export interface VideoModelInfo {
 /** Video models (Q8). Default: Wan2.2 on Modal (picked from the bake-off); unconfirmed licences never default. */
 export const VIDEO_MODELS: VideoModelInfo[] = [
   { id: "still:ffmpeg", provider: "local", label: "Living still (ambient shots)", usdPerSec: 0, licence: { name: "ours", commercial: true }, defaultable: true },
-  { id: "kaggle:wan2.2-ti2v-5b", provider: "kaggle", label: "FastWan2.2-TI2V-5B, 3 steps (Kaggle T4 x2)", usdPerSec: null, licence: { name: "Apache-2.0", commercial: true }, defaultable: true },
   // usdPerSec measured in the bake-off (2026-11-20, 720p on an H100): Wan ~$0.14 and LTX-2 ~$0.07 per 5 s clip
   { id: "modal:wan22", provider: "modal", label: "Wan2.2-I2V-A14B + Lightning 4-step (Modal H100)", usdPerSec: 0.028, licence: { name: "Apache-2.0", commercial: true }, defaultable: true },
   { id: "modal:ltx2", provider: "modal", label: "LTX-2 distilled, with audio (Modal H100)", usdPerSec: 0.014, licence: { name: "LTX-2 Community License (weights); code Apache-2.0", commercial: null, note: "commercial terms unconfirmed: never a default until the licence is checked" }, defaultable: false },
@@ -96,7 +95,6 @@ export const isShippableVideoModel = (id: string) => VIDEO_MODELS.find((m) => m.
 export const VIDEO_CHOICES = [
   { id: "modal:wan22", label: "Wan2.2", note: "Best quality · 720p · ~$0.14 per 5s clip" },
   { id: "modal:ltx2", label: "LTX-2", note: "Faster, with audio · ~$0.07 per 5s clip · licence not yet checked for commercial use" },
-  { id: "kaggle:wan2.2-ti2v-5b", label: "Kaggle (free)", note: "Free, slow · 480p · 3s clips" },
   { id: "fal:mix", label: "Best value (Kling + Seedance)", note: "Hero and hit shots on Seedance, the rest on Kling 3 · 720p · ~$5 per 20s film (fal)" },
   { id: "fal:fal-ai/kling-video/v3/pro/image-to-video", label: "Kling 3", note: "Good motion and faces · 720p · ~$0.56 per 5s clip (fal)" },
   { id: "fal:bytedance/seedance-2.0/image-to-video", label: "Seedance 2.0", note: "Big motion, native audio · 720p · ~$1.50 per 5s clip (fal)" },
@@ -104,6 +102,16 @@ export const VIDEO_CHOICES = [
 ] as const;
 export type VideoChoice = (typeof VIDEO_CHOICES)[number]["id"];
 export const DEFAULT_VIDEO_MODEL: VideoChoice = "modal:wan22";
+
+/**
+ * Video models that were removed (Kaggle, Shayan 2026-11-26: "no usecase"). An older project, session or shot node
+ * that still names one is moved to the default model, and the swap is shown or recorded (never silent).
+ */
+export const RETIRED_VIDEO_MODELS: readonly { prefix: string; reason: string }[] = [{ prefix: "kaggle:", reason: "Kaggle was removed (2026-11-26)" }];
+/** Why a model id is retired (the swap's reason), or null when it is not. Pure. */
+export function retiredVideoModel(id: string | null | undefined): string | null {
+  return (id && RETIRED_VIDEO_MODELS.find((r) => id.startsWith(r.prefix))?.reason) || null;
+}
 
 /** The env a video choice's availability depends on (the API passes its own; the worker registers the same way). */
 export interface VideoModelEnv {
@@ -116,15 +124,17 @@ export interface VideoModelEnv {
 
 /**
  * Gap 3 (docs/GAPS_1126_PLAN.md): why a composer choice cannot run in this environment, or null when it can. Mirrors
- * ProviderRegistry: fal models need FAL_KEY (any real mode), Modal needs its URL + proxy key + secret, Kaggle runs in
- * free mode only. Mock mode makes every clip a mock clip, so every choice is "available" there. Pure.
+ * ProviderRegistry: fal models need FAL_KEY (any real mode), Modal needs its URL + proxy key + secret. A retired model
+ * (Kaggle) is never available: the film moves to the default, said. Mock mode makes every clip a mock clip, so every
+ * offered choice is "available" there. Pure.
  */
 export function videoChoiceUnavailable(id: string, env: VideoModelEnv): string | null {
+  const retired = retiredVideoModel(id);
+  if (retired) return retired;
   if (!VIDEO_CHOICES.some((c) => c.id === id)) return "not a video model the composer offers";
   if (env.PROVIDER_MODE === "mock") return null;
   if (id.startsWith("fal:")) return env.FAL_KEY ? null : "needs FAL_KEY";
   if (id.startsWith("modal:")) return env.MODAL_VIDEO_URL && env.MODAL_PROXY_KEY && env.MODAL_PROXY_SECRET ? null : "needs MODAL_VIDEO_URL";
-  if (id.startsWith("kaggle:")) return env.PROVIDER_MODE === "free" ? null : "free mode only";
   return null;
 }
 

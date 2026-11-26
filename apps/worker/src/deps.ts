@@ -13,7 +13,7 @@ export interface Deps {
   registry: ProviderRegistry;
   llm: LlmClient;
   logger: Logger;
-  /** R2 transfer storage for Kaggle (optional): early start + clip-by-clip import */
+  /** R2 transfer storage (optional): short-lived HTTPS links to keyframes for Cloudflare video */
   transfer?: Transfer;
   /** Veo 3.1 Fast on Vertex (PREMIUM_VIDEO=all|hero or PREMIUM_HERO=1, + GEMINI_BACKEND=vertex), else unset; its scope says which clips */
   veo?: ProviderAdapter;

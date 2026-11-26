@@ -39,7 +39,7 @@ describe("judge quota at the worker", () => {
     const after = await prisma.job.findUniqueOrThrow({ where: { id: job.id }, include: { node: true } });
     expect(after.status).toBe("waiting_quota");
     expect(after.error).toMatch(/waiting for judge quota/);
-    expect(after.node.modelId).toBe("mock:image"); // no Kaggle / Cloudflare switch: the judge is out, not the image model
+    expect(after.node.modelId).toBe("mock:image"); // no Cloudflare / still switch: the judge is out, not the image model
     expect(Math.abs(delayedTo - (Date.now() + resumeInMs))).toBeLessThan(60_000); // resumeAt = the chain's earliest reset
   });
 

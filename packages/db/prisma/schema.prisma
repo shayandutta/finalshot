@@ -77,7 +77,7 @@ model Project {
   aspect      String   @default("16:9") // 16:9 | 9:16 | 1:1: sets image/video/film sizes
   videoTier   String   @default("draft") // draft (Seedance Fast 480p) | final (Seedance 720p)
   imageProvider String @default("gpt-image-2") // gpt-image-2 | cloudflare
-  videoModelId String? // the composer's video model pick (modal:wan22 | modal:ltx2 | kaggle:...); null = the default
+  videoModelId String? // the composer's video model pick (modal:wan22 | modal:ltx2 | fal:...; a retired kaggle:... maps to the default); null = the default
   golden      Boolean  @default(false) // made by pnpm golden: kept out of Recent projects and Films lists
   judgeModel  String? // pin the image/clip judge for this project (golden runs: one model, like with like)
   activeRunId String? // the run new pipeline events belong to

@@ -25,9 +25,11 @@ describe("video model pick", () => {
   });
   it("an unavailable pick is never returned as if it were the model: the default comes back WITH the reason", () => {
     expect(pickVideoModel("fal:mix", free)).toEqual({ provider: "modal", modelId: "modal:wan22", unavailable: { picked: "fal:mix", reason: "needs FAL_KEY" } });
-    expect(pickVideoModel("modal:wan22", { PROVIDER_MODE: "free" })).toEqual({ provider: "kaggle", modelId: "kaggle:wan2.2-ti2v-5b", unavailable: { picked: "modal:wan22", reason: "needs MODAL_VIDEO_URL" } });
-    expect(pickVideoModel("kaggle:wan2.2-ti2v-5b", { PROVIDER_MODE: "paid", FAL_KEY: "x", SEEDANCE_DRAFT_MODEL: "d" })).toMatchObject({ modelId: "fal:d", unavailable: { reason: "free mode only" } });
-    expect(unavailableMessage({ picked: "kaggle:x", reason: "free mode only" })).toBe('video model "kaggle:x" is not available here (free mode only): pick another model');
+    expect(pickVideoModel("modal:wan22", { PROVIDER_MODE: "free" })).toEqual({ provider: "still", modelId: "still:ffmpeg", unavailable: { picked: "modal:wan22", reason: "needs MODAL_VIDEO_URL" } });
+    // Kaggle removed (2026-11-26): an older pick maps to the default, with the reason (shown, never silent)
+    expect(pickVideoModel("kaggle:wan2.2-ti2v-5b", { PROVIDER_MODE: "paid", FAL_KEY: "x", SEEDANCE_DRAFT_MODEL: "d" })).toMatchObject({ modelId: "fal:d", unavailable: { picked: "kaggle:wan2.2-ti2v-5b", reason: "Kaggle was removed (2026-11-26)" } });
+    expect(pickVideoModel("kaggle:wan2.2-ti2v-5b", { PROVIDER_MODE: "free", MODAL_VIDEO_URL: "u", MODAL_PROXY_KEY: "k", MODAL_PROXY_SECRET: "s" })).toMatchObject({ modelId: "modal:wan22", unavailable: { reason: "Kaggle was removed (2026-11-26)" } });
+    expect(unavailableMessage({ picked: "kaggle:x", reason: "Kaggle was removed (2026-11-26)" })).toBe('video model "kaggle:x" is not available here (Kaggle was removed (2026-11-26)): pick another model');
   });
   it("no pick = the environment's default; mock mode = the mock clip whatever was picked", () => {
     expect(pickVideoModel(null, free)).toEqual({ provider: "modal", modelId: "modal:wan22" });

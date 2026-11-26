@@ -1079,11 +1079,10 @@ export class QuickstartChatService implements OnModuleDestroy {
 
 /** What the configured video provider really delivers, so the plan card can say so up front. */
 export function outputLimits(videoModelId: string): OutputLimits {
-  const kaggle = env.PROVIDER_MODE !== "mock" && videoModelId.startsWith("kaggle:");
   return {
     mode: env.PROVIDER_MODE,
-    maxClipSec: kaggle ? env.KAGGLE_MAX_CLIP_SECONDS : videoModelId.startsWith("modal:") ? MODAL_MAX_CLIP_SEC : null,
-    smokeClipSec: kaggle && env.KAGGLE_SMOKE ? 17 / 24 : null, // smoke test: 17 frames at 24fps
+    maxClipSec: videoModelId.startsWith("modal:") ? MODAL_MAX_CLIP_SEC : null,
+    smokeClipSec: null,
     minClipSec: videoModelId.startsWith("fal:") ? 4 : 0, // Seedance clips are 4-15s
   };
 }
