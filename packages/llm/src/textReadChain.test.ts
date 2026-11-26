@@ -34,9 +34,9 @@ function routed(links: { model: string; t: LlmTransport }[], fallbackCalls: stri
 const ask = { purpose: "text_read", system: TEXT_READ_SYSTEM, prompt: textReadPrompt(["sign"]), images: [{ mimeType: "image/png", data: Buffer.from("png") }], model: "pinned-judge" };
 
 describe("gap #4: the text read-back on the judge chain", () => {
-  it("text_read is a chain purpose next to the keyframe judge; other judges stay where they were", () => {
-    expect([...CHAIN_JUDGE_PURPOSES]).toEqual(["continuity", "text_read"]);
-    expect(Object.keys(judgeRoutes({ name: "x", complete: async () => { throw new Error("unused"); } }))).toEqual(["continuity", "text_read"]);
+  it("text_read is a chain purpose next to the keyframe judge", () => {
+    expect([...CHAIN_JUDGE_PURPOSES].slice(0, 2)).toEqual(["continuity", "text_read"]);
+    expect(Object.keys(judgeRoutes({ name: "x", complete: async () => { throw new Error("unused"); } }))).toEqual([...CHAIN_JUDGE_PURPOSES]);
   });
 
   it("flash out of daily quota: exactly one flash call, flash-lite reads the frame; the reply is schema-validated", async () => {

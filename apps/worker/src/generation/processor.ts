@@ -679,6 +679,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
         if (fm.record.flagged) await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Face check: ${fm.record.why}` });
       }
     } catch (err) {
+      if (err instanceof JudgeQuotaError) throw err; // Leftovers L1: the face judge is out of quota: the keyframe waits
       log.warn({ err: (err as Error).message }, "face model pass skipped: the keyframe is kept as made");
     }
   }

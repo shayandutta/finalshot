@@ -7,9 +7,10 @@
  * packages/shared/src/identity/faceModel.ts. Every refine is a fal ledger line; judge calls go through the LLM ledger.
  */
 import { appendFalSpend, type FaceLora, type FalLoraFaceRefine } from "@frameloop/providers";
-import { FACE_MATCH_PURPOSE, FACE_MATCH_SYSTEM, FaceMatchReplySchema, faceMatchPrompt, ledgerPath, type LlmClient } from "@frameloop/llm";
+import { FACE_MATCH_PURPOSE, FACE_MATCH_SYSTEM, FaceMatchReplySchema, faceMatchPrompt, ledgerPath, QuotaExceededError, type LlmClient } from "@frameloop/llm";
 import { afterRefine, ActorPhotosSchema, bestFace, FACE_MATCH_MAX_REFS, firstFaceStep, type FaceScore } from "@frameloop/shared";
 import type { Deps } from "../deps";
+import { JudgeQuotaError } from "./keyframeGate";
 
 export type FaceJudge = (frame: Buffer, references: Buffer[]) => Promise<FaceScore>;
 
@@ -64,6 +65,8 @@ export interface FaceRefineRecord {
   flagged: boolean;
   why: string;
   judgeCalls: number;
+  /** Leftovers L1: every judge model ran out of quota after a paid refine pass: that pass is not judged (not kept) */
+  judgeQuota?: { afterPass: number; unjudged: { falJobId: string; costUsd: number }; message: string };
 }
 
 /**
@@ -79,10 +82,20 @@ export async function refineFace(args: { frame: Buffer; model: LinkedFaceModel; 
   const candidates: { frame: Buffer; score: FaceScore; kept: "original" | number }[] = [{ frame: args.frame, score: original, kept: "original" }];
   const passes: FaceRefineRecord["passes"] = [];
   let box = original.faceBox!;
+  let judgeQuota: FaceRefineRecord["judgeQuota"];
   for (let pass = 1; ; pass++) {
     const r = await args.refiner.refine({ frame: args.frame, faceBox: box, lora: args.model.lora, seed: args.seed + pass - 1, ...(args.prompt ? { prompt: args.prompt } : {}) });
     args.onSpend?.(r.providerJobId, r.costUsd);
-    const score = await args.judge(r.frame, args.model.references);
+    let score: FaceScore;
+    try {
+      score = await args.judge(r.frame, args.model.references);
+    } catch (err) {
+      // the judge chain is out AFTER a paid pass: never wait (a resumed job would pay the refine again); the judged
+      // frames decide, the unjudged pass is recorded and not kept
+      if (!(err instanceof QuotaExceededError)) throw err;
+      judgeQuota = { afterPass: pass, unjudged: { falJobId: r.providerJobId, costUsd: r.costUsd }, message: err.message.slice(0, 300) };
+      break;
+    }
     judgeCalls++;
     passes.push({ similarity: score.similarity, faceFound: score.faceFound, ...(score.reason ? { reason: score.reason } : {}), falJobId: r.providerJobId, costUsd: r.costUsd });
     candidates.push({ frame: r.frame, score, kept: pass });
@@ -94,7 +107,7 @@ export async function refineFace(args: { frame: Buffer; model: LinkedFaceModel; 
   const passed = afterRefine(best.score, Number.MAX_SAFE_INTEGER) === "pass";
   return {
     frame: best.frame,
-    record: { ...base, judgeCalls, passes, kept: best.kept, similarity: best.score.similarity, flagged: !passed, why: passed ? `face matches (${best.score.similarity.toFixed(2)})` : `face still below the threshold after ${passes.length} refine pass(es) (best ${best.score.similarity.toFixed(2)}): flagged for review` },
+    record: { ...base, judgeCalls, passes, kept: best.kept, similarity: best.score.similarity, flagged: !passed, why: passed ? `face matches (${best.score.similarity.toFixed(2)})` : `face still below the threshold after ${passes.length} refine pass(es) (best ${best.score.similarity.toFixed(2)})${judgeQuota ? `; judge out of quota after pass ${judgeQuota.afterPass} (not judged, not kept)` : ""}: flagged for review`, ...(judgeQuota ? { judgeQuota } : {}) },
   };
 }
 
@@ -103,7 +116,16 @@ export async function applyFaceModel(deps: Pick<Deps, "prisma" | "storage" | "ll
   if (!deps.faceRefine) return { frame: args.frame };
   const model = await linkedFaceModel(deps, args.projectId, args.sheets);
   if (!model) return { frame: args.frame };
-  const judge = llmFaceJudge(deps.llm, { projectId: args.projectId, ...(args.judgeModel ? { model: args.judgeModel } : {}) });
+  const chained = llmFaceJudge(deps.llm, { projectId: args.projectId, ...(args.judgeModel ? { model: args.judgeModel } : {}) });
+  // Leftovers L1: face_match runs on the judge chain; every model out on the FIRST read (nothing paid in this step yet)
+  // = JudgeQuotaError: the keyframe job waits like the other gate judges (the processor rethrows it)
+  let first = true;
+  const judge: FaceJudge = async (frame, refs) => {
+    try { return await chained(frame, refs); } catch (err) {
+      if (first && err instanceof QuotaExceededError) throw new JudgeQuotaError(`face check waiting for judge quota: ${err.message}`, err.retryAfterMs);
+      throw err;
+    } finally { first = false; }
+  };
   const { frame, record } = await refineFace({
     frame: args.frame, model, judge, refiner: deps.faceRefine, seed: args.seed,
     onSpend: (falJobId, usd) => {
