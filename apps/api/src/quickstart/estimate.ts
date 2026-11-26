@@ -1,8 +1,8 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
-import { faceRefineUsd, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, type KlingModel } from "@frameloop/providers";
-import { faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { faceRefineUsd, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
+import { faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
@@ -77,13 +77,15 @@ export function planUsd(plan: ShotList, aspect: string, paid: { draftModel: stri
 
 /** Seedance $ for every shot of a plan on `model` (Fast = 480p, else 720p; fal bills 4 s minimum per clip). */
 export function falClipsUsd(plan: ShotList, aspect: string, model: string): number {
-  const seedance = (m: string, sec: number) => {
+  // GAPS_1126 #1: reference-to-video also bills the reference video seconds the shot sends (the same refMedia the graph sets)
+  const seedance = (m: string, sec: number, shotId?: string) => {
     const { width, height } = seedanceDims(m.includes("/fast/") ? "480p" : "720p", aspect);
-    return seedanceUsd(m, width, height, Math.min(15, Math.max(4, Math.round(sec))));
+    const refMedia = shotId ? refMediaFor(plan, shotId, m === SEEDANCE_REFERENCE_MODEL) : undefined;
+    return seedanceUsd(m, width, height, Math.min(15, Math.max(4, Math.round(sec))), { inputVideoSec: refMedia ? refVideoSecOf({ refMedia }) : 0 });
   };
-  const one = (m: string, sec: number) => (m.startsWith("fal-ai/kling-video/") ? klingUsd(m, klingSeconds(m as KlingModel, sec)) : seedance(m, sec));
+  const one = (m: string, sec: number, shotId?: string) => (m.startsWith("fal-ai/kling-video/") ? klingUsd(m, klingSeconds(m as KlingModel, sec)) : seedance(m, sec, shotId));
   return round4(plan.shots.reduce((s, x) => {
-    if (model !== "mix") return s + one(model, x.durationSec);
+    if (model !== "mix") return s + one(model, x.durationSec, x.id);
     // "best value": the same per-shot pick as the worker (FalMixAdapter.pick)
     let spec: Record<string, unknown> | undefined;
     try { spec = resolveSpec(plan, x) as unknown as Record<string, unknown>; } catch { spec = undefined; }

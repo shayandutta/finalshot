@@ -12,7 +12,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
 import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
-import { attachPerShotSpeech, lipSyncEstimateUsd, MIN_TALKING_SHOT_SEC, setShotSpeech as setShotSpeechIn, type ShotSpeech, stylePlannerBlock, checkInputs, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
+import { attachPerShotSpeech, lipSyncEstimateUsd, MIN_TALKING_SHOT_SEC, setShotSpeech as setShotSpeechIn, type ShotSpeech, stylePlannerBlock, checkInputs, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, refVideoSegments, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
 import { defaultModel } from "../graph/defaults";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
@@ -561,6 +561,10 @@ export class QuickstartChatService implements OnModuleDestroy {
       const keptConcept = concept ?? (previous as ShotList | undefined)?.concept;
       let timed = { ...applyScript(assignDurations(planned, filmSec, clipSec), scenes), ...(screen ? { ...(screen.story ? { story: screen.story } : {}), script: screen.script } : {}), ...(keptConcept ? { concept: keptConcept } : {}), ...(creative ? { creative } : {}) };
       if (video && refVideo && refVideo.role !== "world_a") timed = copyReferenceVideo(timed, video, refVideo.role, s.durationSec, clipSec ?? 5);
+      // GAPS_1126 #1: a motion / structure reference also goes to Seedance reference-to-video shots as @Video (the segment
+      // matching each shot); a revision keeps the one the plan had. "style" / "world_a" are never sent (falRefs.ts)
+      if (video && (refVideo?.role === "motion" || refVideo?.role === "structure")) timed = { ...timed, refVideo: { assetId: refVideo.assetId, role: refVideo.role, segments: refVideoSegments([...timed.shots].sort((a, b) => a.order - b.order).map((x) => x.id), video.shots, video.durationSec) } };
+      else if ((previous as ShotList | undefined)?.refVideo) timed = { ...timed, refVideo: (previous as ShotList).refVideo };
       // WORKFLOWS_PLAN §4e-2: the user's real world-A clip: its audio is the film's ONE voice track (laid by the editor)
       if (refVideo?.role === "world_a") timed = { ...timed, voiceTrack: { assetId: refVideo.assetId, source: "world_a" as const, offsetSec: 0 } };
       // WORKFLOWS_PLAN §4h (Phase 6d): world A IS the real clip: its first shot is the opening segment (cut at a scene cut
@@ -812,7 +816,7 @@ function calmRange(r: { min: number; max: number }, style: string | undefined, t
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, creative: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, placePack: true, brand: true, styleBible: true, graphics: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, creative: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, refVideo: true, placePack: true, brand: true, styleBible: true, graphics: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {
