@@ -52,6 +52,12 @@ export interface StructuredRequest<T> {
   maxRepairs?: number;
   /** Map free-form values onto the schema before validation (e.g. "eye-level" -> eye_level). */
   normalize?: (json: unknown) => unknown;
+  /**
+   * Round 2c: when the last reply is valid JSON in the schema and only the extra checks still fail after the repairs,
+   * return it with `unresolved` (the checks' errors) instead of throwing, so the caller can show the problem and ask.
+   * A reply that never matched the schema still throws.
+   */
+  lenient?: boolean;
 }
 
 /** USD per million tokens. The Gemini free tier is $0, so the defaults are 0. */
@@ -75,7 +81,7 @@ export class LlmClient {
     return this.transport.name;
   }
 
-  async structured<S extends z.ZodType>(schema: S, req: StructuredRequest<z.infer<S>>): Promise<{ value: z.infer<S>; repairs: number; model: string }> {
+  async structured<S extends z.ZodType>(schema: S, req: StructuredRequest<z.infer<S>>): Promise<{ value: z.infer<S>; repairs: number; model: string; unresolved?: string[] }> {
     const jsonSchema = toGeminiSchema(schema);
     let prompt = req.prompt;
     let errors: string[] = [];
@@ -90,6 +96,7 @@ export class LlmClient {
       }
     }
     let resends = 0;
+    let lastValid: { value: z.infer<S>; model: string } | null = null;
     for (let attempt = 0; attempt <= max; attempt++) {
       await this.hooks.beforeCall?.({ projectId: req.projectId, purpose: req.purpose });
       const res = await this.transport.complete({ purpose: req.purpose, system: req.system, prompt, images: req.images, jsonSchema, attempt, ...(req.model ? { model: req.model } : {}), ...(req.planMode ? { planMode: req.planMode } : {}) });
@@ -106,6 +113,7 @@ export class LlmClient {
         costUsd: res.costUsd ?? (res.inputTokens * this.pricing.inputPerMTok + res.outputTokens * this.pricing.outputPerMTok) / 1e6,
         ok: errors.length === 0,
       });
+      if (result.value !== undefined) lastValid = { value: result.value as z.infer<S>, model: res.model };
       if (errors.length === 0) {
         if (key && attempt === 0) await this.hooks.cachePut?.(key, req.purpose, res.text).catch(() => undefined);
         return { value: result.value as z.infer<S>, repairs: attempt, model: res.model };
@@ -120,6 +128,7 @@ export class LlmClient {
       }
       prompt = repairPrompt(req.prompt, res.text, errors);
     }
+    if (req.lenient && lastValid) return { value: lastValid.value, repairs: max, model: lastValid.model, unresolved: errors };
     throw new LlmOutputError(`model output still invalid after ${max} repairs: ${errors.slice(0, 3).join("; ")}`, errors);
   }
 }

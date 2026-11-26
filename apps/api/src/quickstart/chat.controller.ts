@@ -2,7 +2,7 @@ import { Query, BadRequestException, Body, Controller, Delete, Get, Headers, Htt
 import { voiceOptions } from "./voiceProviders";
 import { FACE_CHECK_SYSTEM } from "@frameloop/llm";
 import { LlmService } from "../llm/llm.service";
-import { AUDIO_UPLOAD, checkUserUpload, ConceptChooseBody, ConceptRegenerateBody, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
+import { AUDIO_UPLOAD, checkUserUpload, CONVERT_UPLOAD, USER_UPLOAD_MAX_SEC, ConceptChooseBody, ConceptRegenerateBody, SessionAnswerBody, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
 import { z } from "zod";
 import { UserId } from "../common/user-id.decorator";
 import { validate } from "../common/validate";
@@ -11,9 +11,12 @@ import { PrismaService } from "../prisma.service";
 import { StorageService } from "../storage.service";
 import { QuickstartChatService } from "./chat.service";
 import { analyzeReferenceVideoAsset, referenceVideoDuration, type StoredRefVideo } from "./referenceVideo";
+import { cutTarget, transcodeUpload } from "./uploadMedia";
 
 const PerformanceBody = z.object({ assetId: z.string().min(1).max(40), inSec: z.number().min(0).optional(), outSec: z.number().positive().optional(), part: z.enum(["face", "body"]).optional() });
 const SpeechBody = z.object({ assetId: z.string().min(1).max(40), inSec: z.number().min(0).optional(), outSec: z.number().positive().optional(), text: z.string().max(500).optional() });
+/** Round 2c: in / out for a too-long video or recording (the composer's picker), in seconds. */
+const CompleteBody = z.object({ inSec: z.number().min(0).optional(), outSec: z.number().positive().optional() }).optional();
 const IdempotencyKey = z.string({ error: "Idempotency-Key header is required" }).min(8).max(200);
 
 /** Chat-style Quickstart sessions (dev-token auth, like the rest of the studio API). */
@@ -34,6 +37,10 @@ export class QuickstartChatController {
   message(@UserId() u: string, @Param("id") id: string, @Body() body: unknown) {
     return this.chat.message(u, id, validate(SessionMessageBody, body));
   }
+
+  /** Round 2c: the answer to a "Before we start" / approve question (200; the option is looked up on the server). */
+  @Post("quickstart/sessions/:id/answer") @HttpCode(200)
+  answer(@UserId() u: string, @Param("id") id: string, @Body() body: unknown) { return this.chat.answer(u, id, validate(SessionAnswerBody, body)); }
 
   // Part 1 Creative Director: "Use this one" (or skip) and "Regenerate" on the concepts card
   @Post("quickstart/sessions/:id/concept") @HttpCode(200)
@@ -94,7 +101,8 @@ export class UserAssetsController {
     const ok = checkUserUpload(b.mimeType, b.sizeBytes); // WORKFLOWS_PLAN Phase 6e: + voice recordings (audio)
     if ("error" in ok) throw new BadRequestException(ok.error);
     // A2.5: a reference video (mp4 / mov, up to 200 MB and 120 s) for structure, style or motion
-    if (ok.kind === "video" && (!["video/mp4", "video/quicktime"].includes(b.mimeType) || b.sizeBytes > REF_VIDEO_MAX_BYTES)) throw new BadRequestException(`reference videos: mp4 or mov, at most ${REF_VIDEO_MAX_BYTES / 1024 / 1024} MB`);
+    // (Round 2c: other video types are converted to mp4 after upload)
+    if (ok.kind === "video" && ((!["video/mp4", "video/quicktime"].includes(b.mimeType) && !ok.convert) || b.sizeBytes > REF_VIDEO_MAX_BYTES)) throw new BadRequestException(`reference videos: mp4 or mov, at most ${REF_VIDEO_MAX_BYTES / 1024 / 1024} MB`);
     const asset = await this.prisma.db.userAsset.create({ data: { userId, storageKey: "pending", mimeType: b.mimeType, sizeBytes: b.sizeBytes, kind: ok.kind } });
     const storageKey = `users/${userId}/assets/${asset.id}.${ok.ext}`;
     await this.prisma.db.userAsset.update({ where: { id: asset.id }, data: { storageKey } });
@@ -102,29 +110,51 @@ export class UserAssetsController {
   }
 
   @Post(":id/complete")
-  async complete(@UserId() userId: string, @Param("id") id: string) {
-    const a = await this.prisma.db.userAsset.findFirst({ where: { id, userId } });
+  async complete(@UserId() userId: string, @Param("id") id: string, @Body() body: unknown) {
+    const cut = validate(CompleteBody, body ?? undefined);
+    let a = await this.prisma.db.userAsset.findFirst({ where: { id, userId } });
     if (!a) throw new BadRequestException("asset not found");
-    const head = await this.storage.storage.head(a.storageKey);
-    // WORKFLOWS_PLAN §4h (Phase 6e): a voice recording (the film's voice track, or one per shot): its length, no face
-    if (a.kind === "audio") {
-      if (!head || head.size > AUDIO_UPLOAD.maxBytes) throw new BadRequestException("upload missing or too large");
-      const sec = await referenceVideoDuration(this.storage.storage, a.storageKey).catch(() => Infinity);
-      if (!Number.isFinite(sec) || sec > AUDIO_UPLOAD.maxSec) {
+    let head = await this.storage.storage.head(a.storageKey);
+    // Round 2c E: another common type (webm, ogg, gif, ...) is converted with ffmpeg instead of refused
+    const conv = CONVERT_UPLOAD[a.mimeType];
+    if (conv && head) {
+      try {
+        const t = await transcodeUpload(this.storage.storage, a.storageKey, conv.to);
+        a = await this.prisma.db.userAsset.update({ where: { id }, data: { storageKey: t.key, mimeType: t.mimeType, sizeBytes: t.sizeBytes } });
+        head = { size: t.sizeBytes, contentType: t.mimeType };
+      } catch {
         await this.storage.storage.remove(a.storageKey).catch(() => undefined);
         await this.prisma.db.userAsset.delete({ where: { id } });
-        throw new BadRequestException(`recordings can be at most ${AUDIO_UPLOAD.maxSec / 60} minutes`);
+        throw new BadRequestException(`this ${conv.ext} file could not be converted: export it as ${conv.kind === "image" ? "PNG or JPG" : conv.kind === "video" ? "MP4" : "MP3 or M4A"} and try again`);
       }
-      await this.prisma.db.userAsset.update({ where: { id }, data: { status: "ready", sizeBytes: head.size, hasFace: false } });
-      return { id, url: await this.storage.storage.presignedUrl(a.storageKey, 3600), hasFace: false, kind: "audio" as const, durationSec: Math.round(sec * 10) / 10 };
     }
-    if (a.kind === "video") {
-      if (!head || head.size > REF_VIDEO_MAX_BYTES) throw new BadRequestException("upload missing or too large");
-      const sec = await referenceVideoDuration(this.storage.storage, a.storageKey).catch(() => Infinity);
-      if (sec > REF_VIDEO_MAX_SEC + 1) {
+    // WORKFLOWS_PLAN §4h (Phase 6e): a voice recording (the film's voice track, or one per shot) / A2.5: a reference video
+    if (a.kind === "audio" || a.kind === "video") {
+      const kind = a.kind;
+      const maxBytes = kind === "audio" ? AUDIO_UPLOAD.maxBytes : REF_VIDEO_MAX_BYTES;
+      if (!head || head.size > maxBytes) throw new BadRequestException("upload missing or too large");
+      let sec = await referenceVideoDuration(this.storage.storage, a.storageKey).catch(() => NaN);
+      if (!Number.isFinite(sec) || sec <= 0) {
         await this.storage.storage.remove(a.storageKey).catch(() => undefined);
         await this.prisma.db.userAsset.delete({ where: { id } });
-        throw new BadRequestException(`reference videos can be at most ${REF_VIDEO_MAX_SEC} s`);
+        throw new BadRequestException(kind === "audio" ? "could not read this recording: export it as MP3, WAV or M4A and try again" : "could not read this video: export it as MP4 and try again");
+      }
+      const maxSec = USER_UPLOAD_MAX_SEC[kind];
+      // Round 2c E: too long = the in / out picker (the asset waits, nothing is deleted); with in / out it is cut here
+      if (cut && (cut.inSec !== undefined || cut.outSec !== undefined)) {
+        const inSec = Math.max(0, Math.min(cut.inSec ?? 0, sec));
+        const outSec = Math.min(cut.outSec ?? sec, sec, inSec + maxSec);
+        if (!(outSec - inSec > 0.5)) return { id, kind, durationSec: Math.round(sec * 10) / 10, needsTrim: { maxSec, note: "pick a part at least half a second long" } };
+        const t = await transcodeUpload(this.storage.storage, a.storageKey, cutTarget(kind), { inSec, outSec });
+        a = await this.prisma.db.userAsset.update({ where: { id }, data: { storageKey: t.key, mimeType: t.mimeType, sizeBytes: t.sizeBytes } });
+        head = { size: t.sizeBytes, contentType: t.mimeType };
+        sec = outSec - inSec;
+      } else if (sec > maxSec + 1) {
+        return { id, kind, durationSec: Math.round(sec * 10) / 10, needsTrim: { maxSec } };
+      }
+      if (kind === "audio") {
+        await this.prisma.db.userAsset.update({ where: { id }, data: { status: "ready", sizeBytes: head.size, hasFace: false } });
+        return { id, url: await this.storage.storage.presignedUrl(a.storageKey, 3600), hasFace: false, kind: "audio" as const, durationSec: Math.round(sec * 10) / 10 };
       }
       // no face consent needed: only structure, style and motion are copied, never anyone's likeness
       await this.prisma.db.userAsset.update({ where: { id }, data: { status: "ready", sizeBytes: head.size, hasFace: false, analysisStatus: "analyzing" } });

@@ -24,6 +24,16 @@ const user = DEV_USER_ID;
 const GRANT_KEY = `test-grant-chat-${Date.now()}`;
 const projects: string[] = [];
 
+/** Wait until a session is no longer planning. */
+async function settle(id: string) {
+  for (let i = 0; i < 200; i++) {
+    const now = await chat.get(user, id);
+    if (now.status !== "planning") return now;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("planning did not finish");
+}
+
 async function planned() {
   const s = await chat.create(user, { text: "A keeper and a stranger relight an old lighthouse.", aspect: "16:9", durationSec: 20, attachmentIds: [], concepts: false });
   projects.push(s.projectId);
@@ -218,19 +228,32 @@ describe("Quickstart session (Q2)", () => {
     expect(changed.map((n) => `${n.type}:${n.planKey ?? ""}`).sort()).toEqual(["final_film:", "shot_keyframe:s2", "shot_video:s2"]);
   });
 
-  it("a plan that names real people cannot be approved until they are made fictional", async () => {
+  it("Round 2c: a real person named is a question at approve (own photo with permission / an invented character), never a 422", async () => {
     const s = await planned();
     expect(s.plan!.realPeople).toEqual([]); // the planner returns [] for fictional ideas
     await prisma.quickstartSession.update({ where: { id: s.id }, data: { plan: { ...(s.plan as object), realPeople: ["A Famous Actor"] } as never } });
-    await expect(chat.approve(user, s.id)).rejects.toMatchObject({ status: 422 });
+    const asked = await chat.approve(user, s.id);
+    expect(asked.status).toBe("needs_answer");
+    expect(asked.needsAnswer![0]!.id).toBe("people:real");
+    expect(asked.needsAnswer![0]!.options.map((o) => o.label)).toEqual(["Use my own photo of them, with their permission", "Make an invented character instead"]);
+    expect(await prisma.job.count({ where: { projectId: s.projectId } })).toBe(0); // nothing started
+    // "Make an invented character instead" re-plans with that instruction
+    const next = await chat.answer(user, s.id, { questionId: "people:real", option: 1 });
+    expect(next.status).toBe("planning");
+    expect(next.messages.at(-2)?.text ?? next.messages.find((m) => m.role === "user" && m.text?.startsWith("Replace A Famous Actor"))?.text).toBeTruthy();
+    await settle(s.id);
   });
 
-  it("a photo with a face can only be used after the user confirms permission", async () => {
+  it("Round 2c: a face photo without consent becomes the consent question inline (one tap, then planning starts)", async () => {
     const asset = await prisma.userAsset.create({ data: { userId: user, storageKey: "x", mimeType: "image/png", sizeBytes: 1, status: "ready", hasFace: true } });
-    await expect(chat.create(user, { text: "a walk on the beach", aspect: "16:9", durationSec: 10, attachmentIds: [asset.id] })).rejects.toMatchObject({ status: 422 });
-    await prisma.userAsset.update({ where: { id: asset.id }, data: { consentAt: new Date() } });
-    const ok = await chat.create(user, { text: "a walk on the beach", aspect: "16:9", durationSec: 10, attachmentIds: [asset.id], concepts: false });
-    projects.push(ok.projectId);
+    const asked = await chat.create(user, { text: "a walk on the beach", aspect: "16:9", durationSec: 10, attachmentIds: [asset.id], concepts: false });
+    projects.push(asked.projectId);
+    expect(asked.status).toBe("needs_answer");
+    expect(asked.needsAnswer!.map((q) => q.id)).toEqual([`consent:${asset.id}`]);
+    const go = await chat.answer(user, asked.id, { questionId: `consent:${asset.id}`, option: 0 });
+    expect(go.status).toBe("planning");
+    expect((await prisma.userAsset.findUniqueOrThrow({ where: { id: asset.id } })).consentAt).not.toBeNull();
+    await settle(asked.id);
     await prisma.userAsset.delete({ where: { id: asset.id } });
   });
 
@@ -265,8 +288,13 @@ describe("Quickstart session (Q2)", () => {
     expect(typeof video.camera).toBe("string");
   });
 
-  it("planner: claude is refused with a clear message when the server has no ANTHROPIC_API_KEY (no silent fallback to Gemini)", async () => {
-    await expect(chat.create(user, { text: "A hiker climbs a ridge at dawn", aspect: "16:9", durationSec: 15, attachmentIds: [], planner: "claude" })).rejects.toThrow(/needs ANTHROPIC_API_KEY/);
+  it("Round 2c: planner claude without ANTHROPIC_API_KEY plans on Gemini with a note (never a refusal, never silent)", async () => {
+    const s = await chat.create(user, { text: "A hiker climbs a ridge at dawn", aspect: "16:9", durationSec: 15, attachmentIds: [], planner: "claude", concepts: false });
+    projects.push(s.projectId);
+    expect(s.status).toBe("planning");
+    expect(s.messages.some((m) => m.role === "assistant" && /planned on Gemini/.test(m.text ?? ""))).toBe(true);
+    expect(s.messages[0]!.planner).toBeUndefined();
+    await settle(s.id);
   });
 
   it("film file names", () => {
@@ -342,5 +370,101 @@ describe("storyboard gate (Part D)", () => {
     expect([cancelled.status, cancelled.error]).toEqual(["failed", "cancelled by user"]);
     expect((await prisma.node.findUniqueOrThrow({ where: { id: kf.id } })).status).toBe("failed");
     expect(await prisma.outbox.count({ where: { jobId: cancelled.id, status: "pending" } })).toBe(0);
+  });
+});
+
+/** Round 2c: "never reject, ask instead": the former refusals of the session API, and the LLM is not called to ask. */
+describe("never reject, ask instead (Round 2c)", () => {
+  /** an LLM client that counts its calls (the preflight must cost 0 tokens) */
+  const fixtures = new FixtureTransport(join(process.cwd(), "../../fixtures/llm"));
+  let calls = 0;
+  const counting = { client: new LlmClient({ name: "counting", complete: (req) => { calls++; return fixtures.complete(req); } }) } as LlmService;
+  const chat2 = new QuickstartChatService(db, counting, new QuickstartService(db, counting), new JobsService(db, new ProviderRegistry("mock")), storage);
+
+  it("an input contradiction (video voice vs a separate recording) is 200 + needsAnswer, nothing planned, no LLM call; the answer patches and plans", async () => {
+    calls = 0;
+    const s = await chat2.create(user, { text: "I talk in my room, then I'm in Tokyo.", aspect: "16:9", durationSec: 15, attachmentIds: [], concepts: false, inputs: { photos: ["p1"], video: { assetId: "v1", use: "full", durationSec: 20 }, audio: { mode: "continuous", assetId: "a1" } } });
+    projects.push(s.projectId);
+    expect(s.status).toBe("needs_answer");
+    expect(s.needsAnswer!.map((q) => q.id)).toEqual(["inputs:two_voices"]);
+    expect(calls).toBe(0);
+    expect(await prisma.job.count({ where: { projectId: s.projectId } })).toBe(0);
+    // "The video's voice": the recording is dropped from the inputs and planning starts
+    const go = await chat2.answer(user, s.id, { questionId: "inputs:two_voices", option: 0 });
+    expect(go.status).toBe("planning");
+    expect(go.messages[0]!.inputs!.audio).toBeUndefined();
+    await chat2.get(user, s.id);
+    for (let i = 0; i < 200 && (await chat2.get(user, s.id)).status === "planning"; i++) await new Promise((r) => setTimeout(r, 50));
+  });
+
+  it("every former create refusal is a question: @handle not in the Library, a script longer than the film, the preset's aspect, a self-contradiction", async () => {
+    calls = 0;
+    const s = await chat2.create(user, { text: "@nobody-here walks at night under bright sunlight.", aspect: "16:9", durationSec: 15, attachmentIds: [], concepts: false, workflow: "social", inputs: { photos: ["p1"], script: Array.from({ length: 80 }, (_, k) => `w${k}`).join(" ") } });
+    projects.push(s.projectId);
+    expect(s.status).toBe("needs_answer");
+    expect(s.needsAnswer!.map((q) => q.id)).toEqual(["preset:aspect", "script:too_long", "mention:nobody-here", "text:night_day"]);
+    expect(calls).toBe(0);
+    // answered one by one; the film is created only once nothing is left (here: the defaults)
+    let now = s;
+    for (let k = 0; k < 6 && now.status === "needs_answer"; k++) { const q = now.needsAnswer![0]!; now = await chat2.answer(user, s.id, { questionId: q.id, option: q.default ?? 0 }); }
+    expect(now.status).toBe("planning");
+    expect(now.aspect).toBe("9:16");
+    expect(now.durationSec).toBe(35); // "Make it 35 s" for an 80-word script (32 s to say), within the social preset's 35 s
+    expect(now.messages[0]!.text).toMatch(/^nobody-here walks/);
+    for (let i = 0; i < 200 && (await chat2.get(user, s.id)).status === "planning"; i++) await new Promise((r) => setTimeout(r, 50));
+  });
+
+  it("all fine = straight to planning (no question)", async () => {
+    const s = await chat2.create(user, { text: "A keeper relights an old lighthouse at dusk.", aspect: "16:9", durationSec: 15, attachmentIds: [], concepts: false });
+    projects.push(s.projectId);
+    expect(s.status).toBe("planning");
+    expect(s.needsAnswer).toBeUndefined();
+    for (let i = 0; i < 200 && (await chat2.get(user, s.id)).status === "planning"; i++) await new Promise((r) => setTimeout(r, 50));
+  });
+
+  it("a message while planning is queued (no 409) and applied after the plan", async () => {
+    const s = await chat2.create(user, { text: "A keeper relights an old lighthouse at dusk.", aspect: "16:9", durationSec: 15, attachmentIds: [], concepts: false });
+    projects.push(s.projectId);
+    // while planning: queued (planning may already be over with the fixture planner; either way never a 409)
+    const q = await chat2.message(user, s.id, { text: "Make the keeper older." });
+    expect(q.messages.some((m) => m.text === "Make the keeper older.")).toBe(true);
+    for (let i = 0; i < 400; i++) { const now = await chat2.get(user, s.id); if (now.status !== "planning" && !now.messages.some((m) => m.queued)) break; await new Promise((r) => setTimeout(r, 50)); }
+    // while generating: queued (stored with queued: true), then applied once the film is done (here: no jobs left,
+    // so the same request already finds it done and the queued message is planning)
+    await prisma.quickstartSession.update({ where: { id: s.id }, data: { status: "generating" } });
+    const g = await chat2.message(user, s.id, { text: "Make the sky stormy." });
+    expect(g.status).toBe("planning");
+    expect(g.messages.find((m) => m.text === "Make the sky stormy.")?.queued).toBeUndefined();
+    let done = await chat2.get(user, s.id);
+    for (let i = 0; i < 400; i++) {
+      done = await chat2.get(user, s.id);
+      if (done.status !== "planning" && !done.messages.some((m) => m.queued)) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(done.messages.some((m) => m.queued)).toBe(false);
+    expect(done.messages.filter((m) => m.kind === "plan").length).toBe(3); // the first plan, then the two revisions
+  });
+
+  it("an older plan is re-planned automatically at approve (no 422)", async () => {
+    const s = await chat2.create(user, { text: "A keeper relights an old lighthouse at dusk.", aspect: "16:9", durationSec: 15, attachmentIds: [], concepts: false });
+    projects.push(s.projectId);
+    for (let i = 0; i < 200 && (await chat2.get(user, s.id)).status === "planning"; i++) await new Promise((r) => setTimeout(r, 50));
+    await prisma.quickstartSession.update({ where: { id: s.id }, data: { plan: { title: "old", shots: [{ nope: 1 }] } as never, status: "ready" } });
+    const r = await chat2.approve(user, s.id);
+    expect(r.status).toBe("planning");
+    for (let i = 0; i < 200 && (await chat2.get(user, s.id)).status === "planning"; i++) await new Promise((r) => setTimeout(r, 50));
+  });
+
+  it("answers: an unknown question is 409, an owner-only answer by someone else is 403 (security stays a hard stop)", async () => {
+    const s = await chat2.create(user, { text: "A walk at night under bright sunlight.", aspect: "16:9", durationSec: 15, attachmentIds: [], concepts: false });
+    projects.push(s.projectId);
+    await expect(chat2.answer(user, s.id, { questionId: "nope", option: 0 })).rejects.toMatchObject({ status: 409 });
+    await expect(chat2.answer(user, s.id, { questionId: "text:night_day", option: 7 })).rejects.toMatchObject({ status: 422 });
+    const messages = (await prisma.quickstartSession.findUniqueOrThrow({ where: { id: s.id } })).messages as unknown as { kind: string; questions?: unknown[]; stage?: string }[];
+    messages.push({ kind: "question", stage: "approve", questions: [{ id: "money:preset", text: "x", options: [{ label: "Raise the cap", owner: true, patch: { approve: "cap" } }] }] } as never);
+    await prisma.quickstartSession.update({ where: { id: s.id }, data: { messages: messages as never } });
+    const prev = process.env.OWNER_USER_IDS;
+    process.env.OWNER_USER_IDS = "someone-else";
+    try { await expect(chat2.answer(user, s.id, { questionId: "money:preset", option: 0 })).rejects.toMatchObject({ status: 403 }); } finally { if (prev === undefined) delete process.env.OWNER_USER_IDS; else process.env.OWNER_USER_IDS = prev; }
   });
 });

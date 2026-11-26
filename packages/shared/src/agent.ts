@@ -7,6 +7,7 @@ import { WORKFLOW_IDS, type WorkflowId } from "./workflows/types";
 import { FilmInputsSchema, type FilmInputs } from "./inputs/filmInputs";
 import { STYLE_BIBLE_IDS, type StyleBibleId } from "./style/bibles";
 import { VIDEO_CHOICES, type VideoChoice } from "./models";
+import type { PreflightQuestion } from "./preflightTypes";
 
 /**
  * Film aspect ratios -> the assembled film's size (SD routes; Modal clips use the HD table below). Gap #13 (ads):
@@ -128,7 +129,7 @@ export interface StepState {
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
-  kind: "text" | "steps" | "plan" | "progress" | "concepts";
+  kind: "text" | "steps" | "plan" | "progress" | "concepts" | "question";
   ts: string;
   text?: string;
   attachments?: { id: string; url?: string }[];
@@ -150,6 +151,16 @@ export interface ChatMessage {
   plan?: ShotList;
   estimate?: number;
   superseded?: boolean;
+  // Round 2c ("never reject, ask instead")
+  questions?: PreflightQuestion[]; // kind "question": the "Before we start" card; kind "plan": questions on the plan card
+  stage?: "start" | "message" | "approve" | "animate"; // kind "question": what answering continues (planning, a queued follow-up, approve, animate)
+  resume?: string; // kind "question": the session status to go back to once answered
+  answered?: { id: string; option: number; label: string }[]; // kind "question": the answers given so far
+  acks?: string[]; // first user message: the questions accepted as they are
+  scriptFit?: "tighten" | "best_parts"; // first user message: how to fit a script longer than the film
+  queued?: true; // a user message sent while planning / generating: applied once that finishes
+  problems?: string[]; // kind "plan": checks still failing after the repairs (marked on the card: Fix it / Keep it)
+  ok?: ("cap" | "realPeople" | "noAiVoice" | "noPremium")[]; // kind "plan": what the user accepted at approve
 }
 
 export const AgentStepEventSchema = z.object({
@@ -207,11 +218,16 @@ export const SessionCreateBody = z.object({
   // No checkbox any more: the planner flags real people (ShotList.realPeople) and photos with a face
   // need the user's permission. TODO(auth): one-time terms acceptance when accounts land.
   fictional: z.literal(true).optional(),
+  // Round 2c: "Before we start" answers given in the composer: questions accepted as they are, and how to fit a long script
+  acks: z.array(z.string().max(120)).max(30).optional(),
+  scriptFit: z.enum(["tighten", "best_parts"]).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ aspect: true, durationSec: true, videoModel: true, fps: true, styleBible: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true, creative: true, coverage: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ acks: true, scriptFit: true,  aspect: true, durationSec: true, videoModel: true, fps: true, styleBible: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true, creative: true, coverage: true }).partial({ fictional: true });
 
 /** Part 1: the user's pick on the concepts card (or a new set of 3, optionally steered by a note). */
 export const ConceptChooseBody = z.union([z.object({ index: z.number().int().min(0).max(2) }), z.object({ skip: z.literal(true) })]);
+/** Round 2c: the user's answer to a "Before we start" question (the option is looked up on the server, never sent). */
+export const SessionAnswerBody = z.object({ questionId: z.string().min(1).max(160), option: z.number().int().min(0).max(9) });
 export const ConceptRegenerateBody = z.object({ note: z.string().max(1000).optional() });
 
 /** Credits the plan will cost once generated (same table the jobs use). */

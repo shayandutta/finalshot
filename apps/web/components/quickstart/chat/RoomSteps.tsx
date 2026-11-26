@@ -12,7 +12,8 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { inputsFromDrops, needsFromShots, photoCoach, type CoachPhoto, type Dropped, type FilmInputs, type VideoUseChoice } from "@frameloop/shared";
-import { api, type LibraryItemView } from "@/lib/api";
+import { api, ApiError, type LibraryItemView } from "@/lib/api";
+import { useTrimPicker } from "./TrimPicker";
 
 export interface RoomState { actorId?: string; drops: (Dropped & { name: string })[]; videoUse?: VideoUseChoice; nothing?: boolean }
 
@@ -38,6 +39,8 @@ export function RoomCarousel({ library, state, onState, text }: { library: Libra
   const actor = actors.find((a) => a.id === state.actorId);
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
+  // Round 2c E: a too-long video / recording opens the in / out picker instead of failing
+  const trimPicker = useTrimPicker();
   // GAPS_1126 #9: "Nothing, I'll write it" = an AI voice speaks the script's lines; without ElevenLabs here, say why
   const [aiVoiceOff, setAiVoiceOff] = useState<string | null>(null);
   useEffect(() => { let live = true; api.voiceOptions().then((v) => { if (live) setAiVoiceOff(v.aiVoice.available ? null : v.aiVoice.reason ?? "not available"); }, () => undefined); return () => { live = false; }; }, []);
@@ -53,11 +56,11 @@ export function RoomCarousel({ library, state, onState, text }: { library: Libra
     try {
       for (const f of Array.from(files ?? [])) {
         const kind = f.type.startsWith("audio/") ? "audio" : f.type.startsWith("video/") ? "video" : null;
-        if (!kind) { toast.error("Choose a video (MP4 / MOV) or a voice recording (MP3 / WAV / M4A)"); continue; }
-        const a = await api.uploadReference(f);
+        if (!kind) { toast.error("Choose a video (MP4, MOV, WebM...) or a voice recording (MP3, WAV, M4A, OGG...)"); continue; }
+        const a = await api.uploadReference(f, trimPicker.ask);
         added.push({ assetId: a.id, kind, name: f.name, ...(a.durationSec ? { durationSec: a.durationSec } : {}) });
       }
-    } catch (e) { toast.error((e as Error).message); } finally {
+    } catch (e) { if (!(e instanceof ApiError && e.status === 0)) toast.error((e as Error).message); } finally {
       if (added.length) onState({ ...state, nothing: false, drops: [...state.drops, ...added] });
       setBusy(false); if (file.current) file.current.value = "";
     }
@@ -80,8 +83,8 @@ export function RoomCarousel({ library, state, onState, text }: { library: Libra
       </Link>) }] : []),
   ] : [
     { key: "back", node: <Tile label="Back" onClick={() => setPage(1)}><ArrowLeft size={18} aria-hidden /><span>Back</span></Tile> },
-    { key: "video", node: <Tile label="A video of me" on={state.drops.some((d) => d.kind === "video")} onClick={() => pick("video/mp4,video/quicktime")}><Video size={20} aria-hidden /><span>A video of me</span></Tile> },
-    { key: "voice", node: <Tile label="My voice" on={state.drops.some((d) => d.kind === "audio")} onClick={() => pick("audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac")}><Mic size={20} aria-hidden /><span>My voice</span></Tile> },
+    { key: "video", node: <Tile label="A video of me" on={state.drops.some((d) => d.kind === "video")} onClick={() => pick("video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-msvideo")}><Video size={20} aria-hidden /><span>A video of me</span></Tile> },
+    { key: "voice", node: <Tile label="My voice" on={state.drops.some((d) => d.kind === "audio")} onClick={() => pick("audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/webm,audio/opus,audio/flac")}><Mic size={20} aria-hidden /><span>My voice</span></Tile> },
     { key: "nothing", node: <Tile label="Nothing, I'll write it" on={!!state.nothing && !state.drops.length} onClick={() => onState({ ...state, nothing: true, drops: [], videoUse: undefined })}><PenLine size={20} aria-hidden /><span>Nothing, I&apos;ll write it</span>{aiVoiceOff && <span className="text-[11px] leading-tight text-smoke" title={`AI voice ${aiVoiceOff}`}>No AI voice here ({aiVoiceOff}): lines stay silent</span>}</Tile> },
     ...("ask" in pending ? pending.ask.options.map((o) => ({ key: "ask" + o.id, node: <Tile label={o.label} on={state.videoUse === o.id} onClick={() => onState({ ...state, videoUse: o.id as VideoUseChoice })}><Clapperboard size={18} aria-hidden /><span>{o.label}</span></Tile> })) : []),
     ...state.drops.map((d) => ({ key: "d" + d.assetId, node: (
@@ -104,6 +107,7 @@ export function RoomCarousel({ library, state, onState, text }: { library: Libra
           </AnimatePresence>
       </div>
       <input ref={file} type="file" multiple accept={accept.current} className="sr-only" tabIndex={-1} onChange={(e) => void drop(e.target.files)} />
+      {trimPicker.picker}
     </>
   );
 }

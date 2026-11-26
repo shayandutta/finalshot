@@ -8,6 +8,7 @@
  * Nothing is required beyond a face (photos) and some words (a script or audio). All pure.
  */
 import { z } from "zod";
+import type { PreflightQuestion } from "../preflightTypes";
 
 export const VideoUseSchema = z.enum(["full", "initial", "final", "reference"]);
 export const FilmInputsSchema = z.object({
@@ -60,21 +61,33 @@ export function resolveVoiceSource(i: FilmInputs): VoiceSource {
 
 /**
  * Plain questions for unclear combinations, before any paid step (§4h-7). Empty = clear. Written for the user (no "M3",
- * no "STT"), each a question the composer shows with buttons.
+ * no "STT"), each a question the composer shows with buttons. Round 2c: never a refusal; preflight() carries the
+ * one-tap fixes (inputQuestions), this is the text only.
  */
 export function checkInputs(i: FilmInputs): string[] {
-  const out: string[] = [];
-  if (!i.photos.length && !(i.video && i.video.use !== "reference")) out.push("Who's in it? Add at least one photo of the person (or a video of them).");
+  return inputQuestions(i).map((q) => q.text);
+}
+
+/** checkInputs with one-tap fixes (Round 2c): each option patches the inputs; "go anyway" where it makes sense. */
+export function inputQuestions(i: FilmInputs): PreflightQuestion[] {
+  const out: PreflightQuestion[] = [];
+  if (!i.photos.length && !(i.video && i.video.use !== "reference")) out.push({ id: "inputs:who", text: "Who's in it? Add at least one photo of the person (or a video of them).", default: 1,
+    options: [{ label: "Add a photo", patch: { client: "attach" } }, { label: "Invent a character", patch: { ack: "inputs:who" } }] });
   if (i.video && (i.video.use === "full" || i.video.use === "initial" || i.video.use === "final") && i.audio && i.video.hasSpeech !== false && !i.allowMixedVoice) {
-    out.push(i.audio.mode === "per_shot"
+    out.push({ id: "inputs:two_voices", text: i.audio.mode === "per_shot"
       ? "You gave a video with your voice and separate audio for every shot: which voice should the film use?"
-      : "You gave a video with your voice and a separate recording: which one is the film's voice?");
+      : "You gave a video with your voice and a separate recording: which one is the film's voice?",
+      options: [{ label: "The video's voice", patch: { inputs: { audio: null } } }, { label: "The recording", patch: { inputs: { video: { ...i.video, hasSpeech: false } } } }, { label: "Mix both", patch: { inputs: { allowMixedVoice: true } } }] });
   }
   const hasWords = !!i.script?.trim() || !!i.audio || (!!i.video && i.video.hasSpeech !== false && (i.video.use !== "reference" || !!i.useReferenceVoice));
-  if (!hasWords) out.push("What happens, and what do you say? Add a script (or a recording of your voice).");
-  if (i.voice?.kind === "clone" && !i.voice.consentAt) out.push("A cloned voice needs your OK that it is your own voice (or that you have permission).");
-  if (i.voice && i.audio && !i.allowMixedVoice) out.push("You recorded your voice and also picked an AI voice: use your recording, or mix both? (mixing is audible)");
-  if (i.video?.use === "full" && (i.video.durationSec ?? Infinity) < 6) out.push("That video is very short to keep both an opening and an ending: use it as the start, the end, or just as a reference?");
+  if (!hasWords) out.push({ id: "inputs:words", text: "What happens, and what do you say? Add a script (or a recording of your voice).", default: 1,
+    options: [{ label: "Write it now", patch: { client: "focus" } }, { label: "No spoken words", patch: { ack: "inputs:words" } }] });
+  if (i.voice?.kind === "clone" && !i.voice.consentAt) out.push({ id: "inputs:clone_consent", text: "A cloned voice needs your OK that it is your own voice (or that you have permission).",
+    options: [{ label: "It's my voice / I have permission", patch: { inputs: { voice: { ...i.voice, consentAt: "now" } } } }, { label: "Use a stock voice", patch: { inputs: { voice: { kind: "stock", voiceId: DEFAULT_STOCK_VOICE } } } }] });
+  if (i.voice && i.audio && !i.allowMixedVoice) out.push({ id: "inputs:recording_and_ai", text: "You recorded your voice and also picked an AI voice: use your recording, or mix both? (mixing is audible)", default: 0,
+    options: [{ label: "Use my recording", patch: { inputs: { voice: null } } }, { label: "Mix both", patch: { inputs: { allowMixedVoice: true } } }] });
+  if (i.video?.use === "full" && (i.video.durationSec ?? Infinity) < 6) out.push({ id: "inputs:short_video", text: "That video is very short to keep both an opening and an ending: use it as the start, the end, or just as a reference?", default: 0,
+    options: (["initial", "final", "reference"] as const).map((use) => ({ label: use === "initial" ? "The start" : use === "final" ? "The end" : "Just a reference", patch: { inputs: { video: { ...i.video!, use } } } })) });
   return out;
 }
 

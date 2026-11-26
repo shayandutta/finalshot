@@ -55,6 +55,17 @@ describe("structured()", () => {
     expect(t.calls[3]).toContain("not valid JSON");
   });
 
+  it("lenient (Round 2c): checks still failing after the repairs return the last valid reply with the problems, never a throw", async () => {
+    const { z } = await import("zod");
+    const schema = z.object({ a: z.number() });
+    const check = (v: { a: number }) => (v.a > 1 ? ["a is too big"] : []);
+    const r = await new LlmClient(scripted(['{"a":5}'])).structured(schema, { purpose: "t", system: "s", prompt: "p", check, lenient: true });
+    expect(r).toMatchObject({ value: { a: 5 }, unresolved: ["a is too big"] });
+    // without lenient it still throws; a reply that never matched the schema throws even when lenient
+    await expect(new LlmClient(scripted(['{"a":5}'])).structured(schema, { purpose: "t", system: "s", prompt: "p", check })).rejects.toBeInstanceOf(LlmOutputError);
+    await expect(new LlmClient(scripted(['{"a":"x"}'])).structured(schema, { purpose: "t", system: "s", prompt: "p", check, lenient: true })).rejects.toBeInstanceOf(LlmOutputError);
+  });
+
   it("strips markdown fences around JSON", async () => {
     const llm = new LlmClient(scripted(['```json\n{"a":1}\n```']));
     const { z } = await import("zod");
