@@ -5,6 +5,7 @@ import { PlannedTextListSchema } from "./inPictureText";
 import { heldObjects, mergeStates, poseKey, wardrobeStatesIn } from "./shotStates";
 import { z } from "zod";
 import { ShotSpeechSchema } from "./voice/speechSchema";
+import { PerformanceClipSchema } from "./videoEditSchema";
 import { asksForCameraLook } from "./continuity";
 import { eyeLineFor } from "./realism";
 import { LifeSchema, placeLife, SurrealListSchema, SurrealSchema } from "./world";
@@ -303,6 +304,9 @@ export const ShotSpecSchema = z.object({
   realFootage: z.object({ assetId: z.string().min(1).max(40), assetKey: z.string().min(1).max(300), inSec: z.number().min(0), outSec: z.number().positive() }).optional(),
   // lip-sync stream (set by code): this shot's spoken line in the user's own recorded voice (voice/speech.ts)
   speech: ShotSpeechSchema.optional(),
+  // gap #20 (set by code from the card's "Use my performance"): the user's own clip that drives this shot's character
+  // (PERFORMANCE_TRANSFER=1; videoEditRoute.ts)
+  performance: PerformanceClipSchema.optional(),
   wipe: z.enum(WIPE_STYLES).optional(), // object_wipe only: which template sweeps across
   // the edit lock: the spec fields the user edited on the card; they win over the script and the planner and a
   // re-plan never changes them (mergeUserEdits)

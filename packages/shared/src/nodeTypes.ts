@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ResolvedSpecSchema } from "./shotSpec";
 import { RefMediaSchema } from "./falRefsSchema";
+import { PerformanceClipSchema, WorldEditParamSchema } from "./videoEditSchema";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 
 /** The five node types and their params (SPEC §5.1). */
@@ -79,6 +80,10 @@ export const ParamsSchemas = {
     speech: z.object({ assetId: z.string().min(1).max(80), assetKey: z.string().max(300).optional(), inSec: z.number().min(0), outSec: z.number().positive(), source: z.enum(["shot", "track"]).optional() }).optional(),
     // GAPS_1126 #1: the user's uploads sent as Seedance reference-to-video @Video / @Audio (only on shots that have them)
     refMedia: RefMediaSchema.optional(),
+    // gap #19 (WORLD_EDIT=1): the real video's segment this world-B shot edits (videoEditRoute.ts)
+    worldEdit: WorldEditParamSchema.optional(),
+    // gap #20 (PERFORMANCE_TRANSFER=1): the user's own performance clip that drives the keyframe
+    performance: PerformanceClipSchema.optional(),
   }),
   final_film: z.object({
     // ordered shot_video node ids; empty means "use edge order"

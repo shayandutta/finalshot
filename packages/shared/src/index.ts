@@ -56,3 +56,5 @@ export * from "./motionGraphics";
 export * from "./brandGraphics";
 export * from "./falRefsSchema";
 export * from "./falRefs";
+export * from "./videoEditSchema";
+export * from "./videoEditRoute";
