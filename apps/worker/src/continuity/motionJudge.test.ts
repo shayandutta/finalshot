@@ -93,6 +93,13 @@ describe("the judge on a series", () => {
     expect(judgeMotionSeries(hit, 320, 180, fps, { spec: { intensity: "fast" } }).contact).toBeUndefined(); // fast alone: no hit treatment
     expect(judgeMotionSeries(hit, 320, 180, fps, { spec: { intensity: "fast", contact: { what: "the punch lands" } } }).contact?.source).toBe("flow");
   });
+  it("Leftovers L1: hit words only in the node's action text (motionPrompt / action) make it a contact shot; speed words never", () => {
+    const hit = series(80, (i) => ({ mean: i === 44 ? 2 : 0.3 }));
+    const r = judgeMotionSeries(hit, 320, 180, fps, { shotId: "s5", motionPrompt: "Mira punches the heavy bag", spec: { intensity: "brisk" } });
+    expect(r.contact).toMatchObject({ shotId: "s5", source: "flow", hit: "punch" });
+    expect(judgeMotionSeries(hit, 320, 180, fps, { action: "he tackles the runner", spec: { intensity: "fast" } }).contact?.hit).toBe("body");
+    expect(judgeMotionSeries(hit, 320, 180, fps, { motionPrompt: "she sprints down the alley", spec: { intensity: "fast" } }).contact).toBeUndefined();
+  });
   it("a near-frozen clip's codec flicker is not a hit (the noise floor)", () => {
     const frozen = series(80, (i) => ({ mean: i === 44 ? 0.02 : 0.001 }));
     const r = judgeMotionSeries(frozen, 320, 180, fps, { spec: { intensity: "fast", contact: { what: "the punch lands" } } });

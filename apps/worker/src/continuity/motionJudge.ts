@@ -66,8 +66,16 @@ export interface MotionJudgePlan {
   shotId?: string;
   motion?: string; // "ambient" = a living still: not judged
   cameraMove?: string;
-  spec?: { move?: string; intensity?: Intensity; contact?: ContactPlan; beat?: string };
+  /** Leftovers L1 (gap #6): the shot's action text (a shot_video node carries it as motionPrompt = the plan shot's action) */
+  action?: string;
+  motionPrompt?: string;
+  spec?: { move?: string; intensity?: Intensity; contact?: ContactPlan; beat?: string; action?: string };
 }
+
+/** The shot's action words: the node's own action line, else its motion prompt (the plan shot's action). */
+export const shotActionOf = (p: { action?: string; motionPrompt?: string }): string | undefined => p.action ?? p.motionPrompt;
+/** The shot's contact: planned (spec.contact) or named hit words in its action text (contactOf); never speed alone. */
+export const contactOfPlan = (p: MotionJudgePlan): ContactPlan | undefined => contactOf(p.spec, shotActionOf(p));
 
 export interface MotionJudgeResult {
   version: typeof MOTION_JUDGE_VERSION;
@@ -211,7 +219,7 @@ export function classifyCamera(series: PairMotion[], fps: number, w: number, h: 
 }
 
 /** An action shot: a planned contact, or intensity fast (ACTION_MOTION_PLAN: older films re-cut as action). */
-export const isActionShot = (p: MotionJudgePlan) => !!contactOf(p.spec as { contact?: ContactPlan; action?: string } | undefined); // never speed alone
+export const isActionShot = (p: MotionJudgePlan) => !!contactOfPlan(p); // never speed alone; hit words in the action text count (L1)
 
 /**
  * Pure: 0-1, higher = more dynamic and on-plan. Half energy (the ratio to the planned band, capped at 1), a quarter
@@ -249,7 +257,8 @@ export function judgeMotionSeries(series: PairMotion[], w: number, h: number, fp
   // the series is floored at CONTACT_NOISE_PX_S first: on a near-frozen clip the median is ~0 and any codec flicker
   // would read as a perfect hit (seen: launch/desert-sh1.mp4, 0.1 px/s, strength 1 without the floor)
   const floor = CONTACT_NOISE_PX_S / Math.max(1, fps);
-  const contact = action ? findContact(series.map((p) => Math.max(floor, p.mean)), fps, { shotId: plan.shotId ?? "clip", ...(plan.spec?.contact ? { plan: plan.spec.contact } : {}) }) : undefined;
+  const planned = contactOfPlan(plan); // a hit named only in words has no planned point: the default plannedAt
+  const contact = action ? findContact(series.map((p) => Math.max(floor, p.mean)), fps, { shotId: plan.shotId ?? "clip", ...(planned ? { plan: planned } : {}) }) : undefined;
   const notes: string[] = [];
   if (slowMo) notes.push(`slow motion: a fast shot moves ${r3(energy)} px/s (< ${SLOW_MO_SHARE * MOTION_ENERGY_PX_S.fast})`);
   else if (energyRatio < 1) notes.push(`under-energised: ${r3(energy)} px/s for a ${intensity} shot (band floor ${MOTION_ENERGY_PX_S[intensity]})`);
