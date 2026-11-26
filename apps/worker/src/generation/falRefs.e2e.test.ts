@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createPrisma, createStorage, loadEnv } from "@frameloop/db";
+import { createPrisma, createStorage, loadEnv, projectHashes } from "@frameloop/db";
 import { FixtureTransport, LlmClient } from "@frameloop/llm";
 import { falSpentUsd, ProviderRegistry, SEEDANCE_REFERENCE_MODEL } from "@frameloop/providers";
 import { seedanceUsd, ShotListSchema } from "@frameloop/shared";
@@ -90,7 +90,9 @@ async function shot(projectId: string, planKey: string, modelId: string, params:
   const kf = await prisma.node.create({ data: { projectId, type: "shot_keyframe", params: { action: "x", camera: "medium" }, provider: "mock", modelId: "mock:image", seed: 1, status: "succeeded", approved: true, outputKey: key, planKey } });
   const vid = await prisma.node.create({ data: { projectId, type: "shot_video", params: { motionPrompt: "she turns", durationSec: 4, ...params }, provider: "fal", modelId, seed: 2, status: "queued", planKey } });
   await prisma.edge.create({ data: { projectId, fromNodeId: kf.id, toNodeId: vid.id } });
-  const job = await prisma.job.create({ data: { projectId, nodeId: vid.id, kind: "generation", provider: modelId, costEstimate: 0, estimateUsd: 1, inputHash: randomUUID(), idempotencyKey: randomUUID() } });
+  // the node's real recipe hash (as the API sets it), so the finished clip is "succeeded", not "stale", and can be chained
+  const inputHash = (await projectHashes(prisma, projectId)).hashes.get(vid.id) ?? randomUUID();
+  const job = await prisma.job.create({ data: { projectId, nodeId: vid.id, kind: "generation", provider: modelId, costEstimate: 0, estimateUsd: 1, inputHash, idempotencyKey: randomUUID() } });
   const bull = { data: { jobId: job.id }, attemptsMade: 0, opts: { attempts: 3 }, moveToDelayed: async () => undefined } as unknown as BullJob<{ jobId: string }>;
   await handleGeneration(deps, bull);
   return { job: await prisma.job.findUniqueOrThrow({ where: { id: job.id } }), png };
