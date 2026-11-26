@@ -2,7 +2,7 @@ import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
 import { faceRefineUsd, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
-import { faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls } from "@frameloop/shared";
+import { faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, multiShotGroups, multiShotOn, speechForShot, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls } from "@frameloop/shared";
 
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
@@ -75,8 +75,12 @@ export function planUsd(plan: ShotList, aspect: string, paid: { draftModel: stri
   return round4(refs + keyframes + videos);
 }
 
-/** Seedance $ for every shot of a plan on `model` (Fast = 480p, else 720p; fal bills 4 s minimum per clip). */
-export function falClipsUsd(plan: ShotList, aspect: string, model: string): number {
+/**
+ * Seedance $ for every shot of a plan on `model` (Fast = 480p, else 720p; fal bills 4 s minimum per clip).
+ * Gap #10 (MULTI_SHOT=1, off by default): a multi-shot group is priced as ONE call (its total seconds on its model), the
+ * same groups the worker makes (shared multiShotGroups; speaking shots and shots with reference media are never grouped).
+ */
+export function falClipsUsd(plan: ShotList, aspect: string, model: string, env: Record<string, string | undefined> = process.env): number {
   // GAPS_1126 #1: reference-to-video also bills the reference video seconds the shot sends (the same refMedia the graph sets)
   const seedance = (m: string, sec: number, shotId?: string) => {
     const { width, height } = seedanceDims(m.includes("/fast/") ? "480p" : "720p", aspect);
@@ -84,13 +88,22 @@ export function falClipsUsd(plan: ShotList, aspect: string, model: string): numb
     return seedanceUsd(m, width, height, Math.min(15, Math.max(4, Math.round(sec))), { inputVideoSec: refMedia ? refVideoSecOf({ refMedia }) : 0 });
   };
   const one = (m: string, sec: number, shotId?: string) => (m.startsWith("fal-ai/kling-video/") ? klingUsd(m, klingSeconds(m as KlingModel, sec)) : seedance(m, sec, shotId));
-  return round4(plan.shots.reduce((s, x) => {
-    if (model !== "mix") return s + one(model, x.durationSec, x.id);
-    // "best value": the same per-shot pick as the worker (FalMixAdapter.pick)
+  // "best value": the same per-shot pick as the worker (FalMixAdapter.pick)
+  const modelOf = (x: ShotList["shots"][number]) => {
+    if (model !== "mix") return model;
     let spec: Record<string, unknown> | undefined;
     try { spec = resolveSpec(plan, x) as unknown as Record<string, unknown>; } catch { spec = undefined; }
-    return s + one(premiumShot({ spec }) ? MIX_PREMIUM_MODEL : KLING_VALUE_MODEL, x.durationSec);
-  }, 0));
+    return premiumShot({ spec }) ? MIX_PREMIUM_MODEL : KLING_VALUE_MODEL;
+  };
+  const perShot = (s: number, x: ShotList["shots"][number]) => s + (model !== "mix" ? one(model, x.durationSec, x.id) : one(modelOf(x), x.durationSec));
+  if (!multiShotOn(env)) return round4(plan.shots.reduce(perShot, 0));
+  const groups = multiShotGroups(plan, (x) => {
+    const shot = plan.shots.find((s) => s.id === x.id)!;
+    if (speechForShot(plan, shot.id) || refMediaFor(plan, shot.id, modelOf(shot) === SEEDANCE_REFERENCE_MODEL)) return undefined;
+    return modelOf(shot);
+  });
+  const grouped = new Set(groups.flatMap((g) => g.shotIds));
+  return round4(plan.shots.filter((x) => !grouped.has(x.id)).reduce(perShot, 0) + groups.reduce((t, g) => t + one(g.model, g.totalSec), 0));
 }
 /** The "best value" route's hero model (FalMixAdapter's premium side: SEEDANCE_FINAL_MODEL's default). */
 export const MIX_PREMIUM_MODEL = "bytedance/seedance-2.0/image-to-video";
@@ -163,7 +176,7 @@ async function planEstimateClips(db: Db, plan: ShotList, aspect: string, mode: s
   }
   const paid = family === "fal";
   // free mode + a Seedance pick: Gemini keyframes (when on) + Seedance clips at the picked model
-  if (paid && mode !== "paid") return { usd: round4(falClipsUsd(plan, aspect, videoModelId.slice("fal:".length)) + (geminiImagesUsd(plan, env) ?? 0)), free: false, ...eta };
+  if (paid && mode !== "paid") return { usd: round4(falClipsUsd(plan, aspect, videoModelId.slice("fal:".length), env) + (geminiImagesUsd(plan, env) ?? 0)), free: false, ...eta };
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
 }
 
