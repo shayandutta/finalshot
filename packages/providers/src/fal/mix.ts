@@ -5,13 +5,15 @@ import { parseFalJobId } from "./queue";
 export const FAL_MIX_ID = "fal:mix";
 
 /**
- * Which shots earn the premium model: the film's hero shot or a real hit (a planned contact, an attack / impact beat).
- * Speed alone (running, a fast camera) never does: it would put most of an action film on the dear model.
+ * Which shots earn the premium model: the film's hero shot, a real hit (a planned contact, an attack / impact beat) or
+ * (Shayan 2026-11-26, Leftovers L1) a shot with a planned impossible element (`spec.surreal`: stronger big-motion
+ * physics on Seedance, docs/GAPS_1126_PLAN.md #15/17). Speed alone (running, a fast camera) never does: it would put
+ * most of an action film on the dear model.
  */
 export function premiumShot(params: Record<string, unknown>): boolean {
-  const spec = params.spec as { hero?: boolean; contact?: unknown; beat?: string } | undefined;
+  const spec = params.spec as { hero?: boolean; contact?: unknown; beat?: string; surreal?: unknown } | undefined;
   if (!spec) return false;
-  return !!spec.hero || !!spec.contact || spec.beat === "attack" || spec.beat === "impact";
+  return !!spec.hero || !!spec.contact || spec.beat === "attack" || spec.beat === "impact" || (Array.isArray(spec.surreal) && spec.surreal.length > 0);
 }
 
 /**
@@ -44,7 +46,7 @@ export class FalMixAdapter implements ProviderAdapter {
   }
   describeRequest(input: GenInput): Record<string, unknown> {
     const a = this.pick(input);
-    return { ...(a.describeRequest?.(input) ?? {}), route: a === this.premium ? "premium (hero / action shot)" : "value" };
+    return { ...(a.describeRequest?.(input) ?? {}), route: a === this.premium ? "premium (hero / real hit / impossible element)" : "value" };
   }
   submit(input: GenInput): Promise<{ providerJobId: string }> {
     return this.pick(input).submit(input);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { seedanceUsd, setShotSpeech, ShotListSchema, type ShotList } from "@frameloop/shared";
+import { resolveSpec, seedanceUsd, setShotSpeech, ShotListSchema, type ShotList } from "@frameloop/shared";
+import { premiumShot } from "@frameloop/providers";
 import { geminiImageEstimateUsd } from "@frameloop/llm";
 import { bestOfShots, falClipsUsd, lipSyncPlanUsd, GEMINI_KEYFRAME_REDRAWS, geminiImagesUsd, presetCapProblem, veoEstimate } from "./estimate";
 import { computeRates, filmUsdFromRates } from "./spendRates";
@@ -126,6 +127,14 @@ describe("falClipsUsd: best value (fal:mix)", () => {
     // which shot is the hero comes from resolveSpec (the plan's payoff close-up); 1 hero x $1.512 + 1 Kling 5 s x $0.56
     const usd = falClipsUsd(plan, "16:9", "mix");
     expect([round(1.512 + 0.56), round(0.56 * 2)]).toContain(round(usd));
+  });
+  it("Leftovers L1 (Shayan 2026-11-26): a shot with a planned impossible element (spec.surreal) is priced on Seedance like the worker routes it", () => {
+    const surreal = base({ shots: base().shots.map((s, i) => (i === 0 ? { ...s, spec: { surreal: [{ element: "a humpback whale", behaviour: "floats slowly above the tram" }] } } : s)) });
+    expect(premiumShot({ spec: resolveSpec(surreal, surreal.shots[0]!) })).toBe(true);
+    const plainSh1 = premiumShot({ spec: resolveSpec(base(), base().shots[0]!) });
+    expect(plainSh1).toBe(false);
+    // sh1 moves from Kling 5 s ($0.56) to Seedance 720p 5 s ($1.512)
+    expect(falClipsUsd(surreal, "16:9", "mix") - falClipsUsd(base(), "16:9", "mix")).toBeCloseTo(1.512 - 0.56, 2);
   });
 });
 const round = (n: number) => Math.round(n * 100) / 100;

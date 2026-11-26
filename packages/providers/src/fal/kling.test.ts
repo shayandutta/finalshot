@@ -57,6 +57,9 @@ describe("best value route (fal:mix)", () => {
     expect(premiumShot({ spec: { beat: "impact" } })).toBe(true);
     expect(premiumShot({ spec: { intensity: "fast" } })).toBe(false);
     expect(premiumShot({})).toBe(false);
+    // Leftovers L1 (Shayan 2026-11-26): a planned impossible element goes to Seedance too
+    expect(premiumShot({ spec: { surreal: [{ element: "a whale", behaviour: "floats over the street" }] } })).toBe(true);
+    expect(premiumShot({ spec: { surreal: [] } })).toBe(false);
   });
 
   it("routes submit, status and cost to the model that made the clip", async () => {
@@ -70,6 +73,7 @@ describe("best value route (fal:mix)", () => {
     expect(mix.actualUsd("r@fal-ai/kling-video/v3/pro/image-to-video", { width: 1280, height: 720, seconds: 4 }, {})).toBeCloseTo(0.448, 4);
     expect(mix.actualUsd("r@bytedance/seedance-2.0/image-to-video", { width: 1280, height: 720, seconds: 5 }, {})).toBeCloseTo(1.512, 2);
     expect(mix.describeRequest(input({ params: { spec: { hero: true } } })).route).toMatch(/premium/);
+    expect(mix.pick(input({ params: { spec: { surreal: [{ element: "a whale", behaviour: "floats" }] } } })).id).toBe("fal:bytedance/seedance-2.0/image-to-video");
   });
 });
 
