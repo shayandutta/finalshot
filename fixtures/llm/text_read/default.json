@@ -1,1 +1,1 @@
-{ "items": [{ "text": "EXCHANGE YOUR WEIGHT", "where": "a shop sign" }, { "text": "OPEN", "where": "a door sticker" }] }
+{ "items": [{ "text": "EXCHANGE YOUR WEIGHT", "where": "a shop sign", "box": [300, 250, 420, 750] }, { "text": "OPEN", "where": "a door sticker", "box": [520, 820, 560, 880] }] }

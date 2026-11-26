@@ -17,6 +17,7 @@ import { editFilm, editorPassEnabled, type EditShot } from "./editor";
 import { appendPackshot, brandKitFor, c2paSign, joinBrandCard, joinTitleCard, kitEndLine, logoSkipRanges, overlayLogo, PACKSHOT_SEC, reframe, variantAspects, type KitPrisma, type TitleCardRecord } from "./brand";
 import { conformFps } from "./format";
 import { planGraphicsStep } from "./motionPlan";
+import { textFallbacksForFilm } from "./textFallback";
 import { checkFilmCuts, cutCheckEnabled, plainEdl, type CutCheckRecord, type CutPlanShot } from "../continuity/cuts";
 import { ambienceKeyFor, type AmbienceKey } from "./ambience";
 import { audioEnabled, composeAndSnap, soundMix, type SoundPlan, type SoundRecord } from "./sound";
@@ -67,6 +68,15 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0, message: EDITING_MESSAGE });
 
   const clips = await Promise.all(ordered.map((s) => deps.storage.get(s.outputKey!)));
+  // gap #12: a shot whose must-read text stayed wrong after the redraws: the planned words composited (still shot) or a
+  // designed caption, never garbled text in the film; recorded as request.textFallbacks
+  const textFallbacks = await textFallbacksForFilm(deps, job.projectId, ordered, clips);
+  if (textFallbacks.length) {
+    log.warn({ textFallbacks }, "in-picture text fallbacks applied");
+    const request = (job.request && typeof job.request === "object" && !Array.isArray(job.request) ? job.request : {}) as Record<string, unknown>;
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, textFallbacks } as object } });
+    job.request = { ...request, textFallbacks } as unknown as typeof job.request;
+  }
   // R5: the film size comes from the plan (aspect + the live video model's resolution), never from
   // a clip (a 480p living still first made a 720p film 480p: Mountain Wanderer). Every clip is
   // scaled and cropped to it. Keep their audio.

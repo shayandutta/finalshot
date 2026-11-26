@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
-import { FixtureTransport, LlmClient, type LlmTransport } from "@frameloop/llm";
+import { FixtureTransport, LlmClient, QuotaExceededError, type LlmTransport } from "@frameloop/llm";
 import type { PlannedText } from "@frameloop/shared";
 import { isSoftProblem } from "./keyframeGate";
 import { checkInPictureText, keepTextFlagged, llmTextJudge, textRetryLine, TEXT_PROBLEM_PREFIX } from "./textGate";
@@ -58,5 +58,19 @@ describe("ads gap #8: in-picture text read-back in the keyframe gate", () => {
   it("the redraw spells the must-read words again", () => {
     expect(textRetryLine([sign, { text: "OPEN", where: "label", mustRead: false }])).toMatch(/"EXCHANGE YOUR WEIGHT" is printed exactly letter for letter/);
     expect(textRetryLine(undefined)).toBe("");
+  });
+  it("gap #4: a judge out of quota passes through (the gate turns it into JudgeQuotaError: the job waits)", async () => {
+    const out: LlmTransport = { name: "chain", complete: async () => { throw new QuotaExceededError("waiting for judge quota: flash, flash-lite are all out", 60_000); } };
+    await expect(checkInPictureText(llmTextJudge(new LlmClient(out)), frame, [sign])).rejects.toBeInstanceOf(QuotaExceededError);
+  });
+  it("gap #4: a reply that stays invalid after the repairs is recorded raw each time and the text counts as unchecked (a warning)", async () => {
+    const raw: { purpose: string; text: string }[] = [];
+    const bad: LlmTransport = { name: "fake", complete: async () => ({ text: '{"items":"EXCHANGE"}', inputTokens: 0, outputTokens: 0, model: "flash" }) };
+    const r = await checkInPictureText(llmTextJudge(new LlmClient(bad, { onInvalid: (x) => raw.push(x) })), frame, [sign]);
+    expect(r.problems).toEqual([]);
+    expect(r.unchecked).toBe(true);
+    expect(r.warnings[0]).toMatch(/could not be read back/);
+    expect(raw).toHaveLength(3);
+    expect(raw[0]).toMatchObject({ purpose: "text_read", text: '{"items":"EXCHANGE"}' });
   });
 });

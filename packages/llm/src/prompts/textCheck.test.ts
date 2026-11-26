@@ -12,7 +12,8 @@ describe("planned in-picture text prompts (ads gap #8)", () => {
     for (const w of TEXT_PLACES) expect(IN_PICTURE_TEXT).toContain(`"${w}"`);
   });
   it("the read-back judge is never told the words and leaves hidden letters out", () => {
-    expect(TEXT_READ_VERSION).toBe("textread-v1");
+    expect(TEXT_READ_VERSION).toBe("textread-v2");
+    expect(TEXT_READ_SYSTEM).toMatch(/"box": where the writing sits, \[ymin, xmin, ymax, xmax\] on a 0-1000 scale/);
     expect(TEXT_READ_SYSTEM).toMatch(/LEAVE THEM OUT: never fill in a word you expect/);
     expect(textReadPrompt(["sign", "label"])).toBe("Image 1: the frame. Read every piece of writing in it (look closely at any sign, label).");
   });

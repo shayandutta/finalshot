@@ -13,6 +13,8 @@ import { buildGenInput } from "./prompt";
 import { memoryFor, memoryPromptsOn } from "../memory/retrieve";
 import { gateKeyframe, gateRecord, JudgeQuotaError, keyframeGateOn, priorStateFor } from "./keyframeGate";
 import { isTextProblem, keepTextFlagged, textRetryLine } from "./textGate";
+import { keyframeTextFallback, keyframeTextFallbackOf, NO_TEXT_LINE, recordTextFallback, textDroppedBy, withoutPlannedText, type TextFallbackRecord } from "./textFallback";
+import { compositeKeyframe } from "../assembly/textFallback";
 import { gateTries, parentState, referenceRetryLine, stateConflictRefs, thirdTry, whenAllTriesFail } from "./referencePolicy";
 import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
 import { pickBetter } from "../continuity/judge";
@@ -178,6 +180,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // last frame (made once per job, reused by the retries)
   let lastFrameMemo: Promise<LastFrame | undefined> | undefined;
   const lastFrameOf = () => (lastFrameMemo ??= previousShotLastFrame(deps, job.node, allParents));
+  // gap #12: no planned text in the prompts for the no-writing redraw, and for the video of a shot redrawn that way
+  let textOff = false;
+  const videoTextOff = job.node.type === "shot_video" ? keyframeTextFallbackOf(prisma, job.nodeId).then(textDroppedBy, () => false) : Promise.resolve(false);
   const buildInput = async () => {
     const lastFrame = keyframe ? await lastFrameOf() : undefined;
     const parentImages = await Promise.all(usedRefs.map(async (p) => {
@@ -195,7 +200,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
     // M2/M3: memory lines (Gemini keyframes only, MEMORY_PROMPTS=1); never blocks the shot
     const memory = keyframe && onGemini && memoryPromptsOn() ? await memoryFor(deps, job.node) : undefined;
-    const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
+    const built = await buildGenInput(textOff || (await videoTextOff) ? withoutPlannedText(job.node) : job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
     // Seedance reference-to-video: the shot's people/places/products go in as @Image1..N before the keyframe (last)
     const seeded = (adapter instanceof SeedanceAdapter && adapter.reference) || takesRefs;
@@ -460,6 +465,31 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     if (r.flagged) await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Both takes have problems: kept the better one (${r.checks[r.keptTake - 1]?.reason ?? ""})` });
     return r.kept;
   };
+  /** gap #12: the must-read text still wrong after the last try -> composite (still shot) or a no-writing redraw (caption). */
+  let textFallback: TextFallbackRecord | undefined;
+  const textFallbackStep = async (picked: { out: Generated; gate: Gate }, tries: Gate[]) => {
+    const r = await keyframeTextFallback({
+      spec: (job.node.params as { spec?: ResolvedSpec }).spec, picked, tries: tries.length,
+      composite: (frame, regions) => compositeKeyframe(frame, regions),
+      redrawWithoutText: async () => {
+        textOff = true;
+        lastTextFail = false;
+        try {
+          const input = await retryInput(picked.gate.planned, 3);
+          const out = await generate({ ...input, prompt: `${input.prompt}${NO_TEXT_LINE}` }, { gateRetry: true, textTry: "no_text" });
+          const gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId, attempt: tries.length + 1 });
+          tries.push(gate);
+          return { out, gate };
+        } finally { textOff = false; }
+      },
+    });
+    if (r.record) {
+      textFallback = r.record;
+      log.warn({ textFallback: r.record }, `in-picture text fallback: ${r.record.kind}`);
+      await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `In-picture text still wrong: ${r.record.kind === "composite" ? "the planned words are composited in place" : "redrawn without writing, the words go in a caption"}` });
+    }
+    return { out: r.out, gate: r.gate };
+  };
   const saveGates = async (tries: Gate[]) => {
     const request = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as Record<string, unknown>;
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, gate: tries.map(gateRecord) } } }); // item 8: each try says who judged it
@@ -517,8 +547,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       let picked = await pickOfTwo(cands[0]!, cands[1]!, tries);
       if (thirdTry(job.node.type, picked.gate.ok)) picked = await refLastTry(cands, tries);
       else if (job.node.type === "shot_keyframe" && gazeFailed(picked.gate)) picked = await gazeLastTry(picked, tries);
-      if (job.node.type === "shot_keyframe") picked = { ...picked, gate: keepTextFlagged(picked.gate, tries.length) };
+      if (job.node.type === "shot_keyframe") picked = await textFallbackStep({ ...picked, gate: keepTextFlagged(picked.gate, tries.length) }, tries);
       await saveGates(tries);
+      if (textFallback) await recordTextFallback(prisma, job.id, textFallback);
       if (!picked.gate.ok && whenAllTriesFail(job.node.type) === "fail") throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after ${tries.length} tries: ${picked.gate.problems.join("; ")}`);
       out = picked.out;
     }
@@ -553,8 +584,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       else if (job.node.type === "shot_keyframe" && gazeFailed(gate)) ({ out, gate } = await gazeLastTry({ out, gate }, tries));
     }
     // ads gap #8: only the in-picture text is still wrong after the last try: keep the frame, flagged (never a failed film)
-    if (job.node.type === "shot_keyframe") gate = keepTextFlagged(gate, tries.length);
+    if (job.node.type === "shot_keyframe") ({ out, gate } = await textFallbackStep({ out, gate: keepTextFlagged(gate, tries.length) }, tries));
     await saveGates(tries);
+    if (textFallback) await recordTextFallback(prisma, job.id, textFallback);
     // WORKFLOWS_PLAN §4i: the face still drifts after the redraws: stop this shot (no more spend) and ask for the photo
     if (!gate.ok && job.node.type === "shot_keyframe") {
       const spec = (job.node.params as { spec?: ResolvedSpec }).spec;
