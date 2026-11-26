@@ -42,7 +42,8 @@
     "build:safe": "node scripts/busy.mjs --build",
     "action:recut": "pnpm --filter @frameloop/worker action:recut --",
     "fal:bakeoff": "pnpm --filter @frameloop/worker fal:bakeoff --",
-    "film:ready": "node scripts/film-ready.mjs"
+    "film:ready": "node scripts/film-ready.mjs",
+    "sfx:check": "pnpm --filter @frameloop/worker sfx:check --"
   },
   "devDependencies": {
     "@prisma/client": "6.19.3",

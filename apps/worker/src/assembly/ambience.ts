@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /**
  * Part 5 ambience: one CC0 bed per place, picked from the place's words. Nothing is downloaded by code (CLAUDE.md:
@@ -20,7 +20,9 @@ export interface AmbienceEntry {
   /** mix level of this bed under the film, dB (beds differ in loudness; tune after listening) */
   gainDb: number;
   /** CC0 provenance, filled by hand: null = not cleared, the bed is not used */
-  source: { url: string; licence: "CC0-1.0"; checkedOn: string } | null;
+  source: { url: string; licence: "CC0-1.0" | "sonniss-gdc"; checkedOn: string } | null;
+  /** gap #16: set when the bed comes from the SFX library manifest (file is then an absolute path) */
+  library?: { pack: string };
 }
 
 export const AMBIENCE: readonly AmbienceEntry[] = [
@@ -46,12 +48,29 @@ export function ambienceKeyFor(place: { name?: string; description?: string; int
   return place.interior ? "room_tone" : "field_wind";
 }
 
-export const ambienceDir = (env: NodeJS.ProcessEnv) => resolve(env.AMBIENCE_DIR ?? join(process.cwd(), "assets", "ambience"));
+/**
+ * The repo root: the folder holding pnpm-workspace.yaml, found upward from `from` (else `from`). Gap #16: the worker
+ * runs inside apps/worker (pnpm -r dev), so a cwd-relative default looked in apps/worker/assets/, not the documented
+ * <repo>/assets/ where the files are dropped by hand.
+ */
+export function repoRoot(from = process.cwd(), exists: (p: string) => boolean = existsSync): string {
+  for (let d = resolve(from); ; d = dirname(d)) {
+    if (exists(join(d, "pnpm-workspace.yaml"))) return d;
+    if (dirname(d) === d) return resolve(from);
+  }
+}
+
+export const ambienceDir = (env: NodeJS.ProcessEnv) => resolve(env.AMBIENCE_DIR ?? join(repoRoot(), "assets", "ambience"));
 
 export type AmbienceSource = { key: AmbienceKey; kind: "file"; path: string; gainDb: number } | { key: AmbienceKey; kind: "pink" | "silence"; gainDb: number; reason: string };
 
-/** Where a bed comes from: the CC0 file when it is there AND its source is recorded, else the fallback (with why). */
-export function resolveAmbience(key: AmbienceKey, env: NodeJS.ProcessEnv, exists: (p: string) => boolean = existsSync, manifest: readonly AmbienceEntry[] = AMBIENCE): AmbienceSource {
+/**
+ * Where a bed comes from: the SFX library manifest's bed for this key (gap #16: checked by sfxLibrary.ts, file on disk),
+ * else the CC0 file in AMBIENCE_DIR when it is there AND its source is recorded, else the fallback (with why).
+ */
+export function resolveAmbience(key: AmbienceKey, env: NodeJS.ProcessEnv, exists: (p: string) => boolean = existsSync, manifest: readonly AmbienceEntry[] = AMBIENCE, library: readonly AmbienceEntry[] = []): AmbienceSource {
+  const lib = library.find((x) => x.key === key && x.source && exists(x.file));
+  if (lib) return { key, kind: "file", path: lib.file, gainDb: lib.gainDb };
   const e = manifest.find((x) => x.key === key)!;
   const path = join(ambienceDir(env), e.file);
   const fallback = env.AMBIENCE_FALLBACK === "silence" ? "silence" : "pink";

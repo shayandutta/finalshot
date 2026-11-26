@@ -40,6 +40,8 @@ export interface SetShot {
   objectStates?: { name: string; start: string }[];
   /** what this shot leaves changed: its end state / later action / end action */
   changes?: string[];
+  /** gap #17: the impossible elements this shot plans ("the boxed HUSBAND: sprouts wings and flies off"): planned changes */
+  surreal?: string[];
 }
 
 export const SET_PROBLEM_HARD = "set continuity broken: ";
@@ -50,6 +52,8 @@ export const SET_MAX_EARLIER = 2;
 /** Estimate: judge calls per checked keyframe (gate redraws). NOT MEASURED: a planning constant, as REALISM_TRIES. */
 export const SET_CONTINUITY_TRIES = 1.5;
 
+/** Gap #17: a planned impossible element that lights the room (glows, burns, an eclipse) changes the light on purpose. */
+const SURREAL_LIGHT = /\b(?:glow(?:s|ing)?|light(?:s|ing)?|lit|shin(?:e|es|ing)|blaz(?:e|es|ing)|burn(?:s|ing)?|fire|flames?|lightning|sun|moon|eclipse|darkness|dark|neon|sparks?|luminous|radiant)\b/i;
 const keyWords = (t: string) => t.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [];
 const trim = (t: string) => t.trim().replace(/[.\s]+$/, "");
 const norm = (t?: string) => (t ?? "").toLowerCase().replace(/\s+/g, " ").trim();
@@ -70,7 +74,8 @@ export function setContinuityItems(now: SetShot, earlier: readonly SetShot[], bl
   if (!earlier.length) return [];
   const nearest = earlier[0]!;
   // planned changes between the earlier shots and this one: their end states, and this shot's object states
-  const changed = [...earlier.flatMap((s) => s.changes ?? []), ...(now.objectStates ?? []).map((o) => `${o.name} ${o.start}`)].join(" ").toLowerCase();
+  // gap #17: a planned impossible element is a planned change too (a prop that sprouts wings is not a broken prop)
+  const changed = [...earlier.flatMap((s) => s.changes ?? []), ...(now.objectStates ?? []).map((o) => `${o.name} ${o.start}`), ...(now.surreal ?? [])].join(" ").toLowerCase();
   const plannedChange = (name: string) => keyWords(name).some((w) => changed.includes(w));
   const items: SetItem[] = [];
   for (const [i, p] of (blocking?.props ?? []).entries()) {
@@ -81,13 +86,16 @@ export function setContinuityItems(now: SetShot, earlier: readonly SetShot[], bl
     if (plannedChange(s.text) || plannedChange(s.where)) continue;
     items.push({ id: `S${i + 1}`, kind: "sign", label: `the sign or writing ${trim(s.where)}`, words: s.text, hard: true });
   }
+  // gap #17: impossible elements the earlier shot did not have change the room on purpose (dressing, and light when they glow)
+  const newSurreal = (now.surreal ?? []).filter((x) => !(nearest.surreal ?? []).some((y) => norm(y) === norm(x)));
   // set dressing: only when both shots plan the same dressing (a different line is a planned change)
-  if (now.setDressing && norm(now.setDressing) === norm(nearest.setDressing)) {
+  if (now.setDressing && norm(now.setDressing) === norm(nearest.setDressing) && !newSurreal.length) {
     items.push({ id: "D", kind: "dressing", label: "the set dressing: furniture, lamps and the objects on the surfaces, and where they stand", hard: false });
   }
   // light: unless this shot plans a light change or another time of day
   const timeChanges = !!now.time && !!nearest.time && norm(now.time) !== norm(nearest.time);
-  if (!now.lightChange && !timeChanges) items.push({ id: "L", kind: "light", label: "the light: which side the main light comes from, its colour, and the time of day", hard: false });
+  const surrealLight = newSurreal.some((x) => SURREAL_LIGHT.test(x));
+  if (!now.lightChange && !timeChanges && !surrealLight) items.push({ id: "L", kind: "light", label: "the light: which side the main light comes from, its colour, and the time of day", hard: false });
   // wardrobe: each person in both shots whose planned state is the same
   for (const [i, w] of (now.wardrobe ?? []).entries()) {
     const before = nearest.wardrobe?.find((x) => x.characterId === w.characterId);

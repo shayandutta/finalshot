@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve, isAbsolute } from "node:path";
 import { HIT_KINDS } from "@frameloop/shared";
 import { z } from "zod";
+import { AMBIENCE, AMBIENCE_KEYS, type AmbienceEntry, type AmbienceKey } from "./ambience";
 import { HIT_LAYERS, SFX, SFX_KEYS, sfxDir, type HitBankEntry, type SfxEntry } from "./sfx";
 
 /**
@@ -9,7 +10,9 @@ import { HIT_LAYERS, SFX, SFX_KEYS, sfxDir, type HitBankEntry, type SfxEntry } f
  * `<SFX_DIR>/manifest.json` (SFX_DIR default <repo>/assets/sfx, git-ignored; or SFX_MANIFEST = its path). Nothing is
  * downloaded by code. Two uses:
  *   - "accent": replaces the synth for a C6 accent key (whoosh / impact / hit),
- *   - "hit": one layer file of a contact hit bank (kind + layer, as HIT_BANK in sfx.ts).
+ *   - "hit": one layer file of a contact hit bank (kind + layer, as HIT_BANK in sfx.ts),
+ *   - "ambience" (gap #16): the bed for one place type (key = an AMBIENCE key: rain_street, room_tone, ...), replacing
+ *     the pink-noise room tone fallback without editing ambience.ts.
  * Every entry names its source (pack, licence as read on the pack's own page, the date). Licences accepted: CC0-1.0 and
  * "sonniss-gdc" (Sonniss GDC Game Audio Bundle: royalty-free, no attribution, AI/ML TRAINING PROHIBITED); a Sonniss
  * entry must carry `"noTraining": true` (the acknowledgement that the file is never used to train, fine-tune or
@@ -24,9 +27,9 @@ const SourceSchema = z.object({
 });
 // built on first use: sfx.ts and sound.ts import each other, so sfx.ts's lists may not exist yet at module load
 const entrySchema = () => z.object({
-  use: z.enum(["accent", "hit"]),
+  use: z.enum(["accent", "hit", "ambience"]),
   file: z.string().min(1).max(300),
-  key: z.enum(SFX_KEYS).optional(),
+  key: z.enum([...SFX_KEYS, ...AMBIENCE_KEYS] as [string, ...string[]]).optional(),
   kind: z.enum([...HIT_KINDS, "any"] as [string, ...string[]]).optional(),
   layer: z.enum(HIT_LAYERS).optional(),
   onsetSec: z.number().min(0).max(10).optional(),
@@ -45,6 +48,8 @@ export interface SfxLibrary {
   accents: SfxEntry[];
   /** hit bank entries (added to HIT_BANK) */
   hits: HitBankEntry[];
+  /** gap #16: ambience beds by key (file = path inside SFX_DIR; one per key: the first valid entry wins) */
+  ambience: AmbienceEntry[];
   /** entries not used, and why */
   rejected: { file: string; why: string }[];
 }
@@ -54,7 +59,7 @@ export const sfxManifestPath = (env: NodeJS.ProcessEnv) => resolve(env.SFX_MANIF
 /** Read + check the manifest. Missing = an empty library (no error). Pure apart from the file reads (injectable). */
 export function loadSfxLibrary(env: NodeJS.ProcessEnv, fs: { exists: (p: string) => boolean; read: (p: string) => string } = { exists: existsSync, read: (p) => readFileSync(p, "utf8") }): SfxLibrary {
   const manifest = sfxManifestPath(env);
-  const lib: SfxLibrary = { manifest, accents: [], hits: [], rejected: [] };
+  const lib: SfxLibrary = { manifest, accents: [], hits: [], ambience: [], rejected: [] };
   if (!fs.exists(manifest)) return lib;
   let raw: unknown;
   try { raw = JSON.parse(fs.read(manifest)); } catch (err) { lib.rejected.push({ file: manifest, why: `manifest is not JSON: ${(err as Error).message.slice(0, 120)}` }); return lib; }
@@ -73,6 +78,10 @@ export function loadSfxLibrary(env: NodeJS.ProcessEnv, fs: { exists: (p: string)
       if (lib.accents.some((a) => a.key === e.key)) { lib.rejected.push({ file, why: `a ${e.key} accent is already set by an earlier entry` }); continue; }
       const base = SFX.find((x) => x.key === e.key)!;
       lib.accents.push({ ...base, file: e.file, gainDb: e.gainDb ?? base.gainDb, source });
+    } else if (e.use === "ambience") {
+      if (lib.ambience.some((a) => a.key === e.key)) { lib.rejected.push({ file, why: `a ${e.key} ambience bed is already set by an earlier entry` }); continue; }
+      const base = AMBIENCE.find((x) => x.key === e.key)!;
+      lib.ambience.push({ ...base, file: resolve(dir, e.file), gainDb: e.gainDb ?? base.gainDb, source: { url: e.source.url ?? e.source.pack, licence: e.source.licence, checkedOn: e.source.checkedOn }, library: { pack: e.source.pack } });
     } else {
       lib.hits.push({ kind: e.kind as HitBankEntry["kind"], layer: e.layer!, file: e.file, source, ...(e.onsetSec !== undefined ? { onsetSec: e.onsetSec } : {}), ...(e.gainDb !== undefined ? { gainDb: e.gainDb } : {}) });
     }
@@ -82,7 +91,8 @@ export function loadSfxLibrary(env: NodeJS.ProcessEnv, fs: { exists: (p: string)
 
 /** Why an entry cannot be used (null = fine). Pure apart from `exists`. */
 export function entryProblem(e: SfxManifestEntry, dir: string, exists: (p: string) => boolean): string | null {
-  if (e.use === "accent" && !e.key) return "an accent needs key (whoosh | impact | hit)";
+  if (e.use === "accent" && !(SFX_KEYS as readonly string[]).includes(e.key ?? "")) return "an accent needs key (whoosh | impact | hit)";
+  if (e.use === "ambience" && !(AMBIENCE_KEYS as readonly string[]).includes(e.key ?? "")) return `an ambience bed needs key (${AMBIENCE_KEYS.join(" | ")})`;
   if (e.use === "hit" && (!e.kind || !e.layer)) return "a hit file needs kind and layer";
   if (e.source.licence === "sonniss-gdc" && e.noTraining !== true) return "Sonniss files need \"noTraining\": true (AI/ML training is prohibited by the bundle's licence)";
   const full = resolve(dir, e.file);

@@ -8,7 +8,7 @@ import type { MusicComposer } from "@frameloop/providers";
 import { NetworkDownError } from "@frameloop/providers";
 import { ambienceKeyFor, resolveAmbience, AMBIENCE, type AmbienceKey } from "./ambience";
 import type { Edl } from "./edl";
-import { ambienceCues, audioEnabled, composeAndSnap, entrySpans, gainExpr, JCUT_SEC, loudnessGainDb, measureLoudness, mixSound, musicGainRanges, musicPrompt, snapToBeats, TARGET_LUFS, type SnapLimit } from "./sound";
+import { ambienceCues, audioEnabled, composeAndSnap, entrySpans, gainExpr, JCUT_SEC, loudnessGainDb, measureLoudness, mixSound, musicLoopsFor, musicGainRanges, musicPrompt, snapToBeats, TARGET_LUFS, type SnapLimit } from "./sound";
 
 const run = promisify(execFile);
 
@@ -153,9 +153,11 @@ describe("composeAndSnap", () => {
 });
 
 describe("loudness gain", () => {
-  it("to -14 LUFS, but never past -1.5 dBTP; silence gets none", () => {
+  it("to -14 LUFS; the limiter takes at most 6 dB past the -1.5 dBTP headroom; silence gets none", () => {
     expect(loudnessGainDb(-31, -20)).toBe(17);
-    expect(loudnessGainDb(-20, -4)).toBe(2.5); // peak-capped: lands at -17.5 LUFS
+    expect(loudnessGainDb(-20, -4)).toBe(6); // 3.5 dB into the limiter: lands on -14 LUFS
+    expect(loudnessGainDb(-30, -2)).toBe(6.5); // a quiet film with one loud hit: limiting capped at 6 dB, lands at -23.5 LUFS
+    expect(loudnessGainDb(-20, -4, { lufs: -14, truePeak: -1.5 }, 0)).toBe(2.5); // no limiting: peak-capped as before
     expect(loudnessGainDb(-Infinity, -Infinity)).toBeNull();
     expect(loudnessGainDb(-80, -60)).toBeNull();
   });
@@ -199,6 +201,18 @@ describe("mixSound (ffmpeg, lavfi sources)", () => {
     const j = JSON.parse(probe) as { streams: { codec_type: string; codec_name: string }[]; format: { duration: string } };
     expect(j.streams.map((s) => s.codec_type).sort()).toEqual(["audio", "video"]);
     expect(Number(j.format.duration)).toBeCloseTo(6, 1);
+  }, 60_000);
+
+  it("gap #16: a music bed shorter than the film loops with a crossfade: no music gap at the end", async () => {
+    expect(musicLoopsFor(60, 50)).toBe(0);
+    expect(musicLoopsFor(60, 75)).toBe(1);
+    expect(musicLoopsFor(3.5, 6)).toBe(2);
+    expect(musicLoopsFor(2, 6)).toBe(0); // shorter than a crossfade + 1 s: not looped (silence after, as before)
+    const film = await film6();
+    const short = await tmp(async (dir) => { const f = join(dir, "m.flac"); await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=330:r=48000:d=3.5", "-ac", "2", f]); return readFile(f); });
+    const out = await mixSound(film, { music: short, cues: [], gains: [], sources: new Map() });
+    expect(out.musicLoops).toBe(2);
+    expect(await windowDb(out.film, 5, 0.8)).toBeGreaterThan((await windowDb(out.film, 1, 0.8)) - 3);
   }, 60_000);
 
   it("ambience only (no music bed) still mixes and normalises; a silent mix is left silent", async () => {

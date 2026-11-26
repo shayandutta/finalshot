@@ -39,6 +39,12 @@ describe("setShotOf / pickEarlier", () => {
     expect(setShotOf(node("s4"), plan)).toMatchObject({ shotId: "s4", locationId: "shop", interior: true, time: "morning", setDressing: "lived-in", wardrobe: [{ characterId: "mira", state: "apron on" }], changes: ["the bell lies on the floor"] });
     expect(setShotOf(node("nope"), plan)).toBeUndefined();
   });
+  it("gap #17: the shot's planned impossible elements ride along as planned changes (the bell it acts on is not asked)", () => {
+    const magic = node("s5", { params: { spec: { ...spec, surreal: [{ element: "the brass bell", behaviour: "rings by itself and floats up" }] } } } as Partial<Node>);
+    const now = setShotOf(magic, plan)!;
+    expect(now.surreal).toEqual(["the brass bell: rings by itself and floats up"]);
+    expect(setShotOf(node("s5"), plan)!.surreal).toBeUndefined();
+  });
   it("only approved keyframes of the same set; the nearest and the set's first one", () => {
     const now = setShotOf(node("s5"), plan)!;
     const earlier = [node("s4"), node("s3", { status: "running" } as Partial<Node>), node("s2"), node("s1")]; // nearest first

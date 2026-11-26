@@ -50,6 +50,7 @@ describe("loudness targets: switch and pure parts", () => {
     expect(loudnormLra(80)).toBe(50);
     expect(correctionDb(-15, -3, { lufs: -14, truePeak: -1 })).toBe(1);
     expect(correctionDb(-15, -1.5, { lufs: -14, truePeak: -1 })).toBe(0.5);
+    expect(correctionDb(-15, -1.5, { lufs: -14, truePeak: -1 }, 6)).toBe(1); // gap #16: the limiter holds the peak
   });
 });
 

@@ -70,3 +70,23 @@ describe("realism gate (fake judge)", () => {
     expect((await runRealismCheck(llm, "trafficSide", { frame })).problems).toEqual([]);
   });
 });
+
+describe("gap #17: planned surreal elements in the realism reads", () => {
+  it("planned copies of her are not clones; the read is kept as the judge gave it, the forgiven part recorded", async () => {
+    const { llm } = judge({ ...GOOD, crowd_check: JSON.stringify({ people: 40, mergedBodies: 0, extraLimbs: 0, smearedFaces: 0, clones: 1, intersecting: 0 }) });
+    const surreal = [{ element: "three copies of Mira", behaviour: "walk beside her, identical copies" }];
+    const [crowd] = await checkRealism(llm, ["crowdSanity"], { frame, pack: TOKYO, surreal });
+    expect(crowd!.problems).toEqual([]);
+    expect(crowd!.planned).toEqual(["clones 1: planned surreal element (three copies of Mira: walk beside her, identical copies)"]);
+    expect((crowd!.reading as { clones: number }).clones).toBe(1);
+    const [plain] = await checkRealism(llm, ["crowdSanity"], { frame, pack: TOKYO });
+    expect(plain!.problems.join(" ")).toMatch(/same person appears more than once/);
+    expect(plain!.planned).toBeUndefined();
+  });
+  it("a planned flying taxi is not right-hand traffic", async () => {
+    const { llm } = judge({ ...GOOD, traffic_check: JSON.stringify({ roadVisible: true, movingVehicles: 1, drivingSide: "right", vehicles: ["a taxi flying over the street"] }) });
+    const [t] = await checkRealism(llm, ["trafficSide"], { frame, pack: TOKYO, surreal: [{ element: "a boxy taxi", behaviour: "flies over the street" }] });
+    expect(t!.problems).toEqual([]);
+    expect(t!.planned).toEqual([`vehicle "a taxi flying over the street": planned surreal element`]);
+  });
+});

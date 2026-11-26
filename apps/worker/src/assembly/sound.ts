@@ -281,14 +281,58 @@ export function speechDuckRanges(lines: readonly { startSec: number; endSec: num
   // gainExpr ramps over [start - ramp, start]: the duck is fully down when the first word starts
   return out.map((r) => ({ ...r, db, why: "speech" }));
 }
+/** Gap #16: a music bed shorter than the film loops, each repeat crossfaded over this long (s; TUNING). */
+export const MUSIC_LOOP_XFADE_SEC = 2;
+/** How many extra copies of a `bedSec` bed cover a `filmSec` film with crossfaded loops (0 = it already covers it). Pure. */
+export function musicLoopsFor(bedSec: number, filmSec: number, xfade = MUSIC_LOOP_XFADE_SEC): number {
+  if (!(bedSec > xfade + 1) || bedSec >= filmSec - 0.05) return 0;
+  return Math.min(8, Math.ceil((filmSec - bedSec) / (bedSec - xfade)));
+}
 /** The pre-payoff silence ramps in and out this fast (a breath, not a click). */
 export const SILENCE_RAMP_SEC = 0.06;
 
-/** The one gain (dB) that takes a mix to TARGET_LUFS without its true peak passing TARGET_TP; null = silent. Pure. */
-export function loudnessGainDb(lufs: number, truePeak: number): number | null {
+/**
+ * Gap #16 (measured on a rendered test film, filmLoudness.test.ts): a plain gain capped by the true peak left a film
+ * with one hit transient 5.5 LU under -14 LUFS (-19.5 LUFS), and the AAC encode then put its true peak 0.3 dB over the
+ * ceiling (-1.2 dBTP). Now the gain goes to the target and a look-ahead limiter, run 4x oversampled (so it sees the
+ * inter-sample peaks) LIMITER_MARGIN_DB under the ceiling, holds the transients; at most MAX_LIMIT_DB of limiting
+ * (a nearly silent film with one loud hit stays under the target rather than being crushed). After the encode the true
+ * peak is measured again and one trim takes off any overshoot. Margins are TUNING (measured on lavfi test films only).
+ */
+export const MAX_LIMIT_DB = 6;
+export const LIMITER_MARGIN_DB = 1;
+/** The final trim lands this far under the ceiling (the AAC encode moves the true peak by a few tenths of a dB). */
+export const TRIM_MARGIN_DB = 0.2;
+
+/** The one gain (dB) that takes a mix to TARGET_LUFS, at most MAX_LIMIT_DB past its true-peak headroom; null = silent. Pure. */
+export function loudnessGainDb(lufs: number, truePeak: number, target: { lufs: number; truePeak: number } = { lufs: TARGET_LUFS, truePeak: TARGET_TP }, maxLimitDb = MAX_LIMIT_DB): number | null {
   if (!Number.isFinite(lufs) || lufs < -70) return null;
-  const toTarget = TARGET_LUFS - lufs;
-  return Number.isFinite(truePeak) ? Math.min(toTarget, TARGET_TP - truePeak) : toTarget;
+  const toTarget = target.lufs - lufs;
+  return Number.isFinite(truePeak) ? Math.min(toTarget, target.truePeak - truePeak + maxLimitDb) : toTarget;
+}
+
+/**
+ * The ffmpeg filter for a peak-safe gain: the gain, then the limiter at (ceiling - margin) on a 4x oversampled signal
+ * (latency compensated, no auto level), back to 48 kHz. `extraDb` is the post-encode trim. Pure.
+ */
+export function peakSafeFilter(gainDb: number, ceilingDb: number, extraDb = 0): string {
+  const limit = Math.min(1, Math.max(0.0625, 10 ** ((ceilingDb - LIMITER_MARGIN_DB) / 20)));
+  return `volume=${gainDb.toFixed(2)}dB,aresample=192000,alimiter=limit=${limit.toFixed(5)}:attack=1:release=60:level=disabled:latency=1,aresample=48000${extraDb ? `,volume=${extraDb.toFixed(2)}dB` : ""}`;
+}
+
+/**
+ * Encode `wav` under the film's picture with the peak-safe gain, measure the result (ebur128 on the encoded file), and
+ * trim once if the true peak still passes the ceiling. Returns the measured result and the trim used (dB, <= 0).
+ */
+export async function encodeUnderCeiling(filmFile: string, wav: string, out: string, gainDb: number | null, ceilingDb: number, opts: { endSec?: number; videoOptional?: boolean } = {}): Promise<{ lufs: number; truePeak: number; trimDb: number }> {
+  const enc = (extra: number) => run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", filmFile, "-i", wav, "-map", opts.videoOptional ? "0:v?" : "0:v", "-map", "1:a", "-c:v", "copy", "-af",
+    `${gainDb === null ? "anull" : peakSafeFilter(gainDb, ceilingDb, extra)}${opts.endSec ? `,atrim=end=${opts.endSec.toFixed(6)}` : ""}`, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", out], { maxBuffer: 16 * 1024 * 1024 });
+  await enc(0);
+  const first = await measureLoudness(out);
+  if (gainDb === null || !(first.truePeak > ceilingDb)) return { ...first, trimDb: 0 };
+  const trimDb = -(first.truePeak - ceilingDb + TRIM_MARGIN_DB);
+  await enc(trimDb);
+  return { ...(await measureLoudness(out)), trimDb };
 }
 
 /** Integrated loudness / true peak of a file's audio (ffmpeg ebur128). */
@@ -305,7 +349,7 @@ export async function measureLoudness(file: string): Promise<{ lufs: number; tru
  * (level, ducks, drop-outs) + the ambience cues, the film's fade in/out, then a two-pass loudnorm to -14 LUFS.
  * The picture is copied untouched. Returns the new film and the measured loudness.
  */
-export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buffer; lufs: number; truePeak: number }> {
+export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buffer; lufs: number; truePeak: number; limitDb?: number; trimDb?: number; musicLoops?: number }> {
   const dir = await mkdtemp(join(tmpdir(), "frameloop-sound-"));
   try {
     const filmFile = join(dir, "film.mp4");
@@ -336,12 +380,23 @@ export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buf
     }
     // action motion: the beat of silence before a hero hit, on the music and the ambience (film time: after adelay)
     const dip = mix.dips?.length ? `,volume='${gainExpr(mix.dips.map((d) => ({ ...d, db: null, why: "hero dip" })), CONTACT_SOUND.dipRampSec)}':eval=frame` : "";
+    let musicLoops = 0;
     if (mix.music?.length) {
       const m = join(dir, "music.bin");
       await writeFile(m, mix.music);
-      inputs.push("-i", m);
+      // gap #16: a bed shorter than the film (the composer caps at 60 s; a film can run longer) loops with a crossfade
+      // instead of leaving the rest of the film without music
+      const mlen = Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", m])).stdout.trim()) || 0;
+      musicLoops = musicLoopsFor(mlen, T);
+      const first = n;
+      for (let i = 0; i <= musicLoops; i++) { inputs.push("-i", m); n++; }
+      const src = musicLoops ? (() => {
+        let prev = `[${first}:a]`;
+        for (let i = 1; i <= musicLoops; i++) { filters.push(`${prev}[${first + i}:a]acrossfade=d=${MUSIC_LOOP_XFADE_SEC}:c1=tri:c2=tri[ml${i}]`); prev = `[ml${i}]`; }
+        return prev;
+      })() : `[${first}:a]`;
       const duck = speech ? `,volume='${gainExpr(speech.map((r) => ({ ...r, db: SPEECH_DUCK.musicDb })), SPEECH_DUCK.rampSec)}':eval=frame[mus]` : scMusic ? `[mus0];[mus0][vsc]sidechaincompress=threshold=${VOICE_DUCK.threshold}:ratio=${VOICE_DUCK.ratio}:attack=${VOICE_DUCK.attackMs}:release=${VOICE_DUCK.releaseMs}[mus]` : "[mus]";
-      filters.push(`[${n++}:a]${fmt},apad,atrim=end=${T.toFixed(6)},asetpts=PTS-STARTPTS,volume=${MUSIC_GAIN_DB}dB,volume='${gainExpr(mix.gains)}':eval=frame${dip}${duck}`);
+      filters.push(`${src}${fmt},apad,atrim=end=${T.toFixed(6)},asetpts=PTS-STARTPTS,volume=${MUSIC_GAIN_DB}dB,volume='${gainExpr(mix.gains)}':eval=frame${dip}${duck}`);
       labels.push("[mus]");
     }
     const ambDuck = speech ? `,volume='${gainExpr(speech.map((r) => ({ ...r, db: SPEECH_DUCK.ambienceDb })), SPEECH_DUCK.rampSec)}':eval=frame` : "";
@@ -385,16 +440,16 @@ export async function mixSound(film: Buffer, mix: MixInput): Promise<{ film: Buf
     filters.push(`${labels.join("")}amix=inputs=${labels.length}:duration=first:normalize=0,atrim=end=${T.toFixed(6)}${tail.length ? `,${tail.join(",")}` : ""}[mix]`);
     const mixed = join(dir, "mix.wav");
     await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...inputs, "-filter_complex", filters.join(";"), "-map", "[mix]", "-c:a", "pcm_f32le", "-ar", "48000", mixed], { maxBuffer: 16 * 1024 * 1024 });
-    // two passes: measure (ebur128, BS.1770), then ONE linear gain to -14 LUFS, capped so the true peak stays <= -1.5 dBTP.
+    // two passes: measure (ebur128, BS.1770), then ONE gain to -14 LUFS with the oversampled limiter holding the true
+    // peak <= -1.5 dBTP (gap #16), checked on the encoded film (one trim if the encode overshoots).
     // Not loudnorm's second pass: its own meter read the 6 s test mix 1.3 dB quieter than ebur128 (-32.4 vs -31.0 LUFS)
     // and the film came out at -12.7 LUFS; a gain from the standard meter lands on the target (test: sound.test.ts).
     const pre = await measureLoudness(mixed);
-    const gainDb = loudnessGainDb(pre.lufs, pre.truePeak);
-    const ln = gainDb === null ? "anull" : `volume=${gainDb.toFixed(2)}dB`; // a silent mix has no loudness to normalise
+    const gainDb = loudnessGainDb(pre.lufs, pre.truePeak); // null: a silent mix has no loudness to normalise
     const out = join(dir, "out.mp4");
-    await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", filmFile, "-i", mixed, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", `${ln},atrim=end=${T.toFixed(6)}`, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", out], { maxBuffer: 16 * 1024 * 1024 });
-    const loud = await measureLoudness(out);
-    return { film: await readFile(out), ...loud };
+    const loud = await encodeUnderCeiling(filmFile, mixed, out, gainDb, TARGET_TP, { endSec: T });
+    const limitDb = gainDb === null ? 0 : Math.max(0, Math.round((gainDb - (TARGET_TP - pre.truePeak)) * 100) / 100);
+    return { film: await readFile(out), lufs: loud.lufs, truePeak: loud.truePeak, ...(limitDb ? { limitDb } : {}), ...(loud.trimDb ? { trimDb: Math.round(loud.trimDb * 100) / 100 } : {}), ...(musicLoops ? { musicLoops } : {}) };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -415,11 +470,16 @@ export interface SoundRecord {
   /** action motion: the music / ambience dips before the hero hits */
   dips?: { startSec: number; endSec: number; why: string }[];
   /** the hand-dropped SFX library (sfxLibrary.ts): how many entries were used, which were rejected and why */
-  sfxLibrary?: { manifest: string; accents: number; hits: number; rejected: { file: string; why: string }[] };
+  sfxLibrary?: { manifest: string; accents: number; hits: number; ambience?: number; rejected: { file: string; why: string }[] };
   /** VO lane ducking of the music + ambience under the voice: by the timed lines (level) or by sidechain */
   ducking?: { mode: "speech"; ranges: { startSec: number; endSec: number }[]; musicDb: number; ambienceDb: number } | { mode: "sidechain" };
   lufs?: number;
   truePeak?: number;
+  /** gap #16: how deep the limiter works on the loudest transient (dB past the true-peak headroom), and the post-encode trim */
+  limitDb?: number;
+  trimDb?: number;
+  /** gap #16: extra crossfaded copies of a music bed shorter than the film */
+  musicLoops?: number;
 }
 
 /**
@@ -445,14 +505,14 @@ export async function composeAndSnap(edl: Edl, limits: Map<string, SnapLimit>, a
 }
 
 /** The ambience + mix half, on the cut film. Every place's bed is resolved (CC0 file or fallback) and recorded. */
-export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv; voice?: MixInput["voice"]; seed?: string; speechLines?: readonly { startSec: number; endSec: number }[] }): Promise<{ film: Buffer; lufs: number; truePeak: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"]; hits?: SoundRecord["hits"]; dips?: SoundRecord["dips"]; ducking?: SoundRecord["ducking"]; sfxLibrary?: SoundRecord["sfxLibrary"] }> {
+export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResult; plan: SoundPlan | null; keyOf: (shotId: string) => AmbienceKey | null; env: NodeJS.ProcessEnv; voice?: MixInput["voice"]; seed?: string; speechLines?: readonly { startSec: number; endSec: number }[] }): Promise<{ film: Buffer; lufs: number; truePeak: number; limitDb?: number; trimDb?: number; musicLoops?: number; ambience: NonNullable<SoundRecord["ambience"]>; sfx: NonNullable<SoundRecord["sfx"]>; silence: SoundRecord["silence"]; hits?: SoundRecord["hits"]; dips?: SoundRecord["dips"]; ducking?: SoundRecord["ducking"]; sfxLibrary?: SoundRecord["sfxLibrary"] }> {
   const cues = ambienceCues(edl, args.keyOf);
+  // the hand-dropped SFX library (manifest; empty or missing = the synths and the room-tone fallback, as before)
+  const lib = loadSfxLibrary(args.env);
   const sources = new Map<AmbienceKey, AmbienceSource>();
-  for (const c of cues) if (!sources.has(c.key)) sources.set(c.key, resolveAmbience(c.key, args.env));
+  for (const c of cues) if (!sources.has(c.key)) sources.set(c.key, resolveAmbience(c.key, args.env, existsSync, undefined, lib.ambience));
   const first = edl.entries[0];
   // C6 sound design: SFX accents on the big moves, music hits (a lift) on the big-move peaks, silence before the payoff
-  // the hand-dropped SFX library (manifest; empty or missing = the synths, as before)
-  const lib = loadSfxLibrary(args.env);
   const accents = withAccents(lib);
   const bank = lib.hits.length ? [...HIT_BANK, ...lib.hits] : HIT_BANK;
   const sfx = sfxCues(edl, args.plan?.shots ?? []).map((cue) => ({ cue, source: resolveSfx(cue.key, cue.durSec, args.env, existsSync, accents) }));
@@ -474,7 +534,7 @@ export async function soundMix(film: Buffer, edl: Edl, args: { music?: MusicResu
     sfx: sfx.map(({ cue, source }) => ({ key: cue.key, atSec: cue.peakSec, why: cue.why, from: source.kind === "file" ? source.path : `synth (${source.reason})` })), silence,
     ...(hits.length ? { hits: hits.map(({ cue, source }) => ({ key: `${cue.layer}:${cue.kind}`, startSec: hitPlacement(cue, source).startSec, contactSec: cue.contactSec, gainDb: source.gainDb, why: cue.why, from: source.kind === "file" ? source.path : `synth (${source.reason})` })) } : {}),
     ...(dips.length ? { dips } : {}),
-    ...(lib.accents.length || lib.hits.length || lib.rejected.length ? { sfxLibrary: { manifest: lib.manifest, accents: lib.accents.length, hits: lib.hits.length, rejected: lib.rejected } } : {}),
+    ...(lib.accents.length || lib.hits.length || lib.ambience.length || lib.rejected.length ? { sfxLibrary: { manifest: lib.manifest, accents: lib.accents.length, hits: lib.hits.length, ambience: lib.ambience.length, rejected: lib.rejected } } : {}),
     ...(args.voice ? { ducking: speech.length ? { mode: "speech" as const, ranges: speech.map((x) => ({ startSec: x.startSec, endSec: x.endSec })), musicDb: SPEECH_DUCK.musicDb, ambienceDb: SPEECH_DUCK.ambienceDb } : { mode: "sidechain" as const } } : {}),
   };
 }

@@ -3,7 +3,7 @@ import { crowdLine, environmentMotions, listOr, worldSwapMotion } from "./compil
 import { plannedTextMotion } from "./inPictureText";
 import { filterTriggers } from "./realism";
 import { cameraSplit, SIZE_WORDS, type CameraPreset, type Intensity, type ResolvedSpec } from "./shotSpec";
-import { eraLine, extrasMotion, lifeMotion, surrealMotion } from "./world";
+import { eraLine, extrasMotion, lifeMotion, surrealPlain } from "./world";
 
 /**
  * Gap #7 (2026-11-26): per-model video prompts for the fal models, compiled from the same resolved shot spec as the Wan
@@ -138,12 +138,18 @@ function cameraWords(spec: ResolvedSpec, table: Record<CameraPreset, string>, fa
   return { text: fast ? fastMoveWords(words) : words };
 }
 
-/** The motion story: the action, its later change, its end, and the impact (real hit + fast action shot only). */
+/**
+ * The motion story: the action, its later change, its end, and the impact (real hit + fast action shot only). Gap #17:
+ * the planned impossible elements are stated plainly right after the action, as subjects with their movement (Kling:
+ * "Subject + Movement"; Seedance: subject and action first), never as a trailing "surreal element" note: one there from
+ * the first frame as what it does, one that appears during the shot as the shot's event ("Then, impossibly, ...").
+ */
 function actionLines(spec: ResolvedSpec, action: string, fast: boolean): Line[] {
   const impact = fast ? impactLine(spec) : undefined;
   return [
     { text: action },
     ...(spec.actionLater && !action.toLowerCase().includes(trim(spec.actionLater).toLowerCase()) ? [{ text: `Then ${trim(spec.actionLater).replace(/^then\s+/i, "")}` }] : []),
+    ...(spec.surreal ?? []).map((s) => ({ text: surrealPlain(s) })),
     ...(spec.actionEnd ? [{ text: `It ends with ${trim(spec.actionEnd).replace(/^./, (c) => c.toLowerCase())}` }] : []),
     ...(impact ? [{ text: impact }] : []),
   ];
@@ -159,13 +165,12 @@ function backgroundLines(spec: ResolvedSpec): Line[] {
   ];
 }
 
-/** What the plan holds steady: held props, eye line, surreal elements, in-picture writing, the light's change. */
+/** What the plan holds steady: held props, eye line, in-picture writing, the light's change. */
 function holdLines(spec: ResolvedSpec): Line[] {
   const text = plannedTextMotion(spec.text);
   return [
     ...(spec.held ?? []).map((o) => ({ text: `The ${o} stays in the hand that holds it` })),
     ...(spec.people && !spec.cameraLook ? [{ text: `Their eyes stay on ${trim(spec.eyeLine ?? "the action in front of them")}, never on the camera` }] : []),
-    ...(spec.surreal ?? []).map((s) => ({ text: surrealMotion(s) })),
     ...(text ? [{ text }] : []),
     ...(spec.lightChange ? [{ text: `The light changes only gently: ${trim(spec.lightChange)}` }] : []),
   ];
