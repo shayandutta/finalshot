@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { setShotSpeech, ShotListSchema, type ShotList } from "@frameloop/shared";
+import { seedanceUsd, setShotSpeech, ShotListSchema, type ShotList } from "@frameloop/shared";
 import { geminiImageEstimateUsd } from "@frameloop/llm";
 import { bestOfShots, falClipsUsd, lipSyncPlanUsd, GEMINI_KEYFRAME_REDRAWS, geminiImagesUsd, presetCapProblem, veoEstimate } from "./estimate";
 import { computeRates, filmUsdFromRates } from "./spendRates";
@@ -108,6 +108,18 @@ describe("falClipsUsd", () => {
   });
 });
 
+describe("falClipsUsd: the user's reference video (GAPS #1)", () => {
+  it("bills the reference seconds on Seedance reference-to-video only", () => {
+    const refVideo = { assetId: "v1", role: "motion" as const, segments: [{ shotId: "sh1", inSec: 0, outSec: 3 }] };
+    const r2v = "bytedance/seedance-2.0/reference-to-video";
+    const plain = falClipsUsd(base(), "16:9", r2v);
+    const withRef = falClipsUsd(base({ refVideo }), "16:9", r2v);
+    // sh1 = 1280x720 x (5 + 3) s at the video-ref rate; sh2 unchanged
+    expect(withRef).toBeCloseTo(plain / 2 + seedanceUsd(r2v, 1280, 720, 5, { inputVideoSec: 3 }), 4);
+    expect(falClipsUsd(base({ refVideo }), "16:9", "bytedance/seedance-2.0/image-to-video")).toBeCloseTo(falClipsUsd(base(), "16:9", "bytedance/seedance-2.0/image-to-video"), 6);
+  });
+});
+
 describe("falClipsUsd: best value (fal:mix)", () => {
   it("prices the hero on Seedance and the rest on Kling 3", () => {
     const plan = base();
@@ -117,6 +129,31 @@ describe("falClipsUsd: best value (fal:mix)", () => {
   });
 });
 const round = (n: number) => Math.round(n * 100) / 100;
+
+/** Gap #10: with MULTI_SHOT=1 a group of continuing shots in one place is priced as ONE call; off = unchanged. */
+describe("falClipsUsd: multi-shot groups (MULTI_SHOT=1)", () => {
+  const SEED = "bytedance/seedance-2.0/image-to-video";
+  const KLING = "fal-ai/kling-video/v3/pro/image-to-video";
+  const cont = (d: number) => base({ shots: base().shots.map((s, i) => ({ ...s, durationSec: d, continues: i === 1 })) });
+  it("off (default): byte-identical to per-shot pricing, MULTI_SHOT unset or 0", () => {
+    const p = cont(2);
+    const per = falClipsUsd(p, "16:9", SEED, {});
+    expect(per).toBeCloseTo(2 * seedanceUsd(SEED, 1280, 720, 4), 6); // 4 s minimum per clip
+    expect(falClipsUsd(p, "16:9", SEED, { MULTI_SHOT: "0" })).toBe(per);
+    expect(falClipsUsd(p, "16:9", "mix", {})).toBe(falClipsUsd(p, "16:9", "mix", { MULTI_SHOT: "0" }));
+  });
+  it("on: one call for the group (2 x 2 s on Seedance = one 4 s clip, not two 4 s minimums)", () => {
+    expect(falClipsUsd(cont(2), "16:9", SEED, { MULTI_SHOT: "1" })).toBeCloseTo(seedanceUsd(SEED, 1280, 720, 4), 6);
+    expect(falClipsUsd(cont(5), "16:9", KLING, { MULTI_SHOT: "1" })).toBeCloseTo(10 * 0.112, 6);
+  });
+  it("on: shots that are not grouped (no continues, a speaking shot, Kling 2.6) keep per-shot prices", () => {
+    expect(falClipsUsd(base(), "16:9", SEED, { MULTI_SHOT: "1" })).toBe(falClipsUsd(base(), "16:9", SEED, {}));
+    const speaking = setShotSpeech(cont(2), "sh2", { assetId: "a1", inSec: 0, outSec: 1.5 });
+    expect(falClipsUsd(speaking, "16:9", SEED, { MULTI_SHOT: "1" })).toBe(falClipsUsd(speaking, "16:9", SEED, {}));
+    const k26 = "fal-ai/kling-video/v2.6/pro/image-to-video";
+    expect(falClipsUsd(cont(5), "16:9", k26, { MULTI_SHOT: "1" })).toBe(falClipsUsd(cont(5), "16:9", k26, {}));
+  });
+});
 
 /** Lip-sync stream: every speaking shot adds its lip sync (Kling, 5 s blocks) to the film's estimate, with FAL_KEY. */
 describe("lipSyncPlanUsd", () => {

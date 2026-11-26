@@ -21,7 +21,8 @@
     "golden:calibrate": "tsx src/golden/calibrate.ts",
     "golden:calibrate-pairs": "tsx src/golden/calibratePairs.ts",
     "action:recut": "tsx src/evals/actionRecut.ts",
-    "fal:bakeoff": "tsx src/evals/falBakeoff.ts"
+    "fal:bakeoff": "tsx src/evals/falBakeoff.ts",
+    "sfx:check": "tsx src/assembly/sfxCheckCli.ts"
   },
   "dependencies": {
     "@fontsource/inter-tight": "5.3.0",

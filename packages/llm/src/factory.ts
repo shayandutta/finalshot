@@ -51,7 +51,7 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     if (cfg.JUDGE_ON_QUOTA !== "wait" && lite !== cfg.GEMINI_VISION_MODEL) links.push({ model: lite, transport: gemini });
     if (hasClaude) {
       const cap = claudeCaps(cfg).judge;
-      links.push({ model: cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5", transport: claudeFor(cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5"), capUsd: cap, spentUsd: () => claudeSpentUsd(undefined, undefined, "continuity") });
+      links.push({ model: cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5", transport: claudeFor(cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5"), capUsd: cap, spentUsd: () => claudeSpentUsd(undefined, undefined, CHAIN_JUDGE_PURPOSES) });
     }
     const judging = new ChainTransport(links, store, { onSwitch: note });
     // planning: Gemini first (skipped at once when the registry says it is out), Claude after; LLM_PLANNER=claude: Claude only
@@ -61,10 +61,18 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     // (Script mode parses, it doesn't write); an Idea-mode plan waits (or goes to Claude) instead
     const gemPlan = new PlanModelTransport(gemini, cfg.GEMINI_PLANNER_MODEL || cfg.GEMINI_VISION_MODEL, cfg.GEMINI_JUDGE_FALLBACK_MODEL || cfg.GEMINI_TEXT_MODEL);
     const planning = !planner ? gemPlan : cfg.LLM_PLANNER === "claude" ? planner : new FallbackTransport(gemPlan, planner, planNote);
-    return new RoutedTransport(gemini, { continuity: judging, ...Object.fromEntries(CLAUDE_PLANNING_PURPOSES.map((p) => [p, planning])) });
+    return new RoutedTransport(gemini, { ...judgeRoutes(judging), ...Object.fromEntries(CLAUDE_PLANNING_PURPOSES.map((p) => [p, planning])) });
   }
   return new FixtureTransport(findFixtures());
 }
+
+/**
+ * The judge purposes that run on the judge chain (flash -> flash-lite -> Claude, quota marks shared, all out = the job
+ * waits): the keyframe / clip judge and, gap #4 (2026-11-26), the in-picture text read-back (textread, purpose
+ * "text_read"). The Claude link's daily judge cap counts all of them.
+ */
+export const CHAIN_JUDGE_PURPOSES = ["continuity", "text_read"] as const;
+export const judgeRoutes = (judging: LlmTransport): Record<string, LlmTransport> => Object.fromEntries(CHAIN_JUDGE_PURPOSES.map((p) => [p, judging]));
 
 /** Plans on the planner model (flash); a Script-mode plan may fall back to lite when flash is out, an Idea-mode plan never. */
 export class PlanModelTransport implements LlmTransport {
@@ -133,10 +141,11 @@ export function appendInvalidReply(r: { purpose: string; model: string; attempt:
 }
 
 /** Today's (UTC) Claude $, from the ledger: the daily cap is checked against this before every call. */
-export function claudeSpentUsd(file = ledgerPath(), day = new Date().toISOString().slice(0, 10), purpose?: string): number {
+export function claudeSpentUsd(file = ledgerPath(), day = new Date().toISOString().slice(0, 10), purpose?: string | readonly string[]): number {
+  const purposes = purpose === undefined ? undefined : typeof purpose === "string" ? [purpose] : purpose;
   if (!existsSync(file)) return 0;
   return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { app?: string; jobUsd?: number | null; time?: string; item?: string })
-    .filter((r) => r.app === "anthropic" && (!day || r.time?.startsWith(day)) && (!purpose || r.item?.startsWith(`${purpose} `)))
+    .filter((r) => r.app === "anthropic" && (!day || r.time?.startsWith(day)) && (!purposes || purposes.some((p) => r.item?.startsWith(`${p} `))))
     .reduce((sum, r) => sum + (r.jobUsd ?? 0), 0);
 }
 

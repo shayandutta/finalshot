@@ -4,10 +4,12 @@
  * (packages/shared realismCheck.ts). A malformed judge reply never crashes the job: it becomes a SOFT problem (the frame
  * may be redrawn once, and can still be picked as the last resort). Quota errors pass through (the job waits).
  * Cost: one Flash judge call per check, ~$0.003-0.005 each (NOT MEASURED).
+ * Gap #17: the shot's planned surreal elements (`surreal`) take out of a reading what they explain (planned clones, wings,
+ * a ghost through a wall, a flying bus); recorded as `planned`. The judge itself stays blind to the plan.
  */
 import { z } from "zod";
 import { CROWD_CHECK_SYSTEM, crowdCheckPrompt, LlmOutputError, SIGNAGE_CHECK_SYSTEM, signageCheckPrompt, TRAFFIC_CHECK_SYSTEM, trafficCheckPrompt, type LlmClient } from "@frameloop/llm";
-import { crowdProblems, signageProblems, trafficProblems, type CrowdReading, type PlacePack, type RealismCheckId, type SignageReading, type TrafficReading } from "@frameloop/shared";
+import { crowdProblems, plannedCrowdReading, plannedTrafficReading, signageProblems, trafficProblems, type CrowdReading, type PlacePack, type RealismCheckId, type SignageReading, type SurrealLike, type TrafficReading } from "@frameloop/shared";
 
 const n = z.number().int().min(0).max(1000);
 export const CrowdReadingSchema = z.object({ people: n, mergedBodies: n, extraLimbs: n, smearedFaces: n, clones: n, intersecting: n });
@@ -26,21 +28,25 @@ export type RealismResult = {
   model?: string;
   /** the judge's reply could not be read (soft problem raised instead) */
   unreadable?: true;
+  /** gap #17: what the shot's planned impossible elements explained in the reading (taken out before deciding) */
+  planned?: string[];
 }
 
 /** A soft problem for a reply the gate could not read (matches isSoftProblem: "<check> doesn't match the plan"). */
 export const unreadableProblem = (c: RealismCheckId) => `${c === "signageText" ? "signage" : c === "crowdSanity" ? "crowd check" : "traffic check"} doesn't match the plan: the ${c} check could not read this frame (malformed judge reply); redraw once`;
 
-export async function runRealismCheck(llm: LlmClient, check: RealismCheckId, args: { frame: Buffer; pack?: PlacePack; projectId?: string; model?: string }): Promise<RealismResult> {
+export async function runRealismCheck(llm: LlmClient, check: RealismCheckId, args: { frame: Buffer; pack?: PlacePack; projectId?: string; model?: string; surreal?: readonly SurrealLike[] }): Promise<RealismResult> {
   const common = { purpose: REALISM_PURPOSE[check], images: [{ mimeType: "image/png", data: args.frame }], ...(args.projectId ? { projectId: args.projectId } : {}), ...(args.model ? { model: args.model } : {}) };
   try {
     if (check === "crowdSanity") {
       const { value, model } = await llm.structured(CrowdReadingSchema, { ...common, system: CROWD_CHECK_SYSTEM, prompt: crowdCheckPrompt() });
-      return { check, reading: value, model, problems: crowdProblems(value) };
+      const p = plannedCrowdReading(value, args.surreal ?? []);
+      return { check, reading: value, model, problems: crowdProblems(p.reading), ...(p.planned.length ? { planned: p.planned } : {}) };
     }
     if (check === "trafficSide") {
       const { value, model } = await llm.structured(TrafficReadingSchema, { ...common, system: TRAFFIC_CHECK_SYSTEM, prompt: trafficCheckPrompt() });
-      return { check, reading: value, model, problems: args.pack ? trafficProblems(value, args.pack) : [] };
+      const p = plannedTrafficReading(value, args.surreal ?? []);
+      return { check, reading: value, model, problems: args.pack ? trafficProblems(p.reading, args.pack) : [], ...(p.planned.length ? { planned: p.planned } : {}) };
     }
     const { value, model } = await llm.structured(SignageReadingSchema, { ...common, system: SIGNAGE_CHECK_SYSTEM, prompt: signageCheckPrompt() });
     return { check, reading: value, model, problems: signageProblems(value, args.pack) };
@@ -52,6 +58,6 @@ export async function runRealismCheck(llm: LlmClient, check: RealismCheckId, arg
 }
 
 /** The shot's realism checks, in parallel. */
-export async function checkRealism(llm: LlmClient, checks: RealismCheckId[], args: { frame: Buffer; pack?: PlacePack; projectId?: string; model?: string }): Promise<RealismResult[]> {
+export async function checkRealism(llm: LlmClient, checks: RealismCheckId[], args: { frame: Buffer; pack?: PlacePack; projectId?: string; model?: string; surreal?: readonly SurrealLike[] }): Promise<RealismResult[]> {
   return Promise.all(checks.map((c) => runRealismCheck(llm, c, args)));
 }

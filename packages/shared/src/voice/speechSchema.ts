@@ -17,5 +17,9 @@ export const ShotSpeechSchema = z.object({
   text: z.string().max(500).optional(),
   /** who speaks (a character id of the shot); default the shot's first person */
   speakerId: z.string().max(40).optional(),
+  /** gap #9: heard over the shot but not lip-synced (the shot cannot show a readable mouth: a wide, an insert) */
+  voiceOver: z.boolean().optional(),
+  /** gap #9: the line is an AI voice (ElevenLabs), not the user's own recording */
+  tts: z.boolean().optional(),
 });
 export type ShotSpeech = z.infer<typeof ShotSpeechSchema>;

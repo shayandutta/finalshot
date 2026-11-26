@@ -29,9 +29,9 @@ describe("Vertex is paid (Shayan 2026-11-22): key file, ledger, $30 cap, billing
   const usage = { promptTokenCount: 1000, candidatesTokenCount: 100, thoughtsTokenCount: 50 };
   const ok = async () => ({ text: "{}", usageMetadata: usage });
   it("the service-account key: GOOGLE_APPLICATION_CREDENTIALS, else ~/.config/farsight/vertex.json when it exists", () => {
-    const v = vertexFromEnv({ GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/h" }, (f) => f === "/h/.config/farsight/vertex.json")!;
-    expect(v.keyFile).toBe("/h/.config/farsight/vertex.json");
-    expect(genAIClientOptions({ apiKey: "", vertex: v })).toMatchObject({ vertexai: true, googleAuthOptions: { keyFilename: "/h/.config/farsight/vertex.json" } });
+    const v = vertexFromEnv({ GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/h" }, (f) => f === join("/h", ".config", "farsight", "vertex.json"))!;
+    expect(v.keyFile).toBe(join("/h", ".config", "farsight", "vertex.json"));
+    expect(genAIClientOptions({ apiKey: "", vertex: v })).toMatchObject({ vertexai: true, googleAuthOptions: { keyFilename: join("/h", ".config", "farsight", "vertex.json") } });
     expect(vertexFromEnv({ GEMINI_BACKEND: "vertex", GOOGLE_CLOUD_PROJECT: "p", HOME: "/h", GOOGLE_APPLICATION_CREDENTIALS: "/k.json" }, () => true)!.keyFile).toBe("/k.json");
   });
   it("every call is reported with its tokens and $ (thinking tokens billed as output)", async () => {

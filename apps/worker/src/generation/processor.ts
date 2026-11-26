@@ -1,7 +1,7 @@
-import { appendFalSpend, KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
+import { appendFalSpend, KAGGLE_MODEL_ID, KlingAdapter, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { clipFrameAt, probeVideo } from "../media/frames";
-import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
+import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, multiShotOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
 import { bestOfTwo, retakeOnce } from "../continuity/retake";
 import { DelayedError, type Job as BullJob } from "bullmq";
@@ -13,6 +13,8 @@ import { buildGenInput } from "./prompt";
 import { memoryFor, memoryPromptsOn } from "../memory/retrieve";
 import { gateKeyframe, gateRecord, JudgeQuotaError, keyframeGateOn, priorStateFor } from "./keyframeGate";
 import { isTextProblem, keepTextFlagged, textRetryLine } from "./textGate";
+import { keyframeTextFallback, keyframeTextFallbackOf, NO_TEXT_LINE, recordTextFallback, textDroppedBy, withoutPlannedText, type TextFallbackRecord } from "./textFallback";
+import { compositeKeyframe } from "../assembly/textFallback";
 import { gateTries, parentState, referenceRetryLine, stateConflictRefs, thirdTry, whenAllTriesFail } from "./referencePolicy";
 import { BATCH_MAX_WAIT_MS, BATCH_POLL_MS, batchedOnModal, batchReleased, candidateKey, readBatch, writeBatch, type BatchState } from "./batch";
 import { pickBetter } from "../continuity/judge";
@@ -30,6 +32,11 @@ import { premiumVideoRoute, veoFallbackRecord, veoScopeForJob, veoFallsBack } fr
 import { realFrame, realSegment } from "../media/realFootage";
 import { needsPhoto } from "./identityGate";
 import { geminiImageRoute } from "./geminiImageAdapter";
+import { chainedFrame, falTarget, nextShotContinues, type ChainRecord } from "./chainFrame";
+import { uploadRefMedia } from "./refMedia";
+import { identityElementsOn, klingElementsForShot } from "./identityElements";
+import { callMultiShot, groupRecord, hashesOf, multiShotDecision, multiShotFor, useMultiShotPart, type MsDecision } from "./multiShot";
+import { altClip, altRecordKey, keepAltClip, type AltClipRecord } from "./videoEditStep";
 
 const PARENT_WAIT_MS = 2_000;
 type Gate = Awaited<ReturnType<typeof gateKeyframe>>;
@@ -118,12 +125,68 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "queued", message: "waiting for the next Kaggle run" });
     return;
   }
+  // GAPS_1126 #2: a shot that continues the previous one in the same place, on a fal model, waits for the previous clip
+  // (a soft dependency: no graph edge, no hash change) and then uses its last frame (chainFrame.ts). Waited too long:
+  // it goes on without it (recorded).
+  const falClip = job.node.type === "shot_video" && !onGemini ? falTarget(adapter, job.node.params as Record<string, unknown>) : undefined;
+  let chain = falClip ? await chainedFrame(deps, job.node, falClip) : undefined;
+  if (chain?.kind === "wait") {
+    if (Date.now() - job.createdAt.getTime() <= MAX_PARENT_WAIT_MS) {
+      await bull.moveToDelayed(Date.now() + PARENT_WAIT_MS, token);
+      throw new DelayedError();
+    }
+    chain = { kind: "skip", record: { fromShotId: "previous", fromNodeId: chain.prevNodeId, notUsed: "waited too long for the previous clip" } };
+  }
+  const chainRecord: ChainRecord | undefined = chain?.kind === "use" || chain?.kind === "skip" ? chain.record : undefined;
+  // Seedance image-to-video: ask for the last frame only when the next shot continues from this one (other requests unchanged)
+  const returnLastFrame = falClip instanceof SeedanceAdapter && !falClip.reference ? await nextShotContinues(deps, job.node) : false;
+  // GAPS_1126 #1: the user's reference video / audio, uploaded to fal storage once per job (retakes reuse the links)
+  const takesRefs = falClip instanceof SeedanceAdapter && falClip.reference;
+  const hasRefMedia = !!(job.node.params as { refMedia?: unknown }).refMedia;
+  let refMemo: ReturnType<typeof uploadRefMedia> | undefined;
+  const refsOf = () => (refMemo ??= takesRefs && hasRefMedia ? uploadRefMedia(deps, job.node, (b, t, n) => (falClip as SeedanceAdapter).upload(b, t, n)) : Promise.resolve(undefined));
+  let refJobParams: Record<string, unknown> = {};
+  // gap #14: Kling Elements for the shot's Library actors (consented photos; once per job, retakes reuse them; never a bridge)
+  const onKling = falClip instanceof KlingAdapter && !(job.node.params as { bridge?: unknown }).bridge;
+  const elementsOn = onKling && !!deps.identityElement && identityElementsOn(process.env);
+  let elementsMemo: ReturnType<typeof klingElementsForShot> | undefined;
+  const elementsOf = () => (elementsMemo ??= klingElementsForShot(deps, deps.identityElement!, { projectId: job.projectId, parents, spec: (job.node.params as { spec?: ResolvedSpec }).spec, model: (falClip as KlingAdapter).model }));
+  // gap #10 (MULTI_SHOT=1, off by default; multiShot.ts): 2-3 continuing shots in one place made in ONE fal call
+  let ms: MsDecision | undefined = falClip && multiShotOn(process.env) ? await multiShotFor(deps, job.node).then((c) => (c ? multiShotDecision(deps, job, c) : undefined)) : undefined;
+  if (ms?.kind === "wait") {
+    if (Date.now() - job.createdAt.getTime() <= MAX_PARENT_WAIT_MS) {
+      await bull.moveToDelayed(Date.now() + PARENT_WAIT_MS, token);
+      throw new DelayedError();
+    }
+    ms = { kind: "solo", ctx: ms.ctx, reason: "waited too long for the group's first shot" };
+  }
+
   // only an open job starts: "Cancel film" may have closed it since it was read above
   const started = await prisma.job.updateMany({ where: { id: job.id, status: { in: ["queued", "running", "waiting_quota"] } }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
   if (started.count === 0) return;
   await prisma.node.update({ where: { id: job.nodeId }, data: { status: "running" } });
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0 });
   const cancelled = () => isCancelled(deps, job.id);
+  // gaps #19 / #20 (WORLD_EDIT=1 / PERFORMANCE_TRANSFER=1): a world-B shot of an M1 film is the real segment edited into
+  // the planned place; a shot with the user's performance clip drives its keyframe. Any problem = generated below
+  // (recorded). Never on a re-entry that already submitted a generated clip, never a bridge.
+  let altRecord: AltClipRecord | undefined;
+  if (job.node.type === "shot_video" && !job.providerJobId && !(job.node.params as { bridge?: unknown }).bridge) {
+    const falLine = (item: string, usd: number, source?: string) => appendFalSpend(ledgerPath(), { item, costUsd: usd, ...(source ? { source } : {}) });
+    const alt = await altClip(deps, { id: job.id, projectId: job.projectId, nodeId: job.nodeId, planKey: job.node.planKey, params: job.node.params }, parents, {
+      ledger: falLine,
+      room: async (usd) => (await filmHasRoom(deps, job.projectId, job.id, { takeUsd: usd, spentThisJobUsd: 0, capUsd: env.FILM_BUDGET_USD })).ok,
+    });
+    if (alt?.bytes) {
+      log.info({ altClip: alt.record }, `clip made from the user's own video (${alt.record.route})`);
+      await keepAltClip(deps, { id: job.id, projectId: job.projectId, nodeId: job.nodeId, planKey: job.node.planKey, modelId: job.node.modelId, params: job.node.params }, { bytes: alt.bytes, costUsd: alt.costUsd, record: alt.record }, falLine);
+      return;
+    }
+    if (alt) {
+      altRecord = alt.record;
+      log.warn({ altClip: alt.record }, `${alt.record.route} not used: ${alt.record.reason}`);
+    }
+  }
 
   // reference images: character references first, then location, then keyframe (adapters may cap the count)
   const rank = { character_sheet: 0, location_ref: 1, shot_keyframe: 2 } as Record<string, number>;
@@ -154,6 +217,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // last frame (made once per job, reused by the retries)
   let lastFrameMemo: Promise<LastFrame | undefined> | undefined;
   const lastFrameOf = () => (lastFrameMemo ??= previousShotLastFrame(deps, job.node, allParents));
+  // gap #12: no planned text in the prompts for the no-writing redraw, and for the video of a shot redrawn that way
+  let textOff = false;
+  const videoTextOff = job.node.type === "shot_video" ? keyframeTextFallbackOf(prisma, job.nodeId).then(textDroppedBy, () => false) : Promise.resolve(false);
   const buildInput = async () => {
     const lastFrame = keyframe ? await lastFrameOf() : undefined;
     const parentImages = await Promise.all(usedRefs.map(async (p) => {
@@ -171,10 +237,25 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
     // M2/M3: memory lines (Gemini keyframes only, MEMORY_PROMPTS=1); never blocks the shot
     const memory = keyframe && onGemini && memoryPromptsOn() ? await memoryFor(deps, job.node) : undefined;
-    const built = await buildGenInput(job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
+    const built = await buildGenInput(textOff || (await videoTextOff) ? withoutPlannedText(job.node) : job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
     // Seedance reference-to-video: the shot's people/places/products go in as @Image1..N before the keyframe (last)
-    const withRefs = adapter instanceof SeedanceAdapter && adapter.reference && job.node.type === "shot_video" ? { ...built, refImages: [...(await seedanceReferenceImages(deps, parents)), ...built.refImages] } : built;
+    const seeded = (adapter instanceof SeedanceAdapter && adapter.reference) || takesRefs;
+    // gap #7: with their roles (refLabels), so the prompt names each @Image ("@Image1 is Mira")
+    const named = seeded && job.node.type === "shot_video" ? await seedanceReferences(deps, parents) : undefined;
+    let withRefs = named ? { ...built, refImages: [...named.images, ...built.refImages], refLabels: named.labels } : built;
+    if (falClip) {
+      // GAPS #1: the uploaded reference files' links (job time only: not node params, not hashed)
+      const refs = await refsOf();
+      if (refs) refJobParams = { ...refs.params };
+      // GAPS #2: the previous shot's last frame: an extra reference just before the keyframe, or (same set-up) the start image
+      let refImages = withRefs.refImages;
+      if (chain?.kind === "use" && chain.use === "reference image") refImages = [...refImages.slice(0, -1), chain.png, ...refImages.slice(-1)];
+      if (chain?.kind === "use" && chain.use === "start image") refImages = [chain.png];
+      const els = elementsOn ? await elementsOf() : undefined;
+      const extra = { ...refJobParams, ...(chain?.kind === "use" && chain.use === "reference image" ? { chainedFrame: true } : {}), ...(returnLastFrame ? { returnLastFrame: true } : {}), ...(els?.elements.length ? { klingElements: els.elements } : {}) };
+      withRefs = { ...withRefs, refImages, params: { ...withRefs.params, ...extra } };
+    }
     return useCam && camRoute.route === "wancam" ? { ...withRefs, params: { ...withRefs.params, wanCamMove: camRoute.move } } : withRefs;
   };
 
@@ -183,7 +264,12 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const referenceAssetKeys = [...assetKeys, ...uploadedParents];
     const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
     const lf = lastFrameMemo ? await lastFrameMemo : undefined;
-    const request = { ...(kept ? { batch: kept } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...(bridge && adapter.describeFirstLastFrame ? { bridge: { ...bridge, ...adapter.describeFirstLastFrame({ ...input, first: Buffer.alloc(0), last: Buffer.alloc(0) }) } } : adapter.describeRequest?.(input)), ...extra };
+    // GAPS #1/#2 records: the reference files by asset id + seconds (never their links), and the chained frame (or why not)
+    const rm = refMemo ? await refMemo : undefined;
+    // gap #14: which identity path this clip used (elements by actor + photo ids, never links)
+    const identity = elementsMemo ? (await elementsMemo).record : onKling ? { path: "references_only", elements: [], notUsed: [], note: "Kling Elements off (FAL_KEY unset or KLING_ELEMENTS=0)" } : undefined;
+    const refRecord = { ...(altRecord ? { [altRecordKey(altRecord)]: altRecord } : {}), ...(identity ? { identity } : {}), ...(rm ? { refMedia: rm.record } : hasRefMedia ? { refMedia: { notSent: takesRefs ? "nothing to send" : `${falClip?.model ?? adapter.id} takes no reference video or audio (fal llms.txt, 2026-11-26): not sent` } } : {}) };
+    const request = { ...(kept ? { batch: kept } : {}), ...refRecord, ...(chainRecord ? { chainedFrame: chainRecord } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...(bridge && adapter.describeFirstLastFrame ? { bridge: { ...bridge, ...adapter.describeFirstLastFrame({ ...input, first: Buffer.alloc(0), last: Buffer.alloc(0) }) } } : adapter.describeRequest?.(input)), ...extra };
     // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
     // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log
     const spec = (input.params as { spec?: ResolvedSpec } | undefined)?.spec;
@@ -241,17 +327,24 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   };
   // every attempt's provider cost (retries and rejected candidates are paid too), by provider job id
   const attemptCost = new Map<string, number>();
+  // GAPS #2: each take's returned last frame (Seedance return_last_frame), by provider job id; the kept take's is stored
+  const lastFrames = new Map<string, Buffer>();
   const fetchFinished = async (id: string) => {
     const status = await pollUntilDone(adapter, id, undefined, { cancelled });
     if (status.costUsd != null) attemptCost.set(id, status.costUsd);
     if (status.state === "failed") throw new PermanentError(status.error ?? "provider reported failure");
     if (!status.outputUrl) throw new PermanentError("provider succeeded without an output URL");
     const bytes = await fetchOutput(status.outputUrl);
+    if (status.lastFrameUrl) {
+      // a missing last frame never fails the clip (the next shot then uses the clip's own last frame)
+      try { lastFrames.set(id, await fetchOutput(status.lastFrameUrl)); } catch (err) { log.warn({ err: (err as Error).message }, "returned last frame not downloaded"); }
+    }
     // fal returns no price: every take (retakes and rejected best-of candidates too) is costed from the real clip and
     // gets its own ledger line, so the FAL_MAX_USD cap and the film's spend never under-count
     if (status.costUsd == null && adapter.actualUsd && adapter.capabilities.kind === "video") {
       const p = await probeVideo(bytes);
-      const usd = adapter.actualUsd(id, { width: p.width, height: p.height, seconds: p.duration }, job.node.params as Record<string, unknown>);
+      // the uploaded reference seconds (GAPS #1) when this job sent any, else the planned ones on the node
+      const usd = adapter.actualUsd(id, { width: p.width, height: p.height, seconds: p.duration }, { ...(job.node.params as Record<string, unknown>), ...refJobParams });
       attemptCost.set(id, usd);
       if (adapter.spendApp === "fal") {
         try { appendFalSpend(ledgerPath(), { item: `${id.slice(id.indexOf("@") + 1)} ${p.duration.toFixed(1)}s ${p.width}x${p.height} shot ${job.node.planKey ?? job.nodeId} (${job.id})`, costUsd: usd }); } catch (err) { log.warn({ err: (err as Error).message }, "fal ledger line not written"); }
@@ -412,10 +505,47 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     if (r.flagged) await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Both takes have problems: kept the better one (${r.checks[r.keptTake - 1]?.reason ?? ""})` });
     return r.kept;
   };
+  /** gap #12: the must-read text still wrong after the last try -> composite (still shot) or a no-writing redraw (caption). */
+  let textFallback: TextFallbackRecord | undefined;
+  const textFallbackStep = async (picked: { out: Generated; gate: Gate }, tries: Gate[]) => {
+    const r = await keyframeTextFallback({
+      spec: (job.node.params as { spec?: ResolvedSpec }).spec, picked, tries: tries.length,
+      composite: (frame, regions) => compositeKeyframe(frame, regions),
+      redrawWithoutText: async () => {
+        textOff = true;
+        lastTextFail = false;
+        try {
+          const input = await retryInput(picked.gate.planned, 3);
+          const out = await generate({ ...input, prompt: `${input.prompt}${NO_TEXT_LINE}` }, { gateRetry: true, textTry: "no_text" });
+          const gate = await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId, attempt: tries.length + 1 });
+          tries.push(gate);
+          return { out, gate };
+        } finally { textOff = false; }
+      },
+    });
+    if (r.record) {
+      textFallback = r.record;
+      log.warn({ textFallback: r.record }, `in-picture text fallback: ${r.record.kind}`);
+      await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `In-picture text still wrong: ${r.record.kind === "composite" ? "the planned words are composited in place" : "redrawn without writing, the words go in a caption"}` });
+    }
+    return { out: r.out, gate: r.gate };
+  };
   const saveGates = async (tries: Gate[]) => {
     const request = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as Record<string, unknown>;
     await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, gate: tries.map(gateRecord) } } }); // item 8: each try says who judged it
   };
+
+  // gap #10: a grouped shot keeps its part of the group's clip ("use") or makes the group call ("call"); else alone, recorded
+  let msExtra: Record<string, unknown> = {};
+  if (ms && ms.kind !== "solo") {
+    const io = { complete: (id: string, o: Parameters<typeof completeJob>[2]) => completeJob(deps, id, o), hashes: hashesOf(deps), cancelled, log: (m: string, d?: Record<string, unknown>) => log.info(d ?? {}, m),
+      room: (takeUsd: number) => filmHasRoom(deps, job.projectId, job.id, { takeUsd, spentThisJobUsd: 0, capUsd: env.FILM_BUDGET_USD }) };
+    if (ms.kind === "use") return useMultiShotPart(deps, job, ms, io);
+    const r = await callMultiShot(deps, job, ms, io, { size, ...(ms.ctx.index === 0 ? { ownInput: await buildInput() } : {}) });
+    if (r.done) return;
+    ms = { kind: "solo", ctx: ms.ctx, reason: r.reason };
+  }
+  if (ms?.kind === "solo") msExtra = { multiShot: { role: "solo", ...groupRecord(ms.ctx), reason: ms.reason } };
 
   let out: Generated;
   if (gated && !onGemini && batchedOnModal(job.node.modelId)) {
@@ -469,8 +599,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       let picked = await pickOfTwo(cands[0]!, cands[1]!, tries);
       if (thirdTry(job.node.type, picked.gate.ok)) picked = await refLastTry(cands, tries);
       else if (job.node.type === "shot_keyframe" && gazeFailed(picked.gate)) picked = await gazeLastTry(picked, tries);
-      if (job.node.type === "shot_keyframe") picked = { ...picked, gate: keepTextFlagged(picked.gate, tries.length) };
+      if (job.node.type === "shot_keyframe") picked = await textFallbackStep({ ...picked, gate: keepTextFlagged(picked.gate, tries.length) }, tries);
       await saveGates(tries);
+      if (textFallback) await recordTextFallback(prisma, job.id, textFallback);
       if (!picked.gate.ok && whenAllTriesFail(job.node.type) === "fail") throw new PermanentError(`${what[0]!.toUpperCase()}${what.slice(1)} rejected after ${tries.length} tries: ${picked.gate.problems.join("; ")}`);
       out = picked.out;
     }
@@ -483,7 +614,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       await fallBackToWan(err);
       return generateOn(await buildInput());
     })
-    : await generate(await buildInput());
+    : await generate(await buildInput(), msExtra);
 
   // HOTFIX keyframe gate: no keyframe goes to video unless it is a photograph with exactly the
   // planned people (no copies of one person) and not red. Fails -> regenerate once with another
@@ -505,8 +636,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       else if (job.node.type === "shot_keyframe" && gazeFailed(gate)) ({ out, gate } = await gazeLastTry({ out, gate }, tries));
     }
     // ads gap #8: only the in-picture text is still wrong after the last try: keep the frame, flagged (never a failed film)
-    if (job.node.type === "shot_keyframe") gate = keepTextFlagged(gate, tries.length);
+    if (job.node.type === "shot_keyframe") ({ out, gate } = await textFallbackStep({ out, gate: keepTextFlagged(gate, tries.length) }, tries));
     await saveGates(tries);
+    if (textFallback) await recordTextFallback(prisma, job.id, textFallback);
     // WORKFLOWS_PLAN §4i: the face still drifts after the redraws: stop this shot (no more spend) and ask for the photo
     if (!gate.ok && job.node.type === "shot_keyframe") {
       const spec = (job.node.params as { spec?: ResolvedSpec }).spec;
@@ -542,7 +674,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       if (fm.record) {
         out = { ...out, bytes: fm.frame };
         const cur = (await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as Record<string, unknown> | null;
-        await prisma.job.update({ where: { id: job.id }, data: { request: { ...(cur ?? {}), faceRefine: fm.record } as never } });
+        await prisma.job.update({ where: { id: job.id }, data: { request: { ...(cur ?? {}), faceRefine: fm.record, identityPath: "face_model" } as never } });
         log.info({ kept: fm.record.kept, similarity: fm.record.similarity, flagged: fm.record.flagged }, `face model: ${fm.record.why}`);
         if (fm.record.flagged) await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Face check: ${fm.record.why}` });
       }
@@ -572,6 +704,15 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       if (ls.record.synced) log.info({ lipSync: ls.record }, "clip lip-synced to the user's voice");
       else log.warn({ lipSync: ls.record }, "clip kept unsynced");
     }
+  }
+  // GAPS #2: the kept take's returned last frame is stored with the take (the next continuing shot reads it from here)
+  const lastPng = video ? lastFrames.get(providerJobId) : undefined;
+  if (lastPng) {
+    const key = outputKey(job.projectId, job.nodeId, job.id, "mp4").replace(/\.mp4$/, ".last.png");
+    await deps.storage.put(key, lastPng, "image/png");
+    const req = (await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request;
+    const base = req && typeof req === "object" && !Array.isArray(req) ? (req as Record<string, unknown>) : {};
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...base, returnedLastFrame: { key, providerJobId } } as object } });
   }
   await completeJob(deps, job.id, { bytes, ext: video ? "mp4" : "png", contentType: video ? "video/mp4" : "image/png", costUsd });
   if (job.node.type === "shot_keyframe") {
@@ -750,12 +891,25 @@ export async function isCancelled(deps: Pick<Deps, "prisma">, jobId: string): Pr
  * after them by buildGenInput, so it is the last @Image (the planned first frame). Missing outputs are skipped.
  */
 export async function seedanceReferenceImages(deps: Pick<Deps, "prisma" | "storage">, parents: { id: string; type: string }[]): Promise<Buffer[]> {
+  return (await seedanceReferences(deps, parents)).images;
+}
+
+/**
+ * The same images with their roles (gap #7): person / product / other kind (character sheets) or place (location), named
+ * by the node's description ("Mira: ..."), so the Seedance prompt says "@Image1 is Mira", "@Image3 is the place (Kitchen)".
+ */
+export async function seedanceReferences(deps: Pick<Deps, "prisma" | "storage">, parents: { id: string; type: string }[]): Promise<{ images: Buffer[]; labels: { kind: string; name: string }[] }> {
   const keyframes = parents.filter((p) => p.type === "shot_keyframe");
-  if (!keyframes.length) return [];
+  if (!keyframes.length) return { images: [], labels: [] };
   const edges = await deps.prisma.edge.findMany({ where: { toNodeId: { in: keyframes.map((k) => k.id) } }, include: { from: true } });
   const rank = { character_sheet: 0, location_ref: 1 } as Record<string, number>; // products are character_sheet (kind "product")
   const refs = edges.map((e) => e.from).filter((n) => n.type in rank && n.status === "succeeded" && n.outputKey?.endsWith(".png"));
   const seen = new Set<string>();
   const unique = refs.filter((n) => (seen.has(n.id) ? false : (seen.add(n.id), true))).sort((a, b) => rank[a.type]! - rank[b.type]!);
-  return Promise.all(unique.map((n) => deps.storage.get(n.outputKey!)));
+  const labels = unique.map((n) => {
+    const params = (n.params ?? {}) as { kind?: unknown; description?: unknown };
+    const name = String(params.description ?? "").split(":")[0]!.trim() || (n.type === "location_ref" ? "this shot's place" : "this shot's subject");
+    return { kind: n.type === "location_ref" ? "place" : String(params.kind ?? "person"), name };
+  });
+  return { images: await Promise.all(unique.map((n) => deps.storage.get(n.outputKey!))), labels };
 }

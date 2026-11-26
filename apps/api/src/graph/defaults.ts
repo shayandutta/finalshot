@@ -1,7 +1,8 @@
-import { DEFAULT_VIDEO_MODEL, VIDEO_CHOICES, type NodeType } from "@frameloop/shared";
+import { videoChoicesFor, type NodeType } from "@frameloop/shared";
 import { MODAL_IMAGE_MODEL_ID } from "@frameloop/providers";
 import { randomInt } from "node:crypto";
 import { env } from "../env";
+import { pickVideoModel, refusePick, type VideoEnv } from "./videoModel";
 
 /**
  * Which provider/model a NEW node uses. Mock by default (SPEC §5.5). With
@@ -12,12 +13,10 @@ import { env } from "../env";
 export function defaultModel(type: NodeType, videoModelId?: string | null): { provider: string; modelId: string } {
   if (type === "final_film") return { provider: "ffmpeg", modelId: "ffmpeg:concat" };
   if (type === "shot_video") {
-    if (env.PROVIDER_MODE === "mock") return { provider: "mock", modelId: "mock:video" };
-    const picked = videoModelId && VIDEO_CHOICES.some((c) => c.id === videoModelId) ? videoModelId : null;
-    // a Seedance pick needs FAL_KEY (else the film keeps the default model instead of failing at the first clip)
-    if (picked && !(picked.startsWith("fal:") && !env.FAL_KEY)) return { provider: picked.split(":")[0]!, modelId: picked };
-    if (env.PROVIDER_MODE === "paid") return { provider: "fal", modelId: `fal:${env.SEEDANCE_DRAFT_MODEL}` }; // draft tier
-    return env.MODAL_VIDEO_URL ? { provider: "modal", modelId: DEFAULT_VIDEO_MODEL } : { provider: "kaggle", modelId: "kaggle:wan2.2-ti2v-5b" };
+    // gap 3: a film never silently swaps the user's pick for another model; a pick that cannot run here is refused
+    refuseUnavailablePick(videoModelId);
+    const { provider, modelId } = videoModelFor(videoModelId);
+    return { provider, modelId };
   }
   if (env.PROVIDER_MODE === "paid") return { provider: "openai", modelId: `openai:${env.OPENAI_IMAGE_MODEL}` };
   if (env.PROVIDER_MODE === "free") {
@@ -26,6 +25,26 @@ export function defaultModel(type: NodeType, videoModelId?: string | null): { pr
     return { provider: "cloudflare", modelId: `cf:${env.CF_IMAGE_MODEL}` };
   }
   return { provider: "mock", modelId: "mock:image" };
+}
+
+/** The env the video choices depend on (gap 3), from the API's validated env. */
+export function apiVideoEnv(): VideoEnv {
+  return { PROVIDER_MODE: env.PROVIDER_MODE, FAL_KEY: env.FAL_KEY, MODAL_VIDEO_URL: env.MODAL_VIDEO_URL, MODAL_PROXY_KEY: env.MODAL_PROXY_KEY, MODAL_PROXY_SECRET: env.MODAL_PROXY_SECRET, SEEDANCE_DRAFT_MODEL: env.SEEDANCE_DRAFT_MODEL };
+}
+
+/** GET /quickstart/video-models: every composer choice with whether it can run here (and why not). */
+export function videoModelChoices() {
+  return { choices: videoChoicesFor(apiVideoEnv()) };
+}
+
+/** The shot-video model for a project's pick in this API's env, without throwing (see videoModel.ts). */
+export function videoModelFor(videoModelId?: string | null) {
+  return pickVideoModel(videoModelId, apiVideoEnv());
+}
+
+/** Session create: refuse (422, with the reason) a pick that cannot run here. */
+export function refuseUnavailablePick(videoModelId?: string | null): void {
+  refusePick(videoModelId, apiVideoEnv());
 }
 
 export function randomSeed(): number {

@@ -8,24 +8,44 @@ import { z } from "zod";
 import { SAFE_ZONES } from "./adMode";
 import { readableText, type BrandKit } from "./brandKit";
 
-export const MOTION_ICONS = ["check", "star", "bolt", "dot", "plus"] as const;
+/** The 5 filled glyphs (the original set) come first; the rest are line icons (gap #13: Lucide geometry, ISC/MIT). */
+export const MOTION_ICONS = [
+  "check", "star", "bolt", "dot", "plus",
+  "speed", "security", "battery", "cloud", "chat", "camera", "location", "money", "calendar", "heart", "gift", "cart",
+  "delivery", "leaf", "globe", "lock", "user", "team", "chart", "music", "play", "wifi", "phone", "mail", "search",
+  "settings", "shield", "clock", "sparkles", "rocket", "trophy", "thumbs_up", "trending",
+] as const;
+/** The original filled glyphs: drawn filled unless a card asks for iconStyle "line"; every other icon is a line icon. */
+export const FILLED_ICONS: readonly MotionIcon[] = ["check", "star", "bolt", "dot", "plus"];
 export type MotionIcon = (typeof MOTION_ICONS)[number];
 
 const Line = z.string().trim().min(1).max(48);
 const Sec = (def: number) => z.number().min(1).max(8).default(def);
 
+/**
+ * Gap #13 depth (2.5D parallax, optional, default off): the background, a mid layer of soft shapes, the content and a
+ * soft foreground move at different speeds under one eased camera move, with a slow push-in (and, on a card, a slight
+ * perspective tilt). Absent = the flat scene, byte-identical to before.
+ */
+const Depth = z.boolean().optional();
 /** 1-2 lines; the words rise and fade in one by one, hold, then rise away. `accent` = the line drawn in the primary colour. */
-export const HeadlineScene = z.object({ kind: z.literal("headline"), lines: z.array(Line).min(1).max(2), accent: z.number().int().min(0).max(1).optional(), sec: Sec(2.5) });
+export const HeadlineScene = z.object({ kind: z.literal("headline"), lines: z.array(Line).min(1).max(2), accent: z.number().int().min(0).max(1).optional(), depth: Depth, sec: Sec(2.5) });
 /** A rounded "glass" panel: a title and up to 3 rows (an icon slot + a line), the panel slides in, the rows follow. */
 export const CardScene = z.object({
   kind: z.literal("card"),
   title: z.string().trim().min(1).max(40),
   rows: z.array(z.object({ text: z.string().trim().min(1).max(40), icon: z.enum(MOTION_ICONS).default("check") })).max(3).default([]),
   from: z.enum(["bottom", "right"]).default("bottom"),
+  /** gap #13: "blur" = blur-behind glass: the card frosts what is behind it (the live footage when the renderer has it,
+   * else the brand background); absent / "solid" = the original see-through white panel */
+  glass: z.enum(["solid", "blur"]).optional(),
+  /** gap #13: "line" draws every row icon as a line icon (the 5 original glyphs too); absent = the original look */
+  iconStyle: z.enum(["fill", "line"]).optional(),
+  depth: Depth,
   sec: Sec(3),
 });
 /** Live footage (a frame or a clip) on one side, kinetic text on the other (9:16: footage on top, text below). */
-export const SplitScene = z.object({ kind: z.literal("split"), lines: z.array(Line).min(1).max(2), footageSide: z.enum(["left", "right"]).default("left"), sec: Sec(3) });
+export const SplitScene = z.object({ kind: z.literal("split"), lines: z.array(Line).min(1).max(2), footageSide: z.enum(["left", "right"]).default("left"), depth: Depth, sec: Sec(3) });
 /** The logo scales and fades in on the brand colour, the tagline rises under it. Without a logo the brand name stands in. */
 export const LogoStingScene = z.object({ kind: z.literal("logo_sting"), tagline: z.string().trim().max(60).optional(), name: z.string().trim().max(40).optional(), sec: Sec(2.5) });
 
@@ -139,3 +159,39 @@ export function stingLayout(W: number, H: number, hasTagline: boolean): { logo: 
 
 /** Motion timing (seconds): the entrance, the per-word stagger, the exit. TUNING (by eye): NOT MEASURED on a viewer. */
 export const MOTION_TIMING = { inSec: 0.55, staggerSec: 0.08, outSec: 0.4, transitionSec: 0.4 } as const;
+
+// ---- gap #13: depth (parallax) and blur-behind glass ----
+
+/**
+ * Parallax amplitudes as a fraction of the frame width (each layer travels from +amp to -amp over the scene under one
+ * eased camera move: far < mid < near < fore, so nearer layers move further), the push-in (scale gained by the end:
+ * far and mid layers), the card's perspective tilt (fraction of its height) and the vertical share of the move.
+ * TUNING by eye: NOT MEASURED on a viewer.
+ */
+export const DEPTH = { far: 0.006, mid: 0.018, near: 0.028, fore: 0.06, pushFar: 0.05, pushMid: 0.035, tilt: 0.035, vertical: 0.35 } as const;
+export type DepthLayer = "far" | "mid" | "near" | "fore";
+
+/** The eased camera position at `t` of a `sec` scene: -1 -> +1 (smoothstep: starts and ends at rest). Pure. */
+export function cameraAt(t: number, sec: number): number {
+  const u = Math.min(1, Math.max(0, t / sec));
+  return -1 + 2 * u * u * (3 - 2 * u);
+}
+/** Pixel offset of a depth layer at `t` (x; y is DEPTH.vertical of it): +amp*W at the start -> -amp*W at the end. Pure. */
+export function depthOffset(layer: DepthLayer, t: number, sec: number, W: number): { x: number; y: number } {
+  const x = -DEPTH[layer] * W * cameraAt(t, sec);
+  return { x, y: x * DEPTH.vertical };
+}
+/** Total travel of each depth layer over the scene, in px (pure; tested: strictly increasing far -> fore). */
+export function depthTravel(W: number): Record<DepthLayer, number> {
+  return { far: 2 * DEPTH.far * W, mid: 2 * DEPTH.mid * W, near: 2 * DEPTH.near * W, fore: 2 * DEPTH.fore * W };
+}
+
+/**
+ * Blur-behind glass (the card's frosted panel): the blur radius (Gaussian sigma, px, scaled to the frame), the
+ * brightness lift and saturation of what shows through, and the panel's white fill (top -> bottom alpha), lighter than
+ * the solid panel's 0.66 -> 0.56 so the blurred footage reads through. TUNING by eye: NOT MEASURED on a viewer; the
+ * card text contrast over arbitrary footage is NOT MEASURED (the fill keeps it near the solid panel on mid tones).
+ */
+export function blurGlassLook(W: number, H: number): { sigma: number; brightness: number; saturation: number; fillTop: number; fillBottom: number } {
+  return { sigma: Math.max(4, Math.round(Math.min(W, H) * 0.028)), brightness: 0.05, saturation: 1.2, fillTop: 0.42, fillBottom: 0.34 };
+}

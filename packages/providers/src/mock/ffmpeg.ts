@@ -10,10 +10,13 @@ export async function ffmpeg(args: string[]): Promise<void> {
 
 let drawtext: Promise<boolean> | undefined;
 
-/** Some ffmpeg builds lack freetype (no drawtext filter). Detect once and adapt. */
+/**
+ * Some ffmpeg builds lack freetype (no drawtext filter), and some have it but no default font (Windows builds without
+ * fontconfig: "Cannot find a valid font"). Detect once by really drawing one character, and adapt.
+ */
 export function hasDrawtext(): Promise<boolean> {
-  drawtext ??= run("ffmpeg", ["-hide_banner", "-filters"])
-    .then(({ stdout }) => /\bdrawtext\b/.test(stdout))
+  drawtext ??= run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=32x32", "-vf", "drawtext=text='x':fontsize=12:fontcolor=white", "-frames:v", "1", "-f", "null", "-"])
+    .then(() => true)
     .catch(() => false);
   return drawtext;
 }

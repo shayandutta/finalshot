@@ -1,9 +1,12 @@
 /**
  * Ads gap #8: the in-picture text read-back in the keyframe gate. For a keyframe whose spec.text has a must-read line,
- * one blind vision read (purpose "text_read", prompt textread-v1: the judge is never told the words) and code decides
+ * one blind vision read (purpose "text_read", prompt textread-v2: the judge is never told the words) and code decides
  * (textProblems in packages/shared/src/inPictureText.ts, labelMatch). A must-read mismatch is a SOFT gate problem: the
  * frame is redrawn within the existing retry budget, and after the last try it is kept, flagged (keepTextFlagged): a
  * film never fails for in-picture text alone. Set-dressing mismatches and malformed judge replies are warnings only.
+ * Gap #4 (2026-11-26): the call runs on the judge chain (packages/llm factory.ts CHAIN_JUDGE_PURPOSES: flash ->
+ * flash-lite -> Claude; all out = QuotaExceededError -> JudgeQuotaError, the job waits); invalid replies are recorded
+ * raw by the client's onInvalid hook (out/llm/replies/<date>.jsonl).
  * Cost: one Flash judge call per such keyframe try, ~$0.003-0.005 (NOT MEASURED).
  */
 import { LlmOutputError, TEXT_READ_SYSTEM, textReadPrompt, type LlmClient } from "@frameloop/llm";
@@ -20,6 +23,8 @@ export type TextGateResult = {
   warnings: string[];
   reading?: TextReading;
   model?: string;
+  /** the judge's reply stayed invalid after the repairs (recorded raw in out/llm/replies): the text was not checked */
+  unchecked?: true;
 };
 
 /** The judge as a TextJudge (one frame, the places to look at). */
@@ -49,7 +54,7 @@ export async function checkInPictureText(judge: TextJudge, frame: Buffer, text: 
     const r = await readBackText(judge, frame, text);
     return { problems: r.hard.map((p) => TEXT_PROBLEM_PREFIX + p), warnings: r.soft.map((p) => `in-picture text (set dressing): ${p}`), ...(seen.reading ? { reading: seen.reading } : {}), ...(seen.model ? { model: seen.model } : {}) };
   } catch (err) {
-    if (err instanceof LlmOutputError) return { problems: [], warnings: ["in-picture text could not be read back (malformed judge reply): not checked"] };
+    if (err instanceof LlmOutputError) return { problems: [], warnings: ["in-picture text could not be read back (malformed judge reply): not checked"], unchecked: true };
     throw err;
   }
 }

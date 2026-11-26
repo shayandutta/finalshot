@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { env } from "./env";
 import { createPrisma, createStorage, createTransfer, transferConfigured } from "@frameloop/db";
-import { createKaggleBudget, createNeuronBudget, FalLoraFaceRefine, falSpentUsd, KAGGLE_MODEL_ID, kaggleConfigFromEnv, KlingLipSync, ProviderRegistry, SyncLipSync, type KaggleVideoAdapter } from "@frameloop/providers";
+import { createKaggleBudget, createNeuronBudget, FalKlingElements, FalKlingMotionControl, FalKlingVideoEdit, FalLoraFaceRefine, falSpentUsd, KAGGLE_MODEL_ID, kaggleConfigFromEnv, KlingLipSync, ProviderRegistry, SyncLipSync, type KaggleVideoAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { join } from "node:path";
-import { faceModelOn, QUEUES } from "@frameloop/shared";
+import { faceModelOn, performanceTransferOn, QUEUES, worldEditOn } from "@frameloop/shared";
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { handleAssembly } from "./assembly/processor";
@@ -65,7 +65,13 @@ async function main() {
     // trained face model (FACE_MODEL=1 + FAL_KEY): the LoRA face-refine pass, under the same FAL_MAX_USD cap
     ...(faceModelOn(process.env) && env.FAL_KEY ? { faceRefine: new FalLoraFaceRefine({ key: env.FAL_KEY }, { capUsd: env.FAL_MAX_USD, spentUsd: () => falSpentUsd(ledgerPath()) }) } : {}),
     // lip-sync stream: speaking shots synced to the user's own voice (fal Kling lipsync, Sync lipsync-2 outside 2-10 s)
+    // gap #14: Kling Elements (inline on fal Kling 3 clips; $0 per element as fal states no charge; KLING_ELEMENTS=0 turns it off)
+    ...(env.FAL_KEY && process.env.KLING_ELEMENTS !== "0" ? { identityElement: new FalKlingElements({ key: env.FAL_KEY }) } : {}),
     ...(env.FAL_KEY ? { lipSync: { kling: new KlingLipSync({ key: env.FAL_KEY }, falCap), sync: new SyncLipSync({ key: env.FAL_KEY }, falCap) } } : {}),
+    // gaps #19 / #20 (off by default): world edit of the real M1 video (Kling O1 Edit; WORLD_EDIT_MODEL may name the
+    // standard tier) and performance transfer (Kling 3 Motion Control), under the same FAL_MAX_USD cap
+    ...(env.FAL_KEY && worldEditOn(process.env) ? { videoEdit: new FalKlingVideoEdit({ key: env.FAL_KEY }, falCap, {}, process.env.WORLD_EDIT_MODEL || undefined) } : {}),
+    ...(env.FAL_KEY && performanceTransferOn(process.env) ? { performance: new FalKlingMotionControl({ key: env.FAL_KEY }, falCap) } : {}),
   };
   await deps.prisma.$queryRaw`SELECT 1`;
   recordEventsWith(prisma);

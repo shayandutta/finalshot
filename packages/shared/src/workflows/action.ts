@@ -2,8 +2,8 @@ import type { WorkflowPreset } from "./types";
 
 /**
  * Action (docs/research/ACTION_MOTION_RESEARCH.md items 7 + 8): fights, stunts and physical comedy built from single-beat
- * shots (attack -> impact -> reaction, one strike per clip), planned contact (spec.contact) for the editor's contact cuts,
- * impact effects and hit sound, and fast-action prompt wording on the fast / contact shots only. The render route is the
+ * shots (attack -> impact -> reaction, one strike per clip), planned contact (spec.contact) for the editor's contact cuts
+ * and hit sound, and fast-action prompt wording on the fast / contact shots only. The render route is the
  * short film's (Wan, the hero on Veo Fast); cap NOT MEASURED (the short film's: the same route and shot count).
  */
 export const action: WorkflowPreset = {

@@ -1,5 +1,5 @@
 /**
- * Action motion item R: re-cut an existing film with the action edit (contact-aware cuts + impact effects), $0.
+ * Action motion item R: re-cut an existing film with the action edit (contact-aware cuts + the hit sound in file mode), $0.
  *   pnpm action:recut <projectId>
  *   pnpm action:recut --files a.mp4 b.mp4 ...   (any clips on disk; no DB / storage; before.mp4 + after.mp4)
  * Needs Postgres + MinIO up (it never starts them); reads only, writes out/action/<projectId>/ (film.mp4,

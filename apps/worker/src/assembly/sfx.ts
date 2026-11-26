@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { repoRoot } from "./ambience";
 import { entrySpans } from "./sound";
 import { ACTION_TUNING, type HitKind } from "@frameloop/shared";
 import type { Edl } from "./edl";
@@ -32,7 +33,7 @@ export const SFX: readonly SfxEntry[] = [
   { key: "hit", file: "hit.flac", use: "music hit on a big camera move's peak (a low cinematic boom)", gainDb: -15, source: null },
 ];
 
-export const sfxDir = (env: NodeJS.ProcessEnv) => resolve(env.SFX_DIR ?? join(process.cwd(), "assets", "sfx"));
+export const sfxDir = (env: NodeJS.ProcessEnv) => resolve(env.SFX_DIR ?? join(repoRoot(), "assets", "sfx"));
 
 /** Where a sound comes from: the CC0 file (present AND source recorded) or an ffmpeg lavfi synth of `durSec`. */
 export type SfxSource = { key: SfxKey; kind: "file"; path: string; gainDb: number } | { key: SfxKey; kind: "synth"; lavfi: string; gainDb: number; reason: string };

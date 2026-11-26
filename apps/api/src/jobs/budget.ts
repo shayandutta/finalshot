@@ -1,10 +1,10 @@
-import { HttpException, HttpStatus } from "@nestjs/common";
 import type { Prisma } from "@frameloop/db";
 import { usd } from "@frameloop/shared";
 import { env } from "../env";
+import { SpendCapError } from "../quickstart/askInstead";
 
 /**
- * Hard spend guards (PAID_MODELS.md): per film (FILM_BUDGET_USD) and per day
+ * Hard spend guards (PAID_MODELS.md); a 402 (SpendCapError) that the chat turns into a question (Round 2c): per film (FILM_BUDGET_USD) and per day
  * across all films (DAILY_SPEND_USD). Spend = actual cost of succeeded jobs +
  * estimates of jobs still in flight. Failed jobs never count.
  * Runs inside the job-creating transaction, so jobs created earlier in the same
@@ -16,10 +16,10 @@ export async function assertBudget(tx: Prisma.TransactionClient, projectId: stri
   const film = spent.project + addUsd;
   const day = spent.day + addUsd;
   if (film > env.FILM_BUDGET_USD) {
-    throw new HttpException({ code: "budget", message: `This would bring the film to ~${usd(film)}, over its ${usd(env.FILM_BUDGET_USD)} budget (FILM_BUDGET_USD).` }, HttpStatus.PAYMENT_REQUIRED);
+    throw new SpendCapError("film", film, env.FILM_BUDGET_USD, `This would bring the film to ~${usd(film)}, over its ${usd(env.FILM_BUDGET_USD)} budget (FILM_BUDGET_USD).`);
   }
   if (day > env.DAILY_SPEND_USD) {
-    throw new HttpException({ code: "budget", message: `This would bring today's spend to ~${usd(day)}, over the ${usd(env.DAILY_SPEND_USD)} daily limit (DAILY_SPEND_USD).` }, HttpStatus.PAYMENT_REQUIRED);
+    throw new SpendCapError("day", day, env.DAILY_SPEND_USD, `This would bring today's spend to ~${usd(day)}, over the ${usd(env.DAILY_SPEND_USD)} daily limit (DAILY_SPEND_USD).`);
   }
 }
 

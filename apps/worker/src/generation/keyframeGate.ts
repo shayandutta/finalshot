@@ -3,7 +3,7 @@ import { checkProducts, type ProductCheck } from "./productGate";
 import { checkRealism, type RealismResult } from "./realismGate";
 import { scoreIdentity, type IdentityRead } from "./identityGate";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, findPlacePack, PlacePackSchema, realismChecksForShot, workflowPresetFor, type PlacePack, identityLockFor, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, productExpectation, type ProductReading, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, findPlacePack, PlacePackSchema, realismChecksForShot, workflowPresetFor, type PlacePack, identityLockFor, surrealInFrame, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, productExpectation, type ProductReading, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -11,6 +11,7 @@ import { dominantHueShare } from "../media/hue";
 import { compositionSimilarity, DUPLICATE_COMPOSITION } from "../media/frames";
 import { anchorParent } from "./anchorLock";
 import { checkInPictureText, llmTextJudge, type TextGateResult } from "./textGate";
+import { setContinuityFor, type SetContinuityResult } from "./setContinuityGate";
 
 /**
  * Every judge model is out (flash, flash-lite, then the Claude judge's daily cap): the job PAUSES with
@@ -40,6 +41,8 @@ export interface GateResult {
   identity?: IdentityRead;
   /** ads gap #8: the in-picture text read-back (only for shots with a must-read line) */
   text?: TextGateResult;
+  /** gap #8: the set-continuity check against earlier keyframes of the same set (only where one exists) */
+  setContinuity?: SetContinuityResult;
   /** a hard fail (wrong medium, people count, indoor/outdoor, duplicate): never picked */
   hard: boolean;
 }
@@ -101,8 +104,10 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
   // One-shot subjects are text only (kind unknown): each may be an animal, so they widen the allowance.
   const animals = c.sheets.filter((s) => s.params.kind === "animal").map((s) => text(s.params)).filter(Boolean);
   // E: a declared surreal element may be a creature (a whale in the sky): it widens the allowance; an undeclared one fails
-  const surreal = (params.spec?.surreal ?? []).map(surrealText);
-  const allowance = (params.others ?? []).length + surreal.length;
+  // gap #17: the judge looks only for the elements in the frame from its first instant; one that appears during the
+  // shot (wings sprout) is not there yet in the keyframe (its prompt leaves it out), but still widens the allowance
+  const surreal = surrealInFrame(params.spec?.surreal).map(surrealText);
+  const allowance = (params.others ?? []).length + (params.spec?.surreal ?? []).length;
   // Part 2 (judge v18): small in the frame (<= 20%), the START state, no production equipment, a dressed interior
   const spec = params.spec;
   const startState = spec ? startStateText(spec) : undefined;
@@ -252,7 +257,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
     const checks = realismChecksForShot(listed, { interior: place?.interior, crowd: place?.crowd, people: planned, ...(pack ? { pack } : {}) });
     if (checks.length) {
       try {
-        realism = await checkRealism(deps.llm, checks, { frame: args.image, ...(pack ? { pack } : {}), projectId: args.projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}) });
+        realism = await checkRealism(deps.llm, checks, { frame: args.image, ...(pack ? { pack } : {}), projectId: args.projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}), ...(spec.surreal?.length ? { surreal: spec.surreal } : {}) });
         problems.push(...realism.flatMap((c) => c.problems));
       } catch (err) {
         if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`realism check waiting for judge quota: ${err.message}`, err.retryAfterMs);
@@ -280,10 +285,19 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       throw err;
     }
   }
+  // gap #8: the same set's props, signs, dressing, light and wardrobe vs the earlier approved keyframes of the set
+  let setContinuity: SetContinuityResult | undefined;
+  try {
+    setContinuity = await setContinuityFor(deps, args.node, args.image, (n) => earlierShots(deps, n), { projectId: args.projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}) });
+    problems.push(...(setContinuity?.problems ?? []));
+  } catch (err) {
+    if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`set continuity check waiting for judge quota: ${err.message}`, err.retryAfterMs);
+    throw err;
+  }
   const hue = await hueWarnings(args.image);
-  const r = result(problems, planned, verdict, { ...hue, warnings: [...hue.warnings, ...(text?.warnings ?? [])] });
+  const r = result(problems, planned, verdict, { ...hue, warnings: [...hue.warnings, ...(text?.warnings ?? []), ...(setContinuity?.warnings ?? [])] });
   logJudged(deps, args, "keyframe", r);
-  return { ...r, hard: r.hard || !!duplicateOf, ...(text ? { text } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(products ? { products: products.map((c) => ({ name: c.name, reading: c.reading, problems: c.problems, model: c.model })) } : {}), ...(realism ? { realism } : {}), ...(identity ? { identity } : {}) };
+  return { ...r, hard: r.hard || !!duplicateOf, ...(text ? { text } : {}), ...(setContinuity ? { setContinuity } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(products ? { products: products.map((c) => ({ name: c.name, reading: c.reading, problems: c.problems, model: c.model })) } : {}), ...(realism ? { realism } : {}), ...(identity ? { identity } : {}) };
 }
 
 /** WORKFLOWS_PLAN Phase 6c: the plan's generated place pack (ShotList.placePack), if it has one. */
@@ -295,7 +309,7 @@ async function planPlacePack(deps: Pick<Deps, "prisma">, projectId: string): Pro
 
 /** One gate try as the job record keeps it (request.gate[]): the verdict, its problems and who judged it (item 8). */
 export function gateRecord(t: GateResult) {
-  return { ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict, judgedBy: judgedBy(t.verdict.model), ...(t.products ? { products: t.products } : {}), ...(t.realism ? { realism: t.realism } : {}), ...(t.text ? { text: t.text } : {}) };
+  return { ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict, judgedBy: judgedBy(t.verdict.model), ...(t.products ? { products: t.products } : {}), ...(t.realism ? { realism: t.realism } : {}), ...(t.text ? { text: t.text } : {}), ...(t.setContinuity ? { setContinuity: t.setContinuity } : {}) };
 }
 
 /** Item 8: one log line per judged image saying which model judged it (the job record keeps it in request.gate). */
@@ -478,7 +492,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 export const LITE_JUDGES = new Set(["gemini-3.5-flash-lite"]);
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
-export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal|anchorLock|signage|crowd check|traffic check|in-picture text) doesn't match the plan|^accessory missing|^prop missing/.test(p);
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal|anchorLock|signage|crowd check|traffic check|in-picture text) doesn't match the plan|^accessory missing|^prop missing|^set continuity drift: /.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition, subjectHeightPct, identityDrift } = v;

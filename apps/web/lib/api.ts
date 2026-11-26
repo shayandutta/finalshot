@@ -1,6 +1,8 @@
-import type { BrandKit, FilmInputs, StyleBibleId, WorkflowId } from "@frameloop/shared";
-import type { ChatMessage, ClipTake, OutputLimits, VideoChoice, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
+import type { BrandKit, FilmInputs, PreflightQuestion, StyleBibleId, WorkflowId } from "@frameloop/shared";
+import type { ChatMessage, ClipTake, OutputLimits, VideoChoice, VideoChoiceStatus, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
+import { precheckUpload } from "@frameloop/shared";
 import type { ApiNode, ApiProject, ProjectSummary } from "./types";
+import { mediaDuration } from "./mediaDuration";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL!;
 export const API_TOKEN = process.env.NEXT_PUBLIC_DEV_API_TOKEN!;
@@ -64,7 +66,13 @@ export const api = {
   usage: () => request<{ providerMode: string; cloudflare: { neuronsToday: number; neuronBudget: number }; kaggle?: { gpuMinutesThisWeek: number; gpuMinutesBudget: number; runInProgress: boolean } }>("GET", "/usage"),
   pipeline: (projectId: string) => request<{ runId: string | null; events: PublicPipelineEvent[]; stats: null | { elapsedSec: number; retries: number; kaggleMinutes: number; cloudflareImages: number; llmCalls: number; stages: Record<string, { first: string; last: string; count: number }> } }>("GET", `/projects/${projectId}/pipeline`),
   useCurrentModels: (projectId: string) => request<{ switched: number; staleNodeIds: string[]; estimatedCredits: number }>("POST", `/projects/${projectId}/use-current-models`),
-  createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice; inputKind?: "idea" | "script"; style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; concepts?: boolean; workflow?: WorkflowId; inputs?: FilmInputs; fps?: 24 | 25 | 30; styleBible?: StyleBibleId; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" } }) => request<Session>("POST", "/quickstart/sessions", b),
+  createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice; inputKind?: "idea" | "script"; style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; concepts?: boolean; workflow?: WorkflowId; inputs?: FilmInputs; fps?: 24 | 25 | 30; styleBible?: StyleBibleId; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; acks?: string[]; scriptFit?: "tighten" | "best_parts" }) => request<Session>("POST", "/quickstart/sessions", b),
+  // Round 2c: the answer to a "Before we start" / approve question (the option is looked up on the server)
+  answer: (id: string, questionId: string, option: number) => request<Session & { jobs?: number }>("POST", `/quickstart/sessions/${id}/answer`, { questionId, option }),
+  // gap 3: which composer video models can run on this server (and why not)
+  videoModels: () => request<{ choices: VideoChoiceStatus[] }>("GET", "/quickstart/video-models"),
+  // GAPS_1126 #9 / #5: whether the AI voice (script-only films) and transcripts can run on this server (and why not)
+  voiceOptions: () => request<{ aiVoice: { available: boolean; reason?: string }; transcripts: { available: boolean; reason?: string }; capUsd: number }>("GET", "/quickstart/voice-options"),
   session: (id: string) => request<Session>("GET", `/quickstart/sessions/${id}`),
   projectSession: (projectId: string) => request<Session>("GET", `/projects/${projectId}/quickstart/session`),
   sendMessage: (id: string, text: string, attachmentIds: string[]) => request<Session>("POST", `/quickstart/sessions/${id}/messages`, { text, attachmentIds }),
@@ -90,12 +98,33 @@ export const api = {
   cancelFilm: (sessionId: string) => request<Session & { cancelled: number; providerNotCancelled: string[] }>("POST", `/quickstart/sessions/${sessionId}/cancel`),
   filmDownload: (projectId: string) => request<{ url: string; filename: string }>("GET", `/projects/${projectId}/film/download`),
   hero: () => request<HeroFilm[]>("GET", "/quickstart/hero"),
-  uploadReference: async (file: File) => {
+  /**
+   * Round 2c E: checked in the browser first (type, size, and the length from the file's own metadata); a too-long video
+   * or recording asks `askTrim` for in / out (the server cuts it) instead of failing after the upload. Without a picker,
+   * or when the user cancels it, the upload stops with a plain message (ApiError status 0 = cancelled).
+   */
+  uploadReference: async (file: File, askTrim?: (a: { name: string; durationSec: number; maxSec: number }) => Promise<{ inSec: number; outSec: number } | null>): Promise<UploadDone> => {
+    const pre = precheckUpload(file.type, file.size, await mediaDuration(file));
+    if ("error" in pre) throw new ApiError(pre.error, 400);
+    const trim = async (durationSec: number, maxSec: number) => {
+      if (!askTrim) throw new ApiError(`${file.name} is longer than ${Math.round(maxSec / 60)} min: trim it first`, 400);
+      const c = await askTrim({ name: file.name, durationSec, maxSec });
+      if (!c) throw new ApiError("upload cancelled", 0);
+      return c;
+    };
+    const cut = "trim" in pre ? await trim(pre.trim.durationSec, pre.trim.maxSec) : undefined;
     const up = await request<{ id: string; uploadUrl: string; contentType: string }>("POST", "/assets/uploads", { filename: file.name, mimeType: file.type, sizeBytes: file.size });
     const put = await fetch(up.uploadUrl, { method: "PUT", headers: { "Content-Type": up.contentType }, body: file });
     if (!put.ok) throw new ApiError(`upload failed (${put.status})`, put.status);
-    return request<{ id: string; url: string; hasFace: boolean; kind?: "video" | "audio"; durationSec?: number }>("POST", `/assets/${up.id}/complete`);
+    let r = await api.completeUpload(up.id, cut);
+    // the browser could not read the length: the server measured it and asks for in / out
+    while (r.needsTrim) {
+      const c = await trim(r.durationSec, r.needsTrim.maxSec).catch(async (e) => { await api.deleteAsset(up.id).catch(() => undefined); throw e; });
+      r = await api.completeUpload(up.id, c);
+    }
+    return r;
   },
+  completeUpload: (id: string, cut?: { inSec: number; outSec: number }) => request<UploadDone | UploadNeedsTrim>("POST", `/assets/${id}/complete`, cut ?? undefined),
   /** A2.5: a reference video's analysis (shots, thumbnails, palette, look). */
   referenceAnalysis: (id: string) => request<RefVideoAnalysisView>("GET", `/assets/${id}/analysis`),
   consentAsset: (id: string) => request<{ id: string; consent: true }>("PATCH", `/assets/${id}/consent`),
@@ -120,7 +149,9 @@ export const api = {
   eventsUrl: (projectId: string) => `${API_URL}/projects/${projectId}/events?token=${encodeURIComponent(API_TOKEN)}`,
 };
 
-export interface Session { id: string; projectId: string; status: "planning" | "concepts" | "ready" | "generating" | "done" | "failed"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits; estimate?: PlanEstimate | null; videoModel?: string }
+export type UploadDone = { id: string; url: string; hasFace: boolean; kind?: "video" | "audio"; durationSec?: number; needsTrim?: undefined };
+export type UploadNeedsTrim = { id: string; kind: "video" | "audio"; durationSec: number; needsTrim: { maxSec: number; note?: string } };
+export interface Session { needsAnswer?: PreflightQuestion[]; id: string; projectId: string; status: "planning" | "concepts" | "ready" | "generating" | "done" | "failed" | "needs_answer"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits; estimate?: PlanEstimate | null; videoModel?: string; videoModelNote?: string }
 export interface HeroFilm { title: string; url: string; poster?: string; aspect: string; projectId?: string }
 
 export interface RefVideoAnalysisView {

@@ -69,6 +69,44 @@ describe("SeedanceAdapter", () => {
     expect(withVideo).toBeCloseTo(seedanceUsd(SEEDANCE_REFERENCE_MODEL, 1280, 720, 10) * (0.0086016 / 0.014), 4);
   });
 
+  it("GAPS #1: prices the PLANNED reference seconds (params.refMedia) before the upload, and never on image-to-video", () => {
+    const a = new SeedanceAdapter(SEEDANCE_REFERENCE_MODEL, "720p", fakeFal().auth);
+    const refMedia = { videos: [{ assetId: "v1", role: "motion", inSec: 1, outSec: 6 }] };
+    expect(a.estimateUsd(input({ params: { refMedia } }))).toBeCloseTo(a.estimateUsd(input({ params: { refVideoUrls: ["https://x/a.mp4"], refVideoSec: 5 } })), 6);
+    expect(a.actualUsd("r@" + SEEDANCE_REFERENCE_MODEL, { width: 1280, height: 720, seconds: 5 }, { refMedia })).toBeCloseTo(seedanceUsd(SEEDANCE_REFERENCE_MODEL, 1280, 720, 5, { inputVideoSec: 5 }), 6);
+    const i2v = new SeedanceAdapter("bytedance/seedance-2.0/image-to-video", "720p", fakeFal().auth);
+    expect(i2v.estimateUsd(input({ params: { refMedia } }))).toBeCloseTo(i2v.estimateUsd(input()), 6);
+  });
+
+  it("GAPS #1: the stored request names reference files by count only (no links)", () => {
+    const a = new SeedanceAdapter(SEEDANCE_REFERENCE_MODEL, "720p", fakeFal().auth);
+    const d = a.describeRequest(input({ params: { refVideoUrls: ["https://v3.fal.media/files/a.mp4"], refAudioUrls: ["https://v3.fal.media/files/a.wav"], refVideoSec: 4, speech: { assetId: "a" } } }));
+    expect(JSON.stringify(d)).not.toContain("fal.media");
+    expect(d).toMatchObject({ referenceVideos: 1, referenceAudios: 1 });
+    expect(d.prompt).toMatch(/@Audio1: the line the person speaks in this shot/);
+  });
+
+  it("GAPS #2: image-to-video asks for the last frame only when told to; the result's last_frame comes back", async () => {
+    const fal = fakeFal();
+    const a = new SeedanceAdapter("bytedance/seedance-2.0/image-to-video", "720p", fal.auth);
+    expect(a.describeRequest(input()).return_last_frame).toBeUndefined();
+    await a.submit(input({ params: { returnLastFrame: true } }));
+    expect(fal.sent[0]!.body.return_last_frame).toBe(true);
+    const done = (async (url: string) => new Response(JSON.stringify(url.endsWith("/status") ? { status: "COMPLETED" } : { video: { url: "https://v3.fal.media/c.mp4" }, last_frame: { url: "https://v3.fal.media/c.png" } }), { status: 200 })) as unknown as typeof fetch;
+    const b = new SeedanceAdapter("bytedance/seedance-2.0/image-to-video", "720p", { key: "k", fetchFn: done });
+    expect(await b.getStatus("req-1@bytedance/seedance-2.0/image-to-video")).toEqual({ state: "succeeded", outputUrl: "https://v3.fal.media/c.mp4", lastFrameUrl: "https://v3.fal.media/c.png" });
+  });
+
+  it("GAPS #2: a chained previous last frame is named in the reference legend, keyframe still last", async () => {
+    const fal = fakeFal();
+    const a = new SeedanceAdapter(SEEDANCE_REFERENCE_MODEL, "720p", fal.auth);
+    await a.submit(input({ refImages: [png("face"), png("prev-last"), png("keyframe")], params: { chainedFrame: true } }));
+    const body = fal.sent[0]!.body;
+    expect(body.prompt).toMatch(/@Image1 shows the people/);
+    expect(body.prompt).toMatch(/@Image2 is the last instant of the previous shot/);
+    expect(body.prompt).toMatch(/@Image3 is this shot's planned first frame/);
+  });
+
   it("refuses to submit past the fal cap (no request sent)", async () => {
     const fal = fakeFal();
     const a = new SeedanceAdapter("bytedance/seedance-2.0/image-to-video", "720p", fal.auth, { capUsd: 2, spentUsd: () => 1 });

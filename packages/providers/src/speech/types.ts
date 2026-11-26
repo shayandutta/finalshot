@@ -9,12 +9,12 @@
  */
 
 /** A word with its timing in the audio. */
-export interface SttWord { text: string; startSec: number; endSec: number }
+export interface SttWord { text: string; startSec: number; endSec: number; /** diarized speaker ("speaker_0") when the vendor gives one */ speakerId?: string }
 
 export interface SpeechToTextProvider {
   readonly id: string;
   /** Transcribe with word timestamps. `script`: the words the user says they said (forced alignment when supported). */
-  transcribe(input: { audio: Buffer; mimeType: string; language?: string; script?: string }): Promise<{ text: string; words: SttWord[]; durationSec: number; costUsd?: number }>;
+  transcribe(input: { audio: Buffer; mimeType: string; language?: string; script?: string; /** known length (the cap check) */ durationSec?: number }): Promise<{ text: string; words: SttWord[]; durationSec: number; costUsd?: number; cached?: boolean }>;
 }
 
 export type LipSyncMismatch = "cut_off" | "loop" | "bounce" | "silence" | "remap";
@@ -53,5 +53,5 @@ export interface LipSyncProvider {
 export interface TextToSpeechProvider {
   readonly id: string;
   /** Speak `text` in `voiceId` (a stock voice, or the user's own consented clone). Returns audio + its word timings. */
-  speak(input: { text: string; voiceId: string; language?: string }): Promise<{ audio: Buffer; mimeType: string; words: SttWord[]; durationSec: number; costUsd?: number }>;
+  speak(input: { text: string; voiceId: string; language?: string; /** the line before / after (prosody across lines) */ previousText?: string; nextText?: string; seed?: number }): Promise<{ audio: Buffer; mimeType: string; words: SttWord[]; durationSec: number; costUsd?: number; cached?: boolean }>;
 }

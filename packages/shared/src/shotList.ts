@@ -12,12 +12,14 @@ import { checkPlannedText } from "./inPictureText";
 import { TitleCardSchema } from "./titleCard";
 import { PlanGraphics } from "./motionGraphics";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
-import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
+import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkSceneAxis, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 import { checksFor } from "./workflows/index";
 import { checkTransition } from "./transitionFilm";
 import { DialogueSchema } from "./voice/dialogue";
+import { AiVoiceSchema } from "./voice/aiVoiceSchema";
 import { PlacePackSchema } from "./places/types";
 import { WORKFLOW_IDS } from "./workflows/types";
+import { RefVideoPlanSchema } from "./falRefsSchema";
 
 /** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
 const Entity = z.object({
@@ -204,6 +206,9 @@ export const ShotListSchema = z.object({
   logline: z.string().max(500).optional(), // one or two sentences for the plan card
   // real, identifiable people the idea asks to show (we only make films with fictional people)
   realPeople: z.array(z.string().min(1).max(80)).max(10).default([]),
+  // Round 2c: contradictions in the user's own request the planner noticed (time of day, place, who is there...), asked
+  // on the plan card with 2-3 short answers; never a refusal (the plan is made anyway, with its best reading)
+  questions: z.array(z.object({ text: z.string().min(3).max(200), options: z.array(z.string().min(1).max(80)).min(2).max(3) })).max(3).optional(),
   characters: z.array(Character).max(4).default([]), // people only; [] for films without people
   subjects: z.array(Subject).max(4).default([]),
   // Idea mode plans 1 to 3; Script mode one per place the user's script names (Part C: Lantern has 5)
@@ -252,6 +257,12 @@ export const ShotListSchema = z.object({
   // WORKFLOWS_PLAN §4d (Phase 6c, set by code): the place pack of world B when no hand-written pack fits (placeResearch)
   placePack: PlacePackSchema.optional(),
   voiceTrack: z.object({ assetId: z.string().min(1).max(80), source: z.enum(["world_a", "audio", "tts"]), offsetSec: z.number().min(0).default(0) }).optional(),
+  // GAPS_1126 #9 (set by code, never by the LLM): script-only films with an AI voice: who says which line in which shot
+  // and in which voice; rendered at approve into each speaking shot's own recording (spec.speech, tts: true)
+  aiVoice: AiVoiceSchema.optional(),
+  // GAPS_1126 #1 (set by code, never by the LLM): the user's reference video (role motion / structure) and the segment of it
+  // that matches each shot; sent to fal as @Video only on Seedance reference-to-video shots (falRefs.ts)
+  refVideo: RefVideoPlanSchema.optional(),
   // E5 brand kit (set by code from the mentioned library items, never by the LLM): the real product photo for the
   // packshot, the logo, the call to action; the finished ad gets them (apps/worker/src/assembly/brand.ts)
   brand: z.object({ productKey: z.string().max(300).optional(), productName: z.string().max(60).optional(), logoKey: z.string().max(300).optional(), cta: z.string().max(80).optional() }).optional(),
@@ -737,10 +748,10 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
  * - screen direction: back-to-back shots in one place moving opposite ways (ltr then rtl) cross the line,
  *   unless the later shot's change is the action itself ("action": they turn back).
  */
-export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style">>): string[] {
+export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "blocking">>): string[] {
   const errors: string[] = [];
   // Part B: composition varies across consecutive shots, one screen direction per place, the calm-wide style's rules
-  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...(checksFor(list).includes("calmWide") ? checkCalmWide(list) : []), ...checkTransitions(list), ...checkCameraMoves(list));
+  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...checkSceneAxis(list), ...(checksFor(list).includes("calmWide") ? checkCalmWide(list) : []), ...checkTransitions(list), ...checkCameraMoves(list));
   if (list.locations) errors.push(...checkPlaceFit(list as Pick<ShotList, "shots" | "locations">));
   if (list.characters && list.subjects) errors.push(...checkPairs(list as CastList), ...checkAnimalContact(list as CastList));
   const shots = [...list.shots].sort((a, b) => a.order - b.order);

@@ -19,12 +19,15 @@ export class FakeFaceRefine implements FaceRefineProvider {
   async refine(input: { frame: Buffer }) { this.calls++; return { frame: input.frame, costUsd: 0 }; }
 }
 
-/** Hands out element ids; checks the image count like a vendor would. */
+/** Hands out element ids; checks the image count like a vendor would; records every create. */
 export class FakeIdentityElement implements IdentityElementProvider {
   readonly id = "fake:identity-element";
-  readonly limits = { minImages: 2, maxImages: 4, videoSec: [3, 8] as [number, number] };
+  readonly limits = { minImages: 2, maxImages: 4, videoSec: [3, 8] as [number, number], maxPerRequest: 3 };
+  readonly calls: { name: string; images: number }[] = [];
   async create(input: { name: string; images: Buffer[] }) {
     if (input.images.length < this.limits.minImages || input.images.length > this.limits.maxImages) throw new Error(`fake element: ${this.limits.minImages}-${this.limits.maxImages} images, got ${input.images.length}`);
-    return { elementId: `fake-element-${input.name.toLowerCase().replace(/\W+/g, "-")}`, costUsd: 0 };
+    this.calls.push({ name: input.name, images: input.images.length });
+    const slug = input.name.toLowerCase().replace(/\W+/g, "-");
+    return { elementId: `fake-element-${slug}`, costUsd: 0, request: { frontal_image_url: `https://fake.fal/${slug}/front.png`, reference_image_urls: input.images.slice(1).map((_, i) => `https://fake.fal/${slug}/ref-${i + 1}.png`) } };
   }
 }

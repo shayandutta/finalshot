@@ -14,9 +14,10 @@ import { FLAGS } from "@/lib/flags";
 import { AgentStepCard } from "./AgentStepCard";
 import { ConceptCard } from "./ConceptCard";
 import { Composer, type AdLookChoice, type ComposerHandle, type PlanStyleChoice } from "./Composer";
-import { DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, getWorkflow, VIDEO_CHOICES, type FilmInputs, type StyleBibleId, type VideoChoice, type WorkflowId } from "@frameloop/shared";
+import { DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, getWorkflow, VIDEO_CHOICES, type FilmInputs, type PreflightOption, type PreflightQuestion, type StyleBibleId, type VideoChoice, type WorkflowId } from "@frameloop/shared";
 import { MovieCard } from "./MovieCard";
 import { PlanCard } from "./PlanCard";
+import { QuestionCard } from "./QuestionCard";
 import { StoryboardCard } from "./StoryboardCard";
 import { playVideo } from "@/lib/playVideo";
 
@@ -124,6 +125,16 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
       if (v && VIDEO_CHOICES.some((c) => c.id === v)) setVideoModelState(v);
     } catch { /* storage blocked: keep the default */ }
   }, []);
+  // gap 3: models this server cannot run (e.g. fal without FAL_KEY) are disabled with the reason; a remembered pick
+  // that cannot run here moves to the first one that can (visible on the pill, the stored pick is kept)
+  const [videoModelOff, setVideoModelOff] = useState<Record<string, string>>({});
+  useEffect(() => {
+    api.videoModels().then(({ choices }) => {
+      setVideoModelOff(Object.fromEntries(choices.filter((c) => !c.available).map((c) => [c.id, c.reason ?? "not available"])));
+      const first = choices.find((c) => c.available);
+      setVideoModelState((v) => (first && !choices.find((c) => c.id === v)?.available ? first.id : v));
+    }).catch(() => { /* older API: keep every choice; the API still refuses an unavailable one */ });
+  }, []);
   const setVideoModel = (v: string) => {
     setVideoModelState(v);
     try { localStorage.setItem("fl:videoModel", v); } catch { /* ignore */ }
@@ -184,17 +195,27 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     return () => window.removeEventListener("keydown", k);
   }, []);
 
-  const send = async (text: string, attachmentIds: string[], _fictional?: boolean, referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }, inputs?: FilmInputs) => {
+  const send = async (text: string, attachmentIds: string[], _fictional?: boolean, referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }, inputs?: FilmInputs, answers?: { acks?: string[]; scriptFit?: "tighten" | "best_parts" }) => {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, workflow, ...(inputs ? { inputs } : {}), ...(planStyle !== "default" ? { style: planStyle } : {}), ...(planStyle === "ad" ? { adLook } : {}), ...(fps !== 24 ? { fps } : {}), ...(styleBible ? { styleBible } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}) });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, workflow, ...(inputs ? { inputs } : {}), ...(planStyle !== "default" ? { style: planStyle } : {}), ...(planStyle === "ad" ? { adLook } : {}), ...(fps !== 24 ? { fps } : {}), ...(styleBible ? { styleBible } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}), ...answers });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));
     } catch (e) { toast.error((e as Error).message); }
   };
   const latestPlan = [...(session?.messages ?? [])].reverse().find((m) => m.kind === "plan" && !m.superseded)?.id;
+  // Round 2c: an answer to a "Before we start" / approve / plan-card question. Client-side answers open something here
+  // (a file picker, the composer, the Library); the rest go to the server, which looks the option up and continues.
+  const answer = async (q: PreflightQuestion, o: PreflightOption, i: number) => {
+    if (!session) return;
+    if (o.patch.client === "attach") { composer.current?.attach(); return; }
+    if (o.patch.client === "focus") { composer.current?.focus(); return; }
+    if (o.patch.client === "library") { window.open("/assets", "_blank", "noopener"); return; }
+    if (o.patch.info) return; // the card shows the line
+    try { nearBottom.current = true; setSession(await api.answer(session.id, q.id, i)); } catch (e) { toast.error((e as Error).message); }
+  };
   const lastProgress = [...(session?.messages ?? [])].reverse().find((m) => m.kind === "progress")?.id;
   const empty = !loading && !session;
   // compact link cards (an icon, a name, one line), sized to their content and centred, like the reference
@@ -217,7 +238,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 <button onClick={() => setTutorials(true)} className={card}><span className={icon}><BookOpen size={15} aria-hidden /></span><span><span className="block text-[14px] font-semibold leading-tight">Tutorials</span><span className="text-[13px] text-smoke">Learn by making an example</span></span></button>
               </div>
               <div className="relative mx-auto mt-6 w-full max-w-[860px]">
-                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} inputKind={inputKind} onInputKind={pickInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} workflow={workflow} onWorkflow={pickWorkflow} adLook={adLook} onAdLook={setAdLook} fps={fps} onFps={setFps} styleBible={styleBible} onStyleBible={setStyleBible} concepts={concepts} onConcepts={setConcepts} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
+                <Composer ref={composer} hero disabled={false} aspect={aspect} duration={duration} videoModel={videoModel} videoModelOff={videoModelOff} inputKind={inputKind} onInputKind={pickInputKind} planStyle={planStyle} onPlanStyle={setPlanStyle} workflow={workflow} onWorkflow={pickWorkflow} adLook={adLook} onAdLook={setAdLook} fps={fps} onFps={setFps} styleBible={styleBible} onStyleBible={setStyleBible} concepts={concepts} onConcepts={setConcepts} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
               </div>
             </div>
           ) : (
@@ -231,9 +252,11 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                       <img key={a.id} src={a.url} alt="reference" className="h-16 w-16 rounded-lg object-cover" />
                     ))}</div>}
                     <p className="max-w-[80%] whitespace-pre-wrap rounded-[22px] bg-ink-2 px-5 py-3 text-[15px] leading-relaxed">{m.text}</p>
+                    {m.queued && <span className="text-[12px] text-smoke">Runs when this step finishes</span>}
                   </div>
                 );
                 if (m.kind === "steps") return <AgentStepCard key={m.id} msg={m} />;
+                if (m.kind === "question") return <QuestionCard key={m.id} title={m.stage === "start" ? "Before we start" : "One thing first"} questions={m.superseded ? [] : m.questions ?? []} answered={m.answered} live={!m.superseded} onPick={answer} />;
                 if (m.kind === "concepts" && m.offer) {
                   const live = session.status === "concepts" && !m.superseded;
                   const act = (fn: () => Promise<Session>) => async () => { try { nearBottom.current = true; setSession(await fn()); } catch (e) { toast.error((e as Error).message); } };
@@ -243,6 +266,8 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                     onSkip={m.offer.mode === "script" ? act(() => api.chooseConcept(session.id, { skip: true })) : undefined} />;
                 }
                 if (m.kind === "plan") return <PlanCard key={m.id} msg={m} aspect={session.aspect} limits={session.limits} estimate={m.id === latestPlan ? session.estimate : null} live={m.id === latestPlan} status={session.status} balance={balance}
+                  onAnswer={answer}
+                  onFix={async (problem) => { try { setSession(await api.sendMessage(session.id, `Fix this in the plan, keep everything else: ${problem}`, [])); } catch (e) { toast.error((e as Error).message); } }}
                   onSave={async (plan) => { try { setSession(await api.editPlan(session.id, plan)); toast.success("Plan updated"); } catch (e) { toast.error((e as Error).message); } }}
                   onMakeFictional={async (names) => { try { setSession(await api.sendMessage(session.id, `Replace ${names.join(", ")} with fictional people who look clearly different; keep everything else the same.`, [])); } catch (e) { toast.error((e as Error).message); } }}
                   onApprove={async () => {
@@ -265,7 +290,9 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
         {!empty && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-kohl via-kohl/90 to-transparent pb-5 pt-16">
             <div className="pointer-events-auto mx-auto max-w-[820px] px-4">
-              <Composer ref={composer} hero={false} disabled={session?.status === "planning" || session?.status === "generating"} lockSettings aspect={session?.aspect ?? aspect} duration={session?.durationSec ?? duration} videoModel={session?.videoModel ?? videoModel} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
+              {/* gap 3: the film's picked model cannot run here (e.g. FAL_KEY removed): said, never swapped silently */}
+              {session?.videoModelNote && <p role="status" className="mb-2 text-center text-[12px] text-smoke">{session.videoModelNote}</p>}
+              <Composer ref={composer} hero={false} disabled={false} lockSettings aspect={session?.aspect ?? aspect} duration={session?.durationSec ?? duration} videoModel={session?.videoModel ?? videoModel} onAspect={setAspect} onDuration={setDuration} onVideoModel={setVideoModel} onSend={send} />
             </div>
           </div>
         )}

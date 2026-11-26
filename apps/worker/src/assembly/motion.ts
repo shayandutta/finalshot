@@ -11,10 +11,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { cardLayout, headlineLayout, hexRgb, MOTION_TIMING, motionPalette, MotionScene, splitLayout, stingLayout, type BrandFontId, type BrandKit, type MotionSceneInput, type MotionTransition } from "@frameloop/shared";
+import { blurGlassLook, cardLayout, DEPTH, headlineLayout, hexRgb, MOTION_TIMING, motionPalette, MotionScene, splitLayout, stingLayout, type BrandFontId, type BrandKit, type DepthLayer, type MotionSceneInput, type MotionTransition } from "@frameloop/shared";
 import { brandFontFor } from "./brand";
 import { brandFonts } from "./editor";
-import { background, blank, blit, fitSize, glassPanel, iconSlot, layoutWords, roundedMask, type Rgba } from "./motionRaster";
+import { background, blank, blit, depthShapes, fitSize, foreBokeh, glassPanel, iconSlot, layoutWords, roundedMask, type Rgba } from "./motionRaster";
 import { rasterizeLine, type Font } from "./textRaster";
 
 const run = promisify(execFile);
@@ -27,9 +27,27 @@ export const easeIn = (t0: number, d: number) => `pow(clip((t-${t0.toFixed(3)})/
 /** ffmpeg expression: 0 -> 1 with a small overshoot (ease-out back), for the logo's scale. */
 export const easeOutBack = (t0: number, d: number) => { const p = `(clip((t-${t0.toFixed(3)})/${d.toFixed(3)},0,1)-1)`; return `(1+2.70158*pow(${p},3)+1.70158*pow(${p},2))`; };
 
+/** ffmpeg expression (in `tv`, default t): the eased camera position -1 -> +1 over a `sec` scene (shared cameraAt). */
+export const camExpr = (sec: number, tv = "t") => { const u = `clip(${tv}/${sec.toFixed(3)},0,1)`; return `(-1+2*pow(${u},2)*(3-2*${u}))`; };
+
+/**
+ * Gap #13: a group of layers composited on their own transparent canvas (`w` x `h`), then tilted (perspective, a
+ * fraction of the canvas height under the camera move) and moved as one layer: the card in blur-glass / depth mode.
+ * `blur` = a frosted cut of what is behind the group at that rect (canvas coordinates), under a rounded mask.
+ */
+interface Group {
+  w: number; h: number; children: Layer[];
+  blur?: { x: number; y: number; w: number; h: number; radius: number; sigma: number; brightness: number; saturation: number };
+  tilt?: number;
+}
+
 /** One animated layer: a raster (or a prepared ffmpeg input) placed at (x, y), moving from (x + dx, y + dy) eased in. */
 interface Layer {
-  img?: Rgba; source?: "footage" | "logo"; // a raster, or the scene's footage / logo file
+  img?: Rgba; source?: "footage" | "logo" | "backdrop"; // a raster, or the scene's footage / logo file (backdrop: the footage full frame behind a card)
+  group?: Group;
+  pan?: { amp: number; sec: number }; // gap #13 parallax: +amp px -> -amp px (x; y DEPTH.vertical of it) under the camera
+  push?: { gain: number; sec: number }; // gap #13 push-in: per-frame scale 1 -> 1 + gain, centred on the layer's box
+  noFade?: boolean; // scenery (depth layers, backdrop): on screen from the first frame
   x: number; y: number; inAt: number; inSec?: number; dx?: number; dy?: number;
   outAt?: number; outSec?: number; outDx?: number; outDy?: number;
   scaleFrom?: number; // per-frame scale (from -> 1) about the layer's centre, with an overshoot
@@ -45,7 +63,7 @@ export interface MotionRenderOpts {
   /** split: the live footage (an image or a video file) */
   footage?: { file: Buffer; still: boolean };
 }
-export interface MotionRecord { kind: MotionScene["kind"]; sec: number; layers: number; words: number; textSkipped?: string }
+export interface MotionRecord { kind: MotionScene["kind"]; sec: number; layers: number; words: number; textSkipped?: string; effects?: string[] }
 
 async function inTemp<T>(fn: (dir: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), "motion-"));
@@ -68,7 +86,7 @@ function wordLayers(words: ReturnType<typeof layoutWords>, at: number, rise: num
 }
 
 /** The layers of a scene (pure apart from the font file read): positions in frame pixels, times in scene seconds. */
-export function sceneLayers(scene: MotionScene, opts: MotionRenderOpts, fonts: Font[] | null): { bg: Rgba; layers: Layer[]; words: number } {
+export function sceneLayers(scene: MotionScene, opts: MotionRenderOpts, fonts: Font[] | null): { bg: Rgba; layers: Layer[]; words: number; solidBase?: string; effects?: string[] } {
   const { width: W, height: H } = opts;
   const pal = motionPalette(opts.kit);
   const sec = scene.sec;
@@ -86,8 +104,10 @@ export function sceneLayers(scene: MotionScene, opts: MotionRenderOpts, fonts: F
       layers.push(...wordLayers(ws, 0.15, rise, outAt));
       words = ws.length;
     }
+    if (scene.depth) return { ...withDepth(W, H, sec, pal, drift(pal.bg, pal.bg2), layers.map((l) => ({ l, k: "near" as const }))), words };
     return { bg: drift(pal.bg, pal.bg2), layers, words };
   }
+  if (scene.kind === "card" && (scene.glass === "blur" || scene.depth)) return cardGlassDepth(scene, opts, fonts, pal, drift(pal.bg, pal.bg2), outAt);
   if (scene.kind === "card") {
     const L = cardLayout(W, H, scene.rows.length);
     const { img, margin } = glassPanel(L.panel.w, L.panel.h, L.radius);
@@ -105,7 +125,7 @@ export function sceneLayers(scene: MotionScene, opts: MotionRenderOpts, fonts: F
     const top = L.panel.y + L.pad + Math.round(L.titlePx * 1.3) + Math.round(L.pad * 0.5);
     scene.rows.forEach((row, i) => {
       const rowImg = blank(L.panel.w - L.pad * 2, L.rowH);
-      blit(rowImg, iconSlot(row.icon, L.icon, hexRgb(pal.primary), hexRgb(pal.onPrimary)), 0, Math.round((L.rowH - L.icon) / 2));
+      blit(rowImg, iconSlot(row.icon, L.icon, hexRgb(pal.primary), hexRgb(pal.onPrimary), scene.iconStyle), 0, Math.round((L.rowH - L.icon) / 2));
       if (fonts) {
         const rpx = fitSize([row.text], fonts, L.rowPx, rowImg.width - L.icon * 1.5);
         const line = rasterizeLine(row.text, fonts, rpx, 1e6, hexRgb(pal.cardText));
@@ -130,6 +150,8 @@ export function sceneLayers(scene: MotionScene, opts: MotionRenderOpts, fonts: F
       layers.push(...wordLayers(ws, 0.45, rise, outAt));
       words = ws.length;
     }
+    // depth: the footage panel (its frame + the footage) sits a plane behind the words, so it moves less
+    if (scene.depth) return { ...withDepth(W, H, sec, pal, drift(pal.bg, pal.bg2), layers.map((l, i) => ({ l, k: i === 0 || l.source === "footage" ? "mid" as const : "near" as const }))), words };
     return { bg: drift(pal.bg, pal.bg2), layers, words };
   }
   // logo sting: on the brand colour
@@ -153,6 +175,85 @@ export function sceneLayers(scene: MotionScene, opts: MotionRenderOpts, fonts: F
   return { bg, layers, words };
 }
 
+const even = (v: number) => Math.round(v / 2) * 2;
+type Palette = ReturnType<typeof motionPalette>;
+const panOf = (k: DepthLayer, W: number, sec: number) => ({ amp: Math.round(DEPTH[k] * W * 100) / 100, sec });
+
+/**
+ * Gap #13 depth scenery: the far layer (the brand background, or the footage backdrop behind a glass card) and the
+ * mid layer of soft shapes (not over footage), both pushing in; and the fore layer of soft out-of-focus discs. Each
+ * pans by its DEPTH amplitude under the same eased camera, so nearer layers travel further.
+ */
+function depthScenery(W: number, H: number, sec: number, pal: Palette, far: Rgba | "backdrop"): { back: Layer[]; fore: Layer } {
+  const back: Layer[] = [];
+  const centred = (w: number, h: number) => ({ x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), boxW: w, boxH: h });
+  if (far === "backdrop") back.push({ source: "backdrop", ...centred(even(W * 1.04), even(H * 1.04)), inAt: 0, pan: panOf("far", W, sec), push: { gain: DEPTH.pushFar, sec }, noFade: true });
+  else {
+    back.push({ img: far, ...centred(far.width, far.height), inAt: 0, pan: panOf("far", W, sec), push: { gain: DEPTH.pushFar, sec }, noFade: true });
+    const mid = depthShapes(even(W * 1.1), even(H * 1.1), pal.primary, pal.secondary);
+    back.push({ img: mid, ...centred(mid.width, mid.height), inAt: 0, pan: panOf("mid", W, sec), push: { gain: DEPTH.pushMid, sec }, noFade: true });
+  }
+  const fore = foreBokeh(even(W * 1.2), even(H * 1.2), "ffffff");
+  return { back, fore: { img: fore, x: Math.round((W - fore.width) / 2), y: Math.round((H - fore.height) / 2), inAt: 0, pan: panOf("fore", W, sec), noFade: true } };
+}
+
+/** A flat scene's content put into depth: far + mid behind it, each content layer on its plane, fore in front. */
+function withDepth(W: number, H: number, sec: number, pal: Palette, bg: Rgba, content: { l: Layer; k: DepthLayer }[]): { bg: Rgba; layers: Layer[]; solidBase: string; effects: string[] } {
+  const d = depthScenery(W, H, sec, pal, bg);
+  return { bg, layers: [...d.back, ...content.map(({ l, k }) => ({ ...l, pan: panOf(k, W, sec) })), d.fore], solidBase: pal.bg, effects: ["depth"] };
+}
+
+/**
+ * Gap #13 card with blur-behind glass and / or depth: the panel, its title and rows are one group on a transparent
+ * canvas (so a depth tilt bends them together); with glass "blur" the group's first layer is a frosted cut of what is
+ * behind the card (gblur + a brightness / saturation lift under the panel's rounded mask), sampled at the card's
+ * position every frame, so it slides in with the card. With footage (opts.footage) the card sits on the live footage.
+ */
+function cardGlassDepth(scene: Extract<MotionScene, { kind: "card" }>, opts: MotionRenderOpts, fonts: Font[] | null, pal: Palette, bg: Rgba, outAt: number): { bg: Rgba; layers: Layer[]; words: number; solidBase?: string; effects: string[] } {
+  const { width: W, height: H } = opts;
+  const sec = scene.sec;
+  const blur = scene.glass === "blur", depth = !!scene.depth;
+  const L = cardLayout(W, H, scene.rows.length);
+  const look = blurGlassLook(W, H);
+  const { img, margin } = blur ? glassPanel(L.panel.w, L.panel.h, L.radius, [255, 255, 255], { top: look.fillTop, bottom: look.fillBottom }) : glassPanel(L.panel.w, L.panel.h, L.radius);
+  let words = 0;
+  const panel = blank(img.width, img.height);
+  blit(panel, img, 0, 0);
+  if (fonts) {
+    const tpx = fitSize([scene.title], fonts, L.titlePx, L.panel.w - L.pad * 2);
+    const title = rasterizeLine(scene.title, fonts, tpx, 1e6, hexRgb(pal.cardText));
+    if (title) { blit(panel, title, margin + L.pad - 2, margin + L.pad); words++; }
+  }
+  const children: Layer[] = [{ img: panel, x: 0, y: 0, inAt: 0, noFade: true }];
+  const top = L.pad + Math.round(L.titlePx * 1.3) + Math.round(L.pad * 0.5) + margin;
+  scene.rows.forEach((row, i) => {
+    const rowImg = blank(L.panel.w - L.pad * 2, L.rowH);
+    blit(rowImg, iconSlot(row.icon, L.icon, hexRgb(pal.primary), hexRgb(pal.onPrimary), scene.iconStyle), 0, Math.round((L.rowH - L.icon) / 2));
+    if (fonts) {
+      const rpx = fitSize([row.text], fonts, L.rowPx, rowImg.width - L.icon * 1.5);
+      const line = rasterizeLine(row.text, fonts, rpx, 1e6, hexRgb(pal.cardText));
+      if (line) { blit(rowImg, line, Math.round(L.icon * 1.4), Math.round((L.rowH - line.height) / 2)); words++; }
+    }
+    // rows slide in from the left a little after the card lands (canvas coordinates: they ride the group)
+    children.push({ img: rowImg, x: margin + L.pad, y: top + i * L.rowH, inAt: 0.55 + i * 0.15, inSec: 0.45, dx: -Math.round(W * 0.03) });
+  });
+  const fromX = scene.from === "right" ? Math.round(W * 0.35) : 0, fromY = scene.from === "bottom" ? Math.round(H * 0.25) : 0;
+  const group: Group = {
+    w: img.width, h: img.height, children,
+    ...(blur ? { blur: { x: margin, y: margin, w: L.panel.w, h: L.panel.h, radius: L.radius, sigma: look.sigma, brightness: look.brightness, saturation: look.saturation } } : {}),
+    ...(depth ? { tilt: DEPTH.tilt } : {}),
+  };
+  const card: Layer = { group, x: L.panel.x - margin, y: L.panel.y - margin, inAt: 0.1, inSec: 0.7, dx: fromX, dy: fromY, outAt, outDy: -Math.round(H * 0.05), ...(depth ? { pan: panOf("near", W, sec) } : {}) };
+  const backdrop = blur && !!opts.footage;
+  const effects = [...(blur ? ["blur_glass"] : []), ...(depth ? ["depth"] : []), ...(backdrop ? ["footage_backdrop"] : [])];
+  if (depth) {
+    const d = depthScenery(W, H, sec, pal, backdrop ? "backdrop" : bg);
+    return { bg, layers: [...d.back, card, d.fore], words, solidBase: pal.bg, effects };
+  }
+  if (backdrop) return { bg, layers: [{ source: "backdrop", x: 0, y: 0, boxW: W, boxH: H, inAt: 0, noFade: true }, card], words, solidBase: pal.bg, effects };
+  return { bg, layers: [card], words, effects };
+}
+
 const mixHex = (a: string, b: string, t: number) => [0, 2, 4].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")).join("");
 
 /** The overlay position expressions of a layer (its own entrance + exit, plus the motion of what it rides on). */
@@ -166,8 +267,11 @@ export function positionExprs(l: Layer): { x: string; y: string } {
   const ride = l.ride;
   const rx = ride ? parts(0, ride.dx, ride.outDx, ride) : "0", ry = ride ? parts(0, ride.dy, ride.outDy, ride) : "0";
   // a scaled layer stays centred on its box: shift by half the size it has not grown into yet
-  const sx = l.scaleFrom !== undefined ? `+(${l.boxW ?? 0}-w)/2` : "", sy = l.scaleFrom !== undefined ? `+(${l.boxH ?? 0}-h)/2` : "";
-  return { x: `${parts(l.x, l.dx, l.outDx, l)}+${rx}${sx}`, y: `${parts(l.y, l.dy, l.outDy, l)}+${ry}${sy}` };
+  const scaled = l.scaleFrom !== undefined || !!l.push;
+  const sx = scaled ? `+(${l.boxW ?? 0}-w)/2` : "", sy = scaled ? `+(${l.boxH ?? 0}-h)/2` : "";
+  // gap #13 parallax: the layer's share of the camera move (absent = the original expression, unchanged)
+  const px = l.pan ? `+${(-l.pan.amp).toFixed(2)}*${camExpr(l.pan.sec)}` : "", py = l.pan ? `+${(-l.pan.amp * DEPTH.vertical).toFixed(2)}*${camExpr(l.pan.sec)}` : "";
+  return { x: `${parts(l.x, l.dx, l.outDx, l)}+${rx}${sx}${px}`, y: `${parts(l.y, l.dy, l.outDy, l)}+${ry}${sy}${py}` };
 }
 
 /** Render one scene to an mp4 segment (the film's size, fps and audio layout; silent audio when `audio`). */
@@ -176,7 +280,7 @@ export async function renderScene(input: MotionSceneInput, opts: MotionRenderOpt
   const { width: W, height: H, fps } = opts;
   const f = fontsFor(opts.kit?.font);
   const fonts = "fonts" in f ? f.fonts : null;
-  const { bg, layers, words } = sceneLayers(scene, opts, fonts);
+  const { bg, layers, words, solidBase, effects } = sceneLayers(scene, opts, fonts);
   const sec = scene.sec;
   return inTemp(async (dir) => {
     const inputs: string[] = [];
@@ -188,16 +292,29 @@ export async function renderScene(input: MotionSceneInput, opts: MotionRenderOpt
       inputs.push("-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${img.width}x${img.height}`, "-i", p);
       return n++;
     };
-    const b = await raw(bg, "bg");
-    // the background drifts slowly (a few px a second) so the frame is never dead still
-    filters.push(`[${b}:v]loop=loop=-1:size=1:start=0,setpts=N/${fps}/TB,trim=duration=${sec},crop=${W}:${H}:x='(iw-ow)*(0.5+0.5*sin(t*0.5))':y='(ih-oh)*(0.5+0.5*cos(t*0.4))'[base]`);
+    const gray = async (buf: Buffer, w: number, h: number, name: string) => {
+      const p = join(dir, `${name}.gray`);
+      await writeFile(p, buf);
+      inputs.push("-f", "rawvideo", "-pix_fmt", "gray", "-s", `${w}x${h}`, "-i", p);
+      return n++;
+    };
+    if (solidBase) {
+      // gap #13 (depth / footage backdrop): a flat canvas; the background is a moving layer on it
+      filters.push(`color=c=0x${solidBase}:s=${W}x${H}:r=${fps}:d=${sec}[base]`);
+    } else {
+      const b = await raw(bg, "bg");
+      // the background drifts slowly (a few px a second) so the frame is never dead still
+      filters.push(`[${b}:v]loop=loop=-1:size=1:start=0,setpts=N/${fps}/TB,trim=duration=${sec},crop=${W}:${H}:x='(iw-ow)*(0.5+0.5*sin(t*0.5))':y='(ih-oh)*(0.5+0.5*cos(t*0.4))'[base]`);
+    }
     let last = "base";
-    for (let i = 0; i < layers.length; i++) {
-      const l = layers[i]!;
+    /** the source chain of one layer (without its label), or null when it has nothing to draw */
+    const sourceOf = async (l: Layer, id: string): Promise<string | null> => {
       let src: string;
       if (l.img) {
-        const k = await raw(l.img, `l${i}`);
+        const k = await raw(l.img, `l${id}`);
         src = `[${k}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/${fps}/TB`;
+      } else if (l.group) {
+        src = await groupOf(l, id);
       } else if (l.source === "footage" && scene.kind === "split" && opts.footage) {
         const L = splitLayout(W, H, scene.footageSide);
         const p = join(dir, "footage");
@@ -208,8 +325,15 @@ export async function renderScene(input: MotionSceneInput, opts: MotionRenderOpt
         await writeFile(mp, roundedMask(L.footage.w, L.footage.h, L.radius));
         inputs.push("-f", "rawvideo", "-pix_fmt", "gray", "-s", `${L.footage.w}x${L.footage.h}`, "-i", mp);
         const mk = n++;
-        filters.push(`[${mk}:v]loop=loop=-1:size=1:start=0,setpts=N/${fps}/TB[mask${i}]`);
-        src = `[${fk}:v]fps=${fps},scale=${L.footage.w}:${L.footage.h}:force_original_aspect_ratio=increase,crop=${L.footage.w}:${L.footage.h},setsar=1,format=rgba,setpts=N/${fps}/TB[fr${i}];[fr${i}][mask${i}]alphamerge`;
+        filters.push(`[${mk}:v]loop=loop=-1:size=1:start=0,setpts=N/${fps}/TB[mask${id}]`);
+        src = `[${fk}:v]fps=${fps},scale=${L.footage.w}:${L.footage.h}:force_original_aspect_ratio=increase,crop=${L.footage.w}:${L.footage.h},setsar=1,format=rgba,setpts=N/${fps}/TB[fr${id}];[fr${id}][mask${id}]alphamerge`;
+      } else if (l.source === "backdrop" && opts.footage) {
+        // gap #13: the live footage full frame behind a glass card (cover-scaled to the layer's box)
+        const p = join(dir, "backdrop");
+        await writeFile(p, opts.footage.file);
+        inputs.push(...(opts.footage.still ? ["-loop", "1", "-framerate", String(fps)] : ["-stream_loop", "-1"]), "-t", String(sec), "-i", p);
+        const bw = l.boxW ?? W, bh = l.boxH ?? H;
+        src = `[${n++}:v]fps=${fps},scale=${bw}:${bh}:force_original_aspect_ratio=increase,crop=${bw}:${bh},setsar=1,format=rgba,setpts=N/${fps}/TB`;
       } else if (l.source === "logo" && scene.kind === "logo_sting" && opts.logo) {
         const L = stingLayout(W, H, !!scene.tagline);
         const p = join(dir, "logo");
@@ -217,15 +341,65 @@ export async function renderScene(input: MotionSceneInput, opts: MotionRenderOpt
         inputs.push("-loop", "1", "-framerate", String(fps), "-t", String(sec), "-i", p);
         src = `[${n++}:v]scale=w=${L.logo.w}:h=${L.logo.h}:force_original_aspect_ratio=decrease,format=rgba,setpts=N/${fps}/TB`;
         l.boxW = L.logo.w; l.boxH = L.logo.h;
-      } else continue;
+      } else return null;
       if (l.scaleFrom !== undefined) {
         // per-frame scale (from -> 1 with an overshoot); the overlay re-centres it on its box every frame
         src += `,scale=w='max(2,trunc(iw*(${l.scaleFrom}+${(1 - l.scaleFrom).toFixed(3)}*${easeOutBack(l.inAt, l.inSec ?? T.inSec)})/2)*2)':h=-2:eval=frame`;
         if (l.img) { l.boxW = l.img.width; l.boxH = l.img.height; }
       }
-      const inSec = l.inSec ?? T.inSec;
-      src += `,fade=t=in:st=${l.inAt.toFixed(3)}:d=${(inSec * 0.7).toFixed(3)}:alpha=1`;
+      if (l.push) {
+        // gap #13 push-in: 1 -> 1 + gain under the camera's ease; the overlay keeps it centred on its box
+        src += `,scale=w='max(2,trunc(iw*(1+${l.push.gain}*(1+${camExpr(l.push.sec)})/2)/2)*2)':h=-2:eval=frame`;
+      }
+      if (!l.noFade) {
+        const inSec = l.inSec ?? T.inSec;
+        src += `,fade=t=in:st=${l.inAt.toFixed(3)}:d=${(inSec * 0.7).toFixed(3)}:alpha=1`;
+      }
       if (l.outAt !== undefined) src += `,fade=t=out:st=${l.outAt.toFixed(3)}:d=${(l.outSec ?? T.outSec).toFixed(3)}:alpha=1`;
+      return src;
+    };
+    /**
+     * gap #13: a group on its own transparent canvas: the frosted cut of what is behind it (sampled from the frame so
+     * far at the group's position, every frame), then its children, then the perspective tilt under the camera.
+     */
+    const groupOf = async (l: Layer, id: string): Promise<string> => {
+      const g = l.group!;
+      filters.push(`color=c=black@0:s=${g.w}x${g.h}:r=${fps}:d=${sec},format=rgba[gc${id}]`);
+      let gl = `gc${id}`;
+      if (g.blur) {
+        const b = g.blur;
+        const P = even(Math.max(W, H) * 0.6);
+        const pos = positionExprs(l);
+        filters.push(`[${last}]split[${last}k][bs${id}]`);
+        last = `${last}k`;
+        const mk = await gray(roundedMask(b.w, b.h, b.radius), b.w, b.h, `gmask${id}`);
+        filters.push(`[${mk}:v]loop=loop=-1:size=1:start=0,setpts=N/${fps}/TB[bm${id}]`);
+        filters.push(`[bs${id}]gblur=sigma=${b.sigma},eq=brightness=${b.brightness}:saturation=${b.saturation},format=rgba,pad=${W + 2 * P}:${H + 2 * P}:${P}:${P},crop=${b.w}:${b.h}:x='${pos.x}+${b.x + P}':y='${pos.y}+${b.y + P}'[bc${id}]`);
+        filters.push(`[bc${id}][bm${id}]alphamerge[ba${id}]`);
+        filters.push(`[${gl}][ba${id}]overlay=x=${b.x}:y=${b.y}:shortest=1[gb${id}]`);
+        gl = `gb${id}`;
+      }
+      for (let c = 0; c < g.children.length; c++) {
+        const child = g.children[c]!;
+        const cs = await sourceOf(child, `${id}_${c}`);
+        if (!cs) continue;
+        filters.push(`${cs}[gs${id}_${c}]`);
+        const p = positionExprs(child);
+        filters.push(`[${gl}][gs${id}_${c}]overlay=x='${p.x}':y='${p.y}':shortest=1[gq${id}_${c}]`);
+        gl = `gq${id}_${c}`;
+      }
+      let src = `[${gl}]format=rgba`;
+      if (g.tilt) {
+        // the far edge shrinks (y) as the camera swings: + = the right edge, - = the left edge
+        const K = `${g.tilt}*H*${camExpr(sec, `(in/${fps})`)}`;
+        src += `,perspective=x0=0:y0='max(0,-(${K}))':x1=W:y1='max(0,${K})':x2=0:y2='H-max(0,-(${K}))':x3=W:y3='H-max(0,${K})':sense=destination:eval=frame`;
+      }
+      return src;
+    };
+    for (let i = 0; i < layers.length; i++) {
+      const l = layers[i]!;
+      const src = await sourceOf(l, String(i));
+      if (src === null) continue;
       filters.push(`${src}[ly${i}]`);
       const pos = positionExprs(l);
       filters.push(`[${last}][ly${i}]overlay=x='${pos.x}':y='${pos.y}':shortest=1[o${i}]`);
@@ -235,8 +409,8 @@ export async function renderScene(input: MotionSceneInput, opts: MotionRenderOpt
     const audio = opts.audio ? ["-f", "lavfi", "-t", String(sec), "-i", "anullsrc=r=48000:cl=stereo"] : [];
     const out = join(dir, "scene.mp4");
     await run("ffmpeg", ["-v", "error", "-y", ...inputs, ...audio, "-filter_complex", filters.join(";"), "-map", "[v]", ...(opts.audio ? ["-map", `${n}:a`, "-c:a", "aac", "-b:a", "192k"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", String(fps), "-t", String(sec), "-movflags", "+faststart", out], { maxBuffer: 1 << 24 });
-    const drawn = layers.filter((l) => l.img || (l.source === "footage" && opts.footage) || (l.source === "logo" && opts.logo)).length;
-    return { clip: await readFile(out), record: { kind: scene.kind, sec, layers: drawn, words, ...("skipped" in f ? { textSkipped: f.skipped } : {}) } };
+    const drawn = layers.filter((l) => l.img || l.group || (l.source === "footage" && opts.footage) || (l.source === "backdrop" && opts.footage) || (l.source === "logo" && opts.logo)).length;
+    return { clip: await readFile(out), record: { kind: scene.kind, sec, layers: drawn, words, ...("skipped" in f ? { textSkipped: f.skipped } : {}), ...(effects?.length ? { effects } : {}) } };
   });
 }
 

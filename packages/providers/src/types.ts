@@ -12,6 +12,11 @@ export interface GenInput {
   /** parent outputs used as references (character sheets, location, keyframe) */
   refImages: Buffer[];
   params: Record<string, unknown>;
+  /**
+   * Gap #7 (Seedance reference-to-video): what each reference image before the keyframe shows, in send order (never in
+   * params: params are hashed). The adapter names them @Image1..N in the prompt; absent = a generic legend.
+   */
+  refLabels?: { kind: string; name: string }[];
 }
 
 /** Provider responses are external input, so they are validated too (SPEC §13.5). */
@@ -20,6 +25,7 @@ export const ProviderStatusSchema = z.object({
   outputUrl: z.string().optional(),
   error: z.string().optional(),
   costUsd: z.number().optional(), // actual cost when the provider reports it
+  lastFrameUrl: z.string().optional(), // GAPS_1126 #2: the clip's last frame as an image, when the provider returns one (Seedance)
 });
 export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
 

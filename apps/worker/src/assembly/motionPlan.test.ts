@@ -80,4 +80,14 @@ describe("gap #9 plan.graphics hook", () => {
     expect(duration(out)).toBeGreaterThan(5.6 - 0.15);
     expect(duration(out)).toBeLessThan(5.8 + 0.15);
   }, 120_000);
+
+  it("gap #13: a blur-glass card frosts the shot before it (the hook hands it the frame); a solid card does not get it", async () => {
+    const film = synth(3);
+    const r = await applyPlanGraphics(film, { graphics: [
+      { afterShotId: "a", scene: { kind: "card", title: "Frosted", glass: "blur", depth: true, sec: 1.5 } },
+      { atEnd: true, scene: { kind: "card", title: "Solid", sec: 1.5 } },
+    ] }, { edl: edl([entry("a", 1.5), entry("b", 1.5)]) });
+    expect(r.record?.problems).toEqual([]);
+    expect(r.record?.inserted.map((x) => x.effects)).toEqual([["blur_glass", "depth", "footage_backdrop"], undefined]);
+  }, 120_000);
 });

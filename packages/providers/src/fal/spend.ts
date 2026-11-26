@@ -36,11 +36,11 @@ export function falSpentUsd(file: string): number {
 }
 
 /** One ledger line per finished fal clip (CLAUDE.md spend ledger). `item` names the model, length and job. */
-export function appendFalSpend(file: string, s: { item: string; costUsd: number }): void {
+export function appendFalSpend(file: string, s: { item: string; costUsd: number; source?: string }): void {
   mkdirSync(dirname(file), { recursive: true });
   appendFileSync(file, JSON.stringify({
     time: new Date().toISOString(), app: "fal", item: s.item, guardUsd: null, jobUsd: Math.round(s.costUsd * 1e6) / 1e6,
-    source: "real clip size x seconds x SEEDANCE_PER_KTOK (packages/shared/src/pricing.ts; fal llms.txt, read 2026-11-26)",
+    source: s.source ?? "real clip size x seconds x SEEDANCE_PER_KTOK (packages/shared/src/pricing.ts; fal llms.txt, read 2026-11-26)",
   }) + "\n");
 }
 

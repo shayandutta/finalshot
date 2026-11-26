@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { measureLoudness } from "./sound";
+import { encodeUnderCeiling, MAX_LIMIT_DB, measureLoudness } from "./sound";
 
 const run = promisify(execFile);
 
@@ -40,10 +40,13 @@ export function parseLoudnormJson(stderr: string): LoudnormMeasure {
 /** The LRA asked of loudnorm: at least the source's (+1), so the second pass can stay linear (no compression). Pure. */
 export const loudnormLra = (inputLra: number) => Math.min(50, Math.max(7, Math.ceil(Number.isFinite(inputLra) ? inputLra : 0) + 1));
 
-/** The one corrective gain (dB) that takes `lufs` to the target without the true peak passing the ceiling. Pure. */
-export function correctionDb(lufs: number, truePeak: number, target: { lufs: number; truePeak: number }): number {
+/**
+ * The one corrective gain (dB) that takes `lufs` to the target, at most `maxLimitDb` past the true-peak headroom (the
+ * oversampled limiter of the encode holds the rest: gap #16). maxLimitDb 0 = never past the ceiling. Pure.
+ */
+export function correctionDb(lufs: number, truePeak: number, target: { lufs: number; truePeak: number }, maxLimitDb = 0): number {
   const toTarget = target.lufs - lufs;
-  return Number.isFinite(truePeak) ? Math.min(toTarget, target.truePeak - truePeak) : toTarget;
+  return Number.isFinite(truePeak) ? Math.min(toTarget, target.truePeak - truePeak + maxLimitDb) : toTarget;
 }
 
 export interface LoudnessRecord {
@@ -87,15 +90,18 @@ export async function normaliseLoudness(film: Buffer, platform: LoudnessPlatform
     const type = (() => { try { return parseLoudnormJson(p2.stderr).normalization_type; } catch { return undefined; } })();
     let method = `loudnorm 2-pass ${type === "linear" ? "linear" : "dynamic"}`;
     const mid = await measureLoudness(norm);
-    let gain = "anull";
+    // gap #16 (measured on a rendered test film: loudnorm's dynamic pass + the AAC encode left -16.8 LUFS / -0.6 dBTP on
+    // the "default" target): the correction may go up to MAX_LIMIT_DB past the true-peak headroom, the oversampled
+    // limiter holds the peaks, and the encoded film is measured and trimmed once if its true peak still passes the ceiling
+    let db = 0;
     if (Math.abs(mid.lufs - target.lufs) > LOUDNESS_TOLERANCE_LU) {
-      const db = correctionDb(mid.lufs, mid.truePeak, target);
-      gain = `volume=${db.toFixed(2)}dB`;
+      db = correctionDb(mid.lufs, mid.truePeak, target, MAX_LIMIT_DB);
       method += ` + gain ${db.toFixed(2)} dB`;
     }
-    await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", src, "-i", norm, "-map", "0:v?", "-map", "1:a", "-c:v", "copy", "-af", gain, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", out], { maxBuffer: 16 * 1024 * 1024 });
-    const after = await measureLoudness(out);
-    return { film: await readFile(out), record: { ...rec, applied: true, after, method } };
+    const enc = await encodeUnderCeiling(src, norm, out, db, target.truePeak, { videoOptional: true });
+    method += " + true-peak limiter";
+    if (enc.trimDb) method += ` + trim ${enc.trimDb.toFixed(2)} dB`;
+    return { film: await readFile(out), record: { ...rec, applied: true, after: { lufs: enc.lufs, truePeak: enc.truePeak }, method } };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

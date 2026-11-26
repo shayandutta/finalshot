@@ -1,9 +1,10 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
-import { faceRefineUsd, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, type KlingModel } from "@frameloop/providers";
-import { faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { faceRefineUsd, KLING_ELEMENT_LIMITS, KLING_ELEMENT_USD, KLING_MAX_ELEMENTS, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
+import { ActorPhotosSchema, faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls, multiShotGroups, multiShotOn, speechForShot, aiVoiceUsd, altClipUsd, altRouteParams } from "@frameloop/shared";
 
+import { aiVoiceShotsLipSync, pendingLines } from "./aiVoice";
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
 type Db = Prisma.TransactionClient;
@@ -65,6 +66,7 @@ export async function etaMinutes(db: Db, family: VideoFamily, liveShots: number)
 }
 
 /** $ before approve, from the plan alone (paid: gpt-image-2 refs + keyframes, Seedance draft per shot). */
+
 export function planUsd(plan: ShotList, aspect: string, paid: { draftModel: string } | null): number {
   if (!paid) return 0;
   const img = GPT_IMAGE_USD[gptImageSize(aspect)] ?? 0.079;
@@ -75,20 +77,35 @@ export function planUsd(plan: ShotList, aspect: string, paid: { draftModel: stri
   return round4(refs + keyframes + videos);
 }
 
-/** Seedance $ for every shot of a plan on `model` (Fast = 480p, else 720p; fal bills 4 s minimum per clip). */
-export function falClipsUsd(plan: ShotList, aspect: string, model: string): number {
-  const seedance = (m: string, sec: number) => {
+/**
+ * Seedance $ for every shot of a plan on `model` (Fast = 480p, else 720p; fal bills 4 s minimum per clip).
+ * Gap #10 (MULTI_SHOT=1, off by default): a multi-shot group is priced as ONE call (its total seconds on its model), the
+ * same groups the worker makes (shared multiShotGroups; speaking shots and shots with reference media are never grouped).
+ */
+export function falClipsUsd(plan: ShotList, aspect: string, model: string, env: Record<string, string | undefined> = process.env): number {
+  // GAPS_1126 #1: reference-to-video also bills the reference video seconds the shot sends (the same refMedia the graph sets)
+  const seedance = (m: string, sec: number, shotId?: string) => {
     const { width, height } = seedanceDims(m.includes("/fast/") ? "480p" : "720p", aspect);
-    return seedanceUsd(m, width, height, Math.min(15, Math.max(4, Math.round(sec))));
+    const refMedia = shotId ? refMediaFor(plan, shotId, m === SEEDANCE_REFERENCE_MODEL) : undefined;
+    return seedanceUsd(m, width, height, Math.min(15, Math.max(4, Math.round(sec))), { inputVideoSec: refMedia ? refVideoSecOf({ refMedia }) : 0 });
   };
-  const one = (m: string, sec: number) => (m.startsWith("fal-ai/kling-video/") ? klingUsd(m, klingSeconds(m as KlingModel, sec)) : seedance(m, sec));
-  return round4(plan.shots.reduce((s, x) => {
-    if (model !== "mix") return s + one(model, x.durationSec);
-    // "best value": the same per-shot pick as the worker (FalMixAdapter.pick)
+  const one = (m: string, sec: number, shotId?: string) => (m.startsWith("fal-ai/kling-video/") ? klingUsd(m, klingSeconds(m as KlingModel, sec)) : seedance(m, sec, shotId));
+  // "best value": the same per-shot pick as the worker (FalMixAdapter.pick)
+  const modelOf = (x: ShotList["shots"][number]) => {
+    if (model !== "mix") return model;
     let spec: Record<string, unknown> | undefined;
     try { spec = resolveSpec(plan, x) as unknown as Record<string, unknown>; } catch { spec = undefined; }
-    return s + one(premiumShot({ spec }) ? MIX_PREMIUM_MODEL : KLING_VALUE_MODEL, x.durationSec);
-  }, 0));
+    return premiumShot({ spec }) ? MIX_PREMIUM_MODEL : KLING_VALUE_MODEL;
+  };
+  const perShot = (s: number, x: ShotList["shots"][number]) => s + (model !== "mix" ? one(model, x.durationSec, x.id) : one(modelOf(x), x.durationSec));
+  if (!multiShotOn(env)) return round4(plan.shots.reduce(perShot, 0));
+  const groups = multiShotGroups(plan, (x) => {
+    const shot = plan.shots.find((s) => s.id === x.id)!;
+    if (speechForShot(plan, shot.id) || refMediaFor(plan, shot.id, modelOf(shot) === SEEDANCE_REFERENCE_MODEL)) return undefined;
+    return modelOf(shot);
+  });
+  const grouped = new Set(groups.flatMap((g) => g.shotIds));
+  return round4(plan.shots.filter((x) => !grouped.has(x.id)).reduce(perShot, 0) + groups.reduce((t, g) => t + one(g.model, g.totalSec), 0));
 }
 /** The "best value" route's hero model (FalMixAdapter's premium side: SEEDANCE_FINAL_MODEL's default). */
 export const MIX_PREMIUM_MODEL = "bytedance/seedance-2.0/image-to-video";
@@ -109,10 +126,61 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
   const est = await planEstimateClips(db, plan, aspect, mode, draftModel, videoModelId, env);
   // lip-sync stream: every speaking shot is lip-synced on fal (only with FAL_KEY: without it the line is voice-over)
   const lips = mode === "mock" ? 0 : lipSyncPlanUsd(plan, env);
-  const base = lips ? { ...est, usd: round4(est.usd + lips), free: false } : est;
+  // GAPS_1126 #9: the AI voice (TTS characters, every pending line once; cached lines cost $0, so this errs high) and the
+  // lip sync of its talking shots (with FAL_KEY), priced before approve like the user's own recordings
+  const voice = mode === "mock" ? 0 : aiVoicePlanUsd(plan, env);
+  const base = lips + voice ? { ...est, usd: round4(est.usd + lips + voice), free: false } : est;
   // trained face model (FACE_MODEL=1): the face-refine passes + face-match judge calls on each linked person's keyframes
   const face = mode === "mock" ? 0 : await faceModelUsd(db, plan, env);
-  return face > 0 ? { ...base, usd: round4(base.usd + face), free: false } : base;
+  // gap #14: Kling Elements on Kling shots ($0 per element: fal states no element charge, UNVERIFIED; priced here so a
+  // future price lands in the estimate)
+  const elements = mode === "mock" ? 0 : (await klingElementsEstimate(db, plan, videoModelId, env)).usd;
+  // gaps #19 / #20: world-edit and performance-transfer shots (an upper bound: the generated clip stays priced as the fallback)
+  const alt = mode === "mock" ? 0 : altRoutesEstimate(plan, env).usd;
+  const extra = round4(face + elements + alt);
+  return extra > 0 ? { ...base, usd: round4(base.usd + extra), free: false } : base;
+}
+
+/**
+ * gap #14: the Kling shots that will carry identity elements (the worker's apps/worker/src/generation/identityElements.ts
+ * rules): FAL_KEY set, KLING_ELEMENTS != 0, the shot on Kling 3 (the Kling pick, or fal:mix's value side), and a
+ * character whose reference photo is a Library actor's main photo with >= 2 consented ready photos (main + 1 more).
+ * Elements per shot are capped at KLING_MAX_ELEMENTS. Never throws (an error = 0 elements).
+ */
+export async function klingElementsEstimate(db: Pick<Db, "userAsset" | "libraryItem">, plan: Pick<ShotList, "references" | "shots"> & Partial<ShotList>, videoModelId: string, env: Record<string, string | undefined> = process.env): Promise<{ shots: number; elements: number; usd: number }> {
+  const zero = { shots: 0, elements: 0, usd: 0 };
+  if (!env.FAL_KEY || env.KLING_ELEMENTS === "0" || !videoModelId.startsWith("fal:")) return zero;
+  const model = videoModelId.slice("fal:".length);
+  const onKling = (shot: ShotList["shots"][number]) => {
+    if (model === "mix") {
+      let spec: Record<string, unknown> | undefined;
+      try { spec = resolveSpec(plan as ShotList, shot) as unknown as Record<string, unknown>; } catch { spec = undefined; }
+      return !premiumShot({ spec }) && KLING_VALUE_MODEL.includes("/v3/");
+    }
+    return model.startsWith("fal-ai/kling-video/") && model.includes("/v3/");
+  };
+  const refs = plan.references.filter((r) => r.role === "character" && r.targetId);
+  if (!refs.length) return zero;
+  try {
+    const linked = new Set<string>();
+    for (const r of refs) {
+      const item = await db.libraryItem.findFirst({ where: { kind: "actor", assetId: r.assetId }, select: { userId: true, assetId: true, photos: true } });
+      if (!item) continue;
+      const ids = [item.assetId, ...(ActorPhotosSchema.safeParse(item.photos).data ?? []).map((p) => p.assetId)];
+      const ok = await db.userAsset.findMany({ where: { userId: item.userId, id: { in: ids }, status: "ready", kind: "image", consentAt: { not: null } }, select: { id: true } });
+      if (ok.some((a) => a.id === item.assetId) && ok.length >= KLING_ELEMENT_LIMITS.minImages) linked.add(r.targetId!);
+    }
+    let shots = 0, elements = 0;
+    for (const shot of plan.shots) {
+      const n = Math.min(KLING_MAX_ELEMENTS, shot.characterIds.filter((id) => linked.has(id)).length);
+      if (!n || !onKling(shot)) continue;
+      shots++;
+      elements += n;
+    }
+    return { shots, elements, usd: round4(elements * KLING_ELEMENT_USD) };
+  } catch {
+    return zero;
+  }
 }
 
 /** Keyframes of shots with a person whose actor has a READY face model (FaceModel.mainAssetKey = the reference photo). */
@@ -129,6 +197,31 @@ export async function faceModelShots(db: Pick<Db, "faceModel">, plan: Pick<ShotL
 export async function faceModelUsd(db: Pick<Db, "faceModel">, plan: Pick<ShotList, "references" | "shots">, env: Record<string, string | undefined> = process.env): Promise<number> {
   const shots = await faceModelShots(db, plan, env);
   return round4(shots * faceRefineEstimateUsd(faceRefineUsd(2048, 1152)));
+}
+
+/** GAPS_1126 #9: the AI voice's $ before approve: TTS of the lines not yet rendered + lip sync of their talking shots. */
+export function aiVoicePlanUsd(plan: ShotList, env: Record<string, string | undefined> = process.env): number {
+  if (!plan.aiVoice) return 0;
+  const pending = new Set(pendingLines(plan));
+  const tts = aiVoiceUsd({ ...plan.aiVoice, lines: plan.aiVoice.lines.filter((l) => pending.has(l)) }, env.ELEVENLABS_TTS_MODEL || undefined);
+  return round4(tts + (env.FAL_KEY ? aiVoiceShotsLipSync(plan, lipSyncEstimateUsd) : 0));
+}
+
+/**
+ * gaps #19 / #20: the shots that take the world-edit route (WORLD_EDIT=1, M1 world-B shots, Kling O1 Edit $0.168/s) or
+ * the performance route (PERFORMANCE_TRANSFER=1, a shot with the user's clip, Kling 3 Motion Control $0.126/s), as the
+ * graph sets them (videoParams). Only with FAL_KEY (the worker has no provider without it). Pure.
+ */
+export function altRoutesEstimate(plan: ShotList, env: Record<string, string | undefined> = process.env): { worldEditShots: number; performanceShots: number; usd: number } {
+  if (!env.FAL_KEY) return { worldEditShots: 0, performanceShots: 0, usd: 0 };
+  let worldEditShots = 0, performanceShots = 0, usd = 0;
+  for (const s of plan.shots) {
+    const params = altRouteParams(plan, s.id, env);
+    if (params.worldEdit) worldEditShots++;
+    if (params.performance) performanceShots++;
+    usd += altClipUsd(params);
+  }
+  return { worldEditShots, performanceShots, usd: round4(usd) };
 }
 
 /** Lip sync $ for a plan: each speaking shot's clip (>= its length) at the vendor pickLipSync would choose. */
@@ -155,11 +248,13 @@ async function planEstimateClips(db: Db, plan: ShotList, aspect: string, mode: s
     const rates = await spendRates(db);
     // WORKFLOWS_PLAN Phase 6: the preset's realism reads (crowd / traffic / signs), one judge call each per keyframe try
     const realism = realismJudgeCalls(plan) * rates.judgeCallUsd;
-    return { usd: round4(Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, rates, veo, twice, bridges, images)) + realism), free: false, ...eta };
+    // gap #8: the set-continuity read, one judge call per keyframe try of a shot with an earlier shot in its set
+    const setCheck = setContinuityJudgeCalls(plan) * rates.judgeCallUsd;
+    return { usd: round4(Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, rates, veo, twice, bridges, images)) + realism + setCheck), free: false, ...eta };
   }
   const paid = family === "fal";
   // free mode + a Seedance pick: Gemini keyframes (when on) + Seedance clips at the picked model
-  if (paid && mode !== "paid") return { usd: round4(falClipsUsd(plan, aspect, videoModelId.slice("fal:".length)) + (geminiImagesUsd(plan, env) ?? 0)), free: false, ...eta };
+  if (paid && mode !== "paid") return { usd: round4(falClipsUsd(plan, aspect, videoModelId.slice("fal:".length), env) + (geminiImagesUsd(plan, env) ?? 0)), free: false, ...eta };
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
 }
 

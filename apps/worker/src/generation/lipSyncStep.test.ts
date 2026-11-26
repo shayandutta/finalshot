@@ -50,6 +50,16 @@ describe("lipSyncClip", () => {
     expect(r.record).toMatchObject({ synced: false, reason: expect.stringMatching(/FAL_KEY/) });
   });
 
+  it("GAPS_1126 #9: a voice-over AI line (a wide) is never sent to a lip-sync vendor", async () => {
+    const kling = new PricedFake(0.07), sync = new PricedFake(0.25);
+    const r = await lipSyncClip(deps({ vendors: { kling, sync } }).d, job({ assetId: "a1", inSec: 0, outSec: 2, tts: true, voiceOver: true }), Buffer.from("clip"));
+    expect(r.bytes.toString()).toBe("clip");
+    expect(r.costUsd).toBe(0);
+    expect(r.record).toMatchObject({ synced: false, reason: expect.stringMatching(/voice-over/) });
+    expect(kling.calls).toHaveLength(0);
+    expect(sync.calls).toHaveLength(0);
+  });
+
   it.skipIf(!ff)("720p 5 s clip: Kling gets the clip as is + the slice padded to the clip; synced clip kept, unsynced stored, cost + ledger", async () => {
     const kling = new PricedFake(0.07), sync = new PricedFake(0.25);
     const t = deps({ vendors: { kling, sync } });

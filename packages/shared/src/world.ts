@@ -141,6 +141,30 @@ export function surrealLine(s: Surreal): string {
 export function surrealMotion(s: Surreal): string {
   return `The surreal element moves as planned: ${surrealWhat(s)}; its shadow and reflections move with it, it stays lit by the scene's light and hazy with distance, photoreal`;
 }
+/**
+ * Gap #17: an impossible thing that HAPPENS during the shot (wings sprout from her back, the box turns into a bird, a
+ * door appears in the wall) rather than one that is there from the first frame (a whale floating in the sky). The
+ * keyframe is the first instant, BEFORE it happens: the keyframe prompts leave it out and the keyframe gate does not
+ * look for it; the video prompt states it as the shot's event. Read from the behaviour's verbs. Pure.
+ */
+const APPEARS = /\b(?:appears?|appearing|materiali[sz](?:es|ing|e)|sprouts?|sprouting|grows? (?:out of|from|on|in)|growing (?:out of|from)|bursts? (?:out of|from|into|open)|emerges?|emerging|turns? into|turning into|transforms? into|transforming into|morphs? into|morphing into|becomes?|unfolds? (?:from|out of)|springs? (?:up|out of|from)|forms? (?:out of|from)|takes? shape)\b/i;
+export const surrealAppears = (s: Pick<Surreal, "behaviour">) => APPEARS.test(s.behaviour);
+/** Gap #17: the elements in the frame from its first instant (the keyframe draws and the gate checks only these). */
+export const surrealInFrame = <T extends Pick<Surreal, "behaviour">>(list: readonly T[] | undefined): T[] => (list ?? []).filter((s) => !surrealAppears(s));
+
+/**
+ * Gap #17: the impossible thing stated plainly for Kling / Seedance (their guides: subject + movement in short, direct
+ * sentences; the image already is the scene): "A humpback whale floats slowly in the sky above her, huge; it is real and
+ * solid, casting a shadow and lit by the scene's own light". An element that appears during the shot is the shot's
+ * event: "Then, impossibly, wings sprout from her back ...". Wan / Veo keep surrealMotion (unchanged). Pure.
+ */
+export function surrealPlain(s: Surreal): string {
+  const el = trim(s.element), what = `${el} ${trim(s.behaviour)}${s.scale ? `, ${trim(s.scale)}` : ""}`;
+  const real = "real and solid, casting a shadow and lit by the scene's own light";
+  if (surrealAppears(s)) return `Then, impossibly, ${what.charAt(0).toLowerCase()}${what.slice(1)}: it happens for real in front of the camera, ${real}`;
+  return `${what.charAt(0).toUpperCase()}${what.slice(1)}; it is ${real}`;
+}
+
 /** E: the judge's description of a declared element ("a humpback whale: floats slowly in the sky above her (huge)"). */
 export const surrealText = (s: Surreal) => `${trim(s.element)}: ${trim(s.behaviour)}${s.scale ? ` (${trim(s.scale)})` : ""}`;
 

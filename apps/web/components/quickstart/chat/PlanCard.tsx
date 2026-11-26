@@ -1,8 +1,9 @@
 "use client";
-import { appearanceText, checkShotList, deliveredSeconds, estimatePlanCredits, ShotListSchema, usd, type ChatMessage, type OutputLimits, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { appearanceText, checkShotList, deliveredSeconds, estimatePlanCredits, ShotListSchema, usd, type ChatMessage, type OutputLimits, type PlanEstimate, type PreflightOption, type PreflightQuestion, type ShotList } from "@frameloop/shared";
 import { Check, Clock, Crop, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ShotCard } from "../ShotCard";
+import { QuestionCard } from "./QuestionCard";
 
 type Shot = ShotList["shots"][number];
 
@@ -11,10 +12,14 @@ type Shot = ShotList["shots"][number];
  * "Approve · price · time" and "Edit" (the shot list opens inside the card).
  * After approval the actions fold into one muted line; a replaced plan says "Updated below".
  */
-export function PlanCard({ msg, aspect, limits, estimate, live, status, balance, onSave, onApprove, onMakeFictional }: {
+export function PlanCard({ msg, aspect, limits, estimate, live, status, balance, onSave, onApprove, onMakeFictional, onAnswer, onFix }: {
   msg: ChatMessage; aspect: string; limits?: OutputLimits; estimate?: PlanEstimate | null; live: boolean; status: string; balance: number | null;
   onSave: (plan: ShotList) => Promise<void>; onApprove: () => Promise<void>; onMakeFictional?: (names: string[]) => Promise<void>;
+  /** Round 2c: the planner's own questions (and the place photo vs the text) on the card; a problem left after the repairs */
+  onAnswer?: (q: PreflightQuestion, o: PreflightOption, i: number) => Promise<void>; onFix?: (problem: string) => Promise<void>;
 }) {
+  const [kept, setKept] = useState<string[]>([]);
+  const problemsLeft = (msg.problems ?? []).filter((p) => !kept.includes(p));
   const plan = msg.plan!;
   const [edit, setEdit] = useState(false);
   const [draft, setDraft] = useState<ShotList>(plan);
@@ -65,9 +70,24 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
       )}
       {(plan.realPeople?.length ?? 0) > 0 && live && !msg.superseded && (
         <div role="note" className="mt-4 flex flex-wrap items-center gap-3 rounded-[6px] border border-warn/40 bg-warn/10 px-3.5 py-3 text-[14px] text-warn">
-          <span className="flex-1">We only make films with fictional people ({plan.realPeople!.join(", ")}). Want me to make them fictional?</span>
+          <span className="flex-1">Real people named ({plan.realPeople!.join(", ")}): their face only with their permission. Use your own photo of them when you approve, or make them invented characters.</span>
           {onMakeFictional && <button onClick={() => void onMakeFictional(plan.realPeople!)} className="h-9 rounded-[6px] bg-bone px-4 text-[13px] font-medium text-kohl hover:opacity-90">Make them fictional</button>}
         </div>
+      )}
+      {live && !msg.superseded && problemsLeft.length > 0 && (
+        // Round 2c: a check still failing after the repairs is marked here, never a failed plan
+        <div role="note" className="mt-4 space-y-2 rounded-[6px] border border-warn/40 bg-warn/10 px-3.5 py-3 text-[14px] text-warn">
+          {problemsLeft.map((p) => (
+            <div key={p} className="flex flex-wrap items-center gap-3">
+              <span className="flex-1">{p}</span>
+              {onFix && <button onClick={() => void onFix(p)} className="h-8 rounded-[6px] bg-bone px-3.5 text-[13px] font-medium text-kohl hover:opacity-90">Fix it</button>}
+              <button onClick={() => setKept((k) => [...k, p])} className="h-8 rounded-[6px] border border-line-strong px-3.5 text-[13px] text-bone hover:bg-ink-2">Keep it</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {live && !msg.superseded && (msg.questions?.length ?? 0) > 0 && onAnswer && (
+        <div className="mt-4"><QuestionCard compact title="A question about your idea" questions={msg.questions!} onPick={onAnswer} /></div>
       )}
       {shortBy && !msg.superseded && (
         <p role="note" className="mt-4 flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/10 px-3.5 py-2.5 text-[14px] text-warn">
@@ -107,7 +127,7 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
           ) : (
             <div className="flex flex-wrap items-center gap-5">
               <button
-                disabled={busy || status !== "ready" || (plan.realPeople?.length ?? 0) > 0}
+                disabled={busy || status !== "ready"}
                 title={tooLow ? `You have ${balance} credits; this needs ~${credits}` : `~${credits} credits`}
                 onClick={async () => { setBusy(true); try { await onApprove(); } finally { setBusy(false); } }}
                 className="h-11 rounded-[6px] bg-bone px-5 text-[15px] font-medium text-kohl hover:opacity-90 disabled:opacity-50"

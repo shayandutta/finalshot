@@ -1,21 +1,23 @@
 "use client";
 import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Sparkles, Timer, X } from "lucide-react";
-import { ASPECT_IDS, DURATIONS, FILM_FPS_OPTIONS, getStyleBible, getWorkflow, listStyleBibles, type StyleBibleId, listWorkflows, parseMentions, suggestWorkflow, VIDEO_CHOICES, type WorkflowId } from "@frameloop/shared";
+import { applyPreflightPatch, ASPECT_IDS, CONVERT_UPLOAD, DURATIONS, FILM_FPS_OPTIONS, getStyleBible, getWorkflow, isWorkflowId, listStyleBibles, patchInputs, preflight, type PreflightOption, type PreflightQuestion, type StyleBibleId, listWorkflows, parseMentions, suggestWorkflow, VIDEO_CHOICES, type WorkflowId } from "@frameloop/shared";
 import type { LibraryItemView, RefVideoAnalysisView } from "@/lib/api";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
-import { Portal } from "@/components/shell/Portal";
+import { api, ApiError } from "@/lib/api";
+import { QuestionCard } from "./QuestionCard";
+import { useTrimPicker } from "./TrimPicker";
 import { ViewfinderPicker } from "./ViewfinderPicker";
 import { RoomCarousel, roomInputs, type FilmInputs, type RoomState } from "./RoomSteps";
 
 /** Drag-and-drop and paste accept the same files as the Upload button: images, and one reference video. */
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
-const VIDEO_TYPES = ["video/mp4", "video/quicktime"];
+// Round 2c E: other common types (webm, gif, ...) are converted on the server instead of refused
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", ...Object.keys(CONVERT_UPLOAD).filter((t) => t.startsWith("image/"))];
+const VIDEO_TYPES = ["video/mp4", "video/quicktime", ...Object.keys(CONVERT_UPLOAD).filter((t) => t.startsWith("video/"))];
 const onlyImages = (list: FileList | null): File[] => {
   const all = Array.from(list ?? []);
   const ok = all.filter((f) => IMAGE_TYPES.includes(f.type) || VIDEO_TYPES.includes(f.type));
-  if (all.length > ok.length) toast.error("Attach PNG, JPG or WebP images, or an MP4 / MOV video");
+  if (all.length > ok.length) toast.error("Attach images (PNG, JPG, WebP, GIF...) or a video (MP4, MOV, WebM...)");
   return ok;
 };
 type VideoRole = "structure" | "style" | "motion" | "world_a";
@@ -31,7 +33,7 @@ const ROLE_LABEL: Record<VideoRole, string> = { structure: "structure", style: "
 export type PlanStyleChoice = "default" | "calm_wide" | "social" | "ad" | "transition" | "action";
 export type AdLookChoice = "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk";
 
-export interface ComposerHandle { focus: () => void; fill: (text: string) => void }
+export interface ComposerHandle { focus: () => void; fill: (text: string) => void; attach: () => void }
 
 /** Gap #13: what the less common frames are for (tooltips). */
 const ASPECT_TITLE: Record<string, string> = { "4:3": "Classic TV / boutique ad frame", "2.39:1": "Cinema scope: rendered wide, then cropped top and bottom" };
@@ -72,7 +74,7 @@ function WorkflowPicker({ value, onChange }: { value: WorkflowId; onChange: (id:
 
 /** A select that looks like a pill (native select underneath: keyboard + screen readers just work). */
 function Pill({ icon, label, value, options, disabled, onChange }: {
-  icon: React.ReactNode; label: string; value: string; options: { value: string; label: string; title?: string }[]; disabled?: boolean; onChange: (v: string) => void;
+  icon: React.ReactNode; label: string; value: string; options: { value: string; label: string; title?: string; off?: string }[]; disabled?: boolean; onChange: (v: string) => void;
 }) {
   return (
     <label title={options.find((o) => o.value === value)?.title} className={`relative inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-ink-2 pl-3 pr-8 text-[13px] text-bone/85 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-saffron ${disabled ? "opacity-60" : "hover:border-line-strong hover:bg-ink-3"}`}>
@@ -80,7 +82,7 @@ function Pill({ icon, label, value, options, disabled, onChange }: {
       <span aria-hidden>{options.find((o) => o.value === value)?.label ?? value}</span>
       <ChevronDown size={13} className="pointer-events-none absolute right-2.5 text-smoke" aria-hidden />
       <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default">
-        {options.map((o) => <option key={o.value} value={o.value} title={o.title}>{o.title ? `${o.label} · ${o.title}` : o.label}</option>)}
+        {options.map((o) => <option key={o.value} value={o.value} title={o.title} disabled={!!o.off}>{o.off ? `${o.label} · ${o.off}` : o.title ? `${o.label} · ${o.title}` : o.label}</option>)}
       </select>
     </label>
   );
@@ -92,6 +94,8 @@ function Pill({ icon, label, value, options, disabled, onChange }: {
  */
 export const Composer = forwardRef<ComposerHandle, {
   hero: boolean; disabled: boolean; aspect: string; duration: number; videoModel: string; lockSettings?: boolean;
+  /** gap 3: why a video model cannot run here (id -> e.g. "needs FAL_KEY"); those options are disabled */
+  videoModelOff?: Record<string, string>;
   inputKind?: "idea" | "script"; onInputKind?: (k: "idea" | "script") => void;
   planStyle?: PlanStyleChoice; onPlanStyle?: (s: PlanStyleChoice) => void;
   workflow?: WorkflowId; onWorkflow?: (w: WorkflowId) => void;
@@ -100,11 +104,12 @@ export const Composer = forwardRef<ComposerHandle, {
   styleBible?: StyleBibleId | null; onStyleBible?: (s: StyleBibleId | null) => void;
   concepts?: boolean; onConcepts?: (on: boolean) => void;
   onAspect: (a: string) => void; onDuration: (d: number) => void; onVideoModel: (m: string) => void;
-  onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }, inputs?: FilmInputs) => Promise<void>;
-}>(function Composer({ hero, disabled, aspect, duration, videoModel, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, workflow = "cinematic", onWorkflow, adLook = "ugc-phone", onAdLook, fps = 24, onFps, styleBible = null, onStyleBible, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
+  onSend: (text: string, attachmentIds: string[], fictional: boolean, referenceVideo?: { assetId: string; role: VideoRole }, inputs?: FilmInputs, answers?: { acks?: string[]; scriptFit?: "tighten" | "best_parts" }) => Promise<void>;
+}>(function Composer({ hero, disabled, aspect, duration, videoModel, videoModelOff, lockSettings, inputKind = "idea", onInputKind, planStyle = "default", onPlanStyle, workflow = "cinematic", onWorkflow, adLook = "ugc-phone", onAdLook, fps = 24, onFps, styleBible = null, onStyleBible, concepts = false, onConcepts, onAspect, onDuration, onVideoModel, onSend }, ref) {
   const [text, setText] = useState("");
-  const [files, setFiles] = useState<{ id: string; url: string }[]>([]);
-  const [askFace, setAskFace] = useState<{ id: string; url: string } | null>(null);
+  // Round 2c D: a face photo's consent is asked inline ("Before we start"), not in a modal
+  const [files, setFiles] = useState<{ id: string; url: string; hasFace?: boolean; consent?: boolean }[]>([]);
+  const trimPicker = useTrimPicker();
   // A2.5: one reference video, its role, and its analysis (the shot strip under the composer)
   const [video, setVideo] = useState<{ id: string; role: VideoRole; view: RefVideoAnalysisView | null } | null>(null);
   useEffect(() => {
@@ -151,6 +156,7 @@ export const Composer = forwardRef<ComposerHandle, {
   useImperativeHandle(ref, () => ({
     focus: () => area.current?.focus(),
     fill: (t) => { setText(t); requestAnimationFrame(() => { if (area.current) { grow(area.current); area.current.focus(); } }); },
+    attach: () => fileInput.current?.click(),
   }));
   useEffect(() => {
     if (!menu) return;
@@ -158,25 +164,68 @@ export const Composer = forwardRef<ComposerHandle, {
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
   }, [menu]);
-  const canSend = text.trim().length >= 3 && !disabled && !sending && !askFace && video?.view?.status !== "analyzing" && !(video && !video.view);
+  const canSend = text.trim().length >= 3 && !disabled && !sending && video?.view?.status !== "analyzing" && !(video && !video.view);
+
+  // Round 2c: "Before we start", the code-only check (0 tokens), live as the user types / attaches and again on Send.
+  // Answers patch what the user gave; accepted questions (acks) are never asked again; the server runs the same check.
+  const [acks, setAcks] = useState<string[]>([]);
+  const [scriptFit, setScriptFit] = useState<"tighten" | "best_parts" | undefined>(undefined);
+  const [inputsPatch, setInputsPatch] = useState<Record<string, unknown>>({});
+  const [aiVoiceOff, setAiVoiceOff] = useState<string | null>(null);
+  useEffect(() => { if (hero) api.voiceOptions().then((v) => setAiVoiceOff(v.aiVoice.available ? null : v.aiVoice.reason ?? "not available"), () => undefined); }, [hero]);
+  const [settled, setSettled] = useState("");
+  useEffect(() => { const t = setTimeout(() => setSettled(text), 600); return () => clearTimeout(t); }, [text]);
+  const inputsFor = (body: string): FilmInputs | undefined => {
+    if (!roomFlow) return undefined;
+    const r = roomInputs(room, library, body);
+    return "ask" in r ? undefined : patchInputs(r.inputs, inputsPatch);
+  };
+  const check = (body: string): PreflightQuestion[] => preflight({
+    text: body, aspect, durationSec: duration, acks, scriptFit,
+    ...(hero ? { inputKind, workflow, style: planStyle, inputs: inputsFor(body), videoModel, videoModelOff, aiVoiceOff } : {}),
+    attachments: files.map((f) => ({ id: f.id, hasFace: f.hasFace, consent: f.consent })),
+    library: library.map((i) => ({ handle: i.handle, kind: i.kind, name: i.name, labelText: i.labelText })),
+  });
+  // while the user is mid-word on an @handle the mention questions wait
+  const questions = (settled.trim().length >= 3 || files.length > 0 ? check(settled) : []).filter((q) => !(mention && q.id.startsWith("mention:")));
+  const answer = async (_q: PreflightQuestion, o: PreflightOption) => {
+    const p = o.patch;
+    if (p.durationSec !== undefined) onDuration(p.durationSec);
+    if (p.aspect) onAspect(p.aspect);
+    if (p.videoModel) onVideoModel(p.videoModel);
+    if (p.workflow && onWorkflow && isWorkflowId(p.workflow)) onWorkflow(p.workflow);
+    if (p.textReplace || p.textAppend) { const next = applyPreflightPatch({ text, aspect, durationSec: duration }, p).text; setText(next); setSettled(next); }
+    if (p.inputs) setInputsPatch((x) => ({ ...x, ...p.inputs }));
+    if (p.ack) setAcks((x) => [...new Set([...x, p.ack!])]);
+    if (p.scriptFit) setScriptFit(p.scriptFit);
+    if (p.client === "attach") fileInput.current?.click();
+    if (p.client === "focus") area.current?.focus();
+    if (p.client === "library") window.open("/assets", "_blank", "noopener");
+    try {
+      if (p.consent?.length) { for (const id of p.consent) await api.consentAsset(id); setFiles((x) => x.map((f) => (p.consent!.includes(f.id) ? { ...f, consent: true } : f))); }
+      if (p.removeAttachment) { const id = p.removeAttachment; setFiles((x) => x.filter((f) => f.id !== id)); await api.deleteAsset(id); }
+    } catch (e) { toast.error((e as Error).message); }
+  };
 
   const send = async () => {
     if (!canSend) return;
+    // the same check on Send, on the exact text: anything open is asked first (nothing is sent, nothing is spent)
+    if (check(text.trim()).length) { setSettled(text); toast.message("Before we start: one thing to check above"); return; }
     // the Room flow: the inputs (M1-M5) come from what was dropped; one open question = ask it, don't send yet
     let inputs: FilmInputs | undefined;
     let body = text.trim();
     if (roomFlow) {
       const r = roomInputs(room, library, body);
       if ("ask" in r) { toast.message(r.ask.question); return; }
-      inputs = r.inputs;
+      inputs = patchInputs(r.inputs, inputsPatch);
       const actor = library.find((i) => i.id === room.actorId);
       if (actor && !body.includes(`@${actor.handle}`)) body = `@${actor.handle} ${body}`;
     }
     setSending(true);
     try {
-      await onSend(body, files.map((f) => f.id), true, video && video.view?.status === "ready" ? { assetId: video.id, role: video.role } : undefined, inputs);
+      await onSend(body, files.map((f) => f.id), true, video && video.view?.status === "ready" ? { assetId: video.id, role: video.role } : undefined, inputs, { ...(acks.length ? { acks } : {}), ...(scriptFit ? { scriptFit } : {}) });
       setRoom({ drops: [] });
-      setText(""); setFiles([]); setVideo(null);
+      setText(""); setSettled(""); setFiles([]); setVideo(null); setAcks([]); setScriptFit(undefined); setInputsPatch({});
       if (area.current) area.current.style.height = "auto";
     } finally { setSending(false); }
   };
@@ -186,14 +235,13 @@ export const Composer = forwardRef<ComposerHandle, {
       try {
         if (VIDEO_TYPES.includes(f.type)) {
           if (!hero) { toast.error("A reference video goes with a new film"); continue; }
-          if (f.size > 200 * 1024 * 1024) { toast.error("Reference videos can be at most 200 MB"); continue; }
           toast.message("Uploading the reference video…");
-          const v = await api.uploadReference(f);
+          const v = await api.uploadReference(f, trimPicker.ask);
           setVideo({ id: v.id, role: workflow === "transition" ? "world_a" : "structure", view: null });
           continue;
         }
         const a = await api.uploadReference(f);
-        setFiles((x) => [...x, a]);
+        setFiles((x) => [...x, { id: a.id, url: a.url, hasFace: a.hasFace, consent: !a.hasFace }]);
         // the photo's aspect ratio becomes the film's (ROADMAP A2.4); the user can still change it
         if (hero && !lockSettings) {
           const bmp = await createImageBitmap(f).catch(() => null);
@@ -203,43 +251,19 @@ export const Composer = forwardRef<ComposerHandle, {
             bmp.close();
           }
         }
-        if (a.hasFace) setAskFace(a); // one-time question for this photo
-      } catch (e) { toast.error((e as Error).message); }
+        // Round 2c D: a face photo -> the consent question, inline above the box (one tap, then go)
+      } catch (e) { if (!(e instanceof ApiError && e.status === 0)) toast.error((e as Error).message); }
     }
-  };
-
-  const answerFace = async (yes: boolean) => {
-    const a = askFace!;
-    setAskFace(null);
-    try {
-      if (yes) await api.consentAsset(a.id);
-      else { setFiles((x) => x.filter((y) => y.id !== a.id)); await api.deleteAsset(a.id); }
-    } catch (e) { toast.error((e as Error).message); }
   };
 
   return (
     <div className="relative">
-      {askFace && (
-        <Portal>
-        <div role="alertdialog" aria-modal="true" aria-labelledby="face-q" className="fixed inset-0 z-[90] grid place-items-center bg-kohl/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-[380px] rounded-[10px] border border-line bg-ink p-5">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={askFace.url} alt="" className="mx-auto h-28 w-28 rounded-[8px] object-cover" />
-            <p id="face-q" className="mt-4 text-center text-[16px] font-medium">Is this you, or do you have this person&apos;s permission?</p>
-            <p className="mt-1.5 text-center text-[13px] text-smoke">We only use photos of real people with their consent.</p>
-            <div className="mt-5 grid grid-cols-2 gap-2">
-              <button autoFocus onClick={() => void answerFace(false)} className="h-10 rounded-[6px] border border-line-strong text-[14px] hover:bg-ink-2">No, remove it</button>
-              <button onClick={() => void answerFace(true)} className="h-10 rounded-[6px] bg-bone text-[14px] font-medium text-kohl hover:opacity-90">Yes, continue</button>
-            </div>
-          </div>
-        </div>
-        </Portal>
-      )}
+      {trimPicker.picker}
       {menu && (
         <div role="menu" className="absolute bottom-full left-0 z-20 mb-3 w-[420px] max-w-full rounded-2xl border border-line-strong bg-ink-2 p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
           <button role="menuitem" onClick={() => { setMenu(false); fileInput.current?.click(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-ink-3">
             <Paperclip size={18} className="text-bone/80" aria-hidden />
-            <span className="text-[16px] text-bone">Upload</span><span className="text-[15px] text-smoke">A reference image or video (MP4 / MOV, up to 2 min)</span>
+            <span className="text-[16px] text-bone">Upload</span><span className="text-[15px] text-smoke">A reference image or video (up to 2 min; a longer one, you pick the part)</span>
           </button>
         </div>
       )}
@@ -259,6 +283,9 @@ export const Composer = forwardRef<ComposerHandle, {
           <button type="button" onClick={() => onWorkflow(suggestion.id)} className="ml-auto h-7 rounded-full bg-bone px-3 text-[12px] font-medium text-kohl hover:opacity-90">Switch</button>
           <button type="button" aria-label="Keep my choice" onClick={() => setDismissed(suggestion.id)} className="rounded-full p-1 text-smoke hover:text-bone"><X size={13} /></button>
         </div>
+      )}
+      {questions.length > 0 && (
+        <div className="mb-2"><QuestionCard compact questions={questions} onPick={answer} /></div>
       )}
       <div
         onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
@@ -320,7 +347,7 @@ export const Composer = forwardRef<ComposerHandle, {
         <div className="mt-2 flex items-start gap-2">
           <button type="button" aria-label="Attach" aria-haspopup="menu" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu((m) => !m); }}
             className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-line bg-ink-2 text-bone hover:bg-ink-3"><Plus size={17} /></button>
-          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime" className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
+          <input ref={fileInput} type="file" accept={[...IMAGE_TYPES, ...VIDEO_TYPES].join(",")} className="sr-only" tabIndex={-1} onChange={(e) => void attach(e.target.files)} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {hero && (
               <button type="button" aria-expanded={more} onClick={() => setMore((m) => !m)} className="inline-flex h-9 items-center rounded-full border border-line bg-ink-2 px-3 text-[13px] text-bone/85 hover:bg-ink-3">{more ? "Fewer options" : "More options"}</button>
@@ -349,7 +376,7 @@ export const Composer = forwardRef<ComposerHandle, {
                 options={[{ value: "on", label: "Concepts", title: inputKind === "script" ? "3 concept layers for your script (your words stay as written); you pick one" : "3 concepts first, scored by a judge; you pick one" }, { value: "off", label: "No concepts", title: "Plan straight away" }]} />
             )}
             {showPills && <Pill icon={<Clapperboard size={14} aria-hidden />} label="Video model" value={videoModel} disabled={lockSettings} onChange={onVideoModel}
-              options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note }))} />}
+              options={VIDEO_CHOICES.map((c) => ({ value: c.id, label: c.label, title: c.note, ...(videoModelOff?.[c.id] ? { off: videoModelOff[c.id] } : {}) }))} />}
             {showPills && <Pill icon={<Crop size={14} aria-hidden />} label="Aspect ratio" value={aspect} disabled={lockSettings} onChange={onAspect}
               options={(hero && onWorkflow ? preset.aspects : ASPECT_IDS).map((a) => ({ value: a, label: a, ...(ASPECT_TITLE[a] ? { title: ASPECT_TITLE[a] } : {}) }))} />}
             {showPills && hero && onStyleBible && (
