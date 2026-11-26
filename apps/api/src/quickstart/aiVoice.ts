@@ -3,20 +3,28 @@
  * without a server, a database or the network.
  *
  * - #9: plan time sets `plan.aiVoice` (aiVoiceFor). Nothing paid runs at plan time. At approve, renderAiVoice speaks
- *   each line in its character's voice. The audio is stored as the film owner's own audio asset, and the line becomes
- *   the shot's own recording (`spec.speech`, tts: true), trimmed to the spoken words by the TTS word timings. From
- *   there lip sync (Kling default; only on talking shots, the rest is voice-over), the voice placements and the mixer
- *   run exactly as with the user's per-shot recordings (M3). The ElevenLabs cap pauses: approve is refused with the
- *   reason, and no line is ever swapped to another voice or dropped silently.
+ *   each line in its character's voice (Leftovers L2: every speaker of a shot, in order). The lines are laid as ONE
+ *   continuous voice track (voiceTrack source "tts", plan.dialogue with per-line timings), so the voice lane, ducking
+ *   and J / L / reaction cuts work as for a transcribed real track; each talking shot keeps a lip-sync slice
+ *   (`spec.speech`, tts: true) of the on-screen speaker's lines (Kling default; wides, inserts and other speakers are
+ *   voice-over). The ElevenLabs cap pauses: approve is refused with the reason, and no line is ever swapped to another
+ *   voice or dropped silently.
  * - #5: at plan time, a voice track (world_a clip / M4 recording) is transcribed (Scribe, cached by content hash) into
  *   `plan.dialogue`: lines timed on the film timeline, a new line per speaker, on the shot they start in. Lip sync per
  *   talking shot (speechForShot "track") and the J / L and reaction cuts (grammar.ts) then work from real speech.
  *   Per-shot recordings (M3) get their words as `speech.text`. No key = no transcript (today's behaviour, noted).
  */
-import { assignLines, isTalkingShot, linesFromWords, setShotSpeech, speakingShotSec, type AiVoice, type ShotList, type ShotSpeech } from "@frameloop/shared";
+import { aiVoiceRendered, aiVoiceShots, aiVoiceTimeline, assignLines, linesFromWords, setShotSpeech, shotSpans, type AiVoice, type ShotList, type ShotSpeech } from "@frameloop/shared";
 import type { SpeakInput, SpeakResult, SpeechCache, SpeechToTextProvider, SttWord } from "@frameloop/providers";
 import type { Storage } from "@frameloop/db";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
 
 /** What renderAiVoice needs from the TTS provider (CachedTextToSpeech over ElevenLabs, or the mock). */
 export interface AiVoiceTts {
@@ -41,11 +49,15 @@ export function storageCache(storage: Pick<Storage, "get" | "put" | "head">): Sp
   };
 }
 
-export interface AiVoiceLineRecord { shotId: string; speakerId: string; voice: string; chars: number; costUsd: number; cached: boolean; lineSec: number; voiceOver: boolean; assetId: string }
+export interface AiVoiceLineRecord { shotId: string; speakerId: string; voice: string; chars: number; costUsd: number; cached: boolean; lineSec: number; voiceOver: boolean; assetId: string; startSec?: number; endSec?: number }
 
-/** Lines not yet rendered: a shot already carrying this exact line in an AI voice is done (a second approve renders nothing). */
+/**
+ * Lines not yet rendered: all of them, unless the plan's continuous "tts" voice track already holds exactly these lines
+ * at today's places (aiVoiceRendered). A second approve renders nothing; a changed line re-renders (unchanged lines come
+ * from the TTS cache at $0).
+ */
 export function pendingLines(plan: ShotList): AiVoice["lines"] {
-  return (plan.aiVoice?.lines ?? []).filter((l) => { const sp = plan.shots.find((s) => s.id === l.shotId)?.spec?.speech as ShotSpeech | undefined; return !(sp?.tts && sp.text === l.text); });
+  return aiVoiceRendered(plan) ? [] : (plan.aiVoice?.lines ?? []);
 }
 
 /** A rendered line's window in its audio: the first word's start - 0.05 s to the last word's end + 0.1 s (inside the audio). */
@@ -56,16 +68,54 @@ export function spokenWindow(words: SttWord[], durationSec: number): { inSec: nu
   return outSec > inSec ? { inSec: +inSec.toFixed(3), outSec: +outSec.toFixed(3) } : { inSec: 0, outSec: durationSec };
 }
 
+/** One rendered line's audio placed on the track: [inSec, outSec) of `audio` starts at `atSec`. */
+export interface TrackPiece { audio: Buffer; mimeType: string; inSec: number; outSec: number; atSec: number }
+/** Lays pieces on one silent track of `totalSec` (48 kHz mono 16-bit WAV). Injected in tests; ffmpeg by default. */
+export type TrackLayer = (pieces: TrackPiece[], totalSec: number) => Promise<Buffer>;
+
+/** The ffmpeg arguments for a track (pure): each piece trimmed to its words, delayed to its place, mixed unscaled. */
+export function trackArgs(files: string[], pieces: Pick<TrackPiece, "inSec" | "outSec" | "atSec">[], totalSec: number, out: string): string[] {
+  const parts = pieces.map((p, i) => {
+    const ms = Math.max(0, Math.round(p.atSec * 1000));
+    return `[${i}:a]atrim=start=${p.inSec.toFixed(3)}:end=${p.outSec.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=mono,adelay=${ms}|${ms}[p${i}]`;
+  });
+  const head = pieces.length > 1 ? `${pieces.map((_, i) => `[p${i}]`).join("")}amix=inputs=${pieces.length}:duration=longest:dropout_transition=0:normalize=0,` : "[p0]";
+  const filter = `${parts.join(";")};${head}apad=whole_dur=${totalSec.toFixed(3)},atrim=end=${totalSec.toFixed(3)}[out]`;
+  return ["-hide_banner", "-loglevel", "error", "-y", ...files.flatMap((f) => ["-i", f]), "-filter_complex", filter, "-map", "[out]", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", out];
+}
+
+/** The default layer: ffmpeg with an argument list (never a shell string). */
+export const ffmpegTrack: TrackLayer = async (pieces, totalSec) => {
+  if (!pieces.length) return silentWav(totalSec, 48000);
+  const dir = await mkdtemp(join(tmpdir(), "tts-track-"));
+  try {
+    const files = await Promise.all(pieces.map(async (p, i) => {
+      const f = join(dir, `l${i}.${p.mimeType === "audio/mpeg" ? "mp3" : p.mimeType.includes("wav") ? "wav" : "bin"}`);
+      await writeFile(f, p.audio);
+      return f;
+    }));
+    const out = join(dir, "track.wav");
+    await run("ffmpeg", trackArgs(files, pieces, totalSec, out), { maxBuffer: 10 * 1024 * 1024 });
+    return await readFile(out);
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+};
+
 /**
- * Speak every pending line of plan.aiVoice. A clone is made only from the film owner's own recording, and only with
- * consent recorded (both on the inputs and the asset). Each line's audio is stored once per content
- * (tts/<owner>/<hash>.mp3) as the owner's audio asset, so the worker's owner check passes as for an upload.
- * Throws whatever the provider throws (ElevenLabsPausedError = the cap). Lines rendered before the throw stay in the
- * cache, so a retry costs nothing for them.
+ * Speak every line of plan.aiVoice (Leftovers L2: several speakers per shot, every line kept in order) and lay them as
+ * ONE continuous voice track on the film timeline (voiceTrack source "tts"; plan.dialogue = the lines with their
+ * timings and speaker), so the mixer's voice lane, ducking and the J / L / reaction cuts work as for a transcribed real
+ * voice track. Each talking shot keeps its own lip-sync slice (spec.speech, tts): the window under the shot, cut from a
+ * second track that holds only the lip-synced lines (the on-screen speaker's), so another speaker's words never move
+ * this mouth; wides, inserts and off-screen speakers are voice-over. A clone is made only from the film owner's own
+ * recording, and only with consent recorded. Each line's audio and both tracks are stored once per content as the
+ * owner's audio assets (the worker's owner check passes as for an upload). Throws whatever the provider throws
+ * (ElevenLabsPausedError = the cap); lines rendered before the throw stay in the TTS cache, so a retry costs nothing.
  */
-export async function renderAiVoice(deps: { db: AssetDb; storage: Pick<Storage, "put" | "get">; tts: AiVoiceTts }, plan: ShotList, owner: { userId: string }): Promise<{ plan: ShotList; record: AiVoiceLineRecord[] }> {
+export async function renderAiVoice(deps: { db: AssetDb; storage: Pick<Storage, "put" | "get">; tts: AiVoiceTts; layTrack?: TrackLayer }, plan: ShotList, owner: { userId: string }): Promise<{ plan: ShotList; record: AiVoiceLineRecord[] }> {
   const av = plan.aiVoice;
-  if (!av) return { plan, record: [] };
+  if (!av || !pendingLines(plan).length) return { plan, record: [] };
   const voiceOf = new Map<string, string>();
   for (const v of av.voices) {
     if (v.kind === "stock" && v.voiceId) { voiceOf.set(v.characterId, v.voiceId); continue; }
@@ -78,32 +128,51 @@ export async function renderAiVoice(deps: { db: AssetDb; storage: Pick<Storage, 
     const c = await deps.tts.cloneVoice({ name: `owner-${owner.userId.slice(-8)}`, sample: bytes, mimeType: sample.mimeType, consentAt: v.consentAt, ownerRef: owner.userId.slice(-8) });
     voiceOf.set(v.characterId, c.voiceId);
   }
-  let out = plan;
-  const record: AiVoiceLineRecord[] = [];
-  const pending = pendingLines(plan);
-  for (const l of pending) {
+  const lines = av.lines.filter((l) => plan.shots.some((s) => s.id === l.shotId));
+  const stored = async (bytes: Buffer, mimeType: string, description: string, prefix = ""): Promise<{ id: string; key: string }> => {
+    const ext = mimeType === "audio/mpeg" ? "mp3" : mimeType.includes("wav") ? "wav" : "bin";
+    const key = `tts/${owner.userId}/${prefix}${contentKey(bytes)}.${ext}`;
+    let asset = await deps.db.userAsset.findFirst({ where: { userId: owner.userId, storageKey: key }, select: { id: true } });
+    if (!asset) {
+      await deps.storage.put(key, bytes, mimeType);
+      asset = await deps.db.userAsset.create({ data: { userId: owner.userId, storageKey: key, mimeType, sizeBytes: bytes.length, status: "ready", kind: "audio", hasFace: false, description: description.slice(0, 300) }, select: { id: true } });
+    }
+    return { id: asset.id, key };
+  };
+  const spoken: { r: SpeakResult; win: { inSec: number; outSec: number }; assetId: string; voiceId: string }[] = [];
+  for (const l of lines) {
     const voiceId = voiceOf.get(l.speakerId);
     if (!voiceId) throw new Error(`no voice for the speaker of shot ${l.shotId}`);
     // prosody across lines of the same speaker (previous / next line), as the API offers
-    const same = pending.filter((x) => x.speakerId === l.speakerId);
-    const k = same.indexOf(l);
-    const r = await deps.tts.speak({ text: l.text, voiceId, ...(same[k - 1] ? { previousText: same[k - 1]!.text } : {}), ...(same[k + 1] ? { nextText: same[k + 1]!.text } : {}) });
-    const ext = r.mimeType === "audio/mpeg" ? "mp3" : r.mimeType.includes("wav") ? "wav" : "bin";
-    const key = `tts/${owner.userId}/${contentKey(r.audio)}.${ext}`;
-    let asset = await deps.db.userAsset.findFirst({ where: { userId: owner.userId, storageKey: key }, select: { id: true } });
-    if (!asset) {
-      await deps.storage.put(key, r.audio, r.mimeType);
-      asset = await deps.db.userAsset.create({ data: { userId: owner.userId, storageKey: key, mimeType: r.mimeType, sizeBytes: r.audio.length, status: "ready", kind: "audio", hasFace: false, description: `AI voice (${deps.tts.id}, ${voiceId}): ${l.text.slice(0, 200)}` }, select: { id: true } });
-    }
-    const shot = out.shots.find((s) => s.id === l.shotId);
-    if (!shot) continue;
-    let talking = false;
-    try { talking = isTalkingShot(out, shot); } catch { talking = false; }
-    const win = spokenWindow(r.words, r.durationSec);
-    const speech: ShotSpeech = { assetId: asset.id, assetKey: key, inSec: win.inSec, outSec: win.outSec, text: l.text, speakerId: l.speakerId, tts: true, ...(talking ? {} : { voiceOver: true }) };
-    out = setShotSpeech(out, l.shotId, speech);
-    record.push({ shotId: l.shotId, speakerId: l.speakerId, voice: voiceId, chars: l.text.length, costUsd: r.costUsd ?? 0, cached: !!r.cached, lineSec: +(win.outSec - win.inSec).toFixed(3), voiceOver: !talking, assetId: asset.id });
+    const same = lines.filter((x) => x.speakerId === l.speakerId);
+    const j = same.indexOf(l);
+    const r = await deps.tts.speak({ text: l.text, voiceId, ...(same[j - 1] ? { previousText: same[j - 1]!.text } : {}), ...(same[j + 1] ? { nextText: same[j + 1]!.text } : {}) });
+    const asset = await stored(r.audio, r.mimeType, `AI voice (${deps.tts.id}, ${voiceId}): ${l.text.slice(0, 200)}`);
+    spoken.push({ r, win: spokenWindow(r.words, r.durationSec), assetId: asset.id, voiceId });
   }
+  const t = aiVoiceTimeline(plan, lines, spoken.map((x) => x.win.outSec - x.win.inSec));
+  const totalSec = Math.max(...shotSpans(t.plan).map((s) => s.endSec), ...t.placed.map((p) => p.endSec));
+  const pieces = (keep: (i: number) => boolean): TrackPiece[] => spoken.flatMap((x, i) => (keep(i) ? [{ audio: x.r.audio, mimeType: x.r.mimeType, inSec: x.win.inSec, outSec: x.win.outSec, atSec: t.placed[i]!.startSec }] : []));
+  const lay = deps.layTrack ?? ffmpegTrack;
+  const track = await stored(await lay(pieces(() => true), totalSec), "audio/wav", `AI voice track (${lines.length} line(s), ${totalSec.toFixed(1)} s)`, "track-");
+  const lipped = new Set(t.placed.flatMap((p, i) => (p.voiceOver ? [] : [i])));
+  const lip = lipped.size ? await stored(await lay(pieces((i) => lipped.has(i)), totalSec), "audio/wav", `AI voice, lip-synced lines only (${lipped.size})`, "lip-") : undefined;
+  let out: ShotList = { ...t.plan, voiceTrack: { assetId: track.id, source: "tts", offsetSec: 0 }, dialogue: t.dialogue };
+  const spans = new Map(shotSpans(out).map((s) => [s.id, s]));
+  for (const shotId of new Set(lines.map((l) => l.shotId))) {
+    const mine = t.placed.filter((p) => p.shotId === shotId);
+    const lips = mine.filter((p) => !p.voiceOver);
+    const span = spans.get(shotId)!;
+    const speech: ShotSpeech = lips.length && lip
+      // the lip-sync slice: from the shot's start (the clip's first frame) to the on-screen speaker's last word
+      ? { assetId: lip.id, assetKey: lip.key, inSec: +span.startSec.toFixed(3), outSec: lips.at(-1)!.endSec, text: lips.map((p) => p.text).join(" ").slice(0, 500), speakerId: lips[0]!.speakerId, tts: true }
+      : { assetId: track.id, assetKey: track.key, inSec: mine[0]!.startSec, outSec: mine.at(-1)!.endSec, text: mine.map((p) => p.text).join(" ").slice(0, 500), speakerId: mine[0]!.speakerId, tts: true, voiceOver: true };
+    out = setShotSpeech(out, shotId, speech);
+  }
+  const record: AiVoiceLineRecord[] = lines.map((l, i) => {
+    const x = spoken[i]!, p = t.placed[i]!;
+    return { shotId: l.shotId, speakerId: l.speakerId, voice: x.voiceId, chars: l.text.length, costUsd: x.r.costUsd ?? 0, cached: !!x.r.cached, lineSec: +(x.win.outSec - x.win.inSec).toFixed(3), voiceOver: p.voiceOver, assetId: x.assetId, startSec: p.startSec, endSec: p.endSec };
+  });
   return { plan: out, record };
 }
 
@@ -163,12 +232,11 @@ export async function transcribePlanVoice(deps: { db: Pick<AssetDb, "userAsset">
 
 /** The TTS $ + lip sync $ of the AI-voiced talking shots, for the plan estimate (lip sync only when FAL_KEY is set). */
 export function aiVoiceShotsLipSync(plan: ShotList, lipSyncUsd: (clipSec: number) => number): number {
-  return (plan.aiVoice?.lines ?? []).reduce((t, l) => {
-    const s = plan.shots.find((x) => x.id === l.shotId);
+  // one lip sync per talking shot (its on-screen speaker), however many lines the shot carries
+  return aiVoiceShots(plan, plan.aiVoice).reduce((t, x) => {
+    const s = plan.shots.find((y) => y.id === x.shotId);
     if (!s || (s.spec?.speech as ShotSpeech | undefined)?.tts) return t; // a rendered line is counted by lipSyncPlanUsd (spec.speech)
-    let talking = false;
-    try { talking = isTalkingShot(plan, s); } catch { talking = false; }
-    return talking ? t + lipSyncUsd(Math.max(s.durationSec, speakingShotSec(l.text.split(/\s+/).length / 2.5), 2)) : t;
+    return x.talking ? t + lipSyncUsd(Math.max(x.sec, 2)) : t;
   }, 0);
 }
 

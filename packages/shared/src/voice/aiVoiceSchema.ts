@@ -10,10 +10,10 @@ export const AiVoiceSchema = z.object({
     voiceId: z.string().max(80).optional(),
     sampleAssetId: z.string().max(40).optional(),
     consentAt: z.string().max(40).optional(),
-  })).max(4),
-  /** one spoken line per shot (the first speaker's words in that shot) */
+  })).max(8),
+  /** the spoken lines in film order; a shot may carry several (Leftovers L2: every speaker voiced, in the order written) */
   lines: z.array(z.object({ shotId: z.string().min(1).max(40), speakerId: z.string().min(1).max(40), text: z.string().min(1).max(500) })).max(20),
-  /** lines found but not voiced, and why (a second speaker in one shot, no person in the shot, ...) */
+  /** lines found but not voiced, and why (no person in the shot, more than 20 lines, ...) */
   skipped: z.array(z.string().max(200)).max(20).optional(),
 });
 export type AiVoice = z.infer<typeof AiVoiceSchema>;
