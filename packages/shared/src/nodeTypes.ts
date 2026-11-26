@@ -76,7 +76,7 @@ export const ParamsSchemas = {
     spec: ResolvedSpecSchema.optional(), // Part B: the shot's resolved spec; when set, the Wan prompt is compiled from it
     // lip-sync stream: the slice of the user's recording this clip is lip-synced to (was stripped on a fresh build: the
     // schema did not list it, so createNodeIn dropped it; GAPS_1126 #1 found it)
-    speech: z.object({ assetId: z.string().min(1).max(80), assetKey: z.string().max(300).optional(), inSec: z.number().min(0), outSec: z.number().positive(), source: z.enum(["shot", "track"]).optional() }).optional(),
+    speech: z.object({ assetId: z.string().min(1).max(80), assetKey: z.string().max(300).optional(), inSec: z.number().min(0), outSec: z.number().positive(), source: z.enum(["shot", "track"]).optional(), tts: z.boolean().optional(), voiceOver: z.boolean().optional() }).optional(),
     // GAPS_1126 #1: the user's uploads sent as Seedance reference-to-video @Video / @Audio (only on shots that have them)
     refMedia: RefMediaSchema.optional(),
   }),

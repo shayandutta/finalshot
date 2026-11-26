@@ -30,6 +30,10 @@ import { StorageService } from "../storage.service";
 import { QuickstartService } from "./quickstart.service";
 import { isResourceOutage, OUTAGE_NOTE, OUTAGE_TEXT } from "./outage";
 import { referenceVideoDuration } from "./referenceVideo";
+import { aiVoiceFor, aiVoiceUnavailable, pickedAiVoice, wantsAiVoice } from "@frameloop/shared";
+import { ElevenLabsPausedError } from "@frameloop/providers";
+import { pendingLines, renderAiVoice, transcribePlanVoice, type AssetDb } from "./aiVoice";
+import { aiVoiceEnv, speechProviders, stockVoices } from "./voiceProviders";
 
 /** The longest line one shot speaks (Seedance / Kling 3 clips run to 15 s). */
 const MAX_SHOT_LINE_SEC = 14;
@@ -74,6 +78,9 @@ export class QuickstartChatService implements OnModuleDestroy {
     const body = withFormat(input);
     // WORKFLOWS_PLAN §4h-7 (Phase 6d): an unclear combination of inputs is asked about before anything runs
     if (body.inputs) { const q = checkInputs(body.inputs); if (q.length) throw new UnprocessableEntityException(q[0]); }
+    // GAPS_1126 #9: a voice the user picked (stock id or their clone) that cannot run here is refused with the reason,
+    // never dropped; M5 without a picked voice plans on and the plan says its lines are not voiced
+    if (pickedAiVoice(body.inputs)) { const why = aiVoiceUnavailable(aiVoiceEnv()); if (why) throw new UnprocessableEntityException(`the AI voice is not available here (${why}): add ELEVENLABS_API_KEY to .env and restart, or add a recording of your voice`); }
     // a real video that opens the transition film = the world-A room clip (its audio is the voice track)
     if (body.inputs?.video && body.inputs.video.use !== "reference" && workflowPresetFor(body).id === "transition" && !body.referenceVideo) body.referenceVideo = { assetId: body.inputs.video.assetId, role: "world_a" };
     // gap 3: a pick that cannot run here (a fal model without FAL_KEY, ...) is refused with the reason, never swapped
@@ -275,15 +282,30 @@ export class QuickstartChatService implements OnModuleDestroy {
     const est = generated ? await this.followUpEstimate(s.projectId, plan) : await planEstimate(this.prisma.db, plan, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL, defaultModel("shot_video", project.videoModelId).modelId);
     const overCap = presetCapProblem(plan, s.durationSec, est);
     if (overCap) throw new HttpException({ code: "workflow_cap", message: overCap }, HttpStatus.PAYMENT_REQUIRED);
+    // GAPS_1126 #9: the AI voice is spoken now (after the estimate and the cap, before the graph): each line becomes its
+    // shot's own recording, so keyframes, clips, lip sync and the mix are made exactly as for a user's recording
+    let voiced = plan;
+    if (pendingLines(plan).length) {
+      const why = aiVoiceUnavailable(aiVoiceEnv());
+      const { tts } = speechProviders(this.storage.storage);
+      if (why || !tts) throw new UnprocessableEntityException(`this plan has lines in an AI voice, which is not available here (${why ?? "no voice provider"}): add ELEVENLABS_API_KEY to .env and restart`);
+      try {
+        voiced = (await renderAiVoice({ db: this.prisma.db as unknown as AssetDb, storage: this.storage.storage, tts }, plan, { userId })).plan;
+      } catch (err) {
+        if (err instanceof ElevenLabsPausedError) throw new HttpException({ code: "elevenlabs_paused", message: err.message }, HttpStatus.PAYMENT_REQUIRED);
+        throw new UnprocessableEntityException(`the AI voice could not speak the lines (${(err as Error).message.slice(0, 200)}); nothing was started`);
+      }
+      await this.save(sessionId, { plan: voiced });
+    }
     if (generated) {
       // follow-up plan on a film that was already generated: update the graph, regenerate only what is stale or new
       await this.prisma.db.$transaction(async (tx) => {
         await lockProject(tx, s.projectId);
-        await this.quickstart.syncIn(tx, s.projectId, plan);
+        await this.quickstart.syncIn(tx, s.projectId, voiced);
         await recomputeStatuses(tx, s.projectId);
       });
     } else {
-      await this.quickstart.approve(userId, s.projectId, plan);
+      await this.quickstart.approve(userId, s.projectId, voiced);
     }
     const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, "images");
     const messages = s.messages as unknown as ChatMessage[];
@@ -623,9 +645,32 @@ export class QuickstartChatService implements OnModuleDestroy {
         }
         return { value: null, note: `${chosen}/${planned.shots.length} shots chosen by the selector` };
       });
+      // GAPS_1126 #5 / #9: the voice. A voice track (or per-shot recordings) -> timed lines from Scribe (cached by content
+      // hash; no key = no transcript, as before). A script-only film with inputs -> plan.aiVoice: who says which line in
+      // which voice (rendered at approve, never here). Neither ever fails the plan: the reason goes on the estimate note.
+      const voiceNotes: string[] = [];
+      {
+        const owner = await this.prisma.db.project.findUniqueOrThrow({ where: { id: projectId }, select: { userId: true } });
+        const speech = speechProviders(this.storage.storage);
+        const hasRecording = !!planned.voiceTrack || planned.shots.some((x) => x.spec?.speech && !x.spec.speech.tts);
+        if (hasRecording && speech.stt) {
+          const t = await transcribePlanVoice({ db: this.prisma.db as unknown as AssetDb, storage: this.storage.storage, stt: speech.stt }, planned as ShotList, owner);
+          Object.assign(planned, { ...(t.plan.dialogue ? { dialogue: t.plan.dialogue } : {}), shots: t.plan.shots });
+          if (t.note) voiceNotes.push(t.note);
+          else if (t.record.length) voiceNotes.push(`${t.record.reduce((n, r) => n + r.lines, 0)} spoken line(s) timed from your recording`);
+        } else if (hasRecording) voiceNotes.push("lines not timed from your recording (speech-to-text needs ELEVENLABS_API_KEY)");
+        const inputs = (messages.find((m) => m.role === "user") as ChatMessage | undefined)?.inputs;
+        if (wantsAiVoice(inputs)) {
+          const why = aiVoiceUnavailable(aiVoiceEnv());
+          const av = why ? undefined : aiVoiceFor(planned as ShotList, inputs, stockVoices());
+          if (why) voiceNotes.push(`your lines are not voiced: the AI voice ${why}`);
+          else if (av) { Object.assign(planned, { aiVoice: av }); voiceNotes.push(`${av.lines.length} line(s) in an AI voice${av.skipped?.length ? ` (${av.skipped.length} not voiced)` : ""}`); }
+          else if (!why) Object.assign(planned, { aiVoice: undefined });
+        }
+      }
       const estimate = await step("estimate", async () => {
         const credits = estimatePlanCredits(planned);
-        return { value: credits, note: `~${credits} credits` };
+        return { value: credits, note: `~${credits} credits${voiceNotes.length ? ` · ${voiceNotes.join(" · ")}` : ""}` };
       });
       await step("save", async () => {
         for (const m of messages) if (m.kind === "plan") m.superseded = true;
@@ -819,7 +864,7 @@ function calmRange(r: { min: number; max: number }, style: string | undefined, t
 }
 
 /** What the planner LLM fills in: the shot list without the fields code sets afterwards. */
-const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, creative: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, refVideo: true, placePack: true, brand: true, styleBible: true, graphics: true });
+const ShotListPlannerSchema = ShotListSchema.omit({ story: true, script: true, concept: true, creative: true, references: true, specVersion: true, style: true, adLook: true, workflow: true, dialogue: true, voiceTrack: true, aiVoice: true, refVideo: true, placePack: true, brand: true, styleBible: true, graphics: true });
 
 /** Checks against the user's own words: footwear only barefoot when asked, action verbs kept (supervisor review). */
 function planTextChecks(list: ShotList, userText: string): string[] {

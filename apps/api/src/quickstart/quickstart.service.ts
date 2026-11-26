@@ -128,7 +128,8 @@ function keyframeParams(shot: ShotList["shots"][number], list: ShotList) {
     // Part B: a v2 plan's keyframe prompt is compiled from this resolved spec (absent on older plans: hashes unchanged)
     ...(usesSpec(list) ? { spec: resolveSpec(list, shot) } : {}),
     // lip-sync stream: a speaking shot's first frame shows a readable mouth (undefined = removed on an update)
-    speaking: speechForShot(list, shot.id) ? true : undefined,
+    // (a voice-over line, GAPS_1126 #9, has no mouth to show: no speaking frame)
+    speaking: (() => { const sp = speechForShot(list, shot.id); return sp && !sp.voiceOver ? true : undefined; })(),
   };
 }
 
@@ -157,7 +158,8 @@ const videoParams = (shot: ShotList["shots"][number], list: ShotList, modelId?: 
   // Part B: a v2 plan's Wan prompt is compiled from this resolved spec
   ...(usesSpec(list) ? { spec: resolveSpec(list, shot) } : {}),
   // lip-sync stream: the slice of the user's recording this clip is lip-synced to after it is made (worker)
-  ...(() => { const sp = speechForShot(list, shot.id); return sp ? { speech: { assetId: sp.assetId, ...(sp.assetKey ? { assetKey: sp.assetKey } : {}), inSec: sp.inSec, outSec: sp.outSec, source: sp.source } } : {}; })(),
+  // GAPS_1126 #9: an AI-voiced line says so (tts), and a voice-over line is placed in the mix but never lip-synced
+  ...(() => { const sp = speechForShot(list, shot.id); return sp ? { speech: { assetId: sp.assetId, ...(sp.assetKey ? { assetKey: sp.assetKey } : {}), inSec: sp.inSec, outSec: sp.outSec, source: sp.source, ...(sp.tts ? { tts: true } : {}), ...(sp.voiceOver ? { voiceOver: true } : {}) } } : {}; })(),
   // GAPS_1126 #1: the user's reference video segment / recording slice, only on a Seedance reference-to-video node and
   // only for a shot that has one (every other node: no key, so its params and hash are unchanged). The files go to fal
   // at job time (worker generation/refMedia.ts), never here.

@@ -16,6 +16,7 @@ import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkS
 import { checksFor } from "./workflows/index";
 import { checkTransition } from "./transitionFilm";
 import { DialogueSchema } from "./voice/dialogue";
+import { AiVoiceSchema } from "./voice/aiVoiceSchema";
 import { PlacePackSchema } from "./places/types";
 import { WORKFLOW_IDS } from "./workflows/types";
 import { RefVideoPlanSchema } from "./falRefsSchema";
@@ -253,6 +254,9 @@ export const ShotListSchema = z.object({
   // WORKFLOWS_PLAN §4d (Phase 6c, set by code): the place pack of world B when no hand-written pack fits (placeResearch)
   placePack: PlacePackSchema.optional(),
   voiceTrack: z.object({ assetId: z.string().min(1).max(80), source: z.enum(["world_a", "audio", "tts"]), offsetSec: z.number().min(0).default(0) }).optional(),
+  // GAPS_1126 #9 (set by code, never by the LLM): script-only films with an AI voice: who says which line in which shot
+  // and in which voice; rendered at approve into each speaking shot's own recording (spec.speech, tts: true)
+  aiVoice: AiVoiceSchema.optional(),
   // GAPS_1126 #1 (set by code, never by the LLM): the user's reference video (role motion / structure) and the segment of it
   // that matches each shot; sent to fal as @Video only on Seedance reference-to-video shots (falRefs.ts)
   refVideo: RefVideoPlanSchema.optional(),

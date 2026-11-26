@@ -105,7 +105,8 @@ export function setShotSpeech<T extends Pick<ShotList, "shots">>(plan: T, shotId
       const { speech: _old, ...spec } = (s.spec ?? {}) as Record<string, unknown> & { speech?: ShotSpeech };
       if (!speech) return { ...s, spec: spec as typeof s.spec };
       const need = speakingShotSec(speech.outSec - speech.inSec);
-      return { ...s, durationSec: Math.max(s.durationSec, need), ...(s.facing === "away" ? { facing: "camera" as const } : {}), spec: { ...spec, speech } as typeof s.spec };
+      // a voice-over line keeps the shot's view (no mouth to read); a lip-synced one turns a back view to the camera side
+      return { ...s, durationSec: Math.max(s.durationSec, need), ...(s.facing === "away" && !speech.voiceOver ? { facing: "camera" as const } : {}), spec: { ...spec, speech } as typeof s.spec };
     }),
   };
 }
@@ -138,7 +139,7 @@ export const SPEAKING_KEYFRAME_LINE = "The person is mid-sentence: lips slightly
 
 /** The prompt with the speaking line added (keyframe: params.speaking; clip: params.speech). Pure. */
 export function withSpeakingLine(prompt: string, nodeType: string, params: Record<string, unknown>): string {
-  if (nodeType === "shot_video" && params.speech) return `${prompt.replace(/\s+$/, "")} ${SPEAKING_LINE}`;
+  if (nodeType === "shot_video" && params.speech && !(params.speech as { voiceOver?: boolean }).voiceOver) return `${prompt.replace(/\s+$/, "")} ${SPEAKING_LINE}`;
   if (nodeType === "shot_keyframe" && params.speaking) return `${prompt.replace(/\s+$/, "")} ${SPEAKING_KEYFRAME_LINE}`;
   return prompt;
 }

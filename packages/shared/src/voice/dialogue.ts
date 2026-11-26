@@ -20,12 +20,14 @@ export const DialogueLineSchema = z.object({
   voiceOver: z.boolean().optional(),
   /** §4g-5: the expression the line is said with, from the real clip ("smiling, eyebrows raised"); Phase 6c */
   expression: z.string().max(120).optional(),
+  /** gap #5: who speaks, from the speech-to-text diarization ("speaker_0"); the edit grammar's J / L cuts read it */
+  speaker: z.string().max(40).optional(),
 });
 export type DialogueLine = z.infer<typeof DialogueLineSchema>;
 export const DialogueSchema = z.array(DialogueLineSchema).max(60);
 
 /** A word with its timing on the voice track (speech-to-text output). */
-export interface TimedWord { text: string; startSec: number; endSec: number }
+export interface TimedWord { text: string; startSec: number; endSec: number; speaker?: string }
 
 /** A pause this long between words starts a new line, even without punctuation. */
 export const LINE_PAUSE_SEC = 0.6;
@@ -36,13 +38,13 @@ export const MIN_LIPSYNC_FACE_SHARE = 0.15;
 /** Shot sizes whose face is at least MIN_LIPSYNC_FACE_SHARE of the frame (medium = waist up: the face ~15-20%). */
 export const TALKING_SIZES = new Set(["medium", "close", "extreme_close"]);
 
-/** Words -> lines: a new line after a sentence end (. ! ?) or a pause of LINE_PAUSE_SEC. */
-export function linesFromWords(words: TimedWord[]): { text: string; startSec: number; endSec: number }[] {
-  const out: { text: string; startSec: number; endSec: number }[] = [];
+/** Words -> lines: a new line after a sentence end (. ! ?), a pause of LINE_PAUSE_SEC or (diarized words) a new speaker. */
+export function linesFromWords(words: TimedWord[]): { text: string; startSec: number; endSec: number; speaker?: string }[] {
+  const out: { text: string; startSec: number; endSec: number; speaker?: string }[] = [];
   let cur: TimedWord[] = [];
-  const flush = () => { if (cur.length) out.push({ text: cur.map((w) => w.text).join(" ").replace(/\s+([,.!?;:])/g, "$1"), startSec: cur[0]!.startSec, endSec: cur.at(-1)!.endSec }); cur = []; };
+  const flush = () => { if (cur.length) out.push({ text: cur.map((w) => w.text).join(" ").replace(/\s+([,.!?;:])/g, "$1"), startSec: cur[0]!.startSec, endSec: cur.at(-1)!.endSec, ...(cur[0]!.speaker ? { speaker: cur[0]!.speaker } : {}) }); cur = []; };
   for (const [i, w] of words.entries()) {
-    if (cur.length && w.startSec - words[i - 1]!.endSec >= LINE_PAUSE_SEC) flush();
+    if (cur.length && (w.startSec - words[i - 1]!.endSec >= LINE_PAUSE_SEC || (w.speaker !== undefined && cur[0]!.speaker !== undefined && w.speaker !== cur[0]!.speaker))) flush();
     cur.push(w);
     if (/[.!?]["')\]]?$/.test(w.text)) flush();
   }
@@ -64,12 +66,12 @@ export function isTalkingShot(list: Parameters<typeof resolveSpec>[0], shot: Sho
 }
 
 /** Lines -> dialogue: each on the shot it starts in; voice-over where that shot cannot carry lip sync. */
-export function assignLines(list: Pick<ShotList, "shots"> & Parameters<typeof resolveSpec>[0], lines: { text: string; startSec: number; endSec: number }[]): DialogueLine[] {
+export function assignLines(list: Pick<ShotList, "shots"> & Parameters<typeof resolveSpec>[0], lines: { text: string; startSec: number; endSec: number; speaker?: string }[]): DialogueLine[] {
   const spans = shotSpans(list);
   return lines.map((l) => {
     const span = spans.find((s) => l.startSec >= s.startSec - 1e-6 && l.startSec < s.endSec) ?? spans.at(-1)!;
     const shot = list.shots.find((s) => s.id === span.id)!;
-    return { shotId: span.id, text: l.text, startSec: l.startSec, endSec: l.endSec, ...(isTalkingShot(list, shot) ? {} : { voiceOver: true }) };
+    return { shotId: span.id, text: l.text, startSec: l.startSec, endSec: l.endSec, ...(l.speaker ? { speaker: l.speaker } : {}), ...(isTalkingShot(list, shot) ? {} : { voiceOver: true }) };
   });
 }
 

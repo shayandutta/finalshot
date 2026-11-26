@@ -25,7 +25,7 @@ export interface LipSyncVendors {
   sync: LipSyncProvider & { usd(videoSec: number): number };
 }
 
-export interface ShotSpeechParams { assetId: string; inSec: number; outSec: number; source?: string }
+export interface ShotSpeechParams { assetId: string; inSec: number; outSec: number; source?: string; tts?: boolean; voiceOver?: boolean }
 
 export interface LipSyncRecord {
   synced: boolean;
@@ -51,6 +51,8 @@ export async function lipSyncClip(deps: StepDeps, job: { id: string; projectId: 
   const speech = (job.params as { speech?: ShotSpeechParams } | null)?.speech;
   if (!speech) return { bytes: clip, costUsd: 0 };
   const keep = (reason: string, extra: Partial<LipSyncRecord> = {}) => ({ bytes: clip, costUsd: 0, record: { synced: false, reason, ...extra } });
+  // GAPS_1126 #9: a line on a shot with no readable mouth (a wide, an insert) is heard over it, never lip-synced
+  if (speech.voiceOver) return keep("a voice-over line (the shot shows no readable mouth): not lip-synced");
   if (!deps.lipSync) return keep("no lip-sync provider (FAL_KEY not set): the line plays as voice-over");
   const lineSec = speech.outSec - speech.inSec;
   if (!(lineSec > 0)) return keep("the shot's line has no length");
