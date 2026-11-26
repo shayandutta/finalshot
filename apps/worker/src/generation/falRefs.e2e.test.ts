@@ -56,7 +56,7 @@ const prisma = createPrisma();
 const redis = new Redis(process.env.REDIS_URL!);
 const userId = `falrefs-test-${randomUUID()}`;
 const registry = new ProviderRegistry("free", {
-  paid: { fal: { key: "test-key", fetchFn }, draftModel: "bytedance/seedance-2.0/fast/image-to-video", finalModel: "bytedance/seedance-2.0/image-to-video", openai: { apiKey: "", model: "gpt-image-2", quality: "medium" }, falBudget: { capUsd: 6, spentUsd: () => falSpentUsd(process.env.SPEND_LEDGER_FILE!) } },
+  paid: { fal: { key: "test-key", fetchFn }, draftModel: "bytedance/seedance-2.0/fast/image-to-video", finalModel: "bytedance/seedance-2.0/image-to-video", openai: { apiKey: "", model: "gpt-image-2", quality: "medium" }, falBudget: { capUsd: 20, spentUsd: () => falSpentUsd(process.env.SPEND_LEDGER_FILE!) } },
 });
 const deps: Deps = {
   prisma, redis, storage: createStorage(process.env as never), registry,
@@ -83,7 +83,7 @@ afterAll(async () => {
   await Promise.all([prisma.$disconnect(), redis.quit()]);
 });
 
-async function shot(projectId: string, planKey: string, modelId: string, params: Record<string, unknown>) {
+async function shot(projectId: string, planKey: string, modelId: string, params: Record<string, unknown>, jobRequest?: Record<string, unknown>) {
   const key = `falrefs/${randomUUID()}.png`;
   const png = execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=orange:size=1280x720", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"]);
   await deps.storage.put(key, png, "image/png");
@@ -92,7 +92,7 @@ async function shot(projectId: string, planKey: string, modelId: string, params:
   await prisma.edge.create({ data: { projectId, fromNodeId: kf.id, toNodeId: vid.id } });
   // the node's real recipe hash (as the API sets it), so the finished clip is "succeeded", not "stale", and can be chained
   const inputHash = (await projectHashes(prisma, projectId)).hashes.get(vid.id) ?? randomUUID();
-  const job = await prisma.job.create({ data: { projectId, nodeId: vid.id, kind: "generation", provider: modelId, costEstimate: 0, estimateUsd: 1, inputHash, idempotencyKey: randomUUID() } });
+  const job = await prisma.job.create({ data: { projectId, nodeId: vid.id, kind: "generation", provider: modelId, costEstimate: 0, estimateUsd: 1, inputHash, idempotencyKey: randomUUID(), ...(jobRequest ? { request: jobRequest as never } : {}) } });
   const bull = { data: { jobId: job.id }, attemptsMade: 0, opts: { attempts: 3 }, moveToDelayed: async () => undefined } as unknown as BullJob<{ jobId: string }>;
   await handleGeneration(deps, bull);
   return { job: await prisma.job.findUniqueOrThrow({ where: { id: job.id } }), png };
@@ -170,5 +170,18 @@ describe("GAPS #1 + #2 end to end (fake fal)", () => {
     expect(h.job.status, h.job.error ?? "").toBe("succeeded");
     expect(sent.at(-1)!.url).toContain("bytedance/seedance-2.0/image-to-video");
     expect((h.job.request as Record<string, any>).route).toMatch(/^premium \(/);
+  }, 180_000);
+
+  it("Leftovers L1: a re-made follower keeps its rechain record and continues from the previous shot's CURRENT take", async () => {
+    const p = await prisma.project.create({ data: { userId, title: "fal rechain", aspect: "16:9" } });
+    await prisma.quickstartSession.create({ data: { projectId: p.id, messages: [], plan: plan as never, status: "generating" } });
+    const s1 = await shot(p.id, "sh1", "fal:mix", {});
+    expect(s1.job.status, s1.job.error ?? "").toBe("succeeded");
+    const rechain = { after: "retake", ofShotId: "sh1", ofNodeId: s1.job.nodeId, staleFromJobId: "old-take", reason: "continues shot sh1, which gets a new take" };
+    const s2 = await shot(p.id, "sh2", "fal:mix", {}, { rechain });
+    expect(s2.job.status, s2.job.error ?? "").toBe("succeeded");
+    const r = s2.job.request as Record<string, any>;
+    expect(r.rechain).toEqual(rechain);
+    expect(r.chainedFrame).toMatchObject({ fromShotId: "sh1", fromJobId: s1.job.id, use: "start image" });
   }, 180_000);
 });
