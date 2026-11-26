@@ -1,8 +1,8 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
-import { faceRefineUsd, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
-import { faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls } from "@frameloop/shared";
+import { faceRefineUsd, KLING_ELEMENT_LIMITS, KLING_ELEMENT_USD, KLING_MAX_ELEMENTS, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
+import { ActorPhotosSchema, faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls } from "@frameloop/shared";
 
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
@@ -114,7 +114,53 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
   const base = lips ? { ...est, usd: round4(est.usd + lips), free: false } : est;
   // trained face model (FACE_MODEL=1): the face-refine passes + face-match judge calls on each linked person's keyframes
   const face = mode === "mock" ? 0 : await faceModelUsd(db, plan, env);
-  return face > 0 ? { ...base, usd: round4(base.usd + face), free: false } : base;
+  // gap #14: Kling Elements on Kling shots ($0 per element: fal states no element charge, UNVERIFIED; priced here so a
+  // future price lands in the estimate)
+  const elements = mode === "mock" ? 0 : (await klingElementsEstimate(db, plan, videoModelId, env)).usd;
+  const extra = round4(face + elements);
+  return extra > 0 ? { ...base, usd: round4(base.usd + extra), free: false } : base;
+}
+
+/**
+ * gap #14: the Kling shots that will carry identity elements (the worker's apps/worker/src/generation/identityElements.ts
+ * rules): FAL_KEY set, KLING_ELEMENTS != 0, the shot on Kling 3 (the Kling pick, or fal:mix's value side), and a
+ * character whose reference photo is a Library actor's main photo with >= 2 consented ready photos (main + 1 more).
+ * Elements per shot are capped at KLING_MAX_ELEMENTS. Never throws (an error = 0 elements).
+ */
+export async function klingElementsEstimate(db: Pick<Db, "userAsset" | "libraryItem">, plan: Pick<ShotList, "references" | "shots"> & Partial<ShotList>, videoModelId: string, env: Record<string, string | undefined> = process.env): Promise<{ shots: number; elements: number; usd: number }> {
+  const zero = { shots: 0, elements: 0, usd: 0 };
+  if (!env.FAL_KEY || env.KLING_ELEMENTS === "0" || !videoModelId.startsWith("fal:")) return zero;
+  const model = videoModelId.slice("fal:".length);
+  const onKling = (shot: ShotList["shots"][number]) => {
+    if (model === "mix") {
+      let spec: Record<string, unknown> | undefined;
+      try { spec = resolveSpec(plan as ShotList, shot) as unknown as Record<string, unknown>; } catch { spec = undefined; }
+      return !premiumShot({ spec }) && KLING_VALUE_MODEL.includes("/v3/");
+    }
+    return model.startsWith("fal-ai/kling-video/") && model.includes("/v3/");
+  };
+  const refs = plan.references.filter((r) => r.role === "character" && r.targetId);
+  if (!refs.length) return zero;
+  try {
+    const linked = new Set<string>();
+    for (const r of refs) {
+      const item = await db.libraryItem.findFirst({ where: { kind: "actor", assetId: r.assetId }, select: { userId: true, assetId: true, photos: true } });
+      if (!item) continue;
+      const ids = [item.assetId, ...(ActorPhotosSchema.safeParse(item.photos).data ?? []).map((p) => p.assetId)];
+      const ok = await db.userAsset.findMany({ where: { userId: item.userId, id: { in: ids }, status: "ready", kind: "image", consentAt: { not: null } }, select: { id: true } });
+      if (ok.some((a) => a.id === item.assetId) && ok.length >= KLING_ELEMENT_LIMITS.minImages) linked.add(r.targetId!);
+    }
+    let shots = 0, elements = 0;
+    for (const shot of plan.shots) {
+      const n = Math.min(KLING_MAX_ELEMENTS, shot.characterIds.filter((id) => linked.has(id)).length);
+      if (!n || !onKling(shot)) continue;
+      shots++;
+      elements += n;
+    }
+    return { shots, elements, usd: round4(elements * KLING_ELEMENT_USD) };
+  } catch {
+    return zero;
+  }
 }
 
 /** Keyframes of shots with a person whose actor has a READY face model (FaceModel.mainAssetKey = the reference photo). */
