@@ -6,7 +6,7 @@ import { agentPlanPrompt, SHOTLIST_PROMPT_VERSION, SHOTLIST_SYSTEM } from "./sho
 
 describe("planner prompt v14: PHASE 4 continuity rules", () => {
   it("is versioned and states the continuity fields and rules", () => {
-    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v36");
+    expect(SHOTLIST_PROMPT_VERSION).toBe("shotlist-v37");
     expect(SHOTLIST_SYSTEM).toMatch(/"life" \(optional/);
     expect(SHOTLIST_SYSTEM).toMatch(/Never invent emptiness/);
     expect(SHOTLIST_SYSTEM).toMatch(/three-quarter view or profile/);

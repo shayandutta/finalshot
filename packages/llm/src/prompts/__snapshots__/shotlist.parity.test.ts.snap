@@ -854,6 +854,10 @@ Rules:
 - "realPeople": if the idea names or clearly points to a real, identifiable person (a celebrity,
   politician, athlete, public figure or any named real individual), list their names here and plan
   the film anyway with a fictional stand-in; otherwise [].
+- "questions": ONLY when the user's own request contradicts itself and the plan has to pick one side (the time of
+  day, the place, who is there, a silent film with spoken lines, ...): up to 3 short plain questions, each with 2-3
+  short answers. Plan the film anyway with the most likely reading. Never ask about what the user simply left open;
+  no contradiction = leave "questions" out.
 - A <USER_SCRIPT> is the user's own film: parse it, never rewrite it. Every shot gets "scene": the number of the
   script scene it films. Shots follow the scenes in order, every scene gets its shot, and a scene gets more than
   one shot only where the script itself marks a new moment ("Suddenly, ..."), never a filler shot. Each scene's
