@@ -119,3 +119,48 @@ export function realismChecksForShot(listed: readonly FrameCheckId[], shot: { in
     return c === "trafficSide" ? shot.pack.traffic.side !== undefined : true;
   });
 }
+
+/**
+ * Gap #17: a planned impossible element must not fail the realism reads that would see it as a defect: she splits into
+ * three copies (the crowd judge counts clones), a ghost walks through a wall (an intersecting body), wings sprout from
+ * his back (extra limbs), a bus flies over the roofs (a moving vehicle where the pack has none). The reads stay blind
+ * (the judge never hears the plan); code takes out what the plan's surreal elements explain and records it as
+ * "planned". Only the kind of defect the element names is forgiven; everything else still fails. Pure.
+ */
+export type SurrealLike = { element: string; behaviour: string; scale?: string };
+const SURREAL_CLONES = /\b(?:clones?|cloned|copies|copy of (?:her|him|them)sel(?:f|ves)|duplicates?|duplicated|twins?|multipl(?:y|ies|ied)|mirror images?|doubles?|identical (?:copies|versions|selves))\b/i;
+const SURREAL_THROUGH = /\b(?:merg(?:e|es|ed|ing)|melt(?:s|ed|ing)?|fus(?:e|es|ed|ing)|(?:passes|pass|walks?|walking|phases?|phasing|steps?|stepping|reaches?|reaching|sinks?|sinking) (?:in)?to|(?:passes|pass|walks?|walking|phases?|phasing|steps?|stepping|reaches?|reaching) through|ghost(?:ly|s)?|translucent|see-through|emerg(?:e|es|ed|ing) (?:from|out of))\b/i;
+const SURREAL_LIMBS = /\b(?:wings?|tentacles?|extra (?:arms?|legs?|hands?)|(?:arms?|legs?) stretch(?:es|ing)?|many (?:arms|hands)|tails?|antlers|horns?)\b/i;
+const SURREAL_FACES = /\b(?:faceless|no face|blank face|melting face|face melts|mask(?:ed)?|blurred face)\b/i;
+const VEHICLE = /\b(?:car|cars|cab|cabs|taxi|taxis|bus|buses|truck|trucks|vehicle|vehicles|van|vans|train|trains|tram|trams|boat|boats|ship|ships|plane|planes|airplane|scooter|scooters|motorbike|bicycle|bike|rickshaw)\b/gi;
+const singular = (w: string) => { const l = w.toLowerCase(); return l === "bus" || l === "buses" ? "bus" : l.replace(/s$/, ""); };
+const surrealWords = (s: SurrealLike) => `${s.element} ${s.behaviour} ${s.scale ?? ""}`;
+
+export function plannedCrowdReading(r: CrowdReading, surreal: readonly SurrealLike[]): { reading: CrowdReading; planned: string[] } {
+  const reading = { ...r };
+  const planned: string[] = [];
+  const by = (re: RegExp) => surreal.find((s) => re.test(surrealWords(s)));
+  const forgive = (field: "clones" | "mergedBodies" | "intersecting" | "extraLimbs" | "smearedFaces", re: RegExp) => {
+    const s = by(re);
+    if (!s || !reading[field]) return;
+    planned.push(`${field} ${reading[field]}: planned surreal element (${s.element.trim()}: ${s.behaviour.trim()})`);
+    reading[field] = 0;
+  };
+  forgive("clones", SURREAL_CLONES);
+  forgive("mergedBodies", SURREAL_THROUGH);
+  forgive("intersecting", SURREAL_THROUGH);
+  forgive("extraLimbs", SURREAL_LIMBS);
+  forgive("smearedFaces", SURREAL_FACES);
+  return { reading, planned };
+}
+
+export function plannedTrafficReading(r: TrafficReading, surreal: readonly SurrealLike[]): { reading: TrafficReading; planned: string[] } {
+  const nouns = new Set(surreal.flatMap((s) => (surrealWords(s).match(VEHICLE) ?? []).map(singular)));
+  if (!nouns.size) return { reading: r, planned: [] };
+  const theirs = (v: string) => (v.match(VEHICLE) ?? []).some((w) => nouns.has(singular(w)));
+  const out = r.vehicles.filter(theirs);
+  if (!out.length) return { reading: r, planned: [] };
+  const moving = Math.max(0, r.movingVehicles - out.length);
+  const reading: TrafficReading = { ...r, vehicles: r.vehicles.filter((v) => !theirs(v)), movingVehicles: moving, ...(moving === 0 ? { drivingSide: "none" as const } : {}) };
+  return { reading, planned: out.map((v) => `vehicle "${v}": planned surreal element`) };
+}

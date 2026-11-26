@@ -1,7 +1,7 @@
 import { styleKeyframeLines, styleVideoLines } from "./style/prompts";
 import { filterTriggers, realisticPrompt } from "./realism";
 import { characterDetailLine, LOOK_PRESETS, type LookPreset } from "./shortPrompt";
-import { eraLine, extrasLine, extrasMotion, lifeLine, lifeMotion, surrealLine, surrealMotion } from "./world";
+import { eraLine, extrasLine, extrasMotion, lifeLine, lifeMotion, surrealInFrame, surrealLine, surrealMotion } from "./world";
 import { plannedTextLines, plannedTextMotion } from "./inPictureText";
 import { actionPoseLine, fastActionShot, fastMoveWords, impactLine, REAL_TIME_PACE, stripSlowWords } from "./action";
 import { cameraSplit, INTENSITY_WORDS, inState, isNear, isWideSize, SIZE_WORDS, splitStartAndChange, VEO_MOVE, WAN_MOVE, type ResolvedSpec } from "./shotSpec";
@@ -90,7 +90,7 @@ export function anchorEditLine(n: number, spec: ResolvedSpec): string {
     p ? `${p.name}: ${trim(p.description)}${placeLifeText(p)}` : "",
     spec.light ? `the light: ${trim(spec.light)}` : "",
     spec.lightChange ? `by now: ${trim(spec.lightChange)}` : "",
-    ...(spec.surreal ?? []).map((x) => trim(surrealLine(x))),
+    ...surrealInFrame(spec.surreal).map((x) => trim(surrealLine(x))),
   ].map(trim).filter(Boolean).join("; ");
   if (spec.transitionIn === "turn_reveal") {
     const { props, people } = splitKeep(spec);
@@ -217,7 +217,7 @@ export function compileKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtras = {}
     // a held prop is held: the hand visibly grips it (a floating umbrella over a man with both hands down passed, 2026-11-23)
     ...(spec.held ?? []).map((o) => `The ${o} is held in a hand, the fingers visibly wrapped around it`),
     // E: declared surreal elements, with physics wording (shadows, reflections, the scene's light, haze)
-    ...(spec.surreal ?? []).map(surrealLine),
+    ...surrealInFrame(spec.surreal).map(surrealLine),
     // G: what is behind the subject in this shot (another side of the place than the shot before)
     ...(spec.background ? [`Behind ${who(spec) || "the subject"}: ${trim(spec.background)}`] : []),
     ...(crowdLine(spec, false) ? [crowdLine(spec, false)!] : []),
@@ -292,7 +292,7 @@ export function compileGeminiKeyframePrompt(spec: ResolvedSpec, x: KeyframeExtra
     ...(scriptStart ? [trim(scriptStart), `This frame is the first instant: ${frame}`] : [frame]),
     ...spec.wardrobe.map((w) => `${w.name}: ${trim(w.look)}, wearing ${trim(w.outfit)}${w.state ? ` (${trim(w.state)})` : ""}`),
     ...(spec.held ?? []).map((o) => `The ${o} is held in a hand`),
-    ...(spec.surreal ?? []).map(surrealLine),
+    ...surrealInFrame(spec.surreal).map(surrealLine),
     ...(spec.background ? [`Behind ${who(spec) || "the subject"}: ${trim(spec.background)}`] : []),
     ...(crowdLine(spec, false) ? [crowdLine(spec, false)!] : []),
     ...(spec.emotion ? [`Expression: ${spec.emotion}`] : []),

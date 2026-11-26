@@ -192,6 +192,14 @@ describe("E (batch 2): declared surreal elements", () => {
     expect(gateOpts.animals).toEqual({ planned: 0, allowance: 1 });
     expect(keyframeJudgeInput({ image: img, params: { action: "a", camera: "wide", people: 1 }, sheets: [maeve], location: field }).gateOpts.animals).toEqual({ planned: 0, allowance: 0 });
   });
+  it("gap #17: an element that appears during the shot is not looked for in the keyframe (still in the allowance)", () => {
+    const both = { ...spec, surreal: [...(spec as { surreal: unknown[] }).surreal, { element: "white wings", behaviour: "sprout from her back" }] } as typeof spec;
+    const { input, gateOpts } = keyframeJudgeInput({ image: img, params: { action: "she looks up", camera: "wide", people: 1, spec: both }, sheets: [maeve], location: field });
+    expect(input.surreal).toEqual(["a humpback whale: floats in the sky above her (huge)"]);
+    expect(gateOpts.animals).toEqual({ planned: 0, allowance: 2 });
+    const only = { ...spec, surreal: [{ element: "white wings", behaviour: "sprout from her back" }] } as typeof spec;
+    expect(keyframeJudgeInput({ image: img, params: { action: "she looks up", camera: "wide", people: 1, spec: only }, sheets: [maeve], location: field }).input.surreal).toBeUndefined();
+  });
   it("'surreal' is soft on the first try, hard after a retry; an undeclared animal still fails hard", () => {
     const v = (checks: Record<string, unknown>, animals = 0): ShotVerdict => ({ score: "green", sameFace: 10, outfitMatches: true, settingConsistent: true, reason: "ok", medium: "photograph", criteria: {} as ShotVerdict["criteria"], people: 1, samePersonRepeated: false, animals, checks: { peopleCount: { answer: "yes", reason: "1" }, ...checks } as ShotVerdict["checks"] });
     const first = keyframeGateProblems(v({ surreal: { answer: "no", reason: "no shadow under the whale" } }), 1, { animals: { planned: 0, allowance: 1 } });

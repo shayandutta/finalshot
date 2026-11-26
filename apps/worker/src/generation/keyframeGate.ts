@@ -3,7 +3,7 @@ import { checkProducts, type ProductCheck } from "./productGate";
 import { checkRealism, type RealismResult } from "./realismGate";
 import { scoreIdentity, type IdentityRead } from "./identityGate";
 import { ProviderQuotaError } from "@frameloop/providers";
-import { asksForCameraLook, findPlacePack, PlacePackSchema, realismChecksForShot, workflowPresetFor, type PlacePack, identityLockFor, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, productExpectation, type ProductReading, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
+import { asksForCameraLook, findPlacePack, PlacePackSchema, realismChecksForShot, workflowPresetFor, type PlacePack, identityLockFor, surrealInFrame, surrealText, bodyCountFields, isPropKind, isPublicPlace, judgedBy, productExpectation, type ProductReading, keyframeGateProblems, saysAlone, sameComposition, type BodyCountReply, type Composition, type KeyframeGateOpts, type Life, type ResolvedSpec, type ShotVerdict } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 import { countBodies, judgeShotPaired as judgeShot, withGazeVote, type BodyCountInput, type JudgeInput } from "../continuity/judge";
@@ -104,8 +104,10 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
   // One-shot subjects are text only (kind unknown): each may be an animal, so they widen the allowance.
   const animals = c.sheets.filter((s) => s.params.kind === "animal").map((s) => text(s.params)).filter(Boolean);
   // E: a declared surreal element may be a creature (a whale in the sky): it widens the allowance; an undeclared one fails
-  const surreal = (params.spec?.surreal ?? []).map(surrealText);
-  const allowance = (params.others ?? []).length + surreal.length;
+  // gap #17: the judge looks only for the elements in the frame from its first instant; one that appears during the
+  // shot (wings sprout) is not there yet in the keyframe (its prompt leaves it out), but still widens the allowance
+  const surreal = surrealInFrame(params.spec?.surreal).map(surrealText);
+  const allowance = (params.others ?? []).length + (params.spec?.surreal ?? []).length;
   // Part 2 (judge v18): small in the frame (<= 20%), the START state, no production equipment, a dressed interior
   const spec = params.spec;
   const startState = spec ? startStateText(spec) : undefined;
@@ -255,7 +257,7 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
     const checks = realismChecksForShot(listed, { interior: place?.interior, crowd: place?.crowd, people: planned, ...(pack ? { pack } : {}) });
     if (checks.length) {
       try {
-        realism = await checkRealism(deps.llm, checks, { frame: args.image, ...(pack ? { pack } : {}), projectId: args.projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}) });
+        realism = await checkRealism(deps.llm, checks, { frame: args.image, ...(pack ? { pack } : {}), projectId: args.projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}), ...(spec.surreal?.length ? { surreal: spec.surreal } : {}) });
         problems.push(...realism.flatMap((c) => c.problems));
       } catch (err) {
         if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`realism check waiting for judge quota: ${err.message}`, err.retryAfterMs);

@@ -9,7 +9,7 @@
  * the repairs is a warning, not a check. Cost: one Flash judge call per such keyframe try (NOT MEASURED).
  */
 import { LlmOutputError, SET_CONTINUITY_SYSTEM, SET_CONTINUITY_VERSION, setContinuityPrompt, type LlmClient } from "@frameloop/llm";
-import { blockingFor, checkSetContinuityReply, sameSet, SET_MAX_EARLIER, SetContinuityReplySchema, setContinuityItems, setContinuityProblems, type Blocking, type ResolvedSpec, type SetContinuityReply, type SetItem, type SetShot } from "@frameloop/shared";
+import { blockingFor, checkSetContinuityReply, sameSet, SET_MAX_EARLIER, SetContinuityReplySchema, setContinuityItems, setContinuityProblems, surrealText, type Blocking, type ResolvedSpec, type SetContinuityReply, type SetItem, type SetShot } from "@frameloop/shared";
 import type { Node } from "@frameloop/db";
 import type { Deps } from "../deps";
 
@@ -64,6 +64,8 @@ export function setShotOf(node: Pick<Node, "planKey" | "params">, plan: Plan): S
     ...(spec?.wardrobe ? { wardrobe: spec.wardrobe.map((w) => ({ characterId: w.characterId, name: w.name, ...(w.state ? { state: w.state } : {}) })) } : {}),
     ...(spec?.objectStates?.length ? { objectStates: spec.objectStates.map((o) => ({ name: o.name, start: o.start })) } : {}),
     ...(changes.length ? { changes } : {}),
+    // gap #17: the shot's planned impossible elements are planned changes (never a broken set)
+    ...(spec?.surreal?.length ? { surreal: spec.surreal.map(surrealText) } : {}),
   };
 }
 
