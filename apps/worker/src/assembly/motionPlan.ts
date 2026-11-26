@@ -63,7 +63,9 @@ export async function applyPlanGraphics(film: Buffer, plan: unknown, ctx: { edl?
     const record: GraphicsRecord = { inserted: [], problems };
     const inserts: GraphicsInsert[] = [];
     for (const { atSec, graphic } of at) {
-      const footage = graphic.scene.kind === "split" ? { file: await frameAt(f, atSec - 0.3, dir), still: true } : undefined;
+      // the split's live footage, and (gap #13) what a blur-glass card frosts: the shot the graphic follows
+      const wantsFootage = graphic.scene.kind === "split" || (graphic.scene.kind === "card" && graphic.scene.glass === "blur");
+      const footage = wantsFootage ? { file: await frameAt(f, atSec - 0.3, dir), still: true } : undefined;
       const r = await renderScene(graphic.scene, { width: m.width, height: m.height, fps: m.fps, audio: m.audio, kit: ctx.kit ?? null, ...(ctx.logo ? { logo: ctx.logo } : {}), ...(footage ? { footage } : {}) });
       inserts.push({ atSec, clip: r.clip, sec: r.record.sec, transition: graphic.transition });
       record.inserted.push({ ...r.record, atSec: Math.round(atSec * 1000) / 1000, transition: graphic.transition });

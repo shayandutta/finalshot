@@ -5,6 +5,7 @@
  * (motion.ts). Pure.
  */
 import { hexRgb } from "@frameloop/shared";
+import { hasLineIcon, lineIconCoverage } from "./motionIcons";
 import { fillPolygons, rasterizeLine, type Font } from "./textRaster";
 
 export interface Rgba { width: number; height: number; rgba: Buffer }
@@ -43,8 +44,9 @@ const smooth = (e0: number, e1: number, v: number) => { const t = Math.min(1, Ma
 /**
  * The glass panel, `w` x `h` plus a margin for its shadow (the panel sits at (margin, margin)): white fill at ~62%
  * (a little brighter at the top), a bright 1.5 px edge, a soft drop shadow. Returns the raster and the margin.
+ * `fill` (gap #13 blur-behind glass) sets the fill's alpha top -> bottom; absent = the original 0.66 -> 0.56.
  */
-export function glassPanel(w: number, h: number, radius: number, tint: Rgb = [255, 255, 255]): { img: Rgba; margin: number } {
+export function glassPanel(w: number, h: number, radius: number, tint: Rgb = [255, 255, 255], fill?: { top: number; bottom: number }): { img: Rgba; margin: number } {
   const blur = Math.max(6, Math.round(Math.min(w, h) * 0.06));
   const margin = blur * 2;
   const img = blank(w + margin * 2, h + margin * 2);
@@ -55,7 +57,7 @@ export function glassPanel(w: number, h: number, radius: number, tint: Rgb = [25
     const shadow = 0.16 * (1 - smooth(-blur, blur, ds));
     const cover = Math.min(1, Math.max(0, 0.5 - d));
     const edge = Math.min(1, Math.max(0, 1 - Math.abs(d + 1) / 1.2)) * 0.9;
-    const fillA = 0.66 - 0.1 * ((py - margin) / h);
+    const fillA = fill ? fill.top + (fill.bottom - fill.top) * ((py - margin) / h) : 0.66 - 0.1 * ((py - margin) / h);
     // layer: shadow (dark), then the fill, then the edge
     let r = 20, g = 18, b = 30, a = shadow * (1 - cover);
     const over = (cr: number, cg: number, cb: number, ca: number) => {
@@ -110,10 +112,14 @@ const ICON_SHAPES: Record<string, (s: number) => [number, number][][]> = {
   plus: () => [[[0.44, 0.24], [0.56, 0.24], [0.56, 0.44], [0.76, 0.44], [0.76, 0.56], [0.56, 0.56], [0.56, 0.76], [0.44, 0.76], [0.44, 0.56], [0.24, 0.56], [0.24, 0.44], [0.44, 0.44]]],
 };
 
-/** An icon slot: a filled circle in `bg` with the glyph in `fg`, `size` px square. */
-export function iconSlot(kind: string, size: number, bg: Rgb, fg: Rgb): Rgba {
+/**
+ * An icon slot: a filled circle in `bg` with the glyph in `fg`, `size` px square. The 5 original glyphs are filled
+ * shapes; every other icon (and all of them with style "line") is a stroked line icon (motionIcons.ts, Lucide).
+ */
+export function iconSlot(kind: string, size: number, bg: Rgb, fg: Rgb, style?: "fill" | "line"): Rgba {
   const img = blank(size, size);
-  const glyph = fillPolygons((ICON_SHAPES[kind] ?? ICON_SHAPES.dot!)(size).map((p) => p.map(([x, y]) => [x * size, y * size] as [number, number])), size, size);
+  const line = hasLineIcon(kind) && (style === "line" || !ICON_SHAPES[kind]) ? lineIconCoverage(kind, size, Math.round(size * 0.24), 2.25) : null;
+  const glyph = line ?? fillPolygons((ICON_SHAPES[kind] ?? ICON_SHAPES.dot!)(size).map((p) => p.map(([x, y]) => [x * size, y * size] as [number, number])), size, size);
   const r = size / 2;
   for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
     const circle = Math.min(1, Math.max(0, r - Math.hypot(px + 0.5 - r, py + 0.5 - r)));
@@ -169,4 +175,56 @@ export function layoutWords(lines: string[], fonts: Font[], px: number, colours:
     });
   });
   return out;
+}
+
+// ---- gap #13: depth layers ----
+
+/** A deterministic pseudo-random sequence (so a scene renders the same every time). */
+const seq = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+
+/** Soft disc at (cx, cy) radius r onto `img`: colour c, peak alpha `a`, `soft` = the share of r that feathers; `ring` > 0 = only an outer band that wide. */
+function disc(img: Rgba, cx: number, cy: number, r: number, c: Rgb, a: number, soft: number, ring = 0): void {
+  const x0 = Math.max(0, Math.floor(cx - r - 1)), x1 = Math.min(img.width - 1, Math.ceil(cx + r + 1));
+  const y0 = Math.max(0, Math.floor(cy - r - 1)), y1 = Math.min(img.height - 1, Math.ceil(cy + r + 1));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+    let k = 1 - smooth(r * (1 - soft), r, d);
+    if (ring) k *= smooth(r - ring * 2, r - ring, d);
+    if (k <= 0) continue;
+    const o = (y * img.width + x) * 4, sa = a * k, da = img.rgba[o + 3]! / 255, out = sa + da * (1 - sa);
+    for (let ch = 0; ch < 3; ch++) img.rgba[o + ch] = Math.round((c[ch]! * sa + img.rgba[o + ch]! * da * (1 - sa)) / out);
+    img.rgba[o + 3] = Math.round(out * 255);
+  }
+}
+
+/**
+ * The mid depth layer (`w` x `h`, transparent): soft discs and thin rings in the primary / secondary colours and
+ * white, kept to bands along the frame's edges so the content in the middle stays clean. Pure, deterministic.
+ */
+export function depthShapes(w: number, h: number, primary: string, secondary: string, seed = 7): Rgba {
+  const img = blank(w, h);
+  const rnd = seq(seed);
+  const cols = [hexRgb(primary), hexRgb(secondary), [255, 255, 255] as Rgb];
+  const m = Math.min(w, h);
+  for (let i = 0; i < 9; i++) {
+    const side = i % 4;
+    const along = rnd(), across = 0.04 + rnd() * 0.18;
+    const cx = side < 2 ? w * along : side === 2 ? w * across : w * (1 - across);
+    const cy = side < 2 ? (side === 0 ? h * across : h * (1 - across)) : h * along;
+    const r = m * (0.03 + rnd() * 0.07);
+    const c = cols[i % 3]!;
+    if (i % 3 === 2) disc(img, cx, cy, r * 1.4, c, 0.55, 0.12, Math.max(1.5, m * 0.004));
+    else disc(img, cx, cy, r, c, 0.18 + rnd() * 0.14, 0.5);
+  }
+  return img;
+}
+
+/** The fore depth layer (`w` x `h`, transparent): 3 large, very soft out-of-focus discs near the frame's corners. */
+export function foreBokeh(w: number, h: number, colour: string, seed = 11): Rgba {
+  const img = blank(w, h);
+  const rnd = seq(seed);
+  const m = Math.max(w, h);
+  const spots: [number, number][] = [[0.04, 0.1], [0.96, 0.86], [0.9, 0.06]];
+  for (const [fx, fy] of spots) disc(img, w * fx + (rnd() - 0.5) * w * 0.04, h * fy + (rnd() - 0.5) * h * 0.04, m * (0.06 + rnd() * 0.05), hexRgb(colour), 0.16, 0.9);
+  return img;
 }
