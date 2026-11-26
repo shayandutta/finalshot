@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { env } from "./env";
 import { createPrisma, createStorage, createTransfer, transferConfigured } from "@frameloop/db";
-import { createKaggleBudget, createNeuronBudget, FalLoraFaceRefine, falSpentUsd, KAGGLE_MODEL_ID, kaggleConfigFromEnv, KlingLipSync, ProviderRegistry, SyncLipSync, type KaggleVideoAdapter } from "@frameloop/providers";
+import { createKaggleBudget, createNeuronBudget, FalKlingElements, FalLoraFaceRefine, falSpentUsd, KAGGLE_MODEL_ID, kaggleConfigFromEnv, KlingLipSync, ProviderRegistry, SyncLipSync, type KaggleVideoAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { join } from "node:path";
 import { faceModelOn, QUEUES } from "@frameloop/shared";
@@ -65,6 +65,8 @@ async function main() {
     // trained face model (FACE_MODEL=1 + FAL_KEY): the LoRA face-refine pass, under the same FAL_MAX_USD cap
     ...(faceModelOn(process.env) && env.FAL_KEY ? { faceRefine: new FalLoraFaceRefine({ key: env.FAL_KEY }, { capUsd: env.FAL_MAX_USD, spentUsd: () => falSpentUsd(ledgerPath()) }) } : {}),
     // lip-sync stream: speaking shots synced to the user's own voice (fal Kling lipsync, Sync lipsync-2 outside 2-10 s)
+    // gap #14: Kling Elements (inline on fal Kling 3 clips; $0 per element as fal states no charge; KLING_ELEMENTS=0 turns it off)
+    ...(env.FAL_KEY && process.env.KLING_ELEMENTS !== "0" ? { identityElement: new FalKlingElements({ key: env.FAL_KEY }) } : {}),
     ...(env.FAL_KEY ? { lipSync: { kling: new KlingLipSync({ key: env.FAL_KEY }, falCap), sync: new SyncLipSync({ key: env.FAL_KEY }, falCap) } } : {}),
   };
   await deps.prisma.$queryRaw`SELECT 1`;

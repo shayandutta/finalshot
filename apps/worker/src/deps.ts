@@ -1,6 +1,6 @@
 import type { PrismaClient, Storage, Transfer } from "@frameloop/db";
 import type { LlmClient } from "@frameloop/llm";
-import type { FalLoraFaceRefine, IdentityScoreProvider, ProviderAdapter, ProviderRegistry } from "@frameloop/providers";
+import type { FalLoraFaceRefine, IdentityElementProvider, IdentityScoreProvider, ProviderAdapter, ProviderRegistry } from "@frameloop/providers";
 import type { Redis } from "ioredis";
 import type { Logger } from "pino";
 import type { LipSyncVendors } from "./generation/lipSyncStep";
@@ -23,6 +23,8 @@ export interface Deps {
   identity?: IdentityScoreProvider;
   /** trained face model (FACE_MODEL=1 + FAL_KEY): the LoRA face-refine pass on fal (apps/worker/src/generation/faceModel.ts) */
   faceRefine?: Pick<FalLoraFaceRefine, "refine">;
+  /** gap #14: Kling Elements on fal (FAL_KEY set, KLING_ELEMENTS != 0): the shot's Library actors as inline elements on Kling clips */
+  identityElement?: IdentityElementProvider;
   /** lip-sync stream: fal Kling lipsync + Sync lipsync-2 (FAL_KEY set), else unset (speaking shots play as voice-over) */
   lipSync?: LipSyncVendors;
 }
