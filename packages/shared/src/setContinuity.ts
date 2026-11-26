@@ -160,6 +160,26 @@ export function setContinuityProblems(items: readonly SetItem[], reply: SetConti
   return { hard, soft };
 }
 
+/**
+ * Pure (Leftovers L1): the redraw line after a failed set-continuity check, naming only what failed (the same decision
+ * as setContinuityProblems, item by item): a missing / changed prop, a sign with its planned words, dressing, light,
+ * wardrobe. "" when nothing failed (or no reply).
+ */
+export function setContinuityRetryLine(r: { items: readonly SetItem[]; reply?: SetContinuityReply } | undefined): string {
+  if (!r?.reply) return "";
+  const parts: string[] = [];
+  for (const it of r.items) {
+    const p = setContinuityProblems([it], r.reply);
+    if (!p.hard.length && !p.soft.length) continue;
+    if (it.kind === "prop") parts.push(`${trim(it.label)} exactly as in the earlier shot, in the same spot`);
+    else if (it.kind === "sign") parts.push(it.words ? `${trim(it.label)} reading exactly "${it.words}", the same sign as before` : `${trim(it.label)} unchanged`);
+    else if (it.kind === "dressing") parts.push("the same set dressing (furniture, lamps, objects on the surfaces) in the same places");
+    else if (it.kind === "light") parts.push("the same light as the earlier shot (the main light from the same side, the same colour and time of day)");
+    else parts.push(`${trim(it.label.replace(/ \(.*\)$/, ""))} the same as in the earlier shot`);
+  }
+  return parts.length ? ` Same set as the earlier shots of this place: ${parts.join("; ")}.` : "";
+}
+
 type EstShot = { id: string; order: number; locationId: string | null; scene?: number };
 /**
  * Pure: the set-continuity judge calls a plan's keyframes make: one per keyframe try of every shot that has an earlier

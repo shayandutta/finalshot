@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Blocking } from "./blocking";
-import { checkSetContinuityReply, sameSet, SET_CONTINUITY_TRIES, SET_PROBLEM_HARD, SET_PROBLEM_SOFT, setContinuityItems, setContinuityJudgeCalls, setContinuityProblems, type SetContinuityReply, type SetShot } from "./setContinuity";
+import { checkSetContinuityReply, sameSet, SET_CONTINUITY_TRIES, SET_PROBLEM_HARD, SET_PROBLEM_SOFT, setContinuityItems, setContinuityJudgeCalls, setContinuityProblems, setContinuityRetryLine, type SetContinuityReply, type SetShot } from "./setContinuity";
 
 /** Gap #8: what the set-continuity check asks and what code makes of the replies (fixtures, $0). */
 
@@ -101,5 +101,24 @@ describe("setContinuityJudgeCalls (the estimate)", () => {
     };
     expect(setContinuityJudgeCalls(plan)).toBe(3 * SET_CONTINUITY_TRIES); // c, d (shop), e (street)
     expect(setContinuityJudgeCalls({ shots: [{ id: "a", order: 1, locationId: "x" }] })).toBe(0);
+  });
+});
+
+describe("Leftovers L1: setContinuityRetryLine (the redraw names only what failed)", () => {
+  const items = setContinuityItems(s2, [s1], shop);
+  it("a gone prop, a misspelled sign and light drift: one line naming those three; the planned sign words spelled", () => {
+    const line = setContinuityRetryLine({ items, reply: reply([answer("P1", { nowVisible: "no", spotInView: "yes" }), answer("P2"), answer("S1", { wordsNow: "OPNE DAILY", same: "no" }), answer("L", { same: "no", differs: "light from the right" }), answer("W1", { same: "unclear" })]) });
+    expect(line).toBe(' Same set as the earlier shots of this place: the brass bell (on the counter, left of the till) exactly as in the earlier shot, in the same spot; the sign or writing on the glass door reading exactly "OPEN DAILY", the same sign as before; the same light as the earlier shot (the main light from the same side, the same colour and time of day).');
+    expect(line).not.toMatch(/kettle|Mira/);
+  });
+  it("wardrobe and dressing drift", () => {
+    const line = setContinuityRetryLine({ items, reply: reply([answer("D", { same: "no" }), answer("W1", { same: "no" })]) });
+    expect(line).toMatch(/the same set dressing/);
+    expect(line).toMatch(/Mira's clothes as worn the same as in the earlier shot/);
+  });
+  it("nothing failed, no reply, no check: empty", () => {
+    expect(setContinuityRetryLine({ items, reply: reply(items.map((i) => answer(i.id, i.kind === "sign" ? { wordsNow: "OPEN DAILY" } : {}))) })).toBe("");
+    expect(setContinuityRetryLine({ items })).toBe("");
+    expect(setContinuityRetryLine(undefined)).toBe("");
   });
 });

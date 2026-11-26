@@ -126,6 +126,22 @@ describe("setContinuityFor (the gate's entry, fake graph)", () => {
     expect(calls[0]!.images!.map((i) => String(i.data))).toEqual(["kf/s4.png", "kf/s1.png", "now"]);
   });
 
+  it("Leftovers L1: same batch: an earlier shot of the set still being made is compared through its latest candidate; one with no image yet is named", async () => {
+    const { llm, calls } = fakeLlm(() => ({ images: [{ note: "a" }, { note: "b" }, { note: "c" }], items: ["S1", "D", "L", "W1"].map((id) => ({ id, earlierVisible: ["yes", "yes"], nowVisible: "yes", spotInView: "yes", same: "yes", differs: "", ...(id === "S1" ? { wordsNow: "OPEN DAILY" } : {}) })) }));
+    const jobs: Record<string, unknown> = { "kf-s4": { request: { batch: { round: 2, phase: "wait", candidates: [{ key: "cand/s4-0.png" }, { key: "cand/s4-1.png" }] } } } };
+    const d = { llm, prisma: { quickstartSession: { findFirst: async () => ({ plan }) }, job: { findFirst: async ({ where }: { where: { nodeId: string } }) => jobs[where.nodeId] ?? null } }, storage: { get: async (k: string) => Buffer.from(k) } } as never;
+    const earlier = async () => [{ node: node("s4", { status: "running", outputKey: null } as Partial<Node>), samePlace: true }, { node: node("s1"), samePlace: true }];
+    const r = await setContinuityFor(d, node("s5", { status: "running" } as Partial<Node>), Buffer.from("now"), earlier, { projectId: "p1" });
+    expect(r).toMatchObject({ problems: [], against: ["s4", "s1"], candidates: ["s4"] });
+    expect(calls[0]!.images!.map((i) => String(i.data))).toEqual(["cand/s4-1.png", "kf/s1.png", "now"]);
+
+    // s3 (same set) in flight with no candidate yet: not compared, said in a warning (never silently)
+    const early = async () => [{ node: node("s3", { status: "queued", outputKey: null } as Partial<Node>), samePlace: true }, { node: node("s1"), samePlace: true }];
+    const r2 = await setContinuityFor(d, node("s4", { status: "running" } as Partial<Node>), Buffer.from("now"), early, { projectId: "p1" });
+    expect(r2!.against).toEqual(["s1"]);
+    expect(r2!.warnings).toContain("set continuity: shot s3 of this set is still being made (no image yet): not compared");
+  });
+
   it("not a shot keyframe: nothing", async () => {
     const { llm } = fakeLlm(() => ({}));
     expect(await setContinuityFor(deps(llm), node("s5", { type: "location_ref" } as Partial<Node>), Buffer.from("x"), async () => [], { projectId: "p1" })).toBeUndefined();

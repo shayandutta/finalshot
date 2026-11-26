@@ -1,7 +1,7 @@
 import { appendFalSpend, KAGGLE_MODEL_ID, KlingAdapter, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { clipFrameAt, probeVideo } from "../media/frames";
-import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, multiShotOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
+import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, multiShotOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, setContinuityRetryLine, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
 import { bestOfTwo, retakeOnce } from "../continuity/retake";
 import { DelayedError, type Job as BullJob } from "bullmq";
@@ -388,6 +388,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   /** The retry prompt after a failed check: another seed + the planned head count spelled out. */
   let lastGazeFail = false;
   let lastTextFail = false;
+  let lastSetFail: Gate["setContinuity"]; // Leftovers L1: the failed set-continuity check, named in the redraw
   const textFailed = (g?: Gate) => !!g?.problems.some(isTextProblem);
   const gazeFailed = (g?: Gate) => !!g?.problems.some((p) => /^gaze /.test(p));
   const retryInput = async (planned: number, attempt = 1) => {
@@ -403,7 +404,8 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const small = job.node.type === "shot_keyframe" && (job.node.params as { spec?: ResolvedSpec }).spec?.subjectMaxPct ? " The subject is small in the frame: at most one fifth of the frame's height, the place filling the rest." : "";
     // ads gap #8: the planned must-read words failed the read-back: the redraw spells them out again
     const words = job.node.type === "shot_keyframe" && lastTextFail ? textRetryLine((job.node.params as { spec?: ResolvedSpec }).spec?.text) : "";
-    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place}${sheet}${gaze}${small}${words} A real photograph taken with a camera, one single image, not several views.` };
+    const setLine = job.node.type === "shot_keyframe" ? setContinuityRetryLine(lastSetFail) : "";
+    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place}${sheet}${gaze}${small}${words}${setLine} A real photograph taken with a camera, one single image, not several views.` };
   };
   /** best-of-2, pairwise (ViMax): neither passed, but neither is a hard fail -> the judge picks the closer one (amber). */
   const pickOfTwo = async (first: Generated, second: Generated, tries: Gate[]): Promise<{ out: Generated; gate: Gate }> => {
@@ -570,7 +572,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     let state = b!;
     if (state.phase === "gen") {
       // crashed while generating the retry: the provider job (if any) is polled again, not paid twice
-      const second = job.providerJobId && job.providerJobId !== state.candidates[0]?.id ? await fetchFinished(job.providerJobId) : await generate(await ((lastGazeFail = gazeFailed(state.gates[0])), (lastTextFail = textFailed(state.gates[0])), retryInput(state.gates[0]?.planned ?? 1)), { gateRetry: true });
+      const second = job.providerJobId && job.providerJobId !== state.candidates[0]?.id ? await fetchFinished(job.providerJobId) : await generate(await ((lastGazeFail = gazeFailed(state.gates[0])), (lastTextFail = textFailed(state.gates[0])), (lastSetFail = state.gates[0]?.setContinuity), retryInput(state.gates[0]?.planned ?? 1)), { gateRetry: true });
       await wait({ ...state, phase: "wait", since: Date.now(), candidates: [...state.candidates, await keep(1, second)] });
     }
     if (state.phase === "wait") {
@@ -589,6 +591,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
         await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${what[0]!.toUpperCase()}${what.slice(1)} check: ${gate.problems[0]}. Trying again.` });
         lastGazeFail = gazeFailed(gate);
         lastTextFail = textFailed(gate);
+        lastSetFail = gate.setContinuity;
         const second = await generate(await retryInput(gate.planned), { gateRetry: true });
         await wait({ ...next, phase: "wait", since: Date.now(), candidates: [...state.candidates, await keep(1, second)] });
       }
@@ -628,6 +631,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       const first = out;
       lastGazeFail = gazeFailed(gate);
       lastTextFail = textFailed(gate);
+      lastSetFail = gate.setContinuity;
       out = await generate(await retryInput(gate.planned), { gateRetry: true });
       tries.push(await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId, attempt: 2 }));
       const second = out;
