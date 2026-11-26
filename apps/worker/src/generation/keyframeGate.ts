@@ -11,6 +11,7 @@ import { dominantHueShare } from "../media/hue";
 import { compositionSimilarity, DUPLICATE_COMPOSITION } from "../media/frames";
 import { anchorParent } from "./anchorLock";
 import { checkInPictureText, llmTextJudge, type TextGateResult } from "./textGate";
+import { setContinuityFor, type SetContinuityResult } from "./setContinuityGate";
 
 /**
  * Every judge model is out (flash, flash-lite, then the Claude judge's daily cap): the job PAUSES with
@@ -40,6 +41,8 @@ export interface GateResult {
   identity?: IdentityRead;
   /** ads gap #8: the in-picture text read-back (only for shots with a must-read line) */
   text?: TextGateResult;
+  /** gap #8: the set-continuity check against earlier keyframes of the same set (only where one exists) */
+  setContinuity?: SetContinuityResult;
   /** a hard fail (wrong medium, people count, indoor/outdoor, duplicate): never picked */
   hard: boolean;
 }
@@ -280,10 +283,19 @@ export async function gateKeyframe(deps: Deps, args: { node: Node; parents: Node
       throw err;
     }
   }
+  // gap #8: the same set's props, signs, dressing, light and wardrobe vs the earlier approved keyframes of the set
+  let setContinuity: SetContinuityResult | undefined;
+  try {
+    setContinuity = await setContinuityFor(deps, args.node, args.image, (n) => earlierShots(deps, n), { projectId: args.projectId, ...(project?.judgeModel ? { model: project.judgeModel } : {}) });
+    problems.push(...(setContinuity?.problems ?? []));
+  } catch (err) {
+    if (err instanceof QuotaExceededError) throw new JudgeQuotaError(`set continuity check waiting for judge quota: ${err.message}`, err.retryAfterMs);
+    throw err;
+  }
   const hue = await hueWarnings(args.image);
-  const r = result(problems, planned, verdict, { ...hue, warnings: [...hue.warnings, ...(text?.warnings ?? [])] });
+  const r = result(problems, planned, verdict, { ...hue, warnings: [...hue.warnings, ...(text?.warnings ?? []), ...(setContinuity?.warnings ?? [])] });
   logJudged(deps, args, "keyframe", r);
-  return { ...r, hard: r.hard || !!duplicateOf, ...(text ? { text } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(products ? { products: products.map((c) => ({ name: c.name, reading: c.reading, problems: c.problems, model: c.model })) } : {}), ...(realism ? { realism } : {}), ...(identity ? { identity } : {}) };
+  return { ...r, hard: r.hard || !!duplicateOf, ...(text ? { text } : {}), ...(setContinuity ? { setContinuity } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(products ? { products: products.map((c) => ({ name: c.name, reading: c.reading, problems: c.problems, model: c.model })) } : {}), ...(realism ? { realism } : {}), ...(identity ? { identity } : {}) };
 }
 
 /** WORKFLOWS_PLAN Phase 6c: the plan's generated place pack (ShotList.placePack), if it has one. */
@@ -295,7 +307,7 @@ async function planPlacePack(deps: Pick<Deps, "prisma">, projectId: string): Pro
 
 /** One gate try as the job record keeps it (request.gate[]): the verdict, its problems and who judged it (item 8). */
 export function gateRecord(t: GateResult) {
-  return { ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict, judgedBy: judgedBy(t.verdict.model), ...(t.products ? { products: t.products } : {}), ...(t.realism ? { realism: t.realism } : {}), ...(t.text ? { text: t.text } : {}) };
+  return { ok: t.ok, hard: t.hard, problems: t.problems, warnings: t.warnings, hueShare: t.hueShare, ...t.verdict, judgedBy: judgedBy(t.verdict.model), ...(t.products ? { products: t.products } : {}), ...(t.realism ? { realism: t.realism } : {}), ...(t.text ? { text: t.text } : {}), ...(t.setContinuity ? { setContinuity: t.setContinuity } : {}) };
 }
 
 /** Item 8: one log line per judged image saying which model judged it (the job record keeps it in request.gate). */
@@ -478,7 +490,7 @@ async function hueWarnings(image: Buffer): Promise<{ warnings: string[]; hueShar
 export const LITE_JUDGES = new Set(["gemini-3.5-flash-lite"]);
 
 /** A soft problem regenerates but may still be picked as the last resort; anything else is hard (never picked). */
-export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal|anchorLock|signage|crowd check|traffic check|in-picture text) doesn't match the plan|^accessory missing|^prop missing/.test(p);
+export const isSoftProblem = (p: string) => /^(camera size|pose|action|framing|emotion|surface|identity|outfit|anatomy|gaze|props|samePerson|sameLight|onePlace|lens|backdrop|composition|startState|subject scale|prop colour|handHold|wardrobeState|surreal|anchorLock|signage|crowd check|traffic check|in-picture text) doesn't match the plan|^accessory missing|^prop missing|^set continuity drift: /.test(p);
 
 function result(problems: string[], planned: number, v: ShotVerdict, hue: { warnings: string[]; hueShare: number }): GateResult {
   const { score, medium, people, samePersonRepeated, reason, checks, accessories, objects, model, shotMatch, interior, composition, subjectHeightPct, identityDrift } = v;

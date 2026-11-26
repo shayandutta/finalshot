@@ -2,7 +2,7 @@ import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
 import { faceRefineUsd, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, type KlingModel } from "@frameloop/providers";
-import { faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
+import { faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, setContinuityJudgeCalls, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList } from "@frameloop/shared";
 
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
@@ -155,7 +155,9 @@ async function planEstimateClips(db: Db, plan: ShotList, aspect: string, mode: s
     const rates = await spendRates(db);
     // WORKFLOWS_PLAN Phase 6: the preset's realism reads (crowd / traffic / signs), one judge call each per keyframe try
     const realism = realismJudgeCalls(plan) * rates.judgeCallUsd;
-    return { usd: round4(Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, rates, veo, twice, bridges, images)) + realism), free: false, ...eta };
+    // gap #8: the set-continuity read, one judge call per keyframe try of a shot with an earlier shot in its set
+    const setCheck = setContinuityJudgeCalls(plan) * rates.judgeCallUsd;
+    return { usd: round4(Math.max(modalUsd(wanPlan, videoModelId.slice("modal:".length) as ModalVideoModel), filmUsdFromRates(plan, rates, veo, twice, bridges, images)) + realism + setCheck), free: false, ...eta };
   }
   const paid = family === "fal";
   // free mode + a Seedance pick: Gemini keyframes (when on) + Seedance clips at the picked model
