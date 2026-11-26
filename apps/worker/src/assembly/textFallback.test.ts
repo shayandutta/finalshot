@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 import type { PlannedText, ResolvedSpec, TextReading } from "@frameloop/shared";
 import { chooseTextFallback, keyframeTextFallback, NO_TEXT_LINE, padBox, plannedNearStatic, regionOf, textBox, textDroppedBy, textStillWrong, withoutPlannedText, wrongMustRead, type TextFallbackRecord } from "../generation/textFallback";
 import { TEXT_PROBLEM_PREFIX } from "../generation/textGate";
-import { applyTextFallback, boxPx, captionLayer, compositeKeyframe, fallbackFont, medianColour, textFallbacksForFilm } from "./textFallback";
+import { applyTextFallback, boxPx, captionLayer, captionRow, compositeKeyframe, fallbackFont, medianColour, overlayLineHeight, textFallbacksForFilm } from "./textFallback";
+import { overlayTop, SAFE_ZONES } from "@frameloop/shared";
 
 /** Gap #12: in-picture text fallback. Pure decisions + ffmpeg on generated frames / clips (lavfi, no people). $0. */
 const dir = mkdtempSync(join(tmpdir(), "textfb-test-"));
@@ -206,5 +207,60 @@ describe.skipIf(!font)("gap #12: ffmpeg on generated frames and clips", () => {
     expect(applied[0]).toMatchObject({ shot: "s1", planned: "caption", applied: "caption", text: ["OPEN DAILY"] });
     expect(clips[0]).not.toBe(a);
     expect(clips[1]).toBe(b);
+  });
+});
+
+describe("Leftovers L2: a caption never collides with a planned social text overlay on the same shot", () => {
+  const capRec = (): TextFallbackRecord => ({ ...chooseTextFallback(spec(), misread, 2)!, kind: "caption", regions: undefined, noTextRedraw: { kept: true, why: "redrawn" } });
+  const overlapRows = (a: { y: number; height: number }, b: { y: number; height: number }) => a.y < b.y + b.height && b.y < a.y + a.height;
+  it("captionRow (pure): no overlay = the lower row; same words = one block; else the row above the overlay; no room = the safe zone's top row", () => {
+    expect(captionRow(W, H, 30, "OPEN DAILY").row).toBe("lower");
+    expect(captionRow(W, H, 30, "OPEN DAILY", { text: "Open daily!", lineH: 22 }).row).toBe("merged");
+    expect(captionRow(W, H, 30, "OPEN DAILY", { text: "We are open daily from 9", lineH: 22 }).row).toBe("merged");
+    const above = captionRow(W, H, 30, "OPEN DAILY", { text: "Fresh bread every morning", lineH: 22 });
+    expect(above.row).toBe("above_overlay");
+    const overlayY = Math.round(H * overlayTop(W, H, 22));
+    expect(above.topPx! + 30).toBeLessThan(overlayY); // the caption ends above the overlay line
+    expect(above.topPx!).toBeGreaterThanOrEqual(Math.round(H * SAFE_ZONES["16:9"]!.top));
+    // a caption too tall to fit above the overlay inside the safe zone goes to the zone's top row
+    const top = captionRow(W, H, 190, "OPEN DAILY", { text: "Fresh bread every morning", lineH: 22 });
+    expect(top).toEqual({ row: "top", topPx: Math.round(H * SAFE_ZONES["16:9"]!.top) });
+    // tall (9:16) frames: the same rule inside their own safe zone
+    const tall = captionRow(720, 1280, 90, "OPEN DAILY", { text: "Fresh bread", lineH: 78 });
+    expect(tall.row).toBe("above_overlay");
+    expect(tall.topPx! + 90).toBeLessThan(Math.round(1280 * overlayTop(720, 1280, 78)));
+  });
+  it("ffmpeg frames: with an overlay planned the caption is drawn in the row above it, and the overlay's row is left untouched", async () => {
+    const input = clip(SIGN);
+    const overlayText = "Fresh bread every morning";
+    const r = await applyTextFallback(input, capRec(), "s7", { overlay: { text: overlayText, fontFile: font! } });
+    expect(r.applied).toMatchObject({ applied: "caption", captionRow: "above_overlay" });
+    dump("caption-above-overlay", r.clip, "mp4");
+    const lineH = overlayLineHeight(overlayText, W, H, font!)!;
+    const cap = captionLayer("OPEN DAILY", font!, W, H, { text: overlayText, lineH })!;
+    const overlayRow = { y: Math.round(H * overlayTop(W, H, lineH)), height: lineH };
+    expect(overlapRows(cap, overlayRow)).toBe(false);
+    // the old lower-row caption WOULD have collided with the overlay (the reason for this rule)
+    expect(overlapRows(captionLayer("OPEN DAILY", font!, W, H)!, overlayRow)).toBe(true);
+    const a = rgbFrame(save(input), 1), b = rgbFrame(save(r.clip), 1);
+    expect(meanDiff(a, b, { x: cap.x, y: cap.y, w: cap.width, h: cap.height })).toBeGreaterThan(10);
+    expect(meanDiff(a, b, { x: 0, y: overlayRow.y, w: W, h: Math.min(overlayRow.height, H - overlayRow.y) })).toBeLessThan(1.5);
+  });
+  it("ffmpeg frames: the overlay already says the words -> one block (the overlay), the clip is not touched", async () => {
+    const input = clip(SIGN);
+    const r = await applyTextFallback(input, capRec(), "s8", { overlay: { text: "Open daily", fontFile: font! } });
+    expect(r.clip).toBe(input);
+    expect(r.applied).toMatchObject({ applied: "caption", captionRow: "merged" });
+    expect(r.applied.reason).toMatch(/one block/);
+  });
+  it("the film step reads the plan's overlays: the shot with one gets the caption above it, recorded", async () => {
+    const prisma = {
+      edge: { findFirst: async (a: { where: { toNodeId: string } }) => ({ fromNodeId: `kf-${a.where.toNodeId}` }) },
+      job: { findFirst: async () => ({ request: { gate: [], textFallback: capRec() } }) },
+      quickstartSession: { findFirst: async () => ({ plan: { overlays: [{ shotId: "s1", text: "Fresh bread every morning" }] } }) },
+    };
+    const clips = [clip(SIGN), clip(SIGN)];
+    const applied = await textFallbacksForFilm({ prisma } as never, "p1", [{ id: "v1", planKey: "s1" }, { id: "v2", planKey: "s2" }], clips);
+    expect(applied.map((x) => [x.shot, x.captionRow])).toEqual([["s1", "above_overlay"], ["s2", "lower"]]);
   });
 });

@@ -9,6 +9,8 @@
  *             NEAR_STILL_FLOW_PX the plate would slide off its sign, so the shot gets the caption instead.
  *  caption:   a designed lower-third caption (dark plate, bone text, the kit's font else Inter Tight) inside the platform
  *             safe zone, fading in over 0.25 s, for the whole shot.
+ *             Never in the row of a planned social text overlay on the same shot (captionRow: the row above it, the
+ *             safe zone's top row, or one block when the overlay already says the words).
  *  no_text:   nothing drawn; the record says so.
  */
 import { execFile } from "node:child_process";
@@ -16,13 +18,14 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { overlayTop, type BrandFontId } from "@frameloop/shared";
+import { overlayTop, SAFE_ZONES, type BrandFontId } from "@frameloop/shared";
 import { greyFrames, motionOfFrames, NEAR_STILL_FLOW_PX } from "../media/motion";
 import { padBox, type FrameBox, type TextFallbackKind, type TextFallbackRecord } from "../generation/textFallback";
 import type { Deps } from "../deps";
 import { keyframeTextFallbackOf } from "../generation/textFallback";
 import { brandFontFor, brandKitFor, textOn, type KitPrisma } from "./brand";
-import { brandFonts } from "./editor";
+import { brandFonts, overlayPx } from "./editor";
+import { brandFontFile } from "./endCard";
 import { rasterizeLine } from "./textRaster";
 
 const run = promisify(execFile);
@@ -38,6 +41,8 @@ export interface TextFallbackApplied {
   regionFlow?: number[];
   font?: string;
   garbledMayShow?: boolean;
+  /** Leftovers L2: the caption's row next to a planned social overlay on the same shot (captionRow) */
+  captionRow?: CaptionRow;
 }
 
 type Layer = { x: number; y: number; width: number; height: number; rgba: Buffer };
@@ -102,13 +107,47 @@ function blit(dst: Buffer, W: number, H: number, src: { width: number; height: n
   }
 }
 
-/** The caption: one line, lower third in the safe zone, bone on a dark rounded plate (alpha 0.72). Pure. */
-export function captionLayer(text: string, fontFile: string, W: number, H: number): Layer | null {
+/**
+ * Leftovers L2: where the caption goes when the same shot also has a planned social text overlay (plan.overlays, drawn
+ * by the editor in the lower-third row, overlayTop). Decided in code, never both in one row:
+ *  - "lower":         no overlay on the shot (or it cannot be drawn): the caption's own lower-third row (as before);
+ *  - "merged":        the overlay already says the caption's words (same words, case and punctuation aside): ONE block,
+ *                     the overlay; the caption is not drawn;
+ *  - "above_overlay": the caption sits in the row just above the overlay line (a gap of 1.5 % of the height);
+ *  - "top":           no room above the overlay inside the safe zone: the caption goes to the safe zone's top row.
+ * Pure.
+ */
+export type CaptionRow = "lower" | "above_overlay" | "top" | "merged";
+const wordsOf = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+export function captionRow(W: number, H: number, captionH: number, caption: string, overlay?: { text: string; lineH: number }): { row: CaptionRow; topPx?: number } {
+  if (!overlay) return { row: "lower", topPx: Math.round(H * overlayTop(W, H, captionH)) };
+  const c = wordsOf(caption), o = wordsOf(overlay.text);
+  if (c && (o === c || o.includes(c))) return { row: "merged" };
+  const zone = SAFE_ZONES[H > W ? "9:16" : W === H ? "1:1" : "16:9"]!;
+  const overlayTopPx = Math.round(H * overlayTop(W, H, overlay.lineH));
+  const above = overlayTopPx - Math.round(H * 0.015) - captionH;
+  if (above >= Math.round(H * zone.top)) return { row: "above_overlay", topPx: above };
+  return { row: "top", topPx: Math.round(H * zone.top) };
+}
+
+/** The overlay line's height as the editor draws it (brand font at overlayPx), or undefined when it cannot be drawn. */
+export function overlayLineHeight(text: string, W: number, H: number, fontFile: string | undefined = brandFontFile()): number | undefined {
+  if (!fontFile) return undefined;
+  try { return rasterizeLine(text, brandFonts(fontFile), overlayPx(W, H), W, [0xf2, 0xee, 0xe6])?.height; } catch { return undefined; }
+}
+
+/**
+ * The caption: one line, bone on a dark rounded plate (alpha 0.72), in the row captionRow picks (the lower third in the
+ * safe zone when the shot has no overlay). Null when it cannot be drawn or the overlay already carries the words. Pure.
+ */
+export function captionLayer(text: string, fontFile: string, W: number, H: number, overlay?: { text: string; lineH: number }): (Layer & { row: CaptionRow }) | null {
   const px = Math.round(Math.min(H / 15, W / 13));
   const line = rasterizeLine(text, brandFonts(fontFile), px, Math.round(W * 0.8), [0xf2, 0xee, 0xe6]);
   if (!line) return null;
   const padX = Math.round(px * 0.6), padY = Math.round(px * 0.3), radius = Math.round(px * 0.35);
   const w = line.width + 2 * padX, h = line.height + 2 * padY;
+  const place = captionRow(W, H, h, text, overlay);
+  if (place.row === "merged") return null;
   const rgba = Buffer.alloc(w * h * 4);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     // rounded corners: outside the corner circles = transparent
@@ -119,8 +158,7 @@ export function captionLayer(text: string, fontFile: string, W: number, H: numbe
     rgba[i] = 0x1c; rgba[i + 1] = 0x1a; rgba[i + 2] = 0x17; rgba[i + 3] = 184;
   }
   blit(rgba, w, h, line, padX, padY);
-  const top = Math.round(H * overlayTop(W, H, h));
-  return { x: Math.round((W - w) / 2), y: top, width: w, height: h, rgba };
+  return { x: Math.round((W - w) / 2), y: place.topPx!, width: w, height: h, rgba, row: place.row };
 }
 
 async function probeSize(file: string): Promise<{ width: number; height: number; audio: boolean }> {
@@ -188,7 +226,7 @@ export async function regionFlows(clip: Buffer, boxes: FrameBox[]): Promise<numb
  * One shot's clip with its text fallback applied. composite -> measured, then plates (or the caption when a box moves);
  * caption -> the caption (or no_text without a font); no_text -> untouched. Errors propagate (the caller keeps the clip).
  */
-export async function applyTextFallback(clip: Buffer, rec: TextFallbackRecord, shot: string, opts: { kitFont?: BrandFontId; threshold?: number; fontFile?: string | null } = {}): Promise<{ clip: Buffer; applied: TextFallbackApplied }> {
+export async function applyTextFallback(clip: Buffer, rec: TextFallbackRecord, shot: string, opts: { kitFont?: BrandFontId; threshold?: number; fontFile?: string | null; overlay?: { text: string; fontFile?: string | null } } = {}): Promise<{ clip: Buffer; applied: TextFallbackApplied }> {
   const base: Omit<TextFallbackApplied, "applied" | "reason"> = { shot, planned: rec.kind, text: rec.text, ...(rec.garbledMayShow ? { garbledMayShow: true } : {}) };
   let kind: TextFallbackKind = rec.kind;
   let reason = rec.reason;
@@ -215,12 +253,24 @@ export async function applyTextFallback(clip: Buffer, rec: TextFallbackRecord, s
     const f = join(dir, "in.mp4");
     await writeFile(f, clip);
     const { width, height, audio } = await probeSize(f);
-    const layers = kind === "composite" ? await plates(f, width, height, rec.regions!, font!) : [captionLayer(rec.text.join(" · "), font!, width, height)].filter((l): l is Layer => !!l);
+    let layers: Layer[];
+    if (kind === "composite") layers = await plates(f, width, height, rec.regions!, font!);
+    else {
+      // Leftovers L2: never in the same row as the shot's planned social overlay (the editor draws it later)
+      const words = rec.text.join(" · ");
+      const lineH = opts.overlay ? overlayLineHeight(opts.overlay.text, width, height, opts.overlay.fontFile === undefined ? brandFontFile() : opts.overlay.fontFile ?? undefined) : undefined;
+      const over = opts.overlay && lineH ? { text: opts.overlay.text, lineH } : undefined;
+      if (over && captionRow(width, height, 1, words, over).row === "merged") return "merged" as const;
+      const cap = captionLayer(words, font!, width, height, over);
+      if (cap) base.captionRow = cap.row;
+      layers = cap ? [cap] : [];
+    }
     if (!layers.length) return null;
     const o = join(dir, "out.mp4");
     await overlayLayers(dir, f, layers, o, { image: false, audio, ...(kind === "caption" ? { fadeSec: 0.25 } : {}) });
     return readFile(o);
   });
+  if (out === "merged") return { clip, applied: { ...base, applied: kind, captionRow: "merged", reason: `${reason}; the shot's text overlay already says these words: one block (the overlay), no second caption`, ...(regionFlow ? { regionFlow } : {}) } };
   if (!out) return { clip, applied: { ...base, applied: "no_text", reason: `the caption could not be drawn: ${reason}`, ...(regionFlow ? { regionFlow } : {}) } };
   return { clip: out, applied: { ...base, applied: kind, reason, ...(regionFlow ? { regionFlow } : {}) } };
 }
@@ -232,13 +282,16 @@ export async function applyTextFallback(clip: Buffer, rec: TextFallbackRecord, s
 export async function textFallbacksForFilm(deps: Pick<Deps, "prisma">, projectId: string, ordered: { id: string; planKey: string | null }[], clips: Buffer[]): Promise<TextFallbackApplied[]> {
   const applied: TextFallbackApplied[] = [];
   let kitFont: BrandFontId | undefined | null = null; // read once, only when a shot needs it
+  let overlays: { shotId: string; text: string }[] | null = null; // the plan's social text overlays, read once likewise
   for (const [i, s] of ordered.entries()) {
     const rec = await keyframeTextFallbackOf(deps.prisma, s.id);
     if (!rec) continue;
     const shot = s.planKey ?? s.id;
     if (kitFont === null) kitFont = (await brandKitFor(deps.prisma as unknown as KitPrisma, projectId).catch(() => null))?.kit.font;
+    if (overlays === null) overlays = await planOverlays(deps, projectId);
+    const overlay = overlays.find((o) => o.shotId === shot);
     try {
-      const r = await applyTextFallback(clips[i]!, rec, shot, kitFont ? { kitFont } : {});
+      const r = await applyTextFallback(clips[i]!, rec, shot, { ...(kitFont ? { kitFont } : {}), ...(overlay ? { overlay: { text: overlay.text } } : {}) });
       clips[i] = r.clip;
       applied.push(r.applied);
     } catch (err) {
@@ -246,4 +299,12 @@ export async function textFallbacksForFilm(deps: Pick<Deps, "prisma">, projectId
     }
   }
   return applied;
+}
+
+/** The plan's social text overlays (plan.overlays: the editor draws them on their shots), [] when none or unreadable. */
+async function planOverlays(deps: Pick<Deps, "prisma">, projectId: string): Promise<{ shotId: string; text: string }[]> {
+  let plan: unknown = null;
+  try { plan = (await deps.prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } }))?.plan; } catch { plan = null; }
+  const o = (plan as { overlays?: unknown } | null | undefined)?.overlays;
+  return Array.isArray(o) ? o.filter((x): x is { shotId: string; text: string } => !!x && typeof x.shotId === "string" && typeof x.text === "string") : [];
 }
