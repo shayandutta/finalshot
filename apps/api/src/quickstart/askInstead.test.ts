@@ -71,4 +71,13 @@ describe("ask instead of refusing (approve / animate)", () => {
     expect(isOwner("someone-else", "")).toBe(false);
     expect(isOwner("u2", "u1, u2")).toBe(true);
   });
+
+  it("owner = the explicit OWNER_USER_IDS list; DEV_USER_ID only when it is unset in local dev", () => {
+    expect(isOwner("u1", "u1,u2", "production")).toBe(true);
+    expect(isOwner(DEV_USER_ID, "u1,u2", "development")).toBe(false); // a list set: only the list
+    expect(isOwner(DEV_USER_ID, undefined, "development")).toBe(true);
+    expect(isOwner(DEV_USER_ID, undefined, undefined)).toBe(true); // local dev runs without NODE_ENV
+    expect(isOwner(DEV_USER_ID, " ", "production")).toBe(false); // unset in production: nobody
+    expect(isOwner(DEV_USER_ID, undefined, "production")).toBe(false);
+  });
 });

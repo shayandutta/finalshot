@@ -16,10 +16,15 @@ export class SpendCapError extends HttpException {
   }
 }
 
-/** The server's owner (the only one who may raise a cap). Dev auth has one user, the operator: DEV_USER_ID. */
-export function isOwner(userId: string, owners = process.env.OWNER_USER_IDS): boolean {
+/**
+ * The server's owners (the only ones who may raise a cap): the explicit `OWNER_USER_IDS` list (comma-separated user ids,
+ * Shayan 2026-11-26). Unset, local dev (NODE_ENV not "production") falls back to the dev operator, DEV_USER_ID; unset
+ * in production = nobody (a cap is never raised by a user the server cannot name).
+ */
+export function isOwner(userId: string, owners = process.env.OWNER_USER_IDS, nodeEnv = process.env.NODE_ENV): boolean {
   const list = (owners ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  return list.length ? list.includes(userId) : userId === DEV_USER_ID;
+  if (list.length) return list.includes(userId);
+  return nodeEnv !== "production" && userId === DEV_USER_ID;
 }
 
 /** Dollars with cents, as a cap is written ("$12.00"). */
