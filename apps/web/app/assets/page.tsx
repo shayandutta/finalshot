@@ -4,6 +4,7 @@ import { Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/shell/AppShell";
 import { BrandKitPanel } from "@/components/library/BrandKitPanel";
+import { PHOTO_TYPES } from "@/lib/uploadTypes";
 import { api, type FaceModelInfo, type LibraryItemView, type LibraryKindView } from "@/lib/api";
 
 const KINDS: { kind: LibraryKindView; title: string; one: string; hint: string }[] = [
@@ -114,7 +115,7 @@ function ActorPhotos({ item, onChanged }: { item: LibraryItemView; onChanged: ()
           {Object.entries(EXPRESSION_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
         <button disabled={busy || (!item.consent && !consent)} onClick={() => file.current?.click()} className="h-7 rounded-md bg-bone px-2.5 text-[12px] font-medium text-kohl disabled:opacity-50">{busy ? "Adding…" : "Add a photo"}</button>
-        <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void add(e.target.files?.[0])} />
+        <input ref={file} type="file" accept={PHOTO_TYPES.join(",")} className="sr-only" tabIndex={-1} onChange={(e) => void add(e.target.files?.[0])} />
       </div>
       {!item.consent && (
         <label className="mt-1.5 flex items-start gap-1.5 text-[12px] text-smoke">
@@ -214,7 +215,7 @@ function AddDialog({ kind, onClose, onSaved }: { kind: LibraryKindView; onClose:
 
   const upload = async (f: File | undefined) => {
     if (!f) return;
-    if (!["image/png", "image/jpeg", "image/webp"].includes(f.type)) { toast.error("Use a PNG, JPG or WebP photo"); return; }
+    if (!PHOTO_TYPES.includes(f.type)) { toast.error("Use a photo (PNG, JPG, WebP, GIF, HEIC...)"); return; }
     setUploading(true);
     try { const a = await api.uploadReference(f); setPhoto({ id: a.id, url: a.url, hasFace: a.hasFace }); }
     catch (e) { toast.error((e as Error).message); }
@@ -242,7 +243,7 @@ function AddDialog({ kind, onClose, onSaved }: { kind: LibraryKindView; onClose:
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {photo ? <img src={photo.url} alt="" className="h-full w-full object-cover" /> : uploading ? "Uploading…" : `Upload a photo of the ${meta.one}`}
         </button>
-        <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => void upload(e.target.files?.[0])} />
+        <input ref={file} type="file" accept={PHOTO_TYPES.join(",")} className="sr-only" tabIndex={-1} onChange={(e) => void upload(e.target.files?.[0])} />
         <label className="mt-4 block text-[13px] text-smoke">Name
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "actor" ? "Maya" : kind === "product" ? "Northfield can" : kind === "location" ? "Lake house" : kind === "logo" ? "Northfield logo" : "Dawn film"} className="mt-1 w-full rounded-lg border border-line bg-ink-2 px-3 py-2 text-[15px] text-bone focus:border-saffron/60 focus:outline-none" />
         </label>

@@ -81,7 +81,7 @@ export const api = {
   regenerateConcepts: (id: string, note?: string) => request<Session>("POST", `/quickstart/sessions/${id}/concepts/regenerate`, note ? { note } : {}),
   editPlan: (id: string, plan: ShotList) => request<Session>("PUT", `/quickstart/sessions/${id}/plan`, { plan }),
   approveSession: (id: string) => request<Session & { jobs: number }>("POST", `/quickstart/sessions/${id}/approve`),
-  remake: (id: string) => request<Session & { jobs: number; skipped: number }>("POST", `/quickstart/sessions/${id}/remake`, undefined, idem()),
+  remake: (id: string) => request<Session & { jobs: number; skipped: number; queued?: boolean }>("POST", `/quickstart/sessions/${id}/remake`, undefined, idem()),
   /** Part D storyboard: approve a keyframe (or a shot video for Re-render final) */
   setApproval: (nodeId: string, approved: boolean | null) => request<{ nodeId: string; approved: boolean | null; effective: boolean }>("PATCH", `/nodes/${nodeId}/approval`, { approved }),
   /** a new take of one keyframe only (its approval is cleared) */

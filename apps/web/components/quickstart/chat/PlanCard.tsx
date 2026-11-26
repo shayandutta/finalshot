@@ -120,7 +120,7 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
             <p className="flex items-center gap-2 text-[14px] text-smoke"><Check size={14} aria-hidden /> Approved · storyboard below</p>
           ) : edit ? (
             <div className="flex flex-wrap items-center gap-4">
-              <button disabled={busy || problems.length > 0} onClick={async () => { setBusy(true); try { await onSave(draft); setEdit(false); } finally { setBusy(false); } }} className="h-11 rounded-[6px] bg-bone px-5 text-[15px] font-medium text-kohl disabled:opacity-40">Save plan</button>
+              <button disabled={busy} onClick={async () => { setBusy(true); try { await onSave(draft); setEdit(false); } finally { setBusy(false); } }} className="h-11 rounded-[6px] bg-bone px-5 text-[15px] font-medium text-kohl disabled:opacity-40">Save plan</button>
               <button onClick={() => { setDraft(plan); setEdit(false); }} className="text-[15px] text-smoke hover:text-bone">Cancel</button>
               {problems[0] && <span className="text-[14px] text-bad">{problems[0]}</span>}
             </div>

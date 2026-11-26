@@ -268,7 +268,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
                 if (m.kind === "plan") return <PlanCard key={m.id} msg={m} aspect={session.aspect} limits={session.limits} estimate={m.id === latestPlan ? session.estimate : null} live={m.id === latestPlan} status={session.status} balance={balance}
                   onAnswer={answer}
                   onFix={async (problem) => { try { setSession(await api.sendMessage(session.id, `Fix this in the plan, keep everything else: ${problem}`, [])); } catch (e) { toast.error((e as Error).message); } }}
-                  onSave={async (plan) => { try { setSession(await api.editPlan(session.id, plan)); toast.success("Plan updated"); } catch (e) { toast.error((e as Error).message); } }}
+                  onSave={async (plan) => { try { const s = await api.editPlan(session.id, plan); setSession(s); if (s.needsAnswer?.length) toast.message("One thing first: see the plan card"); else toast.success("Plan updated"); } catch (e) { toast.error((e as Error).message); } }}
                   onMakeFictional={async (names) => { try { setSession(await api.sendMessage(session.id, `Replace ${names.join(", ")} with fictional people who look clearly different; keep everything else the same.`, [])); } catch (e) { toast.error((e as Error).message); } }}
                   onApprove={async () => {
                     try { const s = await api.approveSession(session.id); setSession(s); }

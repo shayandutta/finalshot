@@ -54,7 +54,7 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
   };
   const remake = async () => {
     setRemaking(true);
-    try { await api.remake(sessionId); toast.success("Making new takes"); onRemade(); void refresh(); }
+    try { const r = await api.remake(sessionId); toast.success(r.queued ? "Remake queued: it starts when this take finishes" : "Making new takes"); onRemade(); void refresh(); }
     catch (e) { toast.error((e as Error).message); } finally { setRemaking(false); }
   };
   const retry = async () => {
