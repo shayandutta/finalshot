@@ -12,6 +12,7 @@ import { StorageService } from "../storage.service";
 import { QuickstartChatService } from "./chat.service";
 import { analyzeReferenceVideoAsset, referenceVideoDuration, type StoredRefVideo } from "./referenceVideo";
 
+const PerformanceBody = z.object({ assetId: z.string().min(1).max(40), inSec: z.number().min(0).optional(), outSec: z.number().positive().optional(), part: z.enum(["face", "body"]).optional() });
 const SpeechBody = z.object({ assetId: z.string().min(1).max(40), inSec: z.number().min(0).optional(), outSec: z.number().positive().optional(), text: z.string().max(500).optional() });
 const IdempotencyKey = z.string({ error: "Idempotency-Key header is required" }).min(8).max(200);
 
@@ -53,6 +54,16 @@ export class QuickstartChatController {
   @Delete("quickstart/sessions/:id/shots/:shotId/speech")
   removeSpeech(@UserId() u: string, @Param("id") id: string, @Param("shotId") shotId: string) {
     return this.chat.setShotSpeech(u, id, shotId, null);
+  }
+
+  /** gap #20: "Use my performance" on a shot (your own consented video drives the character; in / out optional). */
+  @Put("quickstart/sessions/:id/shots/:shotId/performance")
+  setPerformance(@UserId() u: string, @Param("id") id: string, @Param("shotId") shotId: string, @Body() body: unknown) {
+    return this.chat.setShotPerformance(u, id, shotId, validate(PerformanceBody, body));
+  }
+  @Delete("quickstart/sessions/:id/shots/:shotId/performance")
+  removePerformance(@UserId() u: string, @Param("id") id: string, @Param("shotId") shotId: string) {
+    return this.chat.setShotPerformance(u, id, shotId, null);
   }
 
   /** Part D: "Animate approved shots" (the only path to video) and "Cancel film". */

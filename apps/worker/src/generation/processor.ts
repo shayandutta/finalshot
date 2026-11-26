@@ -36,6 +36,7 @@ import { chainedFrame, falTarget, nextShotContinues, type ChainRecord } from "./
 import { uploadRefMedia } from "./refMedia";
 import { identityElementsOn, klingElementsForShot } from "./identityElements";
 import { callMultiShot, groupRecord, hashesOf, multiShotDecision, multiShotFor, useMultiShotPart, type MsDecision } from "./multiShot";
+import { altClip, altRecordKey, keepAltClip, type AltClipRecord } from "./videoEditStep";
 
 const PARENT_WAIT_MS = 2_000;
 type Gate = Awaited<ReturnType<typeof gateKeyframe>>;
@@ -166,6 +167,26 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   await prisma.node.update({ where: { id: job.nodeId }, data: { status: "running" } });
   await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", progress: 0 });
   const cancelled = () => isCancelled(deps, job.id);
+  // gaps #19 / #20 (WORLD_EDIT=1 / PERFORMANCE_TRANSFER=1): a world-B shot of an M1 film is the real segment edited into
+  // the planned place; a shot with the user's performance clip drives its keyframe. Any problem = generated below
+  // (recorded). Never on a re-entry that already submitted a generated clip, never a bridge.
+  let altRecord: AltClipRecord | undefined;
+  if (job.node.type === "shot_video" && !job.providerJobId && !(job.node.params as { bridge?: unknown }).bridge) {
+    const falLine = (item: string, usd: number, source?: string) => appendFalSpend(ledgerPath(), { item, costUsd: usd, ...(source ? { source } : {}) });
+    const alt = await altClip(deps, { id: job.id, projectId: job.projectId, nodeId: job.nodeId, planKey: job.node.planKey, params: job.node.params }, parents, {
+      ledger: falLine,
+      room: async (usd) => (await filmHasRoom(deps, job.projectId, job.id, { takeUsd: usd, spentThisJobUsd: 0, capUsd: env.FILM_BUDGET_USD })).ok,
+    });
+    if (alt?.bytes) {
+      log.info({ altClip: alt.record }, `clip made from the user's own video (${alt.record.route})`);
+      await keepAltClip(deps, { id: job.id, projectId: job.projectId, nodeId: job.nodeId, planKey: job.node.planKey, modelId: job.node.modelId, params: job.node.params }, { bytes: alt.bytes, costUsd: alt.costUsd, record: alt.record }, falLine);
+      return;
+    }
+    if (alt) {
+      altRecord = alt.record;
+      log.warn({ altClip: alt.record }, `${alt.record.route} not used: ${alt.record.reason}`);
+    }
+  }
 
   // reference images: character references first, then location, then keyframe (adapters may cap the count)
   const rank = { character_sheet: 0, location_ref: 1, shot_keyframe: 2 } as Record<string, number>;
@@ -247,7 +268,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const rm = refMemo ? await refMemo : undefined;
     // gap #14: which identity path this clip used (elements by actor + photo ids, never links)
     const identity = elementsMemo ? (await elementsMemo).record : onKling ? { path: "references_only", elements: [], notUsed: [], note: "Kling Elements off (FAL_KEY unset or KLING_ELEMENTS=0)" } : undefined;
-    const refRecord = { ...(identity ? { identity } : {}), ...(rm ? { refMedia: rm.record } : hasRefMedia ? { refMedia: { notSent: takesRefs ? "nothing to send" : `${falClip?.model ?? adapter.id} takes no reference video or audio (fal llms.txt, 2026-11-26): not sent` } } : {}) };
+    const refRecord = { ...(altRecord ? { [altRecordKey(altRecord)]: altRecord } : {}), ...(identity ? { identity } : {}), ...(rm ? { refMedia: rm.record } : hasRefMedia ? { refMedia: { notSent: takesRefs ? "nothing to send" : `${falClip?.model ?? adapter.id} takes no reference video or audio (fal llms.txt, 2026-11-26): not sent` } } : {}) };
     const request = { ...(kept ? { batch: kept } : {}), ...refRecord, ...(chainRecord ? { chainedFrame: chainRecord } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...(bridge && adapter.describeFirstLastFrame ? { bridge: { ...bridge, ...adapter.describeFirstLastFrame({ ...input, first: Buffer.alloc(0), last: Buffer.alloc(0) }) } } : adapter.describeRequest?.(input)), ...extra };
     // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
     // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log

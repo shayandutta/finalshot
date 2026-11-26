@@ -2,7 +2,7 @@ import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
 import { faceRefineUsd, KLING_ELEMENT_LIMITS, KLING_ELEMENT_USD, KLING_MAX_ELEMENTS, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
-import { ActorPhotosSchema, faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls, multiShotGroups, multiShotOn, speechForShot, aiVoiceUsd } from "@frameloop/shared";
+import { ActorPhotosSchema, faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls, multiShotGroups, multiShotOn, speechForShot, aiVoiceUsd, altClipUsd, altRouteParams } from "@frameloop/shared";
 
 import { aiVoiceShotsLipSync, pendingLines } from "./aiVoice";
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
@@ -135,7 +135,9 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
   // gap #14: Kling Elements on Kling shots ($0 per element: fal states no element charge, UNVERIFIED; priced here so a
   // future price lands in the estimate)
   const elements = mode === "mock" ? 0 : (await klingElementsEstimate(db, plan, videoModelId, env)).usd;
-  const extra = round4(face + elements);
+  // gaps #19 / #20: world-edit and performance-transfer shots (an upper bound: the generated clip stays priced as the fallback)
+  const alt = mode === "mock" ? 0 : altRoutesEstimate(plan, env).usd;
+  const extra = round4(face + elements + alt);
   return extra > 0 ? { ...base, usd: round4(base.usd + extra), free: false } : base;
 }
 
@@ -203,6 +205,23 @@ export function aiVoicePlanUsd(plan: ShotList, env: Record<string, string | unde
   const pending = new Set(pendingLines(plan));
   const tts = aiVoiceUsd({ ...plan.aiVoice, lines: plan.aiVoice.lines.filter((l) => pending.has(l)) }, env.ELEVENLABS_TTS_MODEL || undefined);
   return round4(tts + (env.FAL_KEY ? aiVoiceShotsLipSync(plan, lipSyncEstimateUsd) : 0));
+}
+
+/**
+ * gaps #19 / #20: the shots that take the world-edit route (WORLD_EDIT=1, M1 world-B shots, Kling O1 Edit $0.168/s) or
+ * the performance route (PERFORMANCE_TRANSFER=1, a shot with the user's clip, Kling 3 Motion Control $0.126/s), as the
+ * graph sets them (videoParams). Only with FAL_KEY (the worker has no provider without it). Pure.
+ */
+export function altRoutesEstimate(plan: ShotList, env: Record<string, string | undefined> = process.env): { worldEditShots: number; performanceShots: number; usd: number } {
+  if (!env.FAL_KEY) return { worldEditShots: 0, performanceShots: 0, usd: 0 };
+  let worldEditShots = 0, performanceShots = 0, usd = 0;
+  for (const s of plan.shots) {
+    const params = altRouteParams(plan, s.id, env);
+    if (params.worldEdit) worldEditShots++;
+    if (params.performance) performanceShots++;
+    usd += altClipUsd(params);
+  }
+  return { worldEditShots, performanceShots, usd: round4(usd) };
 }
 
 /** Lip sync $ for a plan: each speaking shot's clip (>= its length) at the vendor pickLipSync would choose. */
