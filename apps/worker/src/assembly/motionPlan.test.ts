@@ -90,4 +90,14 @@ describe("gap #9 plan.graphics hook", () => {
     expect(r.record?.problems).toEqual([]);
     expect(r.record?.inserted.map((x) => x.effects)).toEqual([["blur_glass", "depth", "footage_backdrop"], undefined]);
   }, 120_000);
+
+  it("glass v2: a liquid card and a glass UI scene sit on the shot before them (the hook hands them the frame)", async () => {
+    const film = synth(3);
+    const r = await applyPlanGraphics(film, { graphics: [
+      { afterShotId: "a", scene: { kind: "card", title: "Liquid", glass: "liquid", sec: 1.5 } },
+      { atEnd: true, scene: { kind: "glass_ui", items: [{ type: "toggle", label: "Wi-Fi" }, { type: "badge", count: 68 }], sec: 1.5 } },
+    ] }, { edl: edl([entry("a", 1.5), entry("b", 1.5)]) });
+    expect(r.record?.problems).toEqual([]);
+    expect(r.record?.inserted.map((x) => x.effects)).toEqual([["liquid_glass", "footage_backdrop"], ["glass_ui", "liquid_glass", "footage_backdrop"]]);
+  }, 120_000);
 });
