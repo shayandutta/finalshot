@@ -95,4 +95,16 @@ export class KlingAdapter implements ProviderAdapter {
     const asked = typeof params.durationSec === "number" ? params.durationSec : clip.seconds;
     return klingUsd(model, klingSeconds(model, asked), this.audio);
   }
+
+  /** gap #10 (MULTI_SHOT=1): send a multi-shot body built by fal/multiShot.ts; the fal cap is checked on the group's $. */
+  async submitPrepared(body: Record<string, unknown>, usd: number): Promise<{ providerJobId: string }> {
+    checkFalBudget(this.budget, usd);
+    try {
+      return { providerJobId: await falSubmit(this.auth, this.model, body) };
+    } catch (err) {
+      const refusal = seedanceRefusal((err as Error).message);
+      if (refusal) throw new PermanentError(refusal.replace(/^Seedance/, "Kling"));
+      throw err;
+    }
+  }
 }

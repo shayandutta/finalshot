@@ -14,6 +14,7 @@ export { SeedanceAdapter, SEEDANCE_REF_LIMITS, seedanceRefusal } from "./fal/see
 export * from "./fal/spend";
 export * from "./fal/kling";
 export * from "./fal/mix";
+export * from "./fal/multiShot";
 export * from "./fal/storage";
 export * from "./fal/face";
 export { faceMaskPng, pngSize, type NormBox } from "./fal/png";

@@ -162,4 +162,16 @@ export class SeedanceAdapter implements ProviderAdapter {
   static actualUsd(providerJobId: string, width: number, height: number, seconds: number, inputVideoSec = 0): number {
     return seedanceUsd(parseFalJobId(providerJobId).model, width, height, seconds, { inputVideoSec });
   }
+
+  /** gap #10 (MULTI_SHOT=1): send a multi-shot body built by fal/multiShot.ts; the fal cap is checked on the group's $. */
+  async submitPrepared(body: Record<string, unknown>, usd: number): Promise<{ providerJobId: string }> {
+    checkFalBudget(this.budget, usd);
+    try {
+      return { providerJobId: await falSubmit(this.auth, this.model, body) };
+    } catch (err) {
+      const refusal = seedanceRefusal((err as Error).message);
+      if (refusal) throw new PermanentError(refusal);
+      throw err;
+    }
+  }
 }
