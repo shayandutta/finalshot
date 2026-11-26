@@ -11,9 +11,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { blurGlassLook, cardLayout, DEPTH, headlineLayout, hexRgb, MOTION_TIMING, motionPalette, MotionScene, splitLayout, stingLayout, type BrandFontId, type BrandKit, type DepthLayer, type MotionSceneInput, type MotionTransition } from "@frameloop/shared";
+import { blurGlassLook, cardLayout, DEPTH, glassInk, headlineLayout, hexRgb, liquidGlassLook, MOTION_TIMING, motionPalette, MotionScene, splitLayout, stingLayout, type BrandFontId, type BrandKit, type DepthLayer, type MotionSceneInput, type MotionTransition } from "@frameloop/shared";
 import { brandFontFor } from "./brand";
 import { brandFonts } from "./editor";
+import { glassUiPlan, liquidBody, liquidMaps, liquidMargin, liquidShadow } from "./motionGlass";
 import { background, blank, blit, depthShapes, fitSize, foreBokeh, glassPanel, iconSlot, layoutWords, roundedMask, type Rgba } from "./motionRaster";
 import { rasterizeLine, type Font } from "./textRaster";
 
@@ -38,6 +39,12 @@ export const camExpr = (sec: number, tv = "t") => { const u = `clip(${tv}/${sec.
 interface Group {
   w: number; h: number; children: Layer[];
   blur?: { x: number; y: number; w: number; h: number; radius: number; sigma: number; brightness: number; saturation: number };
+  /**
+   * glass v2 liquid glass: the shadow under the panel, then a cut of what is behind it at that rect (canvas
+   * coordinates, sampled at the group's moving position every frame, `pad` px of slack around the frame) bent by the
+   * displacement maps (none: not bent), frosted and lifted, under the rounded mask. The body is a child raster.
+   */
+  liquid?: { x: number; y: number; w: number; h: number; radius: number; shadow: Rgba; maps?: { x: Rgba; y: Rgba }; sigma: number; brightness: number; saturation: number; pad: number };
   tilt?: number;
 }
 
@@ -86,7 +93,7 @@ function wordLayers(words: ReturnType<typeof layoutWords>, at: number, rise: num
 }
 
 /** The layers of a scene (pure apart from the font file read): positions in frame pixels, times in scene seconds. */
-export function sceneLayers(scene: MotionScene, opts: MotionRenderOpts, fonts: Font[] | null): { bg: Rgba; layers: Layer[]; words: number; solidBase?: string; effects?: string[] } {
+export function sceneLayers(scene: MotionScene, opts: MotionRenderOpts, fonts: Font[] | null, assets?: { logo?: Rgba }): { bg: Rgba; layers: Layer[]; words: number; solidBase?: string; effects?: string[] } {
   const { width: W, height: H } = opts;
   const pal = motionPalette(opts.kit);
   const sec = scene.sec;
@@ -107,7 +114,8 @@ export function sceneLayers(scene: MotionScene, opts: MotionRenderOpts, fonts: F
     if (scene.depth) return { ...withDepth(W, H, sec, pal, drift(pal.bg, pal.bg2), layers.map((l) => ({ l, k: "near" as const }))), words };
     return { bg: drift(pal.bg, pal.bg2), layers, words };
   }
-  if (scene.kind === "card" && (scene.glass === "blur" || scene.depth)) return cardGlassDepth(scene, opts, fonts, pal, drift(pal.bg, pal.bg2), outAt);
+  if (scene.kind === "card" && (scene.glass === "blur" || scene.glass === "liquid" || scene.depth)) return cardGlassDepth(scene, opts, fonts, pal, drift(pal.bg, pal.bg2), outAt);
+  if (scene.kind === "glass_ui") return glassUiLayers(scene, opts, fonts, pal, drift(pal.bg, pal.bg2), outAt, assets?.logo ?? null);
   if (scene.kind === "card") {
     const L = cardLayout(W, H, scene.rows.length);
     const { img, margin } = glassPanel(L.panel.w, L.panel.h, L.radius);
@@ -215,7 +223,10 @@ function cardGlassDepth(scene: Extract<MotionScene, { kind: "card" }>, opts: Mot
   const blur = scene.glass === "blur", depth = !!scene.depth;
   const L = cardLayout(W, H, scene.rows.length);
   const look = blurGlassLook(W, H);
-  const { img, margin } = blur ? glassPanel(L.panel.w, L.panel.h, L.radius, [255, 255, 255], { top: look.fillTop, bottom: look.fillBottom }) : glassPanel(L.panel.w, L.panel.h, L.radius);
+  // glass v2: the liquid card: its body (tint, rim light) on a canvas with room for its shadow; text in the glass ink
+  const lk = scene.glass === "liquid" ? liquidGlassLook(W, H, L.panel.w, L.panel.h) : null;
+  const { img, margin } = lk ? liquidCanvas(L.panel.w, L.panel.h, L.radius, lk) : blur ? glassPanel(L.panel.w, L.panel.h, L.radius, [255, 255, 255], { top: look.fillTop, bottom: look.fillBottom }) : glassPanel(L.panel.w, L.panel.h, L.radius);
+  if (lk) pal = { ...pal, cardText: glassInk("light", opts.kit).hex };
   let words = 0;
   const panel = blank(img.width, img.height);
   blit(panel, img, 0, 0);
@@ -241,17 +252,73 @@ function cardGlassDepth(scene: Extract<MotionScene, { kind: "card" }>, opts: Mot
   const group: Group = {
     w: img.width, h: img.height, children,
     ...(blur ? { blur: { x: margin, y: margin, w: L.panel.w, h: L.panel.h, radius: L.radius, sigma: look.sigma, brightness: look.brightness, saturation: look.saturation } } : {}),
+    ...(lk ? { liquid: { x: margin, y: margin, w: L.panel.w, h: L.panel.h, radius: L.radius, shadow: liquidShadow(L.panel.w, L.panel.h, L.radius, margin, lk), maps: liquidMaps(L.panel.w, L.panel.h, L.radius, lk), sigma: lk.sigma, brightness: lk.brightness, saturation: lk.saturation, pad: even(Math.max(W, H) * 0.6) } } : {}),
     ...(depth ? { tilt: DEPTH.tilt } : {}),
   };
   const card: Layer = { group, x: L.panel.x - margin, y: L.panel.y - margin, inAt: 0.1, inSec: 0.7, dx: fromX, dy: fromY, outAt, outDy: -Math.round(H * 0.05), ...(depth ? { pan: panOf("near", W, sec) } : {}) };
-  const backdrop = blur && !!opts.footage;
-  const effects = [...(blur ? ["blur_glass"] : []), ...(depth ? ["depth"] : []), ...(backdrop ? ["footage_backdrop"] : [])];
+  const backdrop = (blur || !!lk) && !!opts.footage;
+  const effects = [...(blur ? ["blur_glass"] : []), ...(lk ? ["liquid_glass"] : []), ...(depth ? ["depth"] : []), ...(backdrop ? ["footage_backdrop"] : [])];
   if (depth) {
     const d = depthScenery(W, H, sec, pal, backdrop ? "backdrop" : bg);
     return { bg, layers: [...d.back, card, d.fore], words, solidBase: pal.bg, effects };
   }
   if (backdrop) return { bg, layers: [{ source: "backdrop", x: 0, y: 0, boxW: W, boxH: H, inAt: 0, noFade: true }, card], words, solidBase: pal.bg, effects };
   return { bg, layers: [card], words, effects };
+}
+
+/** glass v2: a liquid panel's body on a transparent canvas with room for its shadow (the panel at (margin, margin)). */
+function liquidCanvas(w: number, h: number, radius: number, lk: ReturnType<typeof liquidGlassLook>): { img: Rgba; margin: number } {
+  const margin = liquidMargin(lk);
+  const img = blank(w + margin * 2, h + margin * 2);
+  blit(img, liquidBody(w, h, radius, lk), margin, margin);
+  return { img, margin };
+}
+
+/**
+ * Glass v2: the glass UI scene. Each item (motionGlass.glassUiPlan: layout, look, content) is a group: its shadow, a
+ * liquid (bent) or blur cut of what is behind it, then one raster with its body and content (and a badge over its
+ * corner). Items rise and fade in one after another and leave together; nearer planes draw last. Over the live
+ * footage when the renderer has it (else the brand background); with depth the backdrop pans as the far plane and
+ * each item pans on its own plane under the parallax camera.
+ */
+function glassUiLayers(scene: Extract<MotionScene, { kind: "glass_ui" }>, opts: MotionRenderOpts, fonts: Font[] | null, pal: Palette, bg: Rgba, outAt: number, logo: Rgba | null): { bg: Rgba; layers: Layer[]; words: number; solidBase?: string; effects: string[] } {
+  const { width: W, height: H } = opts;
+  const sec = scene.sec;
+  const plans = glassUiPlan(scene.items, W, H, { glass: scene.glass, tone: scene.tone, ...(scene.frost ? { frost: scene.frost } : {}), pal, kit: opts.kit ?? null, fonts, logo });
+  const rise = Math.round(H * 0.06);
+  const P = even(Math.min(W, H) * 0.3);
+  const rank = { far: 0, mid: 1, near: 2 } as const;
+  let words = 0;
+  const items = plans.map((p, k) => {
+    words += p.words;
+    const canvas = blank(p.canvasW, p.canvasH);
+    for (const c of p.layers) blit(canvas, c.img, c.x, c.y);
+    const r = p.placed.rect;
+    const group: Group = {
+      w: p.canvasW, h: p.canvasH, children: [{ img: canvas, x: 0, y: 0, inAt: 0, noFade: true }],
+      ...(p.glass ? { liquid: { x: p.margin, y: p.margin, w: r.w, h: r.h, radius: p.placed.radius, shadow: p.glass.shadow, ...(p.glass.maps ? { maps: p.glass.maps } : {}), sigma: p.glass.sigma, brightness: p.glass.brightness, saturation: p.glass.saturation, pad: P } } : {}),
+    };
+    const layer: Layer = { group, x: r.x - p.margin, y: r.y - p.margin, inAt: 0.12 + k * 0.09, inSec: 0.7, dy: rise, outAt, outDy: -Math.round(rise * 0.6), ...(scene.depth ? { pan: panOf(p.placed.plane, W, sec) } : {}) };
+    return { layer, rank: rank[p.placed.plane], k };
+  }).sort((a, b) => a.rank - b.rank || a.k - b.k).map((x) => x.layer);
+  const backdrop = !!opts.footage;
+  const effects = ["glass_ui", scene.glass === "liquid" ? "liquid_glass" : "blur_glass", ...(scene.depth ? ["depth"] : []), ...(backdrop ? ["footage_backdrop"] : [])];
+  if (scene.depth) {
+    const d = depthScenery(W, H, sec, pal, backdrop ? "backdrop" : bg);
+    return { bg, layers: [...d.back, ...items], words, solidBase: pal.bg, effects };
+  }
+  if (backdrop) return { bg, layers: [{ source: "backdrop", x: 0, y: 0, boxW: W, boxH: H, inAt: 0, noFade: true }, ...items], words, solidBase: pal.bg, effects };
+  return { bg, layers: items, words, effects };
+}
+
+/** The brand logo (PNG / JPEG) decoded to RGBA, fitted into a `size` square (transparent around it), by ffmpeg. */
+async function decodeLogo(logo: Buffer, size: number): Promise<Rgba> {
+  return inTemp(async (dir) => {
+    const src = join(dir, "logo"), out = join(dir, "logo.rgba");
+    await writeFile(src, logo);
+    await run("ffmpeg", ["-v", "error", "-y", "-i", src, "-frames:v", "1", "-vf", `scale=${size}:${size}:force_original_aspect_ratio=decrease,format=rgba,pad=${size}:${size}:(ow-iw)/2:(oh-ih)/2:color=black@0`, "-f", "rawvideo", "-pix_fmt", "rgba", out]);
+    return { width: size, height: size, rgba: await readFile(out) };
+  });
 }
 
 const mixHex = (a: string, b: string, t: number) => [0, 2, 4].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")).join("");
@@ -280,7 +347,10 @@ export async function renderScene(input: MotionSceneInput, opts: MotionRenderOpt
   const { width: W, height: H, fps } = opts;
   const f = fontsFor(opts.kit?.font);
   const fonts = "fonts" in f ? f.fonts : null;
-  const { bg, layers, words, solidBase, effects } = sceneLayers(scene, opts, fonts);
+  // glass v2: an app icon showing the brand logo needs it as a raster
+  const wantsLogo = scene.kind === "glass_ui" && !!opts.logo && scene.items.some((i) => i.type === "app_icon" && i.glyph === "logo");
+  const assets = wantsLogo ? { logo: await decodeLogo(opts.logo!, 512) } : undefined;
+  const { bg, layers, words, solidBase, effects } = sceneLayers(scene, opts, fonts, assets);
   const sec = scene.sec;
   return inTemp(async (dir) => {
     const inputs: string[] = [];
@@ -378,6 +448,30 @@ export async function renderScene(input: MotionSceneInput, opts: MotionRenderOpt
         filters.push(`[bc${id}][bm${id}]alphamerge[ba${id}]`);
         filters.push(`[${gl}][ba${id}]overlay=x=${b.x}:y=${b.y}:shortest=1[gb${id}]`);
         gl = `gb${id}`;
+      }
+      if (g.liquid) {
+        // glass v2: shadow, then what is behind the panel (cut where the group is this frame) bent, frosted, masked
+        const q = g.liquid;
+        const loop = (k: number) => `[${k}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/${fps}/TB`;
+        const pos = positionExprs(l);
+        filters.push(`${loop(await raw(q.shadow, `lqs${id}`))}[lqh${id}]`);
+        filters.push(`[${gl}][lqh${id}]overlay=x=0:y=0:shortest=1[lqg${id}]`);
+        gl = `lqg${id}`;
+        filters.push(`[${last}]split[${last}q][lqb${id}]`);
+        last = `${last}q`;
+        const mk = await gray(roundedMask(q.w, q.h, q.radius), q.w, q.h, `lqmask${id}`);
+        filters.push(`[${mk}:v]loop=loop=-1:size=1:start=0,setpts=N/${fps}/TB[lqm${id}]`);
+        let cut = `[lqb${id}]format=rgba,pad=${W + 2 * q.pad}:${H + 2 * q.pad}:${q.pad}:${q.pad},crop=${q.w}:${q.h}:x='${pos.x}+${q.x + q.pad}':y='${pos.y}+${q.y + q.pad}'`;
+        if (q.maps) {
+          filters.push(`${loop(await raw(q.maps.x, `lqx${id}`))}[lqx${id}]`);
+          filters.push(`${loop(await raw(q.maps.y, `lqy${id}`))}[lqy${id}]`);
+          filters.push(`${cut}[lqc${id}]`);
+          cut = `[lqc${id}][lqx${id}][lqy${id}]displace=edge=smear`;
+        }
+        filters.push(`${cut},gblur=sigma=${q.sigma},eq=brightness=${q.brightness}:saturation=${q.saturation},format=rgba[lqd${id}]`);
+        filters.push(`[lqd${id}][lqm${id}]alphamerge[lqa${id}]`);
+        filters.push(`[${gl}][lqa${id}]overlay=x=${q.x}:y=${q.y}:shortest=1[lqo${id}]`);
+        gl = `lqo${id}`;
       }
       for (let c = 0; c < g.children.length; c++) {
         const child = g.children[c]!;
