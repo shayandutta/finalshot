@@ -1,4 +1,4 @@
-import { aspectOf, estimateCredits, seedanceDims, seedanceUsd, type SeedanceResolution } from "@frameloop/shared";
+import { aspectOf, compileSeedancePrompt, estimateCredits, seedanceDims, seedanceReferenceLegend, seedanceUsd, shapeableSpec, withRetakeNote, withSpeakingLine, type ResolvedSpec, type SeedanceRef, type SeedanceResolution } from "@frameloop/shared";
 import { z } from "zod";
 import { PermanentError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
 import { falResult, falStatus, falSubmit, parseFalJobId, type FalAuth } from "./queue";
@@ -55,14 +55,21 @@ export class SeedanceAdapter implements ProviderAdapter {
     return seedanceUsd(this.model, d.width, d.height, secondsFor(input), { inputVideoSec });
   }
 
+  /**
+   * Gap #7: the prompt body. A planned shot clip (spec, not a bridge) gets the Seedance-shaped prompt (shared
+   * modelPrompts.ts: motion only on image-to-video; frame, wardrobe, place and light on reference-to-video), with the
+   * retake note and the speaking line as on Wan; anything else keeps the worker's prompt.
+   */
+  shapedPrompt(input: GenInput): string {
+    const params = input.params as { spec?: ResolvedSpec; motionPrompt?: unknown; retakeNote?: unknown; bridge?: unknown; speech?: unknown };
+    if (!shapeableSpec(params.spec) || params.bridge || input.nodeType !== "shot_video") return input.prompt;
+    const body = compileSeedancePrompt(params.spec, { action: String(params.motionPrompt ?? "") || undefined, reference: this.reference, audio: !params.speech });
+    return withSpeakingLine(withRetakeNote(body, params.retakeNote), input.nodeType, input.params);
+  }
+
   /** The reference legend put before the prompt: what each @ImageN is (the keyframe is sorted last by the worker). */
-  private referencePrompt(input: GenInput, images: number, videos: number, audios: number): string {
-    const lines: string[] = [];
-    if (images === 1) lines.push("@Image1 is this shot's planned first frame: match its people, clothes, products, place and framing.");
-    if (images > 1) lines.push(`@Image1 to @Image${images - 1} show the people, products and places in this shot: keep faces, clothes and products exactly as shown. @Image${images} is this shot's planned first frame: match its framing and light.`);
-    if (videos) lines.push(`@Video1${videos > 1 ? ` to @Video${videos}` : ""}: follow the motion and performance shown.`);
-    if (audios) lines.push(`@Audio1${audios > 1 ? ` to @Audio${audios}` : ""}: use this voice and sound.`);
-    return `${lines.join(" ")}\n\n${input.prompt}`;
+  private referencePrompt(input: GenInput, images: number, videos: number, audios: number, labels?: SeedanceRef[]): string {
+    return `${seedanceReferenceLegend(images, labels, { videos, audios })}\n\n${this.shapedPrompt(input)}`;
   }
 
   private references(input: GenInput) {
@@ -71,16 +78,19 @@ export class SeedanceAdapter implements ProviderAdapter {
     const audios = (p.refAudioUrls ?? []).slice(0, SEEDANCE_REF_LIMITS.audios);
     const room = SEEDANCE_REF_LIMITS.total - videos.length - audios.length;
     // keep the LAST images when over the cap: the keyframe (planned first frame) is last
-    const images = input.refImages.filter((b) => b.length > 0).slice(-Math.min(SEEDANCE_REF_LIMITS.images, room));
-    return { images, videos, audios };
+    const all = input.refImages.filter((b) => b.length > 0);
+    const images = all.slice(-Math.min(SEEDANCE_REF_LIMITS.images, room));
+    // the roles of the images before the keyframe (worker order); kept only when they line up with the images sent
+    const named = input.refLabels && input.refLabels.length === all.length - 1 ? input.refLabels.slice(input.refLabels.length - (images.length - 1)) : undefined;
+    return { images, videos, audios, labels: images.length ? named : undefined };
   }
 
   /** The exact fal request (minus the image bytes), stored per job. */
   describeRequest(input: GenInput): Record<string, unknown> {
     const base = { model: this.model, resolution: this.resolution, duration: String(secondsFor(input)), aspect_ratio: aspectOf(input.width, input.height), generate_audio: !input.params.speech }; // a speaking shot: the user's own voice is lip-synced in afterwards
-    if (!this.reference) return { ...base, prompt: input.prompt };
+    if (!this.reference) return { ...base, prompt: this.shapedPrompt(input) };
     const r = this.references(input);
-    return { ...base, prompt: this.referencePrompt(input, r.images.length, r.videos.length, r.audios.length), imageRefs: r.images.length, ...(r.videos.length ? { video_urls: r.videos } : {}), ...(r.audios.length ? { audio_urls: r.audios } : {}), return_last_frame: true };
+    return { ...base, prompt: this.referencePrompt(input, r.images.length, r.videos.length, r.audios.length, r.labels), imageRefs: r.images.length, ...(r.videos.length ? { video_urls: r.videos } : {}), ...(r.audios.length ? { audio_urls: r.audios } : {}), return_last_frame: true };
   }
 
   async submit(input: GenInput): Promise<{ providerJobId: string }> {

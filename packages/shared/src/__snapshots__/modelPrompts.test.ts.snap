@@ -1,0 +1,82 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Kling 3 image-to-video prompts > calmWide (snapshot) 1`] = `
+{
+  "negative": "blur, distort, low quality, eye contact with the camera",
+  "prompt": "Mira walks slowly along the waterline. Behind them, waves roll in and break into white foam. The camera slowly pulls back from Mira, revealing more of the place. Their eyes stay on the action in front of them, never on the camera. Slow, smooth, natural movement.",
+}
+`;
+
+exports[`Kling 3 image-to-video prompts > realHit (snapshot) 1`] = `
+{
+  "negative": "blur, distort, low quality, eye contact with the camera, slow motion",
+  "prompt": "Mira punches Jon in the jaw. Impact: Mira's fist meets Jon's jaw, a hard moment of contact, the body jolts and recoils on the hit, the follow-through carries on. Behind them, the water ripples and glints, the wind running across its surface. Background life keeps moving: people walk past in the background at an everyday pace; cars and traffic pass by behind them; a cyclist rides through. The camera pushes in on Mira and Jon. Their eyes stay on the action in front of them, never on the camera. Quick, committed movement at full real-world speed, natural motion blur.",
+}
+`;
+
+exports[`Kling 3 image-to-video prompts > talkingClose (snapshot) 1`] = `
+{
+  "negative": "blur, distort, low quality, eye contact with the camera",
+  "prompt": "Mira talks quietly across the table, then smiles. Behind them, dust motes drift through the light and a curtain stirs in a draught. Static camera, the frame stays still. Their eyes stay on the action in front of them, never on the camera. Mood: warm, a little nervous. Slow, smooth, natural movement.",
+}
+`;
+
+exports[`Kling 3 image-to-video prompts > trackingAction (snapshot) 1`] = `
+{
+  "negative": "blur, distort, low quality, eye contact with the camera, slow motion",
+  "prompt": "Mira sprints across the rooftop, jumping a low pipe. Behind them, the water ripples and glints, the wind running across its surface. Background life keeps moving: people walk past in the background at an everyday pace; cars and traffic pass by behind them; a cyclist rides through. The camera tracks forward close behind Mira, keeping pace with them. Their eyes stay on the action in front of them, never on the camera. Quick, committed movement at full real-world speed, natural motion blur.",
+}
+`;
+
+exports[`Kling 3 image-to-video prompts > twoCharacters (snapshot) 1`] = `
+{
+  "negative": "blur, distort, low quality, eye contact with the camera",
+  "prompt": "Jon hands Mira a mug of tea and she takes it with both hands. Behind them, dust motes drift through the light and a curtain stirs in a draught. The camera slowly pushes in on Mira and Jon. Their eyes stay on the action in front of them, never on the camera. Slow, smooth, natural movement.",
+}
+`;
+
+exports[`Seedance 2.0 prompts > calmWide: image-to-video (snapshot) 1`] = `"Mira walks slowly along the waterline. Slow dolly pull-back from Mira, revealing the place. Behind them, waves roll in and break into white foam. Their eyes stay on the action in front of them, never on the camera. Unhurried, steady, natural movement. Sound: only the natural sounds of the scene; no music, no voiceover."`;
+
+exports[`Seedance 2.0 prompts > realHit: image-to-video (snapshot) 1`] = `"Mira punches Jon in the jaw. Impact: Mira's fist meets Jon's jaw, a hard moment of contact, the body jolts and recoils on the hit, the follow-through carries on. Dolly push-in on Mira and Jon. Behind them, the water ripples and glints, the wind running across its surface. Background life keeps moving: people walk past in the background at an everyday pace; cars and traffic pass by behind them; a cyclist rides through. Their eyes stay on the action in front of them, never on the camera. Fast, sharp, committed movement at full real-world speed, never slowed down. Sound: only the natural sounds of the scene; no music, no voiceover."`;
+
+exports[`Seedance 2.0 prompts > reference-to-video with 2 character images: role legend + the scene written out (no first-frame lock) 1`] = `
+"@Image1 is Mira: keep this person's face, hair, build and clothes exactly. @Image2 is Jon: keep this person's face, hair, build and clothes exactly. @Image3 is the place (Kitchen): set the scene there, with its layout and light. @Image4 is this shot's planned first frame: start from its framing, positions and light.
+
+Jon hands Mira a mug of tea and she takes it with both hands. Slow dolly push-in on Mira and Jon. A medium shot at eye level, on Mira and Jon. Mira wears a long green coat over a cream jumper; white trainers. Jon wears a navy work jacket and jeans; white trainers. The place: Kitchen, a small lived-in kitchen, morning. Light: morning window light from the left. Behind them, dust motes drift through the light and a curtain stirs in a draught. Their eyes stay on the action in front of them, never on the camera. Unhurried, steady, natural movement. No other people in the frame. Sound: only the natural sounds of the scene; no music, no voiceover."
+`;
+
+exports[`Seedance 2.0 prompts > talkingClose: image-to-video (snapshot) 1`] = `"Mira talks quietly across the table, then smiles. Locked-off camera, the frame does not move. Behind them, dust motes drift through the light and a curtain stirs in a draught. Their eyes stay on the action in front of them, never on the camera. Mood: warm, a little nervous. Unhurried, steady, natural movement. Sound: only the natural sounds of the scene; no music, no voiceover."`;
+
+exports[`Seedance 2.0 prompts > trackingAction: image-to-video (snapshot) 1`] = `"Mira sprints across the rooftop, jumping a low pipe. Tracking shot from close behind Mira, keeping pace with them. Behind them, the water ripples and glints, the wind running across its surface. Background life keeps moving: people walk past in the background at an everyday pace; cars and traffic pass by behind them; a cyclist rides through. Their eyes stay on the action in front of them, never on the camera. Fast, sharp, committed movement at full real-world speed, never slowed down. Sound: only the natural sounds of the scene; no music, no voiceover."`;
+
+exports[`Seedance 2.0 prompts > twoCharacters: image-to-video (snapshot) 1`] = `"Jon hands Mira a mug of tea and she takes it with both hands. Slow dolly push-in on Mira and Jon. Behind them, dust motes drift through the light and a curtain stirs in a draught. Their eyes stay on the action in front of them, never on the camera. Unhurried, steady, natural movement. Sound: only the natural sounds of the scene; no music, no voiceover."`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > calmWide > negative 1`] = `"eye contact with the camera"`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > calmWide > veo 1`] = `"Cinematic live-action shot that starts exactly on the given image and keeps every face, hairstyle, outfit and object exactly as in it. Camera: Slow, steady dolly pull-back, revealing more of the place. Action: Mira walks slowly along the waterline. Their eyes stay on the action in front of them the whole time, never on the camera. Light: soft pink dawn light, low sun behind thin cloud. 35mm lens, deep but natural depth of field. Slow, gentle, natural movement, realistic physics. No text, no subtitles, no cuts."`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > calmWide > wan 1`] = `"Camera: The camera pulls back slowly and steadily, revealing more of the place. A wide shot, eye level, Mira in the centre of the frame, in three-quarter view. Mira walks slowly along the waterline. Around them: waves roll in and break into white foam; mist drifts low across the ground. Their eyes stay on the action in front of them the whole time, never on the camera. Mira wears exactly: a long green coat over a cream jumper; white trainers. Light, the same throughout the shot: soft pink dawn light, low sun behind thin cloud. 35mm lens, deep but natural depth of field. Slow, gentle, natural movement, realistic physics. Live-action footage."`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > realHit > negative 1`] = `"eye contact with the camera"`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > realHit > veo 1`] = `"Live-action shot that starts exactly on the given image and keeps every face, hairstyle, outfit and object exactly as in it. Camera: Steady dolly push-in toward the subject. Action: Mira punches Jon in the jaw. Impact: Mira's fist meets Jon's jaw, a hard moment of contact, the body jolts and recoils on the hit, the follow-through carries on. Their eyes stay on the action in front of them the whole time, never on the camera. Background life keeps moving: people walk past in the background at an everyday pace; cars and traffic pass by behind them; a cyclist rides through. Light: night, magenta neon from the signs below. 50mm lens from about three metres away, natural perspective and natural facial proportions, shallow depth of field. Real-time pace: the action happens at full real-world speed, sharp and committed, never slowed down. Fast, energetic movement, motion blur on fast-moving parts, realistic physics. No text, no subtitles, no cuts."`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > realHit > wan 1`] = `"Camera: The camera pushes in steadily toward the subject. A medium shot, eye level, Mira and Jon in the centre of the frame, in three-quarter view. Mira punches Jon in the jaw. Impact: Mira's fist meets Jon's jaw, a hard moment of contact, the body jolts and recoils on the hit, the follow-through carries on. Around them: the water ripples and glints, the wind running across its surface; people and cars pass close to the lens, blurred. Background life keeps moving: people walk past in the background at an everyday pace; cars and traffic pass by behind them; a cyclist rides through. Their eyes stay on the action in front of them the whole time, never on the camera. Mira wears exactly: a long green coat over a cream jumper; white trainers. Jon wears exactly: a navy work jacket and jeans; white trainers. Light, the same throughout the shot: night, magenta neon from the signs below. 50mm lens from about three metres away, natural perspective and natural facial proportions, shallow depth of field. Real-time pace: the action happens at full real-world speed, sharp and committed, never slowed down. Fast, energetic movement, motion blur on fast-moving parts, realistic physics. Live-action footage."`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > talkingClose > negative 1`] = `"eye contact with the camera"`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > talkingClose > veo 1`] = `"Cinematic live-action shot that starts exactly on the given image and keeps every face, hairstyle, outfit and object exactly as in it. Camera: Locked-off static shot on a tripod; the frame does not move. Action: Mira talks quietly across the table, then smiles. Their eyes stay on the action in front of them the whole time, never on the camera. Light: morning window light from the left. Mood: warm, a little nervous. 85mm portrait lens from about two metres away, natural facial proportions, shallow depth of field, eyes in focus. Slow, gentle, natural movement, realistic physics. No text, no subtitles, no cuts."`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > talkingClose > wan 1`] = `"Camera: Static locked-off camera on a tripod, the frame does not move. A close-up, eye level, Mira in the centre of the frame, in three-quarter view. Mira talks quietly across the table, then smiles. Around them: dust motes drift through the light and a curtain stirs in a draught. Their eyes stay on the action in front of them the whole time, never on the camera. Mira wears exactly: a long green coat over a cream jumper; white trainers. Light, the same throughout the shot: morning window light from the left. Mood: warm, a little nervous. 85mm portrait lens from about two metres away, natural facial proportions, shallow depth of field, eyes in focus. Slow, gentle, natural movement, realistic physics. Live-action footage."`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > trackingAction > negative 1`] = `"eye contact with the camera"`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > trackingAction > veo 1`] = `"Live-action shot that starts exactly on the given image and keeps every face, hairstyle, outfit and object exactly as in it. Camera: Tracking shot: the camera tracks with the subject from close behind, keeping pace with them (running speed when they run), handheld energy, foreground people passing close to the lens. Action: Mira sprints across the rooftop, jumping a low pipe. Their eyes stay on the action in front of them the whole time, never on the camera. Background life keeps moving: people walk past in the background at an everyday pace; cars and traffic pass by behind them; a cyclist rides through. Light: night, magenta neon from the signs below. 35mm lens, deep but natural depth of field. Real-time pace: the action happens at full real-world speed, sharp and committed, never slowed down. Fast, energetic movement, motion blur on fast-moving parts, realistic physics. No text, no subtitles, no cuts."`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > trackingAction > wan 1`] = `"Camera: The camera follows close behind the subject, keeping pace with them, handheld energy, people passing close to the lens. A medium-wide shot, eye level, Mira in the centre of the frame, in three-quarter view. Mira sprints across the rooftop, jumping a low pipe. Around them: the water ripples and glints, the wind running across its surface; people and cars pass close to the lens, blurred. Background life keeps moving: people walk past in the background at an everyday pace; cars and traffic pass by behind them; a cyclist rides through. Their eyes stay on the action in front of them the whole time, never on the camera. Mira wears exactly: a long green coat over a cream jumper; white trainers. Light, the same throughout the shot: night, magenta neon from the signs below. 35mm lens, deep but natural depth of field. Real-time pace: the action happens at full real-world speed, sharp and committed, never slowed down. Fast, energetic movement, motion blur on fast-moving parts, realistic physics. Live-action footage."`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > twoCharacters > negative 1`] = `"eye contact with the camera"`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > twoCharacters > veo 1`] = `"Cinematic live-action shot that starts exactly on the given image and keeps every face, hairstyle, outfit and object exactly as in it. Camera: Slow, steady dolly push-in toward the subject. Action: Jon hands Mira a mug of tea and she takes it with both hands. Their eyes stay on the action in front of them the whole time, never on the camera. Light: morning window light from the left. 50mm lens from about three metres away, natural perspective and natural facial proportions, shallow depth of field. Slow, gentle, natural movement, realistic physics. No text, no subtitles, no cuts."`;
+
+exports[`Wan and Veo prompts stay byte-identical (gap #7 must not touch them) > twoCharacters > wan 1`] = `"Camera: The camera pushes in slowly and steadily toward the subject. A medium shot, eye level, Mira and Jon in the centre of the frame, in three-quarter view. Jon hands Mira a mug of tea and she takes it with both hands. Around them: dust motes drift through the light and a curtain stirs in a draught. Their eyes stay on the action in front of them the whole time, never on the camera. Mira wears exactly: a long green coat over a cream jumper; white trainers. Jon wears exactly: a navy work jacket and jeans; white trainers. Light, the same throughout the shot: morning window light from the left. 50mm lens from about three metres away, natural perspective and natural facial proportions, shallow depth of field. Slow, gentle, natural movement, realistic physics. Live-action footage."`;

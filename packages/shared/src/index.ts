@@ -25,6 +25,7 @@ export * from "./filmView";
 export * from "./shotSpec";
 export * from "./compilePrompt";
 export * from "./shortPrompt";
+export * from "./modelPrompts";
 export * from "./storyboard";
 export * from "./concept";
 export * from "./shotStates";
