@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/shell/AppShell";
 import { BrandKitPanel } from "@/components/library/BrandKitPanel";
 import { api, type FaceModelInfo, type LibraryItemView, type LibraryKindView } from "@/lib/api";
+import { mediaDuration } from "@/lib/mediaDuration";
+import { useTrimPicker } from "@/components/quickstart/chat/TrimPicker";
 
 const KINDS: { kind: LibraryKindView; title: string; one: string; hint: string }[] = [
   { kind: "actor", title: "Actors", one: "actor", hint: "Real people from your photos. Use them as @name in any film." },
@@ -126,6 +128,57 @@ function ActorPhotos({ item, onChanged }: { item: LibraryItemView; onChanged: ()
 }
 
 /**
+ * Gap #14 (Leftovers L2): how the actor is used on Kling shots (its consented photos, and its video when added, go to
+ * Kling as an identity element), how many are ready, and the actor's one short video (3-8 s, only this person). A longer
+ * video asks for the part to keep (the composer's trim picker); the server cuts it.
+ */
+function KlingElementPanel({ item, onChanged }: { item: LibraryItemView; onChanged: () => void }) {
+  const [ok, setOk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  const { picker, ask } = useTrimPicker();
+  const k = item.klingElement;
+  const add = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true);
+    try {
+      const sec = await mediaDuration(f);
+      if (sec !== undefined && sec < 3) throw new Error(`the video is ${sec.toFixed(1)} s: an actor video is 3 to 8 s`);
+      const part = sec !== undefined && sec > 8.05 ? await ask({ name: f.name, durationSec: sec, maxSec: 8 }) : undefined;
+      if (part === null) return;
+      const a = await api.uploadReference(f, undefined, part);
+      await api.addActorVideo(item.id, { assetId: a.id, consent: true, singlePerson: true });
+      onChanged();
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); if (file.current) file.current.value = ""; }
+  };
+  if (!k) return null;
+  return (
+    <div className="mt-2 border-t border-line pt-2">
+      {picker}
+      <p className="text-[12px] text-bone">Kling identity element</p>
+      <p className="mt-0.5 text-[12px] text-smoke">
+        {k.ready ? "Used on Kling shots: " : `Not used yet (needs ${k.minPhotos} consented photos or a video): `}
+        {k.photos} of 4 consented photos ready{k.video ? " + your video" : ""}.
+      </p>
+      {item.video ? (
+        <p className="mt-1 flex items-center gap-1.5 text-[12px] text-smoke">
+          Video, {item.video.durationSec.toFixed(1)} s{item.video.consent ? "" : " (consent needed)"}
+          <button aria-label="Remove video" onClick={() => void api.removeActorVideo(item.id).then(onChanged, (e: Error) => toast.error(e.message))} className="rounded-full p-0.5 hover:bg-ink-2"><Trash2 size={11} aria-hidden /></button>
+        </p>
+      ) : (
+        <>
+          <label className="mt-1.5 flex items-start gap-1.5 text-[12px] text-smoke">
+            <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} className="mt-0.5" /> Only this person is in the video, and it is me or I have their permission
+          </label>
+          <button disabled={busy || !ok} onClick={() => file.current?.click()} className="mt-1.5 h-7 rounded-md bg-bone px-2.5 text-[12px] font-medium text-kohl disabled:opacity-50">{busy ? "Adding…" : "Add a 3-8 s video"}</button>
+          <input ref={file} type="file" accept="video/mp4,video/quicktime" className="sr-only" tabIndex={-1} onChange={(e) => void add(e.target.files?.[0])} />
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
  * Trained face model (2026-11-26): 10-20 photos of the actor -> a model of their face that repaints it in every keyframe
  * (checked against their photos). Paid (the price is shown and confirmed) and needs consent; refreshes while training.
  */
@@ -187,6 +240,7 @@ function ItemCard({ item, onChanged }: { item: LibraryItemView; onChanged: () =>
         {item.labelText && <p className="mt-1 truncate text-[12px] text-smoke" title={item.labelText}>Label: “{item.labelText}”</p>}
         {item.kind === "actor" && <p className="mt-1 text-[12px] text-smoke">{item.consent ? "Consent confirmed" : "Consent needed"}</p>}
         {item.kind === "actor" && <ActorPhotos item={item} onChanged={onChanged} />}
+        {item.kind === "actor" && <KlingElementPanel item={item} onChanged={onChanged} />}
         {item.kind === "actor" && <FacePanel item={item} />}
       </div>
       <button aria-label={`Remove ${item.name}`} onClick={() => void remove()} className="absolute right-2 top-2 rounded-full bg-kohl/80 p-1.5 text-bone opacity-0 transition-opacity hover:bg-kohl group-hover:opacity-100 focus:opacity-100">

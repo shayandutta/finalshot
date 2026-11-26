@@ -184,7 +184,7 @@ export function editSize(width: number, height: number, L: { minSidePx: number; 
 export const clampFps = (fps: number, lo: number, hi: number) => (Number.isFinite(fps) && fps > 0 ? Math.min(hi, Math.max(lo, Math.round(fps * 1000) / 1000)) : 30);
 
 /** The source's frame rate (ffprobe r_frame_rate), NaN when unknown. */
-async function frameRate(video: Buffer): Promise<number> {
+export async function frameRate(video: Buffer): Promise<number> {
   const dir = await mkdtemp(join(tmpdir(), "frameloop-fps-"));
   try {
     const f = join(dir, "v.mp4");
@@ -198,7 +198,7 @@ async function frameRate(video: Buffer): Promise<number> {
 }
 
 /** The segment as the model takes it: H.264 MP4, no sound, sized and at a frame rate inside its window. */
-async function cutFit(src: Buffer, inSec: number, outSec: number, to: { width: number; height: number; fps: number }): Promise<Buffer> {
+export async function cutFit(src: Buffer, inSec: number, outSec: number, to: { width: number; height: number; fps: number }): Promise<Buffer> {
   const dir = await mkdtemp(join(tmpdir(), "frameloop-vedit-"));
   try {
     const input = join(dir, "in.bin"), out = join(dir, "out.mp4");
