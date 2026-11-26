@@ -159,6 +159,7 @@ export interface ChatMessage {
   acks?: string[]; // first user message: the questions accepted as they are
   scriptFit?: "tighten" | "best_parts"; // first user message: how to fit a script longer than the film
   queued?: true; // a user message sent while planning / generating: applied once that finishes
+  remake?: true; // Leftovers L3: an assistant note for a Remake pressed while generating (with queued: run when this take finishes)
   problems?: string[]; // kind "plan": checks still failing after the repairs (marked on the card: Fix it / Keep it)
   ok?: ("cap" | "realPeople" | "noAiVoice" | "noPremium")[]; // kind "plan": what the user accepted at approve
 }

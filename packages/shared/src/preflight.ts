@@ -19,7 +19,7 @@ import type { PreflightOption, PreflightPatch, PreflightQuestion } from "./prefl
 import { pickedAiVoice } from "./voice/aiVoice";
 import { getWorkflow, isWorkflowId, workflowPresetFor } from "./workflows";
 
-export type { PreflightOption, PreflightPatch, PreflightQuestion } from "./preflightTypes";
+export type { PreflightOption, PreflightPatch, PreflightQuestion, ShotEditPatch } from "./preflightTypes";
 
 export interface PreflightLibraryItem { handle: string; kind: string; name?: string; labelText?: string | null }
 export interface PreflightAttachment { id: string; hasFace?: boolean | null; consent?: boolean }

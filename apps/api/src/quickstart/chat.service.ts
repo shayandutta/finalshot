@@ -5,14 +5,14 @@ import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
   durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, checkEmptyPublicPlaces, checkSurreal, checkPlaceFingerprints, pastPlaceNotes, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
-  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptModeWaivers, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat, bindByName, mentionNote, mentionRole, parseMentions, resolveMentions, type LibraryKind, type MentionedItem, applyPreflightPatch, placePhotoMismatch, preflight, scriptFitNote, videoChoiceUnavailable, videoChoicesFor, capFor, type PreflightPatch, type PreflightQuestion } from "@frameloop/shared";
+  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptModeWaivers, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat, bindByName, mentionNote, mentionRole, parseMentions, resolveMentions, type LibraryKind, type MentionedItem, applyPreflightPatch, placePhotoMismatch, preflight, scriptFitNote, videoChoiceUnavailable, videoChoicesFor, capFor, type PreflightPatch, type PreflightQuestion, type ShotEditPatch } from "@frameloop/shared";
 import { conceptsOn, developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 import { creativeNote, directCreative } from "./creative";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
 import { etaMinutes, familyOf, planEstimate } from "./estimate";
-import { aiVoiceQuestion, capFromError, fixPlanQuestion, isOwner, modelQuestion, moneyQuestion, planFailedQuestion, plannerQuestions, premiumCount, realPeopleQuestion, withFewerPremium } from "./askInstead";
+import { aiVoiceQuestion, capFromError, fixPlanQuestion, isOwner, modelQuestion, moneyQuestion, performanceFix, planEditQuestion, planFailedQuestion, plannerQuestions, planSchemaQuestion, premiumCount, realPeopleQuestion, speechFix, withFewerPremium, type EditAsset } from "./askInstead";
 import { attachPerShotSpeech, PERFORMANCE_LIMITS, performanceTransferOn, performanceUsd, setShotPerformance as setShotPerformanceIn, type PerformanceClip, lipSyncEstimateUsd, MIN_TALKING_SHOT_SEC, setShotSpeech as setShotSpeechIn, type ShotSpeech, stylePlannerBlock, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, refVideoSegments, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
 import { apiVideoEnv, defaultModel, videoModelFor } from "../graph/defaults";
@@ -36,8 +36,6 @@ import { ElevenLabsPausedError } from "@frameloop/providers";
 import { pendingLines, renderAiVoice, transcribePlanVoice, type AssetDb } from "./aiVoice";
 import { aiVoiceEnv, speechProviders, stockVoices } from "./voiceProviders";
 
-/** The longest line one shot speaks (Seedance / Kling 3 clips run to 15 s). */
-const MAX_SHOT_LINE_SEC = 14;
 import { kitFromRow } from "../library/brandKit.controller";
 
 const now = () => new Date().toISOString();
@@ -134,14 +132,22 @@ export class QuickstartChatService implements OnModuleDestroy {
     if (p.replan) {
       if (card) card.superseded = true;
       if (planCard) planCard.questions = planCard.questions!.filter((x) => x.id !== q.id);
+      // Leftovers L3 "Fix it for me" on an edit: the edit is kept (saved first), then re-planned from it
+      const edited = p.planEdit ? ShotListSchema.safeParse(p.planEdit) : undefined;
+      if (edited?.success && planCard) { planCard.plan = edited.data; await this.save(sessionId, { messages, plan: edited.data }); }
+      // while busy the re-plan is a queued follow-up (applied once this step finishes)
+      if (s.status === "generating" || s.status === "planning") { await this.save(sessionId, { messages }); return this.message(userId, sessionId, { text: p.replan }); }
       messages.push({ id: msgId(), role: "user", kind: "text", ts: now(), text: p.replan });
       await this.save(sessionId, { messages, status: "planning" });
       void this.plan(sessionId, p.replan, []);
       return this.get(userId, sessionId);
     }
-    if (planCard) { // "Keep the plan" / "Use my photo's place": the plan stays as it is
+    if (planCard) { // "Keep the plan" / "Use my photo's place" / "Undo my edit": the plan stays as it is
       planCard.questions = planCard.questions!.filter((x) => x.id !== q.id);
       await this.save(sessionId, { messages });
+      // Leftovers L3: a card edit's one-tap fix ("Save it as it is", "Use the first 14 s", "It's me", ...)
+      if (p.planEdit) return this.editPlan(userId, sessionId, p.planEdit, { asIs: true });
+      if (p.shotEdit) return this.applyShotEdit(userId, sessionId, p.shotEdit);
       return this.get(userId, sessionId);
     }
     if (card!.stage === "start") return this.answerStart(userId, s, messages, card!, p);
@@ -209,14 +215,26 @@ export class QuickstartChatService implements OnModuleDestroy {
   }
 
   /** A message sent while busy (or waiting on consent) runs once the session is idle again: the oldest one first. */
-  private async drain(sessionId: string) {
+  private async drain(sessionId: string): Promise<void> {
     const s = await this.prisma.db.quickstartSession.findUnique({ where: { id: sessionId } });
     if (!s || !["ready", "done", "failed"].includes(s.status)) return;
     const messages = s.messages as unknown as ChatMessage[];
     if (messages.some((m) => m.kind === "question" && m.stage === "message" && !m.superseded)) return;
-    const q = messages.find((m) => m.role === "user" && m.queued);
+    const q = messages.find((m) => m.queued && (m.role === "user" || m.remake));
     if (!q) return;
     delete q.queued;
+    // Leftovers L3: a Remake pressed while generating runs now (only on a finished film; else it is dropped, said)
+    if (q.remake) {
+      if (s.status !== "done") {
+        messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "The queued Remake was skipped: the plan changed, approve it first." });
+        await this.save(sessionId, { messages });
+        return this.drain(sessionId);
+      }
+      await this.save(sessionId, { messages });
+      const project = await this.prisma.db.project.findUniqueOrThrow({ where: { id: s.projectId }, select: { userId: true } });
+      await this.startRemake(project.userId, sessionId);
+      return;
+    }
     await this.save(sessionId, { messages, status: "planning" });
     void this.plan(sessionId, q.text ?? "", (q.attachments ?? []).map((x) => x.id));
   }
@@ -340,16 +358,24 @@ export class QuickstartChatService implements OnModuleDestroy {
    * keyframes go stale and wait for the user's Redo, and new or changed references (an added location's plate) are
    * made right away through the usual reference checks. Never a video.
    */
-  async editPlan(userId: string, sessionId: string, plan: unknown) {
+  async editPlan(userId: string, sessionId: string, plan: unknown, opts: { asIs?: boolean } = {}) {
     const s = await this.own(userId, sessionId);
     if (s.status === "planning" || s.status === "failed") throw new ConflictException("the plan can only be edited once it is ready");
-    const parsed = ShotListSchema.safeParse(plan);
-    if (!parsed.success) throw new UnprocessableEntityException({ message: parsed.error.issues[0]?.message ?? "invalid plan", errors: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`) });
+    // Leftovers L3 (never reject): an edit that is not a valid plan, or breaks a rule, is asked about on the plan card
+    // (Fix it for me / Save it as it is / Undo my edit), 200 with needsAnswer; nothing is saved until the user picks
+    let parsed = ShotListSchema.safeParse(plan);
+    if (!parsed.success) { const n = ShotListSchema.safeParse(normalizeShotListJson(plan)); if (n.success) parsed = n; }
+    if (!parsed.success) { const i = parsed.error.issues[0]; return this.askOnCard(userId, sessionId, planSchemaQuestion(i ? `${i.path.join(".")}: ${i.message}` : "invalid plan")); }
     const problems = checkShotList(parsed.data);
-    if (problems.length) throw new UnprocessableEntityException({ message: problems[0], errors: problems });
+    // saved as it is only before approval (after it, the graph needs a plan that keeps the rules)
+    if (problems.length && !(opts.asIs && s.status === "ready")) return this.askOnCard(userId, sessionId, planEditQuestion(problems, parsed.data, s.status === "ready"));
     const messages = s.messages as unknown as ChatMessage[];
     const card = [...messages].reverse().find((m) => m.kind === "plan" && !m.superseded);
-    if (card) { card.plan = parsed.data; card.estimate = estimatePlanCredits(parsed.data); }
+    if (card) {
+      card.plan = parsed.data; card.estimate = estimatePlanCredits(parsed.data);
+      if (card.questions?.some((q) => q.id === "edit:plan")) card.questions = card.questions.filter((q) => q.id !== "edit:plan");
+      if (problems.length) card.problems = problems.slice(0, 5); // saved as it is: marked on the card ([Fix it] [Keep it])
+    }
     if (s.status !== "ready") {
       await withIdempotency(() => this.prisma.db.$transaction(async (tx) => {
         await lockProject(tx, s.projectId);
@@ -367,25 +393,26 @@ export class QuickstartChatService implements OnModuleDestroy {
    * shot; the clip is made with the mouth visible and lip-synced to [inSec, outSec) of it ("auto" = the whole recording).
    * The shot grows to fit the line (+0.3 s). `null` body removes it. Then the same path as a plan edit.
    */
-  async setShotSpeech(userId: string, sessionId: string, shotId: string, body: { assetId: string; inSec?: number; outSec?: number; text?: string } | null) {
+  async setShotSpeech(userId: string, sessionId: string, shotId: string, body: { assetId: string; inSec?: number; outSec?: number; text?: string; splitAtSec?: number } | null) {
     const s = await this.own(userId, sessionId);
     const plan = ShotListSchema.safeParse(s.plan);
     if (!plan.success) throw new ConflictException("the plan is not ready yet");
+    if (!plan.data.shots.some((x) => x.id === shotId)) throw new NotFoundException(`no shot "${shotId}" in this plan`);
     let speech: ShotSpeech | null = null;
+    let next: ShotList = plan.data;
     if (body) {
-      const asset = await this.prisma.db.userAsset.findFirst({ where: { id: body.assetId, userId } });
-      if (!asset || asset.status !== "ready" || (asset.kind !== "audio" && asset.kind !== "video")) throw new UnprocessableEntityException("pick one of your own uploaded recordings (audio, or a video with your voice)");
-      const sec = await referenceVideoDuration(this.storage.storage, asset.storageKey).catch(() => NaN);
-      if (!Number.isFinite(sec) || sec <= 0) throw new UnprocessableEntityException("could not read the recording's length");
-      const inSec = Math.max(0, Math.min(body.inSec ?? 0, sec));
-      const outSec = Math.min(body.outSec ?? sec, sec);
-      if (outSec - inSec < MIN_TALKING_SHOT_SEC) throw new UnprocessableEntityException(`a spoken line needs at least ${MIN_TALKING_SHOT_SEC} s`);
-      if (outSec - inSec > MAX_SHOT_LINE_SEC) throw new UnprocessableEntityException(`one shot speaks at most ${MAX_SHOT_LINE_SEC} s: split the line over two shots (set in / out)`);
-      speech = { assetId: asset.id, assetKey: asset.storageKey, inSec: Math.round(inSec * 1000) / 1000, outSec: Math.round(outSec * 1000) / 1000, ...(body.text?.trim() ? { text: body.text.trim().slice(0, 500) } : {}) };
-    }
-    let next: ShotList;
-    try { next = setShotSpeechIn(plan.data, shotId, speech); } catch (err) { throw new UnprocessableEntityException((err as Error).message); }
+      // Leftovers L3: a range or file that does not fit is a question with fixes (never a 422); another user's file stays a hard stop
+      const r = speechFix(plan.data, shotId, body, await this.editAsset(userId, body.assetId, (a) => a.kind === "audio" || a.kind === "video"));
+      if ("question" in r) return this.askOnCard(userId, sessionId, r.question);
+      const asset = await this.prisma.db.userAsset.findFirstOrThrow({ where: { id: body.assetId, userId } });
+      const line = (inSec: number, outSec: number, text?: string): ShotSpeech => ({ assetId: asset.id, assetKey: asset.storageKey, inSec, outSec, ...(text?.trim() ? { text: text.trim().slice(0, 500) } : {}) });
+      speech = line(r.inSec, r.splitAtSec ?? r.outSec, r.splitAtSec === undefined ? body.text : undefined);
+      next = setShotSpeechIn(next, shotId, speech);
+      // "Split it over this shot and the next": the line runs on across the cut
+      if (r.splitAtSec !== undefined && r.nextShotId) next = setShotSpeechIn(next, r.nextShotId, line(r.splitAtSec, r.outSec));
+    } else next = setShotSpeechIn(next, shotId, null);
     const out = await this.editPlan(userId, sessionId, next);
+    if (out.needsAnswer?.some((q) => q.id === "edit:plan")) return out;
     const shot = next.shots.find((x) => x.id === shotId)!;
     return { ...out, speech: speech ? { shotId, ...speech, durationSec: shot.durationSec, lipSyncUsd: env.FAL_KEY ? lipSyncEstimateUsd(Math.max(shot.durationSec, 2)) : 0 } : null };
   }
@@ -394,26 +421,52 @@ export class QuickstartChatService implements OnModuleDestroy {
    * gap #20, the card's "Use my performance": the user's own video (consent ticked: it shows a person) drives this
    * shot's character (Kling 3 Motion Control on its approved keyframe) when PERFORMANCE_TRANSFER=1; off, it is stored
    * and unused. 2-10 s ("auto" = from inSec, at most 10 s). `null` removes it. Then the same path as a plan edit.
+   * Leftovers L3: no consent, a range that does not fit or a file that is not a video is a question with fixes.
    */
-  async setShotPerformance(userId: string, sessionId: string, shotId: string, body: { assetId: string; inSec?: number; outSec?: number; part?: "face" | "body" } | null) {
+  async setShotPerformance(userId: string, sessionId: string, shotId: string, body: { assetId: string; inSec?: number; outSec?: number; part?: "face" | "body"; consent?: true } | null) {
     const s = await this.own(userId, sessionId);
     const plan = ShotListSchema.safeParse(s.plan);
     if (!plan.success) throw new ConflictException("the plan is not ready yet");
+    if (!plan.data.shots.some((x) => x.id === shotId)) throw new NotFoundException(`no shot "${shotId}" in this plan`);
     let clip: PerformanceClip | null = null;
     if (body) {
-      const asset = await this.prisma.db.userAsset.findFirst({ where: { id: body.assetId, userId } });
-      if (!asset || asset.status !== "ready" || asset.kind !== "video") throw new UnprocessableEntityException("pick one of your own uploaded videos");
-      if (!asset.consentAt) throw new UnprocessableEntityException("tick consent on the video first: it shows a person, and only your own consented clip is sent to the video model");
-      const sec = await referenceVideoDuration(this.storage.storage, asset.storageKey).catch(() => NaN);
-      if (!Number.isFinite(sec) || sec <= 0) throw new UnprocessableEntityException("could not read the video's length");
-      const inSec = Math.max(0, Math.min(body.inSec ?? 0, sec));
-      const outSec = Math.min(body.outSec ?? inSec + PERFORMANCE_LIMITS.maxSec, sec);
-      clip = { assetId: asset.id, assetKey: asset.storageKey, inSec: Math.round(inSec * 1000) / 1000, outSec: Math.round(outSec * 1000) / 1000, part: body.part ?? "body" };
+      const r = performanceFix(plan.data, shotId, body, await this.editAsset(userId, body.assetId, (a) => a.kind === "video"));
+      if ("question" in r) return this.askOnCard(userId, sessionId, r.question);
+      const asset = await this.prisma.db.userAsset.findFirstOrThrow({ where: { id: body.assetId, userId } });
+      // "It's me, or I have their permission", answered on the card
+      if (body.consent && !asset.consentAt) await this.prisma.db.userAsset.update({ where: { id: asset.id }, data: { consentAt: new Date() } });
+      clip = { assetId: asset.id, assetKey: asset.storageKey, inSec: r.inSec, outSec: r.outSec, part: body.part ?? "body" };
     }
-    let next: ShotList;
-    try { next = setShotPerformanceIn(plan.data, shotId, clip); } catch (err) { throw new UnprocessableEntityException((err as Error).message); }
+    const next = setShotPerformanceIn(plan.data, shotId, clip);
     const out = await this.editPlan(userId, sessionId, next);
+    if (out.needsAnswer?.some((q) => q.id === "edit:plan")) return out;
     return { ...out, performance: clip ? { shotId, ...clip, on: performanceTransferOn(process.env), usd: env.FAL_KEY ? performanceUsd(clip.outSec - clip.inSec) : 0 } : null };
+  }
+
+  /** Leftovers L3: the user's file for a card edit (theirs only: another user's is a hard 404); its length when it can be read. */
+  private async editAsset(userId: string, assetId: string, playable: (a: { kind: string }) => boolean): Promise<EditAsset> {
+    const asset = await this.prisma.db.userAsset.findFirst({ where: { id: assetId, userId } });
+    if (!asset) throw new NotFoundException("that file was not found among your uploads");
+    const sec = asset.status === "ready" && playable(asset) ? await referenceVideoDuration(this.storage.storage, asset.storageKey).catch(() => NaN) : NaN;
+    return { id: asset.id, kind: asset.kind, status: asset.status, consent: !!asset.consentAt, durationSec: sec };
+  }
+
+  /** Leftovers L3: a card-edit question goes on the live plan card (one per edit id), and the reply carries it as needsAnswer. */
+  private async askOnCard(userId: string, sessionId: string, q: PreflightQuestion) {
+    const s = await this.own(userId, sessionId);
+    const messages = s.messages as unknown as ChatMessage[];
+    const card = [...messages].reverse().find((m) => m.kind === "plan" && !m.superseded);
+    if (!card) throw new ConflictException("the plan is not ready yet");
+    card.questions = [...(card.questions ?? []).filter((x) => x.id !== q.id), q];
+    await this.save(sessionId, { messages });
+    return { ...(await this.get(userId, sessionId)), needsAnswer: [q] };
+  }
+
+  /** Leftovers L3: a one-tap fix on a voice / performance edit, applied as the user's own edit. */
+  private applyShotEdit(userId: string, sessionId: string, e: ShotEditPatch) {
+    const range = { ...(e.inSec !== undefined ? { inSec: e.inSec } : {}), ...(e.outSec !== undefined ? { outSec: e.outSec } : {}) };
+    if (e.kind === "speech") return this.setShotSpeech(userId, sessionId, e.shotId, { assetId: e.assetId, ...range, ...(e.text ? { text: e.text } : {}), ...(e.splitAtSec !== undefined ? { splitAtSec: e.splitAtSec } : {}) });
+    return this.setShotPerformance(userId, sessionId, e.shotId, { assetId: e.assetId, ...range, ...(e.part ? { part: e.part } : {}), ...(e.consent ? { consent: true as const } : {}) });
   }
 
   /** "Animate approved shots" (Part D): the only path to video; see JobsService.animateApproved. */
@@ -533,8 +586,24 @@ export class QuickstartChatService implements OnModuleDestroy {
     const s = await this.own(userId, sessionId);
     if (s.status !== "done" && s.status !== "generating") throw new ConflictException("approve the plan first");
     if ((await this.prisma.db.job.count({ where: { projectId: s.projectId, status: { in: ["queued", "running", "waiting_quota"] } } })) > 0) {
-      throw new ConflictException("still generating; Remake when this take is finished");
+      // Leftovers L3 (never reject): pressed while generating = queued, run when this take finishes (never a 409)
+      const added = await this.prisma.db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "QuickstartSession" WHERE id = ${sessionId} FOR UPDATE`;
+        const cur = await tx.quickstartSession.findUniqueOrThrow({ where: { id: sessionId } });
+        const list = cur.messages as unknown as ChatMessage[];
+        if (list.some((m) => m.remake && m.queued)) return false; // one queued Remake is enough
+        list.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Remake queued: new takes start when this take finishes.", remake: true, queued: true });
+        await tx.quickstartSession.update({ where: { id: sessionId }, data: { messages: list as unknown as Prisma.InputJsonValue } });
+        return true;
+      });
+      return { ...(await this.get(userId, sessionId)), jobs: 0, skipped: 0, queued: true, alreadyQueued: !added };
     }
+    return this.startRemake(userId, sessionId);
+  }
+
+  /** New seeds on every shot video, then their jobs and the film's (references and keyframes are reused as they are). */
+  private async startRemake(userId: string, sessionId: string) {
+    const s = await this.own(userId, sessionId);
     const result = await this.prisma.db.$transaction(async (tx) => {
       await lockProject(tx, s.projectId);
       const videos = await tx.node.findMany({ where: { projectId: s.projectId, type: "shot_video" } });
@@ -546,7 +615,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     const messages = s.messages as unknown as ChatMessage[];
     messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Making new takes from the same plan and images." });
     await this.save(sessionId, { messages, status: "generating" });
-    return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length, skipped: result.skipped.length };
+    return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length, skipped: result.skipped.length, queued: false };
   }
 
   private async hasGenerated(projectId: string) {

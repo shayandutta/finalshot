@@ -7,7 +7,7 @@
  */
 import { HttpException, HttpStatus } from "@nestjs/common";
 import { DEV_USER_ID } from "@frameloop/db";
-import { VIDEO_CHOICES, type PreflightOption, type PreflightQuestion, type ShotList, type VideoChoiceStatus } from "@frameloop/shared";
+import { MIN_TALKING_SHOT_SEC, PERFORMANCE_LIMITS, VIDEO_CHOICES, type PreflightOption, type PreflightQuestion, type ShotEditPatch, type ShotList, type VideoChoiceStatus } from "@frameloop/shared";
 
 /** A spend cap the next step would cross (FILM_BUDGET_USD / DAILY_SPEND_USD), as a 402 the chat turns into a question. */
 export class SpendCapError extends HttpException {
@@ -134,4 +134,112 @@ export function planFailedQuestion(reason: string, text: string): PreflightQuest
 export function plannerQuestions(qs: ShotList["questions"]): PreflightQuestion[] {
   return (qs ?? []).map((q, i) => ({ id: `planner:${i}`, text: q.text, default: q.options.length,
     options: [...q.options.map((o) => ({ label: o, patch: { replan: `${q.text} ${o}.` } })), { label: "Keep the plan", patch: { ack: `planner:${i}` } }] }));
+}
+
+/*
+ * Leftovers L3 (never reject): the card edits (an edited plan, "Add your voice", "Use my performance") answer a
+ * creative mismatch with the same question shape and one-tap fixes instead of a 422. The question goes on the plan card
+ * (POST answer applies the option the server stored); nothing is saved until the user picks.
+ */
+
+/** The longest line one shot speaks (Seedance / Kling 3 clips run to 15 s). */
+export const MAX_SHOT_LINE_SEC = 14;
+const sec1 = (x: number) => Math.round(x * 10) / 10;
+const ms = (x: number) => Math.round(x * 1000) / 1000;
+
+/** An edited plan that breaks a rule: fix it, save it as it is (before approval only), or undo the edit. */
+export function planEditQuestion(problems: string[], edited: ShotList, canSaveAsIs: boolean): PreflightQuestion {
+  const list = problems.slice(0, 3).join("; ");
+  const options: PreflightOption[] = [{ label: "Fix it for me", patch: { planEdit: edited, replan: `Keep my edits and fix this: ${list.slice(0, 600)}` } }];
+  if (canSaveAsIs) options.push({ label: "Save it as it is", patch: { planEdit: edited, ack: "edit:plan" } });
+  options.push({ label: "Undo my edit", patch: { ack: "edit:plan" } });
+  return { id: "edit:plan", text: `Your edit breaks a rule: ${problems[0]!.slice(0, 240)}${problems.length > 1 ? ` (+${problems.length - 1} more)` : ""}`, default: 0, options };
+}
+
+/** An edit that is not a plan at all (a field the plan cannot hold): undo it; nothing was saved. */
+export function planSchemaQuestion(issue: string): PreflightQuestion {
+  return { id: "edit:plan", text: `I couldn't save that edit: ${issue.slice(0, 240)}`, default: 0, options: [{ label: "Undo my edit", patch: { ack: "edit:plan" } }, { label: "Keep editing", patch: { client: "focus" } }] };
+}
+
+/** What a card edit needs to know about the user's file (looked up on the server; `durationSec` NaN = unreadable). */
+export interface EditAsset { id: string; kind: string; status: string; consent?: boolean; durationSec: number }
+type EditPlan = Pick<ShotList, "shots">;
+type SpeechEditBody = { assetId: string; inSec?: number; outSec?: number; text?: string; splitAtSec?: number };
+type PerformanceEditBody = { assetId: string; inSec?: number; outSec?: number; part?: "face" | "body"; consent?: true };
+
+const pickAnother = (what: string): PreflightOption => ({ label: `Pick another ${what}`, patch: { client: "attach" } });
+const setInOut: PreflightOption = { label: "Set in / out", patch: { client: "focus" } };
+const retry = (e: ShotEditPatch): PreflightOption => ({ label: "Try again", patch: { shotEdit: e } });
+const ask = (kind: "speech" | "performance", shotId: string, text: string, options: PreflightOption[]): { question: PreflightQuestion } =>
+  ({ question: { id: `edit:${kind}:${shotId}`, text, options, default: 0 } });
+
+/** The shot after this one in the film's order, if any. */
+function nextShot(plan: EditPlan, shotId: string) {
+  const order = [...plan.shots].sort((a, b) => a.order - b.order);
+  const i = order.findIndex((s) => s.id === shotId);
+  return i < 0 ? undefined : order[i + 1];
+}
+
+/**
+ * "Add your voice": the range of the user's recording this shot speaks (and where it runs on into the next shot), or a
+ * question with fixes (a range too short or too long, a file that is not a recording, still being prepared, unreadable). Pure.
+ */
+export function speechFix(plan: EditPlan, shotId: string, body: SpeechEditBody, a: EditAsset): { inSec: number; outSec: number; splitAtSec?: number; nextShotId?: string } | { question: PreflightQuestion } {
+  const base: ShotEditPatch = { kind: "speech", shotId, assetId: a.id, ...(body.inSec !== undefined ? { inSec: body.inSec } : {}), ...(body.outSec !== undefined ? { outSec: body.outSec } : {}), ...(body.text ? { text: body.text } : {}) };
+  if (a.kind !== "audio" && a.kind !== "video") return ask("speech", shotId, "That file is not a recording: a shot speaks from an audio file or a video with your voice.", [pickAnother("recording")]);
+  if (a.status !== "ready") return ask("speech", shotId, "Your recording is still being prepared.", [retry(base), pickAnother("recording")]);
+  const sec = a.durationSec;
+  if (!Number.isFinite(sec) || sec <= 0) return ask("speech", shotId, "I couldn't read the recording's length.", [pickAnother("recording")]);
+  const inSec = Math.max(0, Math.min(body.inSec ?? 0, sec));
+  const outSec = Math.min(body.outSec ?? sec, sec);
+  const len = outSec - inSec;
+  const firstPart: PreflightOption = { label: `Use the first ${MAX_SHOT_LINE_SEC} s`, patch: { shotEdit: { ...base, inSec: ms(inSec), outSec: ms(Math.min(outSec, inSec + MAX_SHOT_LINE_SEC)) } } };
+  if (len < MIN_TALKING_SHOT_SEC) {
+    if (sec < MIN_TALKING_SHOT_SEC) return ask("speech", shotId, `The recording is ${sec1(sec)} s; a spoken line needs at least ${MIN_TALKING_SHOT_SEC} s.`, [pickAnother("recording")]);
+    const from = Math.min(inSec, sec - MIN_TALKING_SHOT_SEC);
+    const options: PreflightOption[] = [{ label: `Use ${MIN_TALKING_SHOT_SEC} s from ${sec1(from)} s`, patch: { shotEdit: { ...base, inSec: ms(from), outSec: ms(from + MIN_TALKING_SHOT_SEC) } } }];
+    if (sec <= MAX_SHOT_LINE_SEC) options.push({ label: `Use the whole recording (${sec1(sec)} s)`, patch: { shotEdit: { ...base, inSec: 0, outSec: ms(sec) } } });
+    return ask("speech", shotId, `That part is ${sec1(Math.max(0, len))} s; a spoken line needs at least ${MIN_TALKING_SHOT_SEC} s.`, [...options, setInOut]);
+  }
+  const next = nextShot(plan, shotId);
+  if (body.splitAtSec !== undefined) {
+    const at = body.splitAtSec;
+    const fits = (x: number) => x >= MIN_TALKING_SHOT_SEC && x <= MAX_SHOT_LINE_SEC;
+    if (!next || !fits(at - inSec) || !fits(outSec - at)) return ask("speech", shotId, "That line can't be split over the next shot any more (the plan changed).", [firstPart, setInOut]);
+    return { inSec: ms(inSec), outSec: ms(outSec), splitAtSec: ms(at), nextShotId: next.id };
+  }
+  if (len > MAX_SHOT_LINE_SEC) {
+    const options: PreflightOption[] = [firstPart];
+    const nextFree = !!next && !(next.spec as { speech?: unknown } | undefined)?.speech;
+    if (nextFree && len <= 2 * MAX_SHOT_LINE_SEC) options.push({ label: "Split it over this shot and the next", patch: { shotEdit: { ...base, inSec: ms(inSec), outSec: ms(outSec), splitAtSec: ms(inSec + len / 2) } } });
+    return ask("speech", shotId, `That line is ${sec1(len)} s; one shot speaks at most ${MAX_SHOT_LINE_SEC} s.`, [...options, setInOut]);
+  }
+  return { inSec: ms(inSec), outSec: ms(outSec) };
+}
+
+/**
+ * "Use my performance": the range of the user's video that drives the shot, or a question with fixes (consent, a range
+ * too short or too long, not a video, still being prepared, unreadable, a real-footage shot). Pure.
+ */
+export function performanceFix(plan: EditPlan, shotId: string, body: PerformanceEditBody, a: EditAsset): { inSec: number; outSec: number } | { question: PreflightQuestion } {
+  const base: ShotEditPatch = { kind: "performance", shotId, assetId: a.id, ...(body.inSec !== undefined ? { inSec: body.inSec } : {}), ...(body.outSec !== undefined ? { outSec: body.outSec } : {}), ...(body.part ? { part: body.part } : {}) };
+  const { minSec, maxSec } = PERFORMANCE_LIMITS;
+  if ((plan.shots.find((s) => s.id === shotId)?.spec as { realFootage?: unknown } | undefined)?.realFootage) return ask("performance", shotId, "This shot is your real footage already, so it needs no performance.", [{ label: "Keep the footage", patch: { ack: `edit:performance:${shotId}` } }]);
+  if (a.kind !== "video") return ask("performance", shotId, "A performance comes from a video of you acting the shot.", [pickAnother("video")]);
+  if (a.status !== "ready") return ask("performance", shotId, "Your video is still being prepared.", [retry(base), pickAnother("video")]);
+  if (!a.consent && !body.consent) return ask("performance", shotId, "This video shows a person: only your own clip, or one you have the person's permission for, is sent to the video model.", [{ label: "It's me, or I have their permission", patch: { shotEdit: { ...base, consent: true } } }, pickAnother("video")]);
+  const consent = body.consent ? { consent: true as const } : {};
+  const sec = a.durationSec;
+  if (!Number.isFinite(sec) || sec <= 0) return ask("performance", shotId, "I couldn't read the video's length.", [pickAnother("video")]);
+  const inSec = Math.max(0, Math.min(body.inSec ?? 0, sec));
+  const outSec = Math.min(body.outSec ?? inSec + maxSec, sec);
+  const len = outSec - inSec;
+  if (len < minSec) {
+    if (sec < minSec) return ask("performance", shotId, `The video is ${sec1(sec)} s; a performance needs at least ${minSec} s.`, [pickAnother("video")]);
+    const from = Math.min(inSec, sec - minSec);
+    const to = Math.min(sec, from + maxSec);
+    return ask("performance", shotId, `That part is ${sec1(Math.max(0, len))} s; a performance needs at least ${minSec} s.`, [{ label: `Use ${sec1(to - from)} s from ${sec1(from)} s`, patch: { shotEdit: { ...base, ...consent, inSec: ms(from), outSec: ms(to) } } }, setInOut]);
+  }
+  if (len > maxSec) return ask("performance", shotId, `That part is ${sec1(len)} s; a performance is at most ${maxSec} s.`, [{ label: `Use the first ${maxSec} s`, patch: { shotEdit: { ...base, ...consent, inSec: ms(inSec), outSec: ms(inSec + maxSec) } } }, setInOut]);
+  return { inSec: ms(inSec), outSec: ms(outSec) };
 }
