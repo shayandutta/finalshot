@@ -67,6 +67,8 @@ export const api = {
   createSession: (b: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; fictional: true; videoModel?: VideoChoice; inputKind?: "idea" | "script"; style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: "ugc-phone" | "brand-overcast" | "brand-teal-orange" | "brand-practical-dusk"; concepts?: boolean; workflow?: WorkflowId; inputs?: FilmInputs; fps?: 24 | 25 | 30; styleBible?: StyleBibleId; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" } }) => request<Session>("POST", "/quickstart/sessions", b),
   // gap 3: which composer video models can run on this server (and why not)
   videoModels: () => request<{ choices: VideoChoiceStatus[] }>("GET", "/quickstart/video-models"),
+  // GAPS_1126 #9 / #5: whether the AI voice (script-only films) and transcripts can run on this server (and why not)
+  voiceOptions: () => request<{ aiVoice: { available: boolean; reason?: string }; transcripts: { available: boolean; reason?: string }; capUsd: number }>("GET", "/quickstart/voice-options"),
   session: (id: string) => request<Session>("GET", `/quickstart/sessions/${id}`),
   projectSession: (projectId: string) => request<Session>("GET", `/projects/${projectId}/quickstart/session`),
   sendMessage: (id: string, text: string, attachmentIds: string[]) => request<Session>("POST", `/quickstart/sessions/${id}/messages`, { text, attachmentIds }),

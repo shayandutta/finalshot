@@ -37,6 +37,14 @@ const EnvSchema = z.object({
   SEEDANCE_FINAL_MODEL: z.string().default("bytedance/seedance-2.0/image-to-video"),
   // hard cap on fal (Seedance) spend, all time, from the ledger's "fal" lines; new fal clips wait once it is reached
   FAL_MAX_USD: z.coerce.number().positive().default(10),
+  // GAPS_1126 #9 / #5: ElevenLabs (AI voice for script-only films, Scribe transcripts of the user's recordings). Unset =
+  // no AI voice (the composer says why) and no transcripts (today's behaviour). Hard cap over the ledger's lines, all time.
+  ELEVENLABS_API_KEY: z.string().default(""),
+  ELEVENLABS_MAX_USD: z.coerce.number().positive().default(5),
+  ELEVENLABS_TTS_MODEL: z.string().default(""),
+  ELEVENLABS_STT_MODEL: z.string().default(""),
+  // stock voices: "female=<id>,<id>;male=<id>" (ElevenLabs retires its default voices 2026-12-31: use library voices)
+  ELEVENLABS_VOICES: z.string().default(""),
   // Modal (user's own account): deployed video endpoint + proxy-auth token (modal/frameloop_video.py)
   MODAL_VIDEO_URL: z.string().default(""),
   MODAL_PROXY_KEY: z.string().default(""),

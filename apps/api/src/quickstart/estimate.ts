@@ -2,8 +2,9 @@ import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
 import { faceRefineUsd, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
-import { faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls } from "@frameloop/shared";
+import { aiVoiceUsd, faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls } from "@frameloop/shared";
 
+import { aiVoiceShotsLipSync, pendingLines } from "./aiVoice";
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
 
 type Db = Prisma.TransactionClient;
@@ -65,6 +66,7 @@ export async function etaMinutes(db: Db, family: VideoFamily, liveShots: number)
 }
 
 /** $ before approve, from the plan alone (paid: gpt-image-2 refs + keyframes, Seedance draft per shot). */
+
 export function planUsd(plan: ShotList, aspect: string, paid: { draftModel: string } | null): number {
   if (!paid) return 0;
   const img = GPT_IMAGE_USD[gptImageSize(aspect)] ?? 0.079;
@@ -111,7 +113,10 @@ export async function planEstimate(db: Db, plan: ShotList, aspect: string, mode:
   const est = await planEstimateClips(db, plan, aspect, mode, draftModel, videoModelId, env);
   // lip-sync stream: every speaking shot is lip-synced on fal (only with FAL_KEY: without it the line is voice-over)
   const lips = mode === "mock" ? 0 : lipSyncPlanUsd(plan, env);
-  const base = lips ? { ...est, usd: round4(est.usd + lips), free: false } : est;
+  // GAPS_1126 #9: the AI voice (TTS characters, every pending line once; cached lines cost $0, so this errs high) and the
+  // lip sync of its talking shots (with FAL_KEY), priced before approve like the user's own recordings
+  const voice = mode === "mock" ? 0 : aiVoicePlanUsd(plan, env);
+  const base = lips + voice ? { ...est, usd: round4(est.usd + lips + voice), free: false } : est;
   // trained face model (FACE_MODEL=1): the face-refine passes + face-match judge calls on each linked person's keyframes
   const face = mode === "mock" ? 0 : await faceModelUsd(db, plan, env);
   return face > 0 ? { ...base, usd: round4(base.usd + face), free: false } : base;
@@ -131,6 +136,14 @@ export async function faceModelShots(db: Pick<Db, "faceModel">, plan: Pick<ShotL
 export async function faceModelUsd(db: Pick<Db, "faceModel">, plan: Pick<ShotList, "references" | "shots">, env: Record<string, string | undefined> = process.env): Promise<number> {
   const shots = await faceModelShots(db, plan, env);
   return round4(shots * faceRefineEstimateUsd(faceRefineUsd(2048, 1152)));
+}
+
+/** GAPS_1126 #9: the AI voice's $ before approve: TTS of the lines not yet rendered + lip sync of their talking shots. */
+export function aiVoicePlanUsd(plan: ShotList, env: Record<string, string | undefined> = process.env): number {
+  if (!plan.aiVoice) return 0;
+  const pending = new Set(pendingLines(plan));
+  const tts = aiVoiceUsd({ ...plan.aiVoice, lines: plan.aiVoice.lines.filter((l) => pending.has(l)) }, env.ELEVENLABS_TTS_MODEL || undefined);
+  return round4(tts + (env.FAL_KEY ? aiVoiceShotsLipSync(plan, lipSyncEstimateUsd) : 0));
 }
 
 /** Lip sync $ for a plan: each speaking shot's clip (>= its length) at the vendor pickLipSync would choose. */

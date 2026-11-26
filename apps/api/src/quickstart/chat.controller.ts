@@ -1,4 +1,5 @@
 import { Query, BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put } from "@nestjs/common";
+import { voiceOptions } from "./voiceProviders";
 import { FACE_CHECK_SYSTEM } from "@frameloop/llm";
 import { LlmService } from "../llm/llm.service";
 import { AUDIO_UPLOAD, checkUserUpload, ConceptChooseBody, ConceptRegenerateBody, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
@@ -67,6 +68,8 @@ export class QuickstartChatController {
   @Get("quickstart/hero") hero(@UserId() u: string) { return this.chat.hero(u); }
   /** Gap 3: the composer's video models with whether each can run here (e.g. fal ones need FAL_KEY). */
   @Get("quickstart/video-models") videoModels() { return videoModelChoices(); }
+  /** GAPS_1126 #9 / #5: whether the AI voice and transcripts can run here, and why not (never the key). */
+  @Get("quickstart/voice-options") voiceOptions() { return voiceOptions(); }
 }
 
 /** Reference images attached in Quickstart (images only, fictional subjects). Presigned upload like the CMS. */

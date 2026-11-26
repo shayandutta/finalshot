@@ -9,7 +9,7 @@
 import { ArrowLeft, Check, Clapperboard, Mic, PenLine, Plus, Video, X } from "lucide-react";
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { inputsFromDrops, needsFromShots, photoCoach, type CoachPhoto, type Dropped, type FilmInputs, type VideoUseChoice } from "@frameloop/shared";
 import { api, type LibraryItemView } from "@/lib/api";
@@ -38,6 +38,9 @@ export function RoomCarousel({ library, state, onState, text }: { library: Libra
   const actor = actors.find((a) => a.id === state.actorId);
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
+  // GAPS_1126 #9: "Nothing, I'll write it" = an AI voice speaks the script's lines; without ElevenLabs here, say why
+  const [aiVoiceOff, setAiVoiceOff] = useState<string | null>(null);
+  useEffect(() => { let live = true; api.voiceOptions().then((v) => { if (live) setAiVoiceOff(v.aiVoice.available ? null : v.aiVoice.reason ?? "not available"); }, () => undefined); return () => { live = false; }; }, []);
   const coachPhotos: CoachPhoto[] = actor ? [{ angle: "front", expression: "neutral" }, ...(actor.photos ?? []).map((p) => ({ angle: p.angle as CoachPhoto["angle"], expression: p.expression as CoachPhoto["expression"] }))] : [];
   const talks = state.drops.length > 0 || /\b(?:says?|talks?|tells?|speaks?|recording|vlog)\b/i.test(text);
   const coach = actor ? photoCoach(coachPhotos, needsFromShots([{ facing: "three_quarter", size: "close", talking: talks }, { facing: "left", size: "medium" }])) : null;
@@ -79,7 +82,7 @@ export function RoomCarousel({ library, state, onState, text }: { library: Libra
     { key: "back", node: <Tile label="Back" onClick={() => setPage(1)}><ArrowLeft size={18} aria-hidden /><span>Back</span></Tile> },
     { key: "video", node: <Tile label="A video of me" on={state.drops.some((d) => d.kind === "video")} onClick={() => pick("video/mp4,video/quicktime")}><Video size={20} aria-hidden /><span>A video of me</span></Tile> },
     { key: "voice", node: <Tile label="My voice" on={state.drops.some((d) => d.kind === "audio")} onClick={() => pick("audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac")}><Mic size={20} aria-hidden /><span>My voice</span></Tile> },
-    { key: "nothing", node: <Tile label="Nothing, I'll write it" on={!!state.nothing && !state.drops.length} onClick={() => onState({ ...state, nothing: true, drops: [], videoUse: undefined })}><PenLine size={20} aria-hidden /><span>Nothing, I&apos;ll write it</span></Tile> },
+    { key: "nothing", node: <Tile label="Nothing, I'll write it" on={!!state.nothing && !state.drops.length} onClick={() => onState({ ...state, nothing: true, drops: [], videoUse: undefined })}><PenLine size={20} aria-hidden /><span>Nothing, I&apos;ll write it</span>{aiVoiceOff && <span className="text-[11px] leading-tight text-smoke" title={`AI voice ${aiVoiceOff}`}>No AI voice here ({aiVoiceOff}): lines stay silent</span>}</Tile> },
     ...("ask" in pending ? pending.ask.options.map((o) => ({ key: "ask" + o.id, node: <Tile label={o.label} on={state.videoUse === o.id} onClick={() => onState({ ...state, videoUse: o.id as VideoUseChoice })}><Clapperboard size={18} aria-hidden /><span>{o.label}</span></Tile> })) : []),
     ...state.drops.map((d) => ({ key: "d" + d.assetId, node: (
       <div className="relative flex aspect-square h-full shrink-0 flex-col items-center justify-center gap-1.5 rounded-[14px] border-2 border-[#FF8A1F] bg-[#FF8A1F]/12 p-2 text-center text-[12px] text-bone">
