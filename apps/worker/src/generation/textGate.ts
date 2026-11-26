@@ -1,6 +1,6 @@
 /**
  * Ads gap #8: the in-picture text read-back in the keyframe gate. For a keyframe whose spec.text has a must-read line,
- * one blind vision read (purpose "text_read", prompt textread-v1: the judge is never told the words) and code decides
+ * one blind vision read (purpose "text_read", prompt textread-v2: the judge is never told the words) and code decides
  * (textProblems in packages/shared/src/inPictureText.ts, labelMatch). A must-read mismatch is a SOFT gate problem: the
  * frame is redrawn within the existing retry budget, and after the last try it is kept, flagged (keepTextFlagged): a
  * film never fails for in-picture text alone. Set-dressing mismatches and malformed judge replies are warnings only.

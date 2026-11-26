@@ -64,8 +64,12 @@ export function checkPlannedText(list: { blocking?: Blocking[]; shots: TShot[] }
   return errors;
 }
 
-/** What the judge reads in a frame: every piece of writing it can see, transcribed exactly (hidden letters left out). */
-export const TextReadingSchema = z.object({ items: z.array(z.object({ text: z.string().max(200), where: z.string().max(80).optional() })).max(12) });
+/**
+ * What the judge reads in a frame: every piece of writing it can see, transcribed exactly (hidden letters left out).
+ * box (textread-v2, optional): [ymin, xmin, ymax, xmax] on a 0-1000 scale; read leniently (textBox) so a bad box never
+ * rejects a reading.
+ */
+export const TextReadingSchema = z.object({ items: z.array(z.object({ text: z.string().max(200), where: z.string().max(80).optional(), box: z.array(z.number()).optional() })).max(12) });
 export type TextReading = z.infer<typeof TextReadingSchema>;
 
 /** The read-back judge: reads one frame (it is not told the expected words). A fake in tests; a vision model later. */
