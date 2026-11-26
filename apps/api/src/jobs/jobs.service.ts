@@ -12,6 +12,7 @@ import { findRedShots } from "../fix/redShots";
 import { env } from "../env";
 import { PrismaService } from "../prisma.service";
 import { IN_FLIGHT, planNode } from "./plan";
+import { groupJobEstimate, type GroupEstimate } from "./multiShotEstimate";
 import { chainedFollowers, followerTakeFrom, type RechainRecord } from "./chainFollowers";
 import { PipelineService } from "../pipeline/pipeline.service";
 
@@ -118,6 +119,8 @@ export class JobsService implements OnModuleDestroy {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const parentIds = parentsOf(dagEdges);
     const willBeDone = new Set<string>();
+    // gap #10 job estimate: the nodes this batch selects (a grouped shot whose first shot is among them is a $0 member)
+    const batch: ReadonlySet<string> = new Set(nodes.filter(include).map((n) => n.id));
     const jobIds: string[] = [];
     const skipped: { nodeId: string; reason: string }[] = [];
     let estimatedCredits = 0;
@@ -132,7 +135,7 @@ export class JobsService implements OnModuleDestroy {
         continue;
       }
       if (plan.kind !== "run") continue;
-      const job = await this.createJob(tx, userId, node, hashes.get(id)!, `${key}:${id}`);
+      const job = await this.createJob(tx, userId, node, hashes.get(id)!, `${key}:${id}`, undefined, batch);
       estimatedCredits += job.estimate;
       jobIds.push(job.jobId);
       willBeDone.add(id);
@@ -198,7 +201,7 @@ export class JobsService implements OnModuleDestroy {
   }
 
   /** Credits + $ estimate for one generation of this node (optionally on another model). Assembly is free. */
-  async estimate(tx: Tx, node: Node, modelId = node.modelId): Promise<{ credits: number; usd: number }> {
+  async estimate(tx: Tx, node: Node, modelId = node.modelId, opts: { batch?: ReadonlySet<string> } = {}): Promise<{ credits: number; usd: number; group?: GroupEstimate }> {
     const params = node.params as Record<string, unknown>;
     if (node.type === "final_film") return { credits: estimateCredits("final_film", params), usd: 0 };
     if (modelId === UPLOAD_MODEL) return { credits: 0, usd: 0 }; // the user's own photo, copied
@@ -215,7 +218,11 @@ export class JobsService implements OnModuleDestroy {
     const lipSync = node.type === "shot_video" && params.speech && env.FAL_KEY ? lipSyncEstimateUsd(Math.max(Number(params.durationSec ?? 5), 2)) : 0;
     // gaps #19 / #20: a world-edit / performance shot costs its edit, or the generated clip when it falls back: the larger
     const alt = node.type === "shot_video" && env.FAL_KEY ? altClipUsd(params) : 0;
-    return { credits: adapter.estimateCost(input), usd: round4(Math.max(adapter.estimateUsd?.(input) ?? 0, alt) + lipSync) };
+    // Leftovers L1 (gap #10, MULTI_SHOT=1): a grouped shot is priced as its share of ONE group call (the call's job: the
+    // whole group; a member whose first shot is being made: $0), so FILM_BUDGET_USD counts a group once
+    const group = modelId === node.modelId ? await groupJobEstimate(tx, this.registry, node, size, { batch: opts.batch }) : undefined;
+    const clipUsd = group ? group.usd : adapter.estimateUsd?.(input) ?? 0;
+    return { credits: adapter.estimateCost(input), usd: round4(Math.max(clipUsd, alt) + lipSync), ...(group ? { group } : {}) };
   }
 
   /** The model "final" tier videos use: Seedance Standard 720p when paid, else the node's own model. */
@@ -553,7 +560,7 @@ export class JobsService implements OnModuleDestroy {
    * job + outbox + hold, inside the caller's transaction.
    * A final film is an ffmpeg assembly job (no provider), on its own queue.
    */
-  private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string, request?: Record<string, unknown>) {
+  private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string, request?: Record<string, unknown>, batch?: ReadonlySet<string>) {
     if (node.type === "shot_video") {
       // last line of the storyboard gate (planNode checks it first): read the keyframe approvals fresh
       const into = await tx.edge.findMany({ where: { toNodeId: node.id }, include: { from: true } });
@@ -562,7 +569,7 @@ export class JobsService implements OnModuleDestroy {
     }
     const assembly = node.type === "final_film";
     const provider = assembly ? "ffmpeg" : node.modelId === UPLOAD_MODEL ? UPLOAD_MODEL : this.registry.get(node.modelId).id;
-    const { credits: estimate, usd: estimateUsd } = await this.estimate(tx, node);
+    const { credits: estimate, usd: estimateUsd } = await this.estimate(tx, node, node.modelId, { batch });
     await assertBudget(tx, node.projectId, estimateUsd); // refuses (402) above FILM_BUDGET_USD / DAILY_SPEND_USD
 
     const job = await tx.job.create({

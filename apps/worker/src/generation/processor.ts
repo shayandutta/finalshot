@@ -542,9 +542,15 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   let msExtra: Record<string, unknown> = {};
   if (ms && ms.kind !== "solo") {
     const io = { complete: (id: string, o: Parameters<typeof completeJob>[2]) => completeJob(deps, id, o), hashes: hashesOf(deps), cancelled, log: (m: string, d?: Record<string, unknown>) => log.info(d ?? {}, m),
-      room: (takeUsd: number) => filmHasRoom(deps, job.projectId, job.id, { takeUsd, spentThisJobUsd: 0, capUsd: env.FILM_BUDGET_USD }) };
+      room: (takeUsd: number, spent = 0) => filmHasRoom(deps, job.projectId, job.id, { takeUsd, spentThisJobUsd: spent, capUsd: env.FILM_BUDGET_USD }),
+      // Leftovers L1: each part checked like a single clip (CLIP_RETAKE / BEST_OF on the group); a judge error = unchecked
+      check: async (part: Buffer, m: { shotId: string; nodeId: string }, n: 1 | 2) => {
+        try { return takeCheckOf(await checkClip(deps, { projectId: job.projectId, videoNodeId: m.nodeId, video: part, jobId: `${job.id}-${m.shotId}-group${n}` })); } catch { return null; }
+      } };
     if (ms.kind === "use") return useMultiShotPart(deps, job, ms, io);
-    const r = await callMultiShot(deps, job, ms, io, { size, ...(ms.ctx.index === 0 ? { ownInput: await buildInput() } : {}) });
+    // BEST_OF when it applies to any shot of the group (two group calls), else CLIP_RETAKE (a failed part = one more call)
+    const groupPolicy = ms.ctx.nodes.some((n) => bestOfShot(process.env, (n.params as { spec?: ResolvedSpec }).spec)) ? "best_of" as const : clipRetakeOn(process.env) ? "retake" as const : undefined;
+    const r = await callMultiShot(deps, job, ms, io, { size, ...(ms.ctx.index === 0 ? { ownInput: await buildInput() } : {}), ...(groupPolicy ? { policy: groupPolicy } : {}) });
     if (r.done) return;
     ms = { kind: "solo", ctx: ms.ctx, reason: r.reason };
   }

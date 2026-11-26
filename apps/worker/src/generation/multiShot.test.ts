@@ -11,7 +11,8 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { klingUsd, ProviderRegistry } from "@frameloop/providers";
 import { resolveSpec, ShotListSchema } from "@frameloop/shared";
-import { callMultiShot, multiShotDecision, multiShotFor, useMultiShotPart, type MsIo, type MsJob } from "./multiShot";
+import { callMultiShot, groupCheck, multiShotDecision, multiShotFor, useMultiShotPart, type MsIo, type MsJob } from "./multiShot";
+import type { TakeCheck } from "../continuity/retake";
 
 const dir = mkdtempSync(join(tmpdir(), "multishot-"));
 process.env.SPEND_LEDGER_FILE = join(dir, "ledger.jsonl");
@@ -203,5 +204,80 @@ describe("multi-shot at job time (fake fal)", () => {
     const follower = f.job("v2");
     const d = await multiShotDecision(f.deps, follower, (await multiShotFor(f.deps, node(f, 1), f.env))!);
     expect(d).toMatchObject({ kind: "solo", reason: expect.stringMatching(/no group clip/) });
+  });
+});
+
+/** Leftovers L1: CLIP_RETAKE / BEST_OF on a group = whole-group calls, checked per part, within FILM_BUDGET_USD. */
+describe("multi-shot group takes (fake fal, fake checks)", () => {
+  const ok = (reason = "fine"): TakeCheck => ({ failed: false, score: "green", hard: 0, soft: 0, reason, judgedBy: "fake" });
+  const bad = (reason = "extra hand"): TakeCheck => ({ failed: true, score: "red", hard: 1, soft: 0, reason, judgedBy: "fake" });
+  const leaderCall = async (f: ReturnType<typeof film>) => {
+    const leader = f.job("v1");
+    const d = await multiShotDecision(f.deps, leader, (await multiShotFor(f.deps, node(f, 0), f.env))!);
+    return { leader, d };
+  };
+  const recOf = (f: ReturnType<typeof film>, id: string) => (f.db.jobs.find((j) => j.id === id)!.request as { multiShot: Record<string, any> }).multiShot;
+
+  it("groupCheck: any failed part fails the group; problems add up; worst score; unchecked parts named; none checked = null", () => {
+    expect(groupCheck([ok(), bad("s2 hand")], ["s1", "s2"])).toMatchObject({ failed: true, score: "red", hard: 1, reason: "s2: s2 hand" });
+    expect(groupCheck([ok(), null], ["s1", "s2"])).toMatchObject({ failed: false, reason: "s1: fine; not checked: s2" });
+    expect(groupCheck([null, null], ["s1", "s2"])).toBeNull();
+  });
+
+  it("CLIP_RETAKE: a failed part makes the whole group again ONCE (2 calls in all); the passing group take is kept; the other becomes unpicked takes", async () => {
+    const f = film();
+    const { leader, d } = await leaderCall(f);
+    const checks: string[] = [];
+    const io = f.io({ check: async (_p, m, n) => { checks.push(`${m.shotId}#${n}`); return n === 1 && m.shotId === "s2" ? bad() : ok(); } });
+    await callMultiShot(f.deps, leader, d as never, io, { size: { width: 1280, height: 720 }, policy: "retake" });
+    expect(f.fal.sent).toHaveLength(2);
+    expect(checks.sort()).toEqual(["s1#1", "s1#2", "s2#1", "s2#2"]);
+    const rec = recOf(f, leader.id);
+    expect(rec.groupTakes).toMatchObject({ policy: "retake", made: 2, kept: 2, flagged: false });
+    expect(rec.secondProviderJobId).toBe(`req-2@${KLING}`);
+    expect(rec.actualUsd).toBeCloseTo(2 * klingUsd(KLING, 7), 6); // both group calls paid, one job
+    expect(f.completed[0]).toMatchObject({ jobId: leader.id, costUsd: rec.actualUsd });
+    const others = rec.groupTakes.otherTakes as { nodeId: string; jobId: string }[];
+    expect(others.map((o) => o.nodeId)).toEqual(["v1", "v2"]);
+    expect((f.db.jobs.find((j) => j.id === others[1]!.jobId)!.request as { multiShot: unknown }).multiShot).toMatchObject({ role: "group take not kept", take: 1, kept: false, costOn: leader.id });
+    const ledger = readFileSync(process.env.SPEND_LEDGER_FILE!, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(ledger.at(-1).item).toMatch(/second group take/);
+  });
+
+  it("CLIP_RETAKE: every part passes -> one call only", async () => {
+    const f = film();
+    const { leader, d } = await leaderCall(f);
+    await callMultiShot(f.deps, leader, d as never, f.io({ check: async () => ok() }), { size: { width: 1280, height: 720 }, policy: "retake" });
+    expect(f.fal.sent).toHaveLength(1);
+    expect(recOf(f, leader.id).groupTakes).toMatchObject({ made: 1, kept: 1 });
+  });
+
+  it("BEST_OF: two group calls; the better group kept (here the first); never a third", async () => {
+    const f = film();
+    const { leader, d } = await leaderCall(f);
+    const io = f.io({ check: async (_p, m, n) => (n === 2 && m.shotId === "s1" ? bad() : ok()) });
+    await callMultiShot(f.deps, leader, d as never, io, { size: { width: 1280, height: 720 }, policy: "best_of" });
+    expect(f.fal.sent).toHaveLength(2);
+    expect(recOf(f, leader.id).groupTakes).toMatchObject({ policy: "best_of", made: 2, kept: 1 });
+  });
+
+  it("FILM_BUDGET_USD: no room for the second group call -> it is not sent; recorded; the first group is kept", async () => {
+    const f = film();
+    const { leader, d } = await leaderCall(f);
+    const io = f.io({ room: async (_usd, spent = 0) => ({ ok: spent === 0, filmUsd: 9.9 }), check: async () => bad() });
+    await callMultiShot(f.deps, leader, d as never, io, { size: { width: 1280, height: 720 }, policy: "retake" });
+    expect(f.fal.sent).toHaveLength(1);
+    expect(recOf(f, leader.id).groupTakes).toMatchObject({ made: 1, kept: 1, flagged: true, secondNotMade: expect.stringMatching(/FILM_BUDGET_USD/) });
+    expect(recOf(f, leader.id).groupTakes.otherTakes).toBeUndefined();
+  });
+
+  it("no policy (CLIP_RETAKE off, no best-of shot): no part check, one call (as before)", async () => {
+    const f = film();
+    const { leader, d } = await leaderCall(f);
+    let checked = 0;
+    await callMultiShot(f.deps, leader, d as never, f.io({ check: async () => { checked++; return ok(); } }), { size: { width: 1280, height: 720 } });
+    expect(f.fal.sent).toHaveLength(1);
+    expect(checked).toBe(0);
+    expect(recOf(f, leader.id).groupTakes).toBeUndefined();
   });
 });
