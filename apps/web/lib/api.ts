@@ -1,4 +1,4 @@
-import type { BrandKit, FilmInputs, PreflightQuestion, StyleBibleId, WorkflowId } from "@frameloop/shared";
+import type { BrandKit, FilmInputs, PerformanceClip, PreflightQuestion, StyleBibleId, WorkflowId } from "@frameloop/shared";
 import type { ChatMessage, ClipTake, OutputLimits, VideoChoice, VideoChoiceStatus, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
 import { precheckUpload } from "@frameloop/shared";
 import type { ApiNode, ApiProject, ProjectSummary } from "./types";
@@ -103,7 +103,7 @@ export const api = {
    * or recording asks `askTrim` for in / out (the server cuts it) instead of failing after the upload. Without a picker,
    * or when the user cancels it, the upload stops with a plain message (ApiError status 0 = cancelled).
    */
-  uploadReference: async (file: File, askTrim?: (a: { name: string; durationSec: number; maxSec: number }) => Promise<{ inSec: number; outSec: number } | null>): Promise<UploadDone> => {
+  uploadReference: async (file: File, askTrim?: (a: { name: string; durationSec: number; maxSec: number }) => Promise<{ inSec: number; outSec: number } | null>, part?: { inSec: number; outSec: number }): Promise<UploadDone> => {
     const pre = precheckUpload(file.type, file.size, await mediaDuration(file));
     if ("error" in pre) throw new ApiError(pre.error, 400);
     const trim = async (durationSec: number, maxSec: number) => {
@@ -112,7 +112,8 @@ export const api = {
       if (!c) throw new ApiError("upload cancelled", 0);
       return c;
     };
-    const cut = "trim" in pre ? await trim(pre.trim.durationSec, pre.trim.maxSec) : undefined;
+    // `part`: the caller already picked in / out (an actor video is 3-8 s): the server cuts it on complete
+    const cut = part ?? ("trim" in pre ? await trim(pre.trim.durationSec, pre.trim.maxSec) : undefined);
     const up = await request<{ id: string; uploadUrl: string; contentType: string }>("POST", "/assets/uploads", { filename: file.name, mimeType: file.type, sizeBytes: file.size });
     const put = await fetch(up.uploadUrl, { method: "PUT", headers: { "Content-Type": up.contentType }, body: file });
     if (!put.ok) throw new ApiError(`upload failed (${put.status})`, put.status);
@@ -129,7 +130,11 @@ export const api = {
   referenceAnalysis: (id: string) => request<RefVideoAnalysisView>("GET", `/assets/${id}/analysis`),
   consentAsset: (id: string) => request<{ id: string; consent: true }>("PATCH", `/assets/${id}/consent`),
   deleteAsset: (id: string) => request<{ id: string; removed: boolean }>("DELETE", `/assets/${id}`),
-  assets: () => request<{ id: string; description: string; url: string; createdAt: string }[]>("GET", "/assets"),
+  assets: () => request<UserAssetView[]>("GET", "/assets"),
+  // gap #20 (Leftovers L2): the card's "Use my performance" (availability; set / remove; the server checks consent + length)
+  performanceOptions: () => request<PerformanceOptions>("GET", "/quickstart/performance-options"),
+  setShotPerformance: (id: string, shotId: string, b: { assetId: string; inSec?: number; outSec?: number; part?: "face" | "body" }) => request<Session & { performance: (PerformanceClip & { shotId: string; on: boolean; usd: number }) | null }>("PUT", `/quickstart/sessions/${id}/shots/${shotId}/performance`, b),
+  removeShotPerformance: (id: string, shotId: string) => request<Session>("DELETE", `/quickstart/sessions/${id}/shots/${shotId}/performance`),
   // E1 library: saved actors, products, places and looks, used in the composer as @handle
   library: () => request<LibraryItemView[]>("GET", "/library"),
   addLibraryItem: (b: { kind: LibraryKindView; handle: string; name: string; description?: string; labelText?: string; assetId: string; consent?: boolean }) => request<LibraryItemView>("POST", "/library", b),
@@ -137,6 +142,9 @@ export const api = {
   // WORKFLOWS_PLAN Phase 6c: an actor's extra reference photos (angle + expression)
   addActorPhoto: (id: string, b: { assetId: string; angle: string; expression: string; consent?: boolean }) => request<LibraryItemView>("POST", `/library/${id}/photos`, b),
   removeActorPhoto: (id: string, assetId: string) => request<LibraryItemView>("DELETE", `/library/${id}/photos/${assetId}`),
+  // gap #14 (Leftovers L2): an actor's short video (3-8 s, only them) for the Kling video element
+  addActorVideo: (id: string, b: { assetId: string; consent?: boolean; singlePerson: true }) => request<LibraryItemView>("POST", `/library/${id}/video`, b),
+  removeActorVideo: (id: string) => request<LibraryItemView>("DELETE", `/library/${id}/video`),
   // trained face model per actor (2026-11-26): status + train (consent + the confirmed price)
   faceModel: (id: string) => request<FaceModelInfo>("GET", `/library/${id}/face-model`),
   trainFaceModel: (id: string, b: { consent: true; confirmUsd: number }) => request<{ model: FaceModelView }>("POST", `/library/${id}/face-model`, b),
@@ -149,6 +157,8 @@ export const api = {
   eventsUrl: (projectId: string) => `${API_URL}/projects/${projectId}/events?token=${encodeURIComponent(API_TOKEN)}`,
 };
 
+export type UserAssetView = { id: string; description: string; url: string; createdAt: string; kind?: string; consent?: boolean; durationSec?: number };
+export type PerformanceOptions = { available: boolean; reason?: string; usdPerSec: number; minSec: number; maxSec: number };
 export type UploadDone = { id: string; url: string; hasFace: boolean; kind?: "video" | "audio"; durationSec?: number; needsTrim?: undefined };
 export type UploadNeedsTrim = { id: string; kind: "video" | "audio"; durationSec: number; needsTrim: { maxSec: number; note?: string } };
 export interface Session { needsAnswer?: PreflightQuestion[]; id: string; projectId: string; status: "planning" | "concepts" | "ready" | "generating" | "done" | "failed" | "needs_answer"; aspect: string; durationSec: number; plan: ShotList | null; messages: ChatMessage[]; limits?: OutputLimits; estimate?: PlanEstimate | null; videoModel?: string; videoModelNote?: string }
@@ -161,7 +171,7 @@ export interface RefVideoAnalysisView {
 }
 
 export type LibraryKindView = "actor" | "product" | "location" | "style" | "logo";
-export interface LibraryItemView { photos?: { assetId: string; angle: string; expression: string; url: string | null }[]; id: string; kind: LibraryKindView; handle: string; name: string; description: string; labelText: string | null; assetId: string; imageUrl: string | null; consent: boolean; hasFace: boolean | null }
+export interface LibraryItemView { video?: { assetId: string; durationSec: number; url: string | null; consent: boolean } | null; klingElement?: { photos: number; minPhotos: number; video: boolean; ready: boolean }; photos?: { assetId: string; angle: string; expression: string; url: string | null }[]; id: string; kind: LibraryKindView; handle: string; name: string; description: string; labelText: string | null; assetId: string; imageUrl: string | null; consent: boolean; hasFace: boolean | null }
 
 /** Gap #14: the brand kit as the API returns it (kit null = none saved yet). */
 export type BrandKitInput = Omit<BrandKit, "font" | "tagline"> & Partial<Pick<BrandKit, "font" | "tagline">>;

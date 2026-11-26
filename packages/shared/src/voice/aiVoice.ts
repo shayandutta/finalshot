@@ -4,13 +4,14 @@
  * voice per character, the availability rule (ELEVENLABS_API_KEY) and the prices (docs/research/ELEVENLABS.md, read
  * 2026-11-26: TTS $0.08 per 1K characters on v2 / v3 / v4, $0.04 on flash / turbo; Scribe $0.20 per hour of audio).
  *
- * The rendered lines become each speaking shot's own recording (spec.speech, the M3 path): lip sync (Kling default),
- * the voice placements and the mixer then work exactly as with the user's own per-shot recordings.
+ * Leftovers L2: the rendered lines become ONE continuous voice track (voiceTrack source "tts") with per-line timings
+ * (plan.dialogue), so the mixer's voice lane, ducking and the J / L / reaction cuts run exactly as for a transcribed
+ * real voice track; each talking shot keeps its own lip-sync slice (spec.speech) cut from the lip-synced lines' track.
  */
 import { resolveVoiceSource, type FilmInputs } from "../inputs/filmInputs";
 import type { ShotList } from "../shotList";
-import { isTalkingShot } from "./dialogue";
-import { speakingShotSec } from "./speech";
+import { isTalkingShot, shotSpans, type DialogueLine } from "./dialogue";
+import { SPEECH_TAIL_SEC, speakingShotSec } from "./speech";
 import type { AiVoice } from "./aiVoiceSchema";
 
 export { AiVoiceSchema, type AiVoice } from "./aiVoiceSchema";
@@ -122,8 +123,11 @@ export function linesInScript(plan: Pick<ShotList, "characters">, text: string, 
 
 /**
  * The lines the AI voice speaks: per shot (in order), the quoted / cued speech of its script text; else the creative's
- * dialogue lines (ads), each on the next shot after the previous line that shows its speaker. One speaker per shot:
- * a second speaker's words in the same shot are skipped (recorded). A shot without a person speaks nothing. Pure.
+ * dialogue lines (ads), each on the next shot after the previous line that shows its speaker. Leftovers L2: every
+ * speaker of a shot is voiced, in the order written (consecutive words of the same speaker are one line); a line whose
+ * speaker is not named is said by the shot's first speaker. Lip sync goes to the shot's on-screen speaker only
+ * (`onScreenSpeaker`); every other line of the shot is heard as voice-over. Never a line skipped for a second speaker.
+ * A shot without a person speaks nothing (recorded). Pure.
  */
 export function spokenLines(plan: PlanLines): { lines: AiVoice["lines"]; skipped: string[] } {
   const shots = [...plan.shots].sort((a, b) => a.order - b.order);
@@ -134,11 +138,17 @@ export function spokenLines(plan: PlanLines): { lines: AiVoice["lines"]; skipped
     const found = linesInScript(plan, s.scriptText, s.characterIds);
     if (!found.length) continue;
     if (!s.characterIds.length) { skipped.push(`shot ${s.id}: "${found[0]!.text.slice(0, 40)}" has nobody in the shot to say it`); continue; }
-    const speaker = found[0]!.speakerId && s.characterIds.includes(found[0]!.speakerId) ? found[0]!.speakerId : s.characterIds[0]!;
-    const mine = found.filter((l) => (l.speakerId ?? speaker) === speaker);
-    for (const l of found) if ((l.speakerId ?? speaker) !== speaker) skipped.push(`shot ${s.id}: a second speaker's line "${l.text.slice(0, 40)}" (one voice per shot)`);
-    lines.push({ shotId: s.id, speakerId: speaker, text: mine.map((l) => l.text).join(" ").slice(0, 500) });
+    const first = found[0]!.speakerId && s.characterIds.includes(found[0]!.speakerId) ? found[0]!.speakerId : s.characterIds[0]!;
+    const mine: AiVoice["lines"] = [];
+    for (const l of found) {
+      const who = l.speakerId ?? first;
+      const prev = mine.at(-1);
+      if (prev && prev.speakerId === who) prev.text = `${prev.text} ${l.text}`.slice(0, 500);
+      else mine.push({ shotId: s.id, speakerId: who, text: l.text.slice(0, 500) });
+    }
+    lines.push(...mine);
   }
+  if (lines.length > 20) { for (const l of lines.slice(20)) skipped.push(`shot ${l.shotId}: "${l.text.slice(0, 40)}" (more than 20 lines in one film)`); lines.length = 20; }
   if (lines.length || !plan.creative?.lines?.length) return { lines, skipped };
   let after = -1;
   for (const l of plan.creative.lines) {
@@ -198,13 +208,98 @@ export function estimatedLineSec(text: string): number {
   return Math.max(0.6, text.split(/\s+/).filter(Boolean).length / 2.5);
 }
 
-/** The shots the AI voice speaks in that can carry lip sync (talking shots), with their planned length after the line. */
+/**
+ * The speaker whose mouth a shot shows (lip sync goes to them only): the shot's first line's speaker when that person is
+ * in the shot, else the first of the shot's lines said by someone in it; undefined = every line of the shot is voice-over
+ * (an off-screen voice). Pure.
+ */
+export function onScreenSpeaker(shot: { id: string; characterIds: string[] }, lines: AiVoice["lines"]): string | undefined {
+  return lines.find((l) => l.shotId === shot.id && shot.characterIds.includes(l.speakerId))?.speakerId;
+}
+
+/** A line is lip-synced only on a talking shot, and only when its speaker is the shot's on-screen speaker. Pure. */
+export function aiLineLipSynced(plan: Pick<ShotList, "shots" | "characters"> & Partial<ShotList>, line: AiVoice["lines"][number], lines: AiVoice["lines"]): boolean {
+  const shot = plan.shots.find((s) => s.id === line.shotId);
+  if (!shot || onScreenSpeaker(shot, lines) !== line.speakerId) return false;
+  try { return isTalkingShot(plan as Parameters<typeof isTalkingShot>[0], shot); } catch { return false; }
+}
+
+/** The shots the AI voice speaks in that can carry lip sync (talking shots), with their planned length after the lines. */
 export function aiVoiceShots(plan: Pick<ShotList, "shots" | "characters"> & Partial<ShotList>, v: AiVoice | undefined): { shotId: string; sec: number; talking: boolean }[] {
-  return (v?.lines ?? []).flatMap((l) => {
-    const shot = plan.shots.find((s) => s.id === l.shotId);
+  const lines = v?.lines ?? [];
+  const ids = [...new Set(lines.map((l) => l.shotId))];
+  return ids.flatMap((id) => {
+    const shot = plan.shots.find((s) => s.id === id);
     if (!shot) return [];
-    let talking = false;
-    try { talking = isTalkingShot(plan as Parameters<typeof isTalkingShot>[0], shot); } catch { talking = false; }
-    return [{ shotId: l.shotId, sec: Math.max(shot.durationSec, speakingShotSec(estimatedLineSec(l.text))), talking }];
+    const mine = lines.filter((l) => l.shotId === id);
+    const need = AI_LINE_LEAD_SEC + mine.reduce((t, l) => t + estimatedLineSec(l.text), 0) + AI_LINE_GAP_SEC * (mine.length - 1);
+    return [{ shotId: id, sec: Math.max(shot.durationSec, speakingShotSec(need)), talking: mine.some((l) => aiLineLipSynced(plan, l, lines)) }];
   });
+}
+
+/** Leftovers L2: the voice track's air before a shot's first AI line, and between two lines in the same shot. */
+export const AI_LINE_LEAD_SEC = 0.2;
+export const AI_LINE_GAP_SEC = 0.25;
+
+/** One AI line placed on the film timeline (the continuous "tts" voice track is laid from 0). */
+export interface AiLinePlacement { shotId: string; speakerId: string; text: string; startSec: number; endSec: number; voiceOver: boolean }
+
+type PlanForTimeline = Pick<ShotList, "shots" | "characters"> & Partial<ShotList>;
+
+/**
+ * Leftovers L2: the AI lines on the film timeline. `secs[i]` = the spoken length of line i (from the TTS timings).
+ * Each speaking shot grows to hold its lines (lead + lines + gaps + SPEECH_TAIL_SEC, whole seconds; an on-screen cutSec
+ * shorter than that is dropped); its lines follow each other in written order, never overlapping; a shot's lines start
+ * AI_LINE_LEAD_SEC after its start on the timeline (shotSpans: the same spans the dialogue, J / L cuts and lip-sync
+ * slices use). Returns the plan with the lengths set, the placements and the plan's `dialogue`. Pure.
+ */
+export function aiVoiceTimeline<T extends PlanForTimeline>(plan: T, lines: AiVoice["lines"], secs: number[]): { plan: T; placed: AiLinePlacement[]; dialogue: DialogueLine[] } {
+  if (secs.length !== lines.length) throw new Error("one spoken length per line");
+  const byShot = new Map<string, number[]>();
+  lines.forEach((l, i) => byShot.set(l.shotId, [...(byShot.get(l.shotId) ?? []), i]));
+  const sized = {
+    ...plan,
+    shots: plan.shots.map((s) => {
+      const idx = byShot.get(s.id);
+      if (!idx) return s;
+      const need = AI_LINE_LEAD_SEC + idx.reduce((t, i) => t + Math.max(0, secs[i]!), 0) + AI_LINE_GAP_SEC * (idx.length - 1);
+      const dur = Math.max(s.durationSec, Math.ceil(need + SPEECH_TAIL_SEC - 1e-9));
+      const spec = s.spec && s.spec.cutSec !== undefined && s.spec.cutSec < need + SPEECH_TAIL_SEC ? (({ cutSec: _c, ...rest }) => rest)(s.spec) : s.spec;
+      return { ...s, durationSec: dur, ...(spec ? { spec: spec as typeof s.spec } : {}) };
+    }),
+  } as T;
+  const spans = new Map(shotSpans(sized).map((sp) => [sp.id, sp]));
+  const placed: AiLinePlacement[] = new Array(lines.length);
+  for (const [shotId, idx] of byShot) {
+    let t = (spans.get(shotId)?.startSec ?? 0) + AI_LINE_LEAD_SEC;
+    for (const i of idx) {
+      const l = lines[i]!;
+      const startSec = +t.toFixed(3), endSec = +(t + Math.max(0.05, secs[i]!)).toFixed(3);
+      placed[i] = { shotId, speakerId: l.speakerId, text: l.text, startSec, endSec, voiceOver: !aiLineLipSynced(plan, l, lines) };
+      t = endSec + AI_LINE_GAP_SEC;
+    }
+  }
+  const ordered = [...placed].sort((a, b) => a.startSec - b.startSec);
+  const dialogue: DialogueLine[] = ordered.map((p) => ({ shotId: p.shotId, text: p.text, startSec: p.startSec, endSec: p.endSec, speaker: p.speakerId, ...(p.voiceOver ? { voiceOver: true } : {}) }));
+  return { plan: sized, placed, dialogue };
+}
+
+/**
+ * The plan's AI voice is already rendered into its continuous track: the "tts" voice track is set and the dialogue holds
+ * exactly the plan's lines (same text, same speaker) at the places aiVoiceTimeline gives on today's shot lengths. A line,
+ * speaker or shot length changed since = not rendered (approve renders again; unchanged lines come from the cache). Pure.
+ */
+export function aiVoiceRendered(plan: PlanForTimeline): boolean {
+  const lines = plan.aiVoice?.lines ?? [];
+  const d = plan.dialogue ?? [];
+  if (!lines.length || plan.voiceTrack?.source !== "tts" || d.length !== lines.length) return false;
+  const secs: number[] = [];
+  for (const l of lines) {
+    const hit = d.find((x) => x.shotId === l.shotId && x.text === l.text && x.speaker === l.speakerId);
+    if (!hit) return false;
+    secs.push(hit.endSec - hit.startSec);
+  }
+  const again = aiVoiceTimeline(plan, lines, secs);
+  return again.dialogue.every((x, i) => Math.abs(x.startSec - d[i]!.startSec) < 2e-3 && x.shotId === d[i]!.shotId && x.text === d[i]!.text)
+    && again.plan.shots.every((s, i) => s.durationSec === plan.shots[i]!.durationSec);
 }

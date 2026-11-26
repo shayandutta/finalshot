@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CachedSpeechToText, CachedTextToSpeech, ElevenLabsPausedError, ElevenLabsSpeechToText, ElevenLabsTextToSpeech, appendElevenLabsSpend, elevenLabsSpentUsd } from "@frameloop/providers";
-import { aiVoiceFor, lipSyncEstimateUsd, normalizePlan, ShotListSchema, speechForShot, type FilmInputs, type ShotList } from "@frameloop/shared";
-import { aiVoiceShotsLipSync, dialogueFromWords, MockAiVoice, pendingLines, renderAiVoice, silentWav, spokenWindow, storageCache, transcribePlanVoice, type AssetDb } from "./aiVoice";
+import { aiVoiceFor, checkDialogue, lipSyncEstimateUsd, normalizePlan, ShotListSchema, shotSpans, speechForShot, type FilmInputs, type ShotList } from "@frameloop/shared";
+import { aiVoiceShotsLipSync, dialogueFromWords, MockAiVoice, pendingLines, renderAiVoice, silentWav, spokenWindow, storageCache, trackArgs, transcribePlanVoice, type AssetDb, type TrackLayer, type TrackPiece } from "./aiVoice";
 import { aiVoicePlanUsd } from "./estimate";
 
 const KEY = "sk_test_SECRET_abcdef";
@@ -59,50 +59,154 @@ function memStorage() {
   return { m, get: async (k: string) => { const b = m.get(k); if (!b) throw new Error("missing"); return b; }, put: async (k: string, b: Buffer) => { m.set(k, b); }, head: async (k: string) => (m.has(k) ? { size: m.get(k)!.length } : null) };
 }
 
+/** A fake track layer (the fake ElevenLabs audio is not decodable): records the pieces, returns their description. */
+function fakeLayer() {
+  const calls: { pieces: TrackPiece[]; totalSec: number }[] = [];
+  const fn: TrackLayer = async (pieces, totalSec) => { calls.push({ pieces, totalSec }); return Buffer.from(JSON.stringify({ at: pieces.map((p) => [p.atSec, p.inSec, p.outSec, p.audio.toString()]), totalSec })); };
+  return { calls, fn };
+}
+/** A voice that speaks a 440 Hz tone (real 16 kHz WAV) for its words, so placements can be measured on the decoded track. */
+class ToneVoice extends MockAiVoice {
+  override async speak(input: Parameters<MockAiVoice["speak"]>[0]) {
+    const r = await super.speak(input);
+    const b = Buffer.from(r.audio);
+    const n = (b.length - 44) / 2;
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / 16000) * 16000), 44 + i * 2);
+    return { ...r, audio: b };
+  }
+}
+/** 16-bit mono PCM of a WAV (the "data" chunk), as -1..1 floats. */
+function wavPcm(wav: Buffer): Float32Array {
+  let at = 12;
+  while (at < wav.length - 8 && wav.toString("ascii", at, at + 4) !== "data") at += 8 + wav.readUInt32LE(at + 4);
+  const n = Math.floor(Math.min(wav.readUInt32LE(at + 4), wav.length - at - 8) / 2);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = wav.readInt16LE(at + 8 + i * 2) / 32768;
+  return out;
+}
+const rms = (pcm: Float32Array, from: number, to: number, rate = 48000) => {
+  const a = Math.max(0, Math.round(from * rate)), b = Math.min(pcm.length, Math.round(to * rate));
+  let t = 0;
+  for (let i = a; i < b; i++) t += pcm[i]! * pcm[i]!;
+  return b > a ? Math.sqrt(t / (b - a)) : 0;
+};
+
 let dir: string | undefined;
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; });
 
 describe("GAPS_1126 #9: the AI voice rendered at approve", () => {
-  it("each line becomes its shot's own recording (owner's asset, words trimmed); talking shot lip-synced, the wide voice-over; graph params follow", async () => {
-    const f = fakeEleven(), st = memStorage(), { db, assets } = fakeDb();
+  it("the lines become ONE continuous tts voice track with per-line timings; each talking shot keeps its lip-sync slice; the wide is voice-over", async () => {
+    const f = fakeEleven(), st = memStorage(), { db, assets } = fakeDb(), lay = fakeLayer();
     const plan = { ...scripted(), aiVoice: aiVoiceFor(scripted(), m5)! };
     expect(plan.aiVoice.lines.map((l) => l.shotId)).toEqual(["sh1", "sh3"]);
     const tts = new CachedTextToSpeech(new ElevenLabsTextToSpeech(f.auth), storageCache(st));
-    const { plan: out, record } = await renderAiVoice({ db, storage: st, tts }, plan, { userId: "u1" });
+    const { plan: out, record } = await renderAiVoice({ db, storage: st, tts, layTrack: lay.fn }, plan, { userId: "u1" });
     // request: the right voice, the other line of the same speaker as context
     const calls = f.sent.filter((s) => s.url.includes("/with-timestamps"));
     expect(calls).toHaveLength(2);
     expect(calls[0]!.url).toContain(`/v1/text-to-speech/${plan.aiVoice.voices[0]!.voiceId}/with-timestamps`);
     expect(calls[0]!.body).toMatchObject({ text: "Okay, watch this.", next_text: "Come on!" });
     expect(calls[1]!.body).toMatchObject({ text: "Come on!", previous_text: "Okay, watch this." });
-    // the shot's speech: the owner's audio asset, trimmed to the words (first char at 0.3 s -> in 0.25)
+    // the voice track: the owner's audio asset, source "tts", laid from 0 over the whole film
+    expect(out.voiceTrack).toMatchObject({ source: "tts", offsetSec: 0 });
+    const track = [...assets.values()].find((a) => a.id === out.voiceTrack!.assetId)!;
+    expect(track).toMatchObject({ userId: "u1", kind: "audio", mimeType: "audio/wav" });
+    expect(track.storageKey).toMatch(/^tts\/u1\/track-/);
+    const film = shotSpans(out).at(-1)!.endSec;
+    expect(lay.calls[0]!.totalSec).toBeCloseTo(film, 3);
+    // each line trimmed to its words (first char at 0.3 s -> in 0.25) and placed 0.2 s into its shot
+    const sh3 = shotSpans(out).find((s) => s.id === "sh3")!;
+    expect(lay.calls[0]!.pieces.map((p) => [p.inSec, p.atSec])).toEqual([[0.25, 0.2], [0.25, +(sh3.startSec + 0.2).toFixed(3)]]);
+    // the dialogue: per-line timings + speaker (the J / L cuts and the reaction cuts read it), the wide's line voice-over
+    expect(out.dialogue).toEqual([
+      { shotId: "sh1", text: "Okay, watch this.", startSec: 0.2, endSec: +(0.2 + 1.32 - 0.25).toFixed(3), speaker: "c1" },
+      { shotId: "sh3", text: "Come on!", startSec: +(sh3.startSec + 0.2).toFixed(3), endSec: +(sh3.startSec + 0.2 + 0.78 - 0.25).toFixed(3), speaker: "c1", voiceOver: true },
+    ]);
+    expect(checkDialogue(out)).toEqual([]);
+    // the lip-sync slice of sh1: cut from the lip-synced-lines track, from the shot's first frame to the last word
     const sp1 = out.shots[0]!.spec!.speech!;
-    expect(sp1).toMatchObject({ tts: true, text: "Okay, watch this.", speakerId: "c1", inSec: 0.25 });
+    expect(sp1).toMatchObject({ tts: true, text: "Okay, watch this.", speakerId: "c1", inSec: 0, outSec: out.dialogue![0]!.endSec });
     expect(sp1.voiceOver).toBeUndefined();
-    expect(sp1.outSec).toBeCloseTo(0.3 + 17 * 0.06, 3); // the last word ends with the audio: +0.1 s is capped at its end
-    expect(assets.get(sp1.assetId)).toMatchObject({ userId: "u1", kind: "audio", mimeType: "audio/mpeg" });
-    expect(st.m.get(sp1.assetKey!)!.toString()).toBe("mp3:Okay, watch this.");
-    expect(out.shots[2]!.spec!.speech).toMatchObject({ tts: true, voiceOver: true });
+    expect(assets.get(sp1.assetId)!.storageKey).toMatch(/^tts\/u1\/lip-/);
+    expect(lay.calls[1]!.pieces).toHaveLength(1); // the lip track holds only the lip-synced line
+    expect(out.shots[2]!.spec!.speech).toMatchObject({ tts: true, voiceOver: true, assetId: out.voiceTrack!.assetId });
     // the graph reads it like a user's recording: speechForShot -> shot_video params.speech
     expect(speechForShot(out, "sh1")).toMatchObject({ source: "shot", tts: true });
     expect(speechForShot(out, "sh3")).toMatchObject({ voiceOver: true });
     expect(record.map((r) => [r.shotId, r.voiceOver, r.cached])).toEqual([["sh1", false, false], ["sh3", true, false]]);
     expect(record[0]!.costUsd).toBeCloseTo(17 * 0.00008, 8);
+    // the per-line audio is still stored (cache + record), the line asset is the owner's
+    expect(st.m.get(assets.get(record[0]!.assetId)!.storageKey)!.toString()).toBe("mp3:Okay, watch this.");
     // a second approve renders nothing
     expect(pendingLines(out)).toEqual([]);
-    const again = await renderAiVoice({ db, storage: st, tts }, out, { userId: "u1" });
+    const again = await renderAiVoice({ db, storage: st, tts, layTrack: lay.fn }, out, { userId: "u1" });
     expect(again.record).toEqual([]);
     expect(f.sent.filter((s) => s.url.includes("/with-timestamps"))).toHaveLength(2);
   });
-  it("a re-plan with the same lines hits the cache ($0, no call) and reuses the stored asset", async () => {
-    const f = fakeEleven(), st = memStorage(), { db } = fakeDb();
+  it("two speakers in one shot: both lines voiced in order, each in its own voice; only the on-screen speaker is lip-synced", async () => {
+    const f = fakeEleven(), st = memStorage(), { db } = fakeDb(), lay = fakeLayer();
+    const base = scripted();
+    base.characters.push({ ...base.characters[0]!, id: "c2", name: "Mira Sen", description: "Woman in her thirties" });
+    base.shots[0]!.characterIds = ["c1", "c2"];
+    base.shots[0]!.scriptText = 'ARUN: "Okay, watch this."\nMIRA: "No way."\nARUN: "Told you."';
+    const av = aiVoiceFor(base, m5)!;
+    expect(av.lines.filter((l) => l.shotId === "sh1").map((l) => [l.speakerId, l.text])).toEqual([["c1", "Okay, watch this."], ["c2", "No way."], ["c1", "Told you."]]);
+    expect(av.skipped ?? []).toEqual([]);
+    const tts = new CachedTextToSpeech(new ElevenLabsTextToSpeech(f.auth), storageCache(st));
+    const { plan: out, record } = await renderAiVoice({ db, storage: st, tts, layTrack: lay.fn }, { ...base, aiVoice: av }, { userId: "u1" });
+    const v1 = av.voices.find((v) => v.characterId === "c1")!.voiceId!, v2 = av.voices.find((v) => v.characterId === "c2")!.voiceId!;
+    expect(v1).not.toBe(v2);
+    const calls = f.sent.filter((s) => s.url.includes("/with-timestamps")).map((s) => [s.url.split("/text-to-speech/")[1]!.split("/")[0], (s.body as { text: string }).text]);
+    expect(calls.slice(0, 3)).toEqual([[v1, "Okay, watch this."], [v2, "No way."], [v1, "Told you."]]);
+    // in order on the track, never overlapping; Mira's line is voice-over on Arun's shot
+    const sh1 = out.dialogue!.filter((d) => d.shotId === "sh1");
+    expect(sh1.map((d) => [d.speaker, !!d.voiceOver])).toEqual([["c1", false], ["c2", true], ["c1", false]]);
+    expect(sh1[1]!.startSec).toBeGreaterThan(sh1[0]!.endSec);
+    expect(sh1[2]!.startSec).toBeGreaterThan(sh1[1]!.endSec);
+    expect(record.filter((r) => r.shotId === "sh1").map((r) => r.voiceOver)).toEqual([false, true, false]);
+    // the full track has all 4 lines; the lip track only Arun's two on sh1 (Mira's words never move Arun's mouth)
+    expect(lay.calls[0]!.pieces).toHaveLength(4);
+    expect(lay.calls[1]!.pieces.map((p) => p.atSec)).toEqual([sh1[0]!.startSec, sh1[2]!.startSec]);
+    const sp = out.shots[0]!.spec!.speech!;
+    expect(sp).toMatchObject({ speakerId: "c1", inSec: 0, outSec: sh1[2]!.endSec, text: "Okay, watch this. Told you." });
+    // the shot grew to hold all three lines
+    expect(out.shots[0]!.durationSec).toBeGreaterThanOrEqual(Math.ceil(sh1[2]!.endSec + 0.3 - 1e-9));
+  });
+  it("real ffmpeg: the track has each line's audio at its place and silence between (tone lines, decoded back)", async () => {
+    const st = memStorage(), { db } = fakeDb();
+    const plan = { ...scripted(), aiVoice: aiVoiceFor(scripted(), m5)! };
+    const { plan: out } = await renderAiVoice({ db, storage: st, tts: new ToneVoice() }, plan, { userId: "u1" });
+    const trackKey = [...st.m.keys()].find((k) => k.includes("/track-"))!;
+    const pcm = wavPcm(st.m.get(trackKey)!);
+    const film = shotSpans(out).at(-1)!.endSec;
+    expect(pcm.length / 48000).toBeCloseTo(film, 1);
+    const [a, b] = out.dialogue!;
+    expect(rms(pcm, a!.startSec + 0.05, a!.endSec - 0.05)).toBeGreaterThan(0.1);
+    expect(rms(pcm, b!.startSec + 0.05, b!.endSec - 0.05)).toBeGreaterThan(0.1);
+    expect(rms(pcm, a!.endSec + 0.05, b!.startSec - 0.05)).toBeLessThan(0.001);
+    expect(rms(pcm, 0, a!.startSec - 0.03)).toBeLessThan(0.001);
+    // the lip track: only sh1's line (the wide's line is voice-over: silent there)
+    const lip = wavPcm(st.m.get([...st.m.keys()].find((k) => k.includes("/lip-"))!)!);
+    expect(rms(lip, a!.startSec + 0.05, a!.endSec - 0.05)).toBeGreaterThan(0.1);
+    expect(rms(lip, b!.startSec + 0.05, b!.endSec - 0.05)).toBeLessThan(0.001);
+  });
+  it("a re-plan with the same lines hits the cache ($0, no call) and reuses the stored assets", async () => {
+    const f = fakeEleven(), st = memStorage(), { db } = fakeDb(), lay = fakeLayer();
     const tts = new CachedTextToSpeech(new ElevenLabsTextToSpeech(f.auth), storageCache(st));
     const plan = { ...scripted(), aiVoice: aiVoiceFor(scripted(), m5)! };
-    const a = await renderAiVoice({ db, storage: st, tts }, plan, { userId: "u1" });
-    const b = await renderAiVoice({ db, storage: st, tts }, plan, { userId: "u1" });
+    const a = await renderAiVoice({ db, storage: st, tts, layTrack: lay.fn }, plan, { userId: "u1" });
+    const b = await renderAiVoice({ db, storage: st, tts, layTrack: lay.fn }, plan, { userId: "u1" });
     expect(b.record.every((r) => r.cached && r.costUsd === 0)).toBe(true);
     expect(b.record.map((r) => r.assetId)).toEqual(a.record.map((r) => r.assetId));
+    expect(b.plan.voiceTrack!.assetId).toBe(a.plan.voiceTrack!.assetId);
     expect(f.sent).toHaveLength(2);
+    // one line changed: only that line is sent again
+    const changed = { ...a.plan, aiVoice: { ...a.plan.aiVoice!, lines: a.plan.aiVoice!.lines.map((l, i) => (i ? { ...l, text: "Come on, now!" } : l)) } };
+    expect(pendingLines(changed)).toHaveLength(2);
+    const c = await renderAiVoice({ db, storage: st, tts, layTrack: lay.fn }, changed, { userId: "u1" });
+    expect(c.record[1]).toMatchObject({ cached: false });
+    expect(c.plan.dialogue![1]!.text).toBe("Come on, now!");
+    expect(c.plan.voiceTrack!.assetId).not.toBe(a.plan.voiceTrack!.assetId);
   });
   it("cap: the render stops with a pause before the call, nothing is swapped; the ledger lines are the spend source", async () => {
     dir = mkdtempSync(join(tmpdir(), "el-api-"));
@@ -135,6 +239,14 @@ describe("GAPS_1126 #9: the AI voice rendered at approve", () => {
     expect(r.audio.length).toBe(44 + Math.round(1.4 * 16000) * 2);
     expect(silentWav(1).readUInt32LE(24)).toBe(16000);
     expect(spokenWindow([], 2)).toEqual({ inSec: 0, outSec: 2 });
+    // the track's ffmpeg arguments: an argument list, each piece trimmed + delayed, mixed unscaled, padded to the film
+    const args = trackArgs(["a.mp3", "b.mp3"], [{ inSec: 0.25, outSec: 1.3, atSec: 0.2 }, { inSec: 0, outSec: 1, atSec: 7.45 }], 23, "t.wav");
+    const fc = args[args.indexOf("-filter_complex") + 1]!;
+    expect(fc).toContain("adelay=200|200[p0]");
+    expect(fc).toContain("adelay=7450|7450[p1]");
+    expect(fc).toContain("amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,apad=whole_dur=23.000,atrim=end=23.000[out]");
+    const one = trackArgs(["a.wav"], [{ inSec: 0, outSec: 1, atSec: 0 }], 5, "t.wav");
+    expect(one[one.indexOf("-filter_complex") + 1]).toBe("[0:a]atrim=start=0.000:end=1.000,asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=mono,adelay=0|0[p0];[p0]apad=whole_dur=5.000,atrim=end=5.000[out]");
   });
   it("estimate: the TTS characters + the lip sync of the talking AI shots (with FAL_KEY); rendered lines are not counted twice", async () => {
     const plan = { ...scripted(), aiVoice: aiVoiceFor(scripted(), m5)! };

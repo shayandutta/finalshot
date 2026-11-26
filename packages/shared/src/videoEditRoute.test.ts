@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseParams } from "./nodeTypes";
 import { ShotListSchema, type ShotList } from "./shotList";
-import { altClipUsd, performanceFor, performancePrompt, setShotPerformance, worldEditFor, worldEditPrompt, worldEditSkip, worldEditUsd } from "./videoEditRoute";
+import { altClipUsd, performanceFor, performanceOptions, performancePrompt, setShotPerformance, worldEditFor, worldEditPrompt, worldEditSkip, worldEditUsd } from "./videoEditRoute";
 
 const looks = { face: "f", hair: "h", build: "b", outfit: "o", footwear: "w" };
 const real = { assetId: "vid1", assetKey: "uploads/u1/vid1.mp4", inSec: 0, outSec: 4 };
@@ -31,6 +31,19 @@ describe("worldEditFor (gap #19)", () => {
     expect(worldEditFor(p, "s3", true)).toEqual({ assetId: "vid1", assetKey: "uploads/u1/vid1.mp4", inSec: 7, outSec: 12, place: "Shibuya crossing: The scramble crossing at night, neon signs." });
     expect(worldEditFor(p, "s5", true)).toMatchObject({ inSec: 14, outSec: 18 });
     expect(worldEditFor(plan({ voiceTrack: { assetId: "vid1", source: "world_a", offsetSec: 1.5 } }), "s3", true)).toMatchObject({ inSec: 8.5, outSec: 13.5 });
+  });
+  it("Leftovers L2: the segment follows the editor's timeline: a bridge, a cold open and a dissolve move it (shotSpans did not)", () => {
+    // the switch is a world swap with its bridge (MORPH_BRIDGES=1): on a transition film the bridge is on screen 2 s
+    const swap = plan({ style: "transition" }, [{}, { spec: { transitionOut: "world_swap" } }]);
+    expect(worldEditFor(swap, "s3", true)).toMatchObject({ inSec: 7, outSec: 12 }); // bridges off: no shift
+    expect(worldEditFor(swap, "s3", true, { MORPH_BRIDGES: "1" })).toMatchObject({ inSec: 9, outSec: 14 });
+    expect(worldEditFor(swap, "s5", true, { MORPH_BRIDGES: "1" })).toMatchObject({ inSec: 16, outSec: 20 });
+    // a cold open (a 0.5 s flash of a later shot before shot 1) shifts everything by 0.5 s
+    expect(worldEditFor(plan({ coldOpen: { shotId: "s4" } }), "s3", true)).toMatchObject({ inSec: 7.5, outSec: 12.5 });
+    // a dissolve into s5 (time passes) overlaps s4 by 0.5 s: s5 starts 0.5 s earlier on the film
+    expect(worldEditFor(plan({}, [{}, {}, {}, {}, { timePasses: true }]), "s5", true)).toMatchObject({ inSec: 13.5, outSec: 17.5 });
+    // with the voice offset on top
+    expect(worldEditFor(plan({ style: "transition", voiceTrack: { assetId: "vid1", source: "world_a", offsetSec: 1.5 } }, [{}, { spec: { transitionOut: "world_swap" } }]), "s3", true, { MORPH_BRIDGES: "1" })).toMatchObject({ inSec: 10.5 });
   });
   it("world-A shots, real footage and shots outside the 3-10 s window keep the generated route (with why)", () => {
     const p = plan();
@@ -87,5 +100,16 @@ describe("performance clip (gap #20)", () => {
     expect(parseParams("shot_video", { motionPrompt: "x", durationSec: 5, performance: clip }).performance).toEqual(clip);
     expect(performancePrompt("face")).toMatch(/facial expressions, head movements and mouth movements/);
     expect(performancePrompt("body", "She waves.")).toMatch(/body movements.*She waves\.$/);
+  });
+});
+
+describe("performanceOptions (Leftovers L2: the card's availability)", () => {
+  it("off unless PERFORMANCE_TRANSFER=1; needs FAL_KEY outside mock mode; never the key", () => {
+    expect(performanceOptions({})).toMatchObject({ available: false, reason: expect.stringMatching(/PERFORMANCE_TRANSFER/) });
+    expect(performanceOptions({ PERFORMANCE_TRANSFER: "1", PROVIDER_MODE: "paid" })).toMatchObject({ available: false, reason: "needs FAL_KEY" });
+    const on = performanceOptions({ PERFORMANCE_TRANSFER: "1", PROVIDER_MODE: "paid", FAL_KEY: "secret-key" });
+    expect(on).toEqual({ available: true, usdPerSec: 0.126, minSec: 2, maxSec: 10 });
+    expect(JSON.stringify(on)).not.toContain("secret-key");
+    expect(performanceOptions({ PERFORMANCE_TRANSFER: "1", PROVIDER_MODE: "mock" }).available).toBe(true);
   });
 });

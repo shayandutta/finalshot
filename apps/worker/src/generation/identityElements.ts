@@ -9,10 +9,15 @@
  * first. Never refuses a film: no element (no actor, too few consented photos, an upload error) = today's request, with
  * the reason on the job record (`request.identity`). Off with KLING_ELEMENTS=0 or without FAL_KEY.
  * Coexists with the trained face model (FACE_MODEL=1): that refines keyframes; elements ride on Kling clips.
+ * Leftovers L2: an actor with a short consented video (LibraryItem.photos entry kind "video", 3-8 s, only them) gets a
+ * VIDEO element instead ({ video_url }, fal's documented shape), when the request still allows one (fal: "A request
+ * can only have one element with a video"): the shot's first such person; later ones fall back to their photos.
  */
 import { appendFalSpend, KLING_ELEMENT_USD, pickElements, type IdentityElementProvider, type ShotElement } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
-import { ActorPhotosSchema, type ActorAngle, type ResolvedSpec } from "@frameloop/shared";
+import { ActorPhotosSchema, actorVideoOf, type ActorAngle, type ResolvedSpec } from "@frameloop/shared";
+import { probeVideo } from "../media/frames";
+import { clampFps, cutFit, editSize, frameRate } from "./videoEditStep";
 import type { Deps } from "../deps";
 
 /** frontal + at least 1 reference (fal: "1-3 images supported. At least one image is required.") */
@@ -30,7 +35,7 @@ const ANGLE_RANK: Record<ActorAngle, number> = { three_quarter_left: 0, three_qu
 
 type ElementDeps = Pick<Deps, "prisma" | "storage" | "logger">;
 
-export interface ActorPhotos { actorId: string; handle: string; name: string; photos: { assetId: string; storageKey: string; consentAt: Date }[] }
+export interface ActorPhotos { actorId: string; handle: string; name: string; photos: { assetId: string; storageKey: string; consentAt: Date }[]; video?: { assetId: string; storageKey: string; consentAt: Date } }
 
 /**
  * The consented photos of the Library actor behind a character sheet's reference photo (owner-scoped). A string = why
@@ -52,28 +57,46 @@ export async function actorElementPhotos(deps: Pick<Deps, "prisma">, ownerId: st
     .filter(ok)
     .slice(0, ELEMENT_MAX_PHOTOS - 1);
   const photos = [main, ...refs].map((a) => ({ assetId: a.id, storageKey: a.storageKey, consentAt: a.consentAt! }));
-  if (photos.length < ELEMENT_MIN_PHOTOS) return `needs ${ELEMENT_MIN_PHOTOS} consented photos (the main front photo + 1 more angle), has ${photos.length}`;
-  return { actorId: item.id, handle: item.handle, name: item.name, photos };
+  // Leftovers L2: the actor's short video (the owner's own ready video, consent recorded on it)
+  const v = actorVideoOf(item.photos);
+  const va = v ? await deps.prisma.userAsset.findFirst({ where: { userId: ownerId, id: v.assetId } }) : null;
+  const video = va && va.status === "ready" && va.kind === "video" && va.consentAt ? { assetId: va.id, storageKey: va.storageKey, consentAt: va.consentAt } : undefined;
+  if (photos.length < ELEMENT_MIN_PHOTOS && !video) return `needs ${ELEMENT_MIN_PHOTOS} consented photos (the main front photo + 1 more angle), has ${photos.length}`;
+  return { actorId: item.id, handle: item.handle, name: item.name, photos, ...(video ? { video } : {}) };
 }
 
 /** What the cache file holds (our storage only; the links never go on a job record or a log). */
 export interface CachedElement { version: 1; provider: string; model: string; actorId: string; elementId: string; request: Record<string, unknown>; photoAssetIds: string[]; consentAt: string[]; createdAt: string }
 
-export const elementCacheKey = (ownerId: string, actorId: string, model: string) => `identity-elements/${ownerId}/${actorId}/${model.replace(/[^a-zA-Z0-9.-]+/g, "_")}.json`;
+export const elementCacheKey = (ownerId: string, actorId: string, model: string, video = false) => `identity-elements/${ownerId}/${actorId}/${model.replace(/[^a-zA-Z0-9.-]+/g, "_")}${video ? ".video" : ""}.json`;
+
+/** fal's video element window (KLING_ELEMENT_LIMITS / the research page): 720-2160 px each side, 24-60 fps, no sound needed. */
+const ELEMENT_VIDEO = { minSidePx: 720, maxSidePx: 2160, minFps: 24, maxFps: 60 } as const;
+/** The actor's video as fal's video element takes it: H.264 MP4, no sound, sized and at a frame rate inside the window. */
+export async function fitElementVideo(src: Buffer): Promise<Buffer> {
+  const p = await probeVideo(src);
+  const size = editSize(p.width, p.height, ELEMENT_VIDEO);
+  if (!size) throw new Error(`the actor's video (${p.width}x${p.height}) cannot fit fal's ${ELEMENT_VIDEO.minSidePx}-${ELEMENT_VIDEO.maxSidePx} px`);
+  return cutFit(src, 0, p.duration, { ...size, fps: clampFps(await frameRate(src), ELEMENT_VIDEO.minFps, ELEMENT_VIDEO.maxFps) });
+}
 
 /** The actor's element for this model: from the cache when the photo set is the same and it is fresh, else created. */
-export async function elementForActor(deps: ElementDeps, provider: IdentityElementProvider, args: { ownerId: string; model: string; actor: ActorPhotos; ttlMs: number; now?: number }): Promise<{ element: CachedElement; cached: boolean }> {
-  const key = elementCacheKey(args.ownerId, args.actor.actorId, args.model);
-  const ids = args.actor.photos.map((p) => p.assetId);
+export async function elementForActor(deps: ElementDeps, provider: IdentityElementProvider, args: { ownerId: string; model: string; actor: ActorPhotos; ttlMs: number; now?: number; useVideo?: boolean; fitVideo?: (src: Buffer) => Promise<Buffer> }): Promise<{ element: CachedElement; cached: boolean }> {
+  const video = args.useVideo ? args.actor.video : undefined;
+  if (args.useVideo && !video) throw new Error("the actor has no consented video");
+  const key = elementCacheKey(args.ownerId, args.actor.actorId, args.model, !!video);
+  // a video element is keyed by its video (one entry "video:<asset id>"), an image element by its photo set
+  const ids = video ? [`video:${video.assetId}`] : args.actor.photos.map((p) => p.assetId);
   const now = args.now ?? Date.now();
   const hit = await deps.storage.get(key).then((b) => JSON.parse(b.toString("utf8")) as CachedElement, () => undefined);
   if (hit && hit.version === 1 && hit.provider === provider.id && hit.photoAssetIds.join() === ids.join() && now - Date.parse(hit.createdAt) < args.ttlMs) return { element: hit, cached: true };
-  const images = await Promise.all(args.actor.photos.map((p) => deps.storage.get(p.storageKey)));
-  const made = await provider.create({ name: args.actor.name, images });
+  const made = video
+    ? await provider.create({ name: args.actor.name, images: [], video: await (args.fitVideo ?? fitElementVideo)(await deps.storage.get(video.storageKey)) })
+    : await provider.create({ name: args.actor.name, images: await Promise.all(args.actor.photos.map((p) => deps.storage.get(p.storageKey))) });
   if (!made.request) throw new Error(`${provider.id} returned no inline element (by-id elements are not wired)`);
-  const element: CachedElement = { version: 1, provider: provider.id, model: args.model, actorId: args.actor.actorId, elementId: made.elementId, request: made.request, photoAssetIds: ids, consentAt: args.actor.photos.map((p) => p.consentAt.toISOString()), createdAt: new Date(now).toISOString() };
+  const element: CachedElement = { version: 1, provider: provider.id, model: args.model, actorId: args.actor.actorId, elementId: made.elementId, request: made.request, photoAssetIds: ids, consentAt: (video ? [video] : args.actor.photos).map((p) => p.consentAt.toISOString()), createdAt: new Date(now).toISOString() };
   await deps.storage.put(key, Buffer.from(JSON.stringify(element)), "application/json");
-  try { appendFalSpend(ledgerPath(), { item: `kling element @${args.actor.handle} (${ids.length} consented photos uploaded, ${made.elementId})`, costUsd: made.costUsd ?? KLING_ELEMENT_USD }); } catch (err) { deps.logger.warn({ err: (err as Error).message }, "fal ledger line not written"); }
+  try { appendFalSpend(ledgerPath(), { item: `kling element @${args.actor.handle} (${video ? "1 consented video" : `${ids.length} consented photos`} uploaded, ${made.elementId})`, costUsd: made.costUsd ?? KLING_ELEMENT_USD }); } catch (err) { deps.logger.warn({ err: (err as Error).message }, "fal ledger line not written"); }
   return { element, cached: false };
 }
 
@@ -116,13 +139,13 @@ export function rankPeople<T extends { name: string; characterId?: string }>(peo
 export type IdentityRecord = {
   path: "kling_elements" | "references_only";
   provider?: string;
-  elements: { name: string; actorId: string; handle: string; elementId: string; photoAssetIds: string[]; cached: boolean; costUsd: number }[];
+  elements: { name: string; actorId: string; handle: string; elementId: string; photoAssetIds: string[]; cached: boolean; costUsd: number; video?: boolean }[];
   notUsed: { name: string; reason: string }[];
   note?: string;
 };
 
 /** The elements for one Kling shot (params.klingElements) and the record. Never throws. */
-export async function klingElementsForShot(deps: ElementDeps, provider: IdentityElementProvider, args: { projectId: string; parents: { id: string; type: string }[]; spec?: ResolvedSpec; model: string; env?: Record<string, string | undefined> }): Promise<{ elements: ShotElement[]; record: IdentityRecord }> {
+export async function klingElementsForShot(deps: ElementDeps, provider: IdentityElementProvider, args: { projectId: string; parents: { id: string; type: string }[]; spec?: ResolvedSpec; model: string; env?: Record<string, string | undefined>; fitVideo?: (src: Buffer) => Promise<Buffer> }): Promise<{ elements: ShotElement[]; record: IdentityRecord }> {
   const env = args.env ?? process.env;
   const none = (note: string, notUsed: IdentityRecord["notUsed"] = []) => ({ elements: [], record: { path: "references_only" as const, elements: [], notUsed, note } });
   try {
@@ -133,6 +156,8 @@ export async function klingElementsForShot(deps: ElementDeps, provider: Identity
     const made: (ShotElement & { rec: IdentityRecord["elements"][number] })[] = [];
     const notUsed: IdentityRecord["notUsed"] = [];
     const seen = new Set<string>();
+    // fal: one video element per request; the provider must take videos (limits.videoSec)
+    let videoFree = !!provider.limits.videoSec;
     for (const p of people) {
       if (!p.referenceAssetKey) { notUsed.push({ name: p.name, reason: "no reference photo (planned character)" }); continue; }
       if (seen.has(p.referenceAssetKey)) continue;
@@ -141,10 +166,13 @@ export async function klingElementsForShot(deps: ElementDeps, provider: Identity
       if (made.length >= (provider.limits.maxPerRequest ?? Number.MAX_SAFE_INTEGER)) { notUsed.push({ name: p.name, reason: `over ${provider.limits.maxPerRequest} elements per request` }); continue; }
       const actor = await actorElementPhotos(deps, owner, p.referenceAssetKey);
       if (typeof actor === "string") { notUsed.push({ name: p.name, reason: actor }); continue; }
+      const useVideo = !!actor.video && videoFree;
+      if (!useVideo && actor.photos.length < ELEMENT_MIN_PHOTOS) { notUsed.push({ name: p.name, reason: `the shot's one video element is taken and only ${actor.photos.length} consented photo(s) (needs ${ELEMENT_MIN_PHOTOS})` }); continue; }
       try {
-        const { element, cached } = await elementForActor(deps, provider, { ownerId: owner, model: args.model, actor, ttlMs: elementTtlMs(env) });
+        const { element, cached } = await elementForActor(deps, provider, { ownerId: owner, model: args.model, actor, ttlMs: elementTtlMs(env), useVideo, ...(args.fitVideo ? { fitVideo: args.fitVideo } : {}) });
+        if (useVideo) videoFree = false;
         const name = p.name || actor.name;
-        made.push({ name, request: element.request, rec: { name, actorId: actor.actorId, handle: actor.handle, elementId: element.elementId, photoAssetIds: element.photoAssetIds, cached, costUsd: cached ? 0 : KLING_ELEMENT_USD } });
+        made.push({ name, request: element.request, rec: { name, actorId: actor.actorId, handle: actor.handle, elementId: element.elementId, photoAssetIds: element.photoAssetIds, cached, costUsd: cached ? 0 : KLING_ELEMENT_USD, ...(useVideo ? { video: true } : {}) } });
       } catch (err) {
         notUsed.push({ name: p.name, reason: `element not made: ${(err as Error).message.slice(0, 160)}` });
       }

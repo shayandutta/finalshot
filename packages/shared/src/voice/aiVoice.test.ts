@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ShotListSchema, normalizePlan, type ShotList } from "../shotList";
 import type { FilmInputs } from "../inputs/filmInputs";
-import { aiVoiceFor, aiVoiceShots, aiVoiceUnavailable, aiVoiceUsd, DEFAULT_ELEVENLABS_VOICES, linesInScript, pickedAiVoice, spokenLines, stockVoicesFrom, sttUsd, ttsUsd, voicesFor, wantsAiVoice } from "./aiVoice";
-import { assignLines, linesFromWords } from "./dialogue";
+import { aiLineLipSynced, aiVoiceFor, aiVoiceRendered, aiVoiceShots, aiVoiceTimeline, AI_LINE_GAP_SEC, AI_LINE_LEAD_SEC, onScreenSpeaker, aiVoiceUnavailable, aiVoiceUsd, DEFAULT_ELEVENLABS_VOICES, linesInScript, pickedAiVoice, spokenLines, stockVoicesFrom, sttUsd, ttsUsd, voicesFor, wantsAiVoice } from "./aiVoice";
+import { assignLines, checkDialogue, linesFromWords, shotSpans } from "./dialogue";
 import { setShotSpeech, withSpeakingLine } from "./speech";
 
 const tokyo = (): ShotList => normalizePlan({ ...ShotListSchema.parse(JSON.parse(readFileSync(join(__dirname, "../../../../fixtures/llm/shotlist/transition-tokyo.json"), "utf8"))), style: "transition", specVersion: 2 });
@@ -28,15 +28,20 @@ describe("gap #9: who says which line (script text, pure)", () => {
     expect(linesInScript(l, 'Mira grins. "No way." Arun shrugs: "Told you."', ["c1", "c2"])).toEqual([{ speakerId: "c2", text: "No way." }, { speakerId: "c1", text: "Told you." }]);
     expect(linesInScript(l, "Arun walks to the window.", ["c1"])).toEqual([]);
   });
-  it("one speaker per shot: the second speaker is skipped and recorded; a shot without a person speaks nothing", () => {
+  it("every speaker of a shot is voiced, in the written order (Leftovers L2); a shot without a person speaks nothing", () => {
     const { lines, skipped } = spokenLines(two());
     expect(lines).toEqual([
       { shotId: "sh1", speakerId: "c1", text: "Okay, watch this." },
       { shotId: "sh2", speakerId: "c2", text: "No way." },
+      { shotId: "sh2", speakerId: "c1", text: "Told you." },
       { shotId: "sh3", speakerId: "c1", text: "Come on!" },
     ]);
-    expect(skipped.join("\n")).toMatch(/sh2: a second speaker's line "Told you\."/);
-    expect(skipped.join("\n")).toMatch(/sh5: "Open 24h" has nobody/);
+    expect(skipped.join(" | ")).not.toMatch(/second speaker/);
+    expect(skipped.join(" | ")).toMatch(/sh5: "Open 24h" has nobody/);
+    // consecutive words of the same speaker stay one line
+    const l = two();
+    l.shots[1]!.scriptText = ['MIRA: "No way."', 'MIRA: "Really?"', 'ARUN: "Told you."'].join(String.fromCharCode(10));
+    expect(spokenLines(l).lines.filter((x) => x.shotId === "sh2")).toEqual([{ shotId: "sh2", speakerId: "c2", text: "No way. Really?" }, { shotId: "sh2", speakerId: "c1", text: "Told you." }]);
   });
   it("no script text: the creative's dialogue lines (ads), each on the next shot showing its speaker", () => {
     const l = tokyo();
@@ -78,7 +83,7 @@ describe("gap #9: when a film gets an AI voice, availability, prices", () => {
     expect(pickedAiVoice(m5())).toBe(false);
     expect(pickedAiVoice(m5({ voice: { kind: "stock", voiceId: "x" } }))).toBe(true);
     expect(aiVoiceFor(two(), undefined)).toBeUndefined();
-    expect(aiVoiceFor(two(), m5())!.lines).toHaveLength(3);
+    expect(aiVoiceFor(two(), m5())!.lines).toHaveLength(4);
   });
   it("needs ELEVENLABS_API_KEY outside mock mode", () => {
     expect(aiVoiceUnavailable({ PROVIDER_MODE: "paid" })).toBe("needs ELEVENLABS_API_KEY");
@@ -90,7 +95,7 @@ describe("gap #9: when a film gets an AI voice, availability, prices", () => {
     expect(ttsUsd(1000, "eleven_flash_v2_5")).toBe(0.04);
     expect(sttUsd(3600)).toBe(0.2);
     const v = aiVoiceFor(two(), m5())!;
-    expect(aiVoiceUsd(v)).toBeCloseTo((17 + 7 + 8) * 0.00008, 6);
+    expect(aiVoiceUsd(v)).toBeCloseTo((17 + 7 + 9 + 8) * 0.00008, 6);
   });
   it("speaking shots: talking shots lip-sync, the wide does not; the planned length covers the line", () => {
     const l = two();
@@ -115,5 +120,53 @@ describe("gap #5: diarized words -> lines with a speaker (J / L cuts read it)", 
     const lines = linesFromWords([{ text: "Hi", startSec: 0, endSec: 0.3, speaker: "speaker_0" }, { text: "there", startSec: 0.35, endSec: 0.6, speaker: "speaker_0" }, { text: "Hey", startSec: 0.8, endSec: 1, speaker: "speaker_1" }]);
     expect(lines.map((x) => [x.text, x.speaker])).toEqual([["Hi there", "speaker_0"], ["Hey", "speaker_1"]]);
     expect(assignLines(tokyo(), lines).map((d) => d.speaker)).toEqual(["speaker_0", "speaker_1"]);
+  });
+});
+
+describe("Leftovers L2: the AI lines as one continuous voice track (timeline, pure)", () => {
+  it("the on-screen speaker is lip-synced, the other speaker of the shot is voice-over; a wide is voice-over", () => {
+    const l = two();
+    const { lines } = spokenLines(l);
+    expect(onScreenSpeaker(l.shots[1]!, lines)).toBe("c2");
+    expect(lines.map((x) => aiLineLipSynced(l, x, lines))).toEqual([true, true, false, false]);
+    // an off-screen speaker (not in the shot) never takes the mouth
+    expect(onScreenSpeaker({ id: "sh1", characterIds: ["c2"] }, [{ shotId: "sh1", speakerId: "c1", text: "x" }])).toBeUndefined();
+  });
+  it("lines placed in written order on the shot spans, never overlapping; shots grow to hold them; dialogue passes the checks", () => {
+    const l = two();
+    [4, 2, 5, 4, 2, 5].forEach((d, i) => { l.shots[i]!.durationSec = d; });
+    const { lines } = spokenLines(l);
+    const secs = [1.5, 1.2, 1.4, 0.9];
+    const t = aiVoiceTimeline(l, lines, secs);
+    // sh2 holds 0.2 + 1.2 + 0.25 + 1.4 + 0.3 tail = 3.35 -> 4 s
+    expect(t.plan.shots[1]!.durationSec).toBe(4);
+    expect(t.plan.shots[0]!.durationSec).toBe(4);
+    const spans = shotSpans(t.plan);
+    expect(t.placed[0]).toMatchObject({ shotId: "sh1", startSec: AI_LINE_LEAD_SEC, endSec: 1.7, voiceOver: false });
+    expect(t.placed[1]).toMatchObject({ shotId: "sh2", speakerId: "c2", startSec: spans[1]!.startSec + AI_LINE_LEAD_SEC, voiceOver: false });
+    expect(t.placed[2]!.startSec).toBeCloseTo(t.placed[1]!.endSec + AI_LINE_GAP_SEC, 3);
+    expect(t.placed[2]).toMatchObject({ speakerId: "c1", voiceOver: true });
+    expect(t.placed[3]).toMatchObject({ shotId: "sh3", startSec: spans[2]!.startSec + AI_LINE_LEAD_SEC, voiceOver: true });
+    expect(t.dialogue.map((d) => [d.shotId, d.speaker, !!d.voiceOver])).toEqual([["sh1", "c1", false], ["sh2", "c2", false], ["sh2", "c1", true], ["sh3", "c1", true]]);
+    for (const [i, d] of t.dialogue.entries()) if (i) expect(d.startSec).toBeGreaterThanOrEqual(t.dialogue[i - 1]!.endSec);
+    expect(checkDialogue({ ...t.plan, dialogue: t.dialogue })).toEqual([]);
+    expect(() => aiVoiceTimeline(l, lines, [1])).toThrow(/one spoken length per line/);
+  });
+  it("a short on-screen cutSec is dropped on a speaking shot (the line needs the time)", () => {
+    const l = two();
+    l.shots[0]!.spec = { ...l.shots[0]!.spec!, cutSec: 1 } as typeof l.shots[0]["spec"];
+    const t = aiVoiceTimeline(l, [{ shotId: "sh1", speakerId: "c1", text: "Okay" }], [2]);
+    expect(t.plan.shots[0]!.spec?.cutSec).toBeUndefined();
+  });
+  it("aiVoiceRendered: true only when the tts track and the dialogue match today's lines and places", () => {
+    const l = two();
+    const v = aiVoiceFor(l, m5())!;
+    const t = aiVoiceTimeline(l, v.lines, v.lines.map(() => 1));
+    const done = { ...t.plan, aiVoice: v, dialogue: t.dialogue, voiceTrack: { assetId: "trk", source: "tts" as const, offsetSec: 0 } };
+    expect(aiVoiceRendered(done)).toBe(true);
+    expect(aiVoiceRendered({ ...done, voiceTrack: { ...done.voiceTrack, source: "audio" } })).toBe(false);
+    expect(aiVoiceRendered({ ...done, aiVoice: { ...v, lines: v.lines.map((x, i) => (i ? x : { ...x, text: "Changed." })) } })).toBe(false);
+    // a shot made longer after the render moves every later line: rendered again
+    expect(aiVoiceRendered({ ...done, shots: done.shots.map((s, i) => (i ? s : { ...s, durationSec: s.durationSec + 2 })) })).toBe(false);
   });
 });

@@ -23,8 +23,11 @@ export class FakeFaceRefine implements FaceRefineProvider {
 export class FakeIdentityElement implements IdentityElementProvider {
   readonly id = "fake:identity-element";
   readonly limits = { minImages: 2, maxImages: 4, videoSec: [3, 8] as [number, number], maxPerRequest: 3 };
-  readonly calls: { name: string; images: number }[] = [];
-  async create(input: { name: string; images: Buffer[] }) {
+  readonly calls: { name: string; images: number; video?: boolean }[] = [];
+  async create(input: { name: string; images: Buffer[]; video?: Buffer }) {
+    const slug0 = input.name.toLowerCase().replace(/\W+/g, "-");
+    // Leftovers L2: a video element ({ video_url }, fal's shape), one video per element
+    if (input.video) { this.calls.push({ name: input.name, images: 0, video: true }); return { elementId: `fake-element-${slug0}-video`, costUsd: 0, request: { video_url: `https://fake.fal/${slug0}/element.mp4` } }; }
     if (input.images.length < this.limits.minImages || input.images.length > this.limits.maxImages) throw new Error(`fake element: ${this.limits.minImages}-${this.limits.maxImages} images, got ${input.images.length}`);
     this.calls.push({ name: input.name, images: input.images.length });
     const slug = input.name.toLowerCase().replace(/\W+/g, "-");

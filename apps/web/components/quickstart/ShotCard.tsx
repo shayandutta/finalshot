@@ -5,6 +5,7 @@ import {
 } from "@frameloop/shared";
 import { ArrowDown, ArrowUp, ChevronDown, Lock, MapPinPlus, Trash2, Unlock } from "lucide-react";
 import { useState } from "react";
+import { PerformanceRow } from "./PerformanceRow";
 import { VoiceRow } from "./VoiceRow";
 
 type Shot = ShotList["shots"][number];
@@ -28,6 +29,8 @@ interface Props {
   fixedOrder?: boolean;
   /** open the Director fields at once (the storyboard's Edit) */
   openSpec?: boolean;
+  /** gap #20: the session, for "Use my performance" (saved through the session's shot endpoint) */
+  sessionId?: string;
 }
 
 /**
@@ -37,7 +40,7 @@ interface Props {
  * mood, negatives. Empty = auto (resolveSpec's value is shown as the placeholder). Script-mode words stay
  * visible and read-only unless unlocked; a field the script decides is shown as "from your script".
  */
-export function ShotCard({ shot, index, count, list, onChange, onListChange, onMove, onRemove, fixedOrder, openSpec }: Props) {
+export function ShotCard({ shot, index, count, list, onChange, onListChange, onMove, onRemove, fixedOrder, openSpec, sessionId }: Props) {
   const [specOpen, setSpecOpen] = useState(!!openSpec);
   const [scriptEdit, setScriptEdit] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -153,6 +156,7 @@ export function ShotCard({ shot, index, count, list, onChange, onListChange, onM
       </div>
 
       {onListChange && shot.characterIds.length > 0 && <VoiceRow shot={shot} list={list} onListChange={onListChange} />}
+      {onListChange && sessionId && shot.characterIds.length > 0 && !shot.spec?.realFootage && <PerformanceRow sessionId={sessionId} shot={shot} list={list} onListChange={onListChange} />}
 
       <button onClick={() => setSpecOpen((o) => !o)} aria-expanded={specOpen} className="mt-3 flex items-center gap-1 text-xs text-text-muted hover:text-text">
         <ChevronDown size={13} className={`transition-transform ${specOpen ? "" : "-rotate-90"}`} aria-hidden /> Director fields

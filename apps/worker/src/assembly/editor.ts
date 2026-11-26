@@ -225,7 +225,7 @@ async function endCardFilter(x: { dir: string; W: number; H: number; frames: num
 }
 
 /** Part 8 overlay text: a sixteenth of the frame height on a 16:9 film, a twentieth of the width on a tall one. */
-const overlayPx = (W: number, H: number) => Math.round(Math.min(H / 16, W / 12));
+export const overlayPx = (W: number, H: number) => Math.round(Math.min(H / 16, W / 12));
 
 /**
  * Part 8 social format: one text line over an entry, lower third, centred, in the brand font (bone) over a dark shadow

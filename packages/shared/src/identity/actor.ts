@@ -24,7 +24,35 @@ export type ActorPhoto = z.infer<typeof ActorPhotoSchema>;
  * 2026-11-26), so an actor holds the main photo + up to 19 more.
  */
 export const MAX_ACTOR_PHOTOS = 19;
-export const ActorPhotosSchema = z.array(ActorPhotoSchema).max(MAX_ACTOR_PHOTOS);
+/**
+ * Leftovers L2 (gap #14): an actor may also hold ONE short consented video of only them (3-8 s: Kling's own element
+ * video length; fal takes 3-10.05 s), used as the Kling video element (one per request). Stored in the same Json column
+ * as the photos (LibraryItem.photos, no migration) as an entry of its own shape, `kind: "video"`; ActorPhotosSchema
+ * drops it, so every photo reader keeps seeing photos only. Writers keep it with withActorVideo.
+ */
+export const ACTOR_VIDEO_SEC = { min: 3, max: 8 } as const;
+export const ActorVideoSchema = z.object({
+  kind: z.literal("video"),
+  assetId: z.string().min(1).max(40),
+  durationSec: z.number().min(ACTOR_VIDEO_SEC.min).max(ACTOR_VIDEO_SEC.max + 0.05),
+  /** the user confirmed only this person is in the video (a video element is one person) */
+  singlePerson: z.literal(true),
+});
+export type ActorVideo = z.infer<typeof ActorVideoSchema>;
+const isVideoEntry = (x: unknown) => !!x && typeof x === "object" && (x as { kind?: unknown }).kind === "video";
+export const ActorPhotosSchema = z.preprocess((v) => (Array.isArray(v) ? v.filter((x) => !isVideoEntry(x)) : v), z.array(ActorPhotoSchema).max(MAX_ACTOR_PHOTOS));
+export const ActorVideoBody = z.object({ assetId: z.string().min(1).max(40), consent: z.boolean().optional(), singlePerson: z.literal(true) });
+/** The actor's video element entry, if any (the first valid one). Pure. */
+export function actorVideoOf(photos: unknown): ActorVideo | undefined {
+  if (!Array.isArray(photos)) return undefined;
+  for (const x of photos) { if (!isVideoEntry(x)) continue; const p = ActorVideoSchema.safeParse(x); if (p.success) return p.data; }
+  return undefined;
+}
+/** The Json to store: the photos as given + the actor's video (`null` removes it; `undefined` keeps the one stored in `stored`). Pure. */
+export function withActorVideo(photos: ActorPhoto[], stored: unknown, video?: ActorVideo | null): (ActorPhoto | ActorVideo)[] {
+  const v = video === undefined ? actorVideoOf(stored) : video ?? undefined;
+  return [...photos, ...(v ? [v] : [])];
+}
 export const ActorPhotoBody = ActorPhotoSchema.extend({ consent: z.boolean().optional() });
 
 /**
