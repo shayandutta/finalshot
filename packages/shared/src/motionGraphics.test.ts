@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contrastRatio } from "./brandKit";
-import { blurGlassLook, cameraAt, cardLayout, DEPTH, depthOffset, depthTravel, FILLED_ICONS, headlineLayout, MOTION_ICONS, motionAspectOf, motionPalette, motionZone, MotionScene, planGraphicsOf, splitLayout, stingLayout } from "./motionGraphics";
+import { badgeColours, blurGlassLook, cameraAt, cardLayout, DEPTH, depthOffset, depthTravel, FILLED_ICONS, glassInk, glassItemSize, glassUiLayout, GlassUiItem, headlineLayout, liquidGlassLook, MOTION_ICONS, motionAspectOf, motionPalette, motionZone, MotionScene, planGraphicsOf, splitLayout, stingLayout, type GlassUiItem as Item } from "./motionGraphics";
 
 const SIZES: [number, number][] = [[1280, 720], [720, 1280], [720, 720], [960, 720], [1280, 536]];
 const inside = (r: { x: number; y: number; w: number; h: number }, W: number, H: number) => {
@@ -112,5 +112,70 @@ describe("gap #13 depth, blur glass, icons (pure)", () => {
     expect(a.sigma).toBeGreaterThanOrEqual(4);
     expect(a.fillTop).toBeLessThan(0.66);
     expect(a.fillBottom).toBeLessThan(a.fillTop);
+  });
+});
+
+describe("glass v2: liquid glass + the glass UI kit (pure)", () => {
+  it("schemas: card glass liquid, glass_ui defaults and limits, plan.graphics accepts it; old scenes unchanged", () => {
+    expect(MotionScene.parse({ kind: "card", title: "T", glass: "liquid" })).toMatchObject({ glass: "liquid" });
+    expect("glass" in MotionScene.parse({ kind: "card", title: "T" })).toBe(false);
+    const g = MotionScene.parse({ kind: "glass_ui", items: [{ type: "toggle", label: "Wi-Fi" }, { type: "app_icon" }, { type: "chat", text: "On my way", badge: 68 }] });
+    expect(g).toMatchObject({ kind: "glass_ui", glass: "liquid", tone: "light", sec: 3.5, items: [{ on: true }, { glyph: "logo", badgeColour: "red" }, { badgeColour: "red" }] });
+    expect(() => MotionScene.parse({ kind: "glass_ui", items: [] })).toThrow();
+    expect(() => MotionScene.parse({ kind: "glass_ui", items: Array.from({ length: 9 }, () => ({ type: "search" })) })).toThrow();
+    expect(() => MotionScene.parse({ kind: "glass_ui", items: [{ type: "hologram" }] })).toThrow();
+    expect(() => MotionScene.parse({ kind: "glass_ui", items: [{ type: "stat", title: "a", value: "1", bars: [1] }] })).toThrow();
+    expect(planGraphicsOf({ graphics: [{ afterShotId: "s1", scene: { kind: "glass_ui", items: [{ type: "search" }] } }] }).graphics).toHaveLength(1);
+  });
+
+  it("liquid look: thick glass bends more over a wider bezel and is clearer; displacement fits the 8-bit map", () => {
+    const thin = liquidGlassLook(1280, 720, 400, 200), thick = liquidGlassLook(1280, 720, 200, 200, { thick: true });
+    expect(thick.bezel / 200).toBeGreaterThan(thin.bezel / 200);
+    expect(thick.strength / 200).toBeGreaterThan(thin.strength / 200);
+    expect(thick.sigma).toBeLessThan(thin.sigma);
+    expect(liquidGlassLook(4000, 4000, 4000, 4000, { thick: true }).strength).toBeLessThanOrEqual(100);
+    expect(liquidGlassLook(1280, 720, 400, 200, { tone: "dark" }).fill).not.toBe("ffffff");
+  });
+
+  it("text on glass and on badges is contrast-checked (>= 3:1 over the tone's backdrop range)", () => {
+    const light = glassInk("light"), dark = glassInk("dark");
+    expect(light.ratio).toBeGreaterThanOrEqual(3);
+    expect(dark.ratio).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(light.hex, "ffffff")).toBeGreaterThan(contrastRatio(dark.hex, "ffffff"));
+    for (const c of ["red", "blue", "green", "accent"] as const) expect(badgeColours(c).ratio).toBeGreaterThanOrEqual(3);
+    expect(badgeColours("red").text).toBe("ffffff");
+  });
+
+  it("layout: auto items inside the safe zone and never overlapping; labels in their corners; `at` honoured", () => {
+    const items: Item[] = GlassUiItem.array().parse([
+      { type: "stat", title: "Balance", value: "$4,200", bars: [3, 5, 2, 6, 4] }, { type: "widget", title: "Cycling", value: "12.4 km" },
+      { type: "chat", text: "See you at the beach", badge: 68 }, { type: "search" }, { type: "toggle", label: "Wi-Fi" }, { type: "app_icon" },
+      { type: "label", text: "Glass", corner: "tl" }, { type: "label", text: "2026", corner: "br" },
+    ]);
+    for (const [W, H] of SIZES) {
+      const placed = glassUiLayout(W, H, items);
+      expect(placed).toHaveLength(items.length);
+      const z = motionZone(W, H);
+      for (const p of placed) expect(inside(p.rect, W, H)).toBe(true);
+      const auto = placed.filter((p) => items[p.index]!.type !== "label");
+      for (const a of auto) for (const b of auto) if (a !== b) {
+        const apart = a.rect.x + a.rect.w <= b.rect.x || b.rect.x + b.rect.w <= a.rect.x || a.rect.y + a.rect.h <= b.rect.y || b.rect.y + b.rect.h <= a.rect.y;
+        expect(apart).toBe(true);
+      }
+      expect(placed[6]!.rect).toMatchObject({ x: z.x, y: z.y });
+      expect(placed[7]!.rect.x + placed[7]!.rect.w).toBe(z.x + z.w);
+      expect(placed[7]!.rect.y + placed[7]!.rect.h).toBe(z.y + z.h);
+      if (motionAspectOf(W, H) === "9:16") expect(new Set(auto.map((p) => Math.round(p.rect.x + p.rect.w / 2))).size).toBeLessThanOrEqual(2); // 1-2 columns on 9:16
+      // two planes alternate between columns (depth), unless set
+      expect(new Set(auto.map((p) => p.plane)).size).toBeGreaterThanOrEqual(motionAspectOf(W, H) === "9:16" ? 1 : 2);
+    }
+    const one = glassUiLayout(1280, 720, GlassUiItem.array().parse([{ type: "app_icon", at: { x: 0.5, y: 0.5 }, plane: "far" }]))[0]!;
+    const s = glassItemSize(GlassUiItem.parse({ type: "app_icon" }), 1280, 720);
+    expect(one).toMatchObject({ plane: "far", rect: { x: Math.round(640 - s.w / 2), y: Math.round(360 - s.h / 2), w: s.w, h: s.h } });
+    // scale and badge width
+    expect(glassItemSize(GlassUiItem.parse({ type: "widget", title: "a", value: "b", scale: 2 }), 1280, 720).w).toBe(2 * glassItemSize(GlassUiItem.parse({ type: "widget", title: "a", value: "b" }), 1280, 720).w);
+    const tall = glassItemSize(GlassUiItem.parse({ type: "panel", shape: "tall" }), 1280, 720);
+    expect(tall.h).toBeGreaterThan(tall.w * 1.5); // phone-shaped
+    expect(glassItemSize(GlassUiItem.parse({ type: "badge", count: 1234 }), 1280, 720).w).toBeGreaterThan(glassItemSize(GlassUiItem.parse({ type: "badge", count: 6 }), 1280, 720).w);
   });
 });
