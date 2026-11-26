@@ -21,11 +21,21 @@ function authEnv(auth: KaggleAuth): NodeJS.ProcessEnv {
     : { ...rest, KAGGLE_USERNAME: auth.username, KAGGLE_KEY: auth.key };
 }
 
+/**
+ * The program and arguments that run the CLI (argument list, never a shell). A JavaScript CLI (`.mjs` / `.cjs` / `.js`,
+ * e.g. the test's fake kaggle, or KAGGLE_CLI pointing at a script) runs through this Node (`process.execPath`): Windows
+ * cannot execute a script file directly (only .exe / .com), and macOS / Linux then need no executable bit. Pure.
+ */
+export function cliCommand(cliPath: string, args: string[], execPath = process.execPath): { file: string; args: string[] } {
+  return /\.(?:mjs|cjs|js)$/i.test(cliPath) ? { file: execPath, args: [cliPath, ...args] } : { file: cliPath, args };
+}
+
 /** Run one kaggle CLI command (argument list, no shell). Returns stdout; throws with stderr on failure. */
 export async function kaggle(auth: KaggleAuth, args: string[], timeoutMs = 10 * 60_000): Promise<string> {
   if (!auth.key) throw new Error("KAGGLE_KEY / KAGGLE_API_TOKEN is not set");
   try {
-    const { stdout } = await run(auth.cliPath, args, { env: authEnv(auth), timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 });
+    const cmd = cliCommand(auth.cliPath, args);
+    const { stdout } = await run(cmd.file, cmd.args, { env: authEnv(auth), timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 });
     return stdout;
   } catch (err) {
     const e = err as { stderr?: string; stdout?: string; message: string };
@@ -38,7 +48,8 @@ export async function kaggle(auth: KaggleAuth, args: string[], timeoutMs = 10 * 
  * onLine for every line. Returns a stop function. Ends by itself when the run ends.
  */
 export function followLogs(auth: KaggleAuth, slug: string, onLine: (line: string) => void): () => void {
-  const child = spawn(auth.cliPath, ["kernels", "logs", "-f", slug], { env: authEnv(auth), stdio: ["ignore", "pipe", "ignore"] });
+  const cmd = cliCommand(auth.cliPath, ["kernels", "logs", "-f", slug]);
+  const child = spawn(cmd.file, cmd.args, { env: authEnv(auth), stdio: ["ignore", "pipe", "ignore"] });
   let buf = "";
   child.stdout.on("data", (chunk: Buffer) => {
     buf += chunk.toString("utf8");
