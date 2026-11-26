@@ -1,4 +1,4 @@
-import { appendFalSpend, KAGGLE_MODEL_ID, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
+import { appendFalSpend, KAGGLE_MODEL_ID, KlingAdapter, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { clipFrameAt, probeVideo } from "../media/frames";
 import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
@@ -34,6 +34,7 @@ import { needsPhoto } from "./identityGate";
 import { geminiImageRoute } from "./geminiImageAdapter";
 import { chainedFrame, falTarget, nextShotContinues, type ChainRecord } from "./chainFrame";
 import { uploadRefMedia } from "./refMedia";
+import { identityElementsOn, klingElementsForShot } from "./identityElements";
 
 const PARENT_WAIT_MS = 2_000;
 type Gate = Awaited<ReturnType<typeof gateKeyframe>>;
@@ -143,6 +144,11 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   let refMemo: ReturnType<typeof uploadRefMedia> | undefined;
   const refsOf = () => (refMemo ??= takesRefs && hasRefMedia ? uploadRefMedia(deps, job.node, (b, t, n) => (falClip as SeedanceAdapter).upload(b, t, n)) : Promise.resolve(undefined));
   let refJobParams: Record<string, unknown> = {};
+  // gap #14: Kling Elements for the shot's Library actors (consented photos; once per job, retakes reuse them; never a bridge)
+  const onKling = falClip instanceof KlingAdapter && !(job.node.params as { bridge?: unknown }).bridge;
+  const elementsOn = onKling && !!deps.identityElement && identityElementsOn(process.env);
+  let elementsMemo: ReturnType<typeof klingElementsForShot> | undefined;
+  const elementsOf = () => (elementsMemo ??= klingElementsForShot(deps, deps.identityElement!, { projectId: job.projectId, parents, spec: (job.node.params as { spec?: ResolvedSpec }).spec, model: (falClip as KlingAdapter).model }));
 
   // only an open job starts: "Cancel film" may have closed it since it was read above
   const started = await prisma.job.updateMany({ where: { id: job.id, status: { in: ["queued", "running", "waiting_quota"] } }, data: { status: "running", startedAt: job.startedAt ?? new Date(), attempts: { increment: 1 } } });
@@ -215,7 +221,8 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       let refImages = withRefs.refImages;
       if (chain?.kind === "use" && chain.use === "reference image") refImages = [...refImages.slice(0, -1), chain.png, ...refImages.slice(-1)];
       if (chain?.kind === "use" && chain.use === "start image") refImages = [chain.png];
-      const extra = { ...refJobParams, ...(chain?.kind === "use" && chain.use === "reference image" ? { chainedFrame: true } : {}), ...(returnLastFrame ? { returnLastFrame: true } : {}) };
+      const els = elementsOn ? await elementsOf() : undefined;
+      const extra = { ...refJobParams, ...(chain?.kind === "use" && chain.use === "reference image" ? { chainedFrame: true } : {}), ...(returnLastFrame ? { returnLastFrame: true } : {}), ...(els?.elements.length ? { klingElements: els.elements } : {}) };
       withRefs = { ...withRefs, refImages, params: { ...withRefs.params, ...extra } };
     }
     return useCam && camRoute.route === "wancam" ? { ...withRefs, params: { ...withRefs.params, wanCamMove: camRoute.move } } : withRefs;
@@ -228,7 +235,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const lf = lastFrameMemo ? await lastFrameMemo : undefined;
     // GAPS #1/#2 records: the reference files by asset id + seconds (never their links), and the chained frame (or why not)
     const rm = refMemo ? await refMemo : undefined;
-    const refRecord = rm ? { refMedia: rm.record } : hasRefMedia ? { refMedia: { notSent: takesRefs ? "nothing to send" : `${falClip?.model ?? adapter.id} takes no reference video or audio (fal llms.txt, 2026-11-26): not sent` } } : {};
+    // gap #14: which identity path this clip used (elements by actor + photo ids, never links)
+    const identity = elementsMemo ? (await elementsMemo).record : onKling ? { path: "references_only", elements: [], notUsed: [], note: "Kling Elements off (FAL_KEY unset or KLING_ELEMENTS=0)" } : undefined;
+    const refRecord = { ...(identity ? { identity } : {}), ...(rm ? { refMedia: rm.record } : hasRefMedia ? { refMedia: { notSent: takesRefs ? "nothing to send" : `${falClip?.model ?? adapter.id} takes no reference video or audio (fal llms.txt, 2026-11-26): not sent` } } : {}) };
     const request = { ...(kept ? { batch: kept } : {}), ...refRecord, ...(chainRecord ? { chainedFrame: chainRecord } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...(bridge && adapter.describeFirstLastFrame ? { bridge: { ...bridge, ...adapter.describeFirstLastFrame({ ...input, first: Buffer.alloc(0), last: Buffer.alloc(0) }) } } : adapter.describeRequest?.(input)), ...extra };
     // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
     // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log
@@ -622,7 +631,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       if (fm.record) {
         out = { ...out, bytes: fm.frame };
         const cur = (await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as Record<string, unknown> | null;
-        await prisma.job.update({ where: { id: job.id }, data: { request: { ...(cur ?? {}), faceRefine: fm.record } as never } });
+        await prisma.job.update({ where: { id: job.id }, data: { request: { ...(cur ?? {}), faceRefine: fm.record, identityPath: "face_model" } as never } });
         log.info({ kept: fm.record.kept, similarity: fm.record.similarity, flagged: fm.record.flagged }, `face model: ${fm.record.why}`);
         if (fm.record.flagged) await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Face check: ${fm.record.why}` });
       }

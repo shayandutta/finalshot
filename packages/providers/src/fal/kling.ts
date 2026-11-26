@@ -1,6 +1,7 @@
 import { compileKlingPrompt, estimateCredits, shapeableSpec, round4, withRetakeNote, withSpeakingLine, type ResolvedSpec } from "@frameloop/shared";
 import { z } from "zod";
 import { PermanentError, type GenInput, type ProviderAdapter, type ProviderStatus } from "../types";
+import { elementPromptLine, pickElements, type ShotElement } from "./klingElements";
 import { falResult, falStatus, falSubmit, parseFalJobId, type FalAuth } from "./queue";
 import { seedanceRefusal } from "./seedance";
 import { checkFalBudget, type FalBudget } from "./spend";
@@ -60,17 +61,31 @@ export class KlingAdapter implements ProviderAdapter {
     return { prompt: withSpeakingLine(withRetakeNote(k.prompt, params.retakeNote), input.nodeType, input.params), negative: own ?? k.negative };
   }
 
+  /**
+   * Gap #14: the shot's identity elements (params.klingElements, set by the worker at job time: links never hashed or
+   * stored on the job), capped per request (main people first). v2.6 takes no elements (only v3 is documented with them).
+   */
+  elements(input: GenInput): ShotElement[] {
+    const all = (input.params as { klingElements?: ShotElement[] }).klingElements;
+    if (!Array.isArray(all) || !all.length || !this.model.includes("/v3/")) return [];
+    return pickElements(all).sent;
+  }
+
+  /** The exact request minus the image bytes and the element links (elements by count and name only). */
   describeRequest(input: GenInput): Record<string, unknown> {
     const s = this.shaped(input);
-    return { model: this.model, prompt: s.prompt, duration: String(klingSeconds(this.model, input.durationSec)), generate_audio: this.audio && !input.params.speech, ...(s.negative ? { negative_prompt: s.negative } : {}) };
+    const els = this.elements(input);
+    const prompt = els.length ? `${elementPromptLine(els.map((e) => e.name))} ${s.prompt}` : s.prompt;
+    return { model: this.model, prompt, duration: String(klingSeconds(this.model, input.durationSec)), generate_audio: this.audio && !input.params.speech, ...(s.negative ? { negative_prompt: s.negative } : {}), ...(els.length ? { identityElements: els.length, identityElementNames: els.map((e) => e.name) } : {}) };
   }
 
   async submit(input: GenInput): Promise<{ providerJobId: string }> {
     checkFalBudget(this.budget, this.estimateUsd(input));
     const keyframe = input.refImages.filter((b) => b.length > 0).at(-1); // the keyframe is the last reference
     if (!keyframe) throw new PermanentError("Kling image-to-video needs the keyframe");
-    const { model: _m, ...params } = this.describeRequest(input);
-    const body = { ...params, start_image_url: `data:image/png;base64,${keyframe.toString("base64")}` };
+    const { model: _m, identityElements: _n, identityElementNames: _names, ...params } = this.describeRequest(input);
+    const els = this.elements(input);
+    const body = { ...params, start_image_url: `data:image/png;base64,${keyframe.toString("base64")}`, ...(els.length ? { elements: els.map((e) => e.request) } : {}) };
     try {
       return { providerJobId: await falSubmit(this.auth, this.model, body) };
     } catch (err) {
