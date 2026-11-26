@@ -1,20 +1,21 @@
-import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import type { Prisma } from "@frameloop/db";
 import { agentPlanPrompt, CLASSIFY_REFERENCE_SYSTEM, DEVELOP_STORY_SYSTEM, developStoryPrompt, screenwriterRequirement, REF_SELECT_SYSTEM, refSelectPrompt, SHOTLIST_SYSTEM, WRITE_SCRIPT_SYSTEM, writeScriptPrompt } from "@frameloop/llm";
 import {
   AGENT_STEPS, checkShotList, checkTargetLength, filmFileName, type OutputLimits, type PlanEstimate, estimatePlanCredits, projectChannel, ShotListSchema,
   type AgentEvent, type AgentStepId, type ChatMessage, type ShotList, type StepState, nativeClipSec, assignDurations, identityIds, RefSelectionSchema, shotCountRange, ScriptSchema, StorySchema,
   durationsFromPacing, normalizePlan, normalizeShotListJson, checkScript, checkFootwear, checkActionLocks, checkDirections, checkContinuity, checkEyeLines, checkEmptyPublicPlaces, checkSurreal, checkPlaceFingerprints, pastPlaceNotes, referenceVideoBrief, structureShotCount, type ReferenceVideoAnalysis,
-  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptModeWaivers, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat, bindByName, mentionNote, mentionRole, parseMentions, resolveMentions, type LibraryKind, type MentionedItem } from "@frameloop/shared";
+  parseScript, scriptShotRange, checkScriptFidelity, applyScript, scriptModeWaivers, scriptedSeconds, mergeUserEdits, calmWideShotRange, type ScriptScene, conceptBrief, type Concept, withFormat, bindByName, mentionNote, mentionRole, parseMentions, resolveMentions, type LibraryKind, type MentionedItem, applyPreflightPatch, placePhotoMismatch, preflight, scriptFitNote, videoChoiceUnavailable, videoChoicesFor, capFor, type PreflightPatch, type PreflightQuestion } from "@frameloop/shared";
 import { conceptsOn, developConcepts, firstUser, latestOffer, seenLoglines, supersedeOffers } from "./concepts";
 import { creativeNote, directCreative } from "./creative";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
-import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
-import { attachPerShotSpeech, PERFORMANCE_LIMITS, performanceTransferOn, performanceUsd, setShotPerformance as setShotPerformanceIn, type PerformanceClip, lipSyncEstimateUsd, MIN_TALKING_SHOT_SEC, setShotSpeech as setShotSpeechIn, type ShotSpeech, stylePlannerBlock, checkInputs, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, refVideoSegments, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
+import { etaMinutes, familyOf, planEstimate } from "./estimate";
+import { aiVoiceQuestion, capFromError, fixPlanQuestion, isOwner, modelQuestion, moneyQuestion, planFailedQuestion, plannerQuestions, premiumCount, realPeopleQuestion, withFewerPremium } from "./askInstead";
+import { attachPerShotSpeech, PERFORMANCE_LIMITS, performanceTransferOn, performanceUsd, setShotPerformance as setShotPerformanceIn, type PerformanceClip, lipSyncEstimateUsd, MIN_TALKING_SHOT_SEC, setShotSpeech as setShotSpeechIn, type ShotSpeech, stylePlannerBlock, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, refVideoSegments, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
-import { defaultModel, refuseUnavailablePick, videoModelFor } from "../graph/defaults";
+import { apiVideoEnv, defaultModel, videoModelFor } from "../graph/defaults";
 import { unavailableMessage } from "../graph/videoModel";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 
@@ -30,7 +31,7 @@ import { StorageService } from "../storage.service";
 import { QuickstartService } from "./quickstart.service";
 import { isResourceOutage, OUTAGE_NOTE, OUTAGE_TEXT } from "./outage";
 import { referenceVideoDuration } from "./referenceVideo";
-import { aiVoiceFor, aiVoiceUnavailable, pickedAiVoice, wantsAiVoice } from "@frameloop/shared";
+import { aiVoiceFor, aiVoiceUnavailable, wantsAiVoice } from "@frameloop/shared";
 import { ElevenLabsPausedError } from "@frameloop/providers";
 import { pendingLines, renderAiVoice, transcribePlanVoice, type AssetDb } from "./aiVoice";
 import { aiVoiceEnv, speechProviders, stockVoices } from "./voiceProviders";
@@ -65,49 +66,194 @@ export class QuickstartChatService implements OnModuleDestroy {
     await this.redis.quit().catch(() => undefined);
   }
 
-  /** Photos with a face can only be used once the user confirmed it is them or they have permission. */
-  private async assertConsent(userId: string, ids: string[]) {
-    if (!ids.length) return;
-    const blocked = await this.prisma.db.userAsset.count({ where: { id: { in: ids }, userId, hasFace: true, consentAt: null } });
-    if (blocked) throw new UnprocessableEntityException("confirm that the photo with a face is you, or that you have this person's permission");
-  }
-
-  /** First message: new project + session, planning starts in the background. */
-  async create(userId: string, input: { text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script"; referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude"; style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; inputs?: FilmInputs; concepts?: boolean; fps?: 24 | 25 | 30; styleBible?: StyleBibleId; creative?: boolean; coverage?: boolean }) {
-    // Part 8: the social format is vertical and at most 35 s, whatever the composer sent
-    const body = withFormat(input);
-    // WORKFLOWS_PLAN §4h-7 (Phase 6d): an unclear combination of inputs is asked about before anything runs
-    if (body.inputs) { const q = checkInputs(body.inputs); if (q.length) throw new UnprocessableEntityException(q[0]); }
-    // GAPS_1126 #9: a voice the user picked (stock id or their clone) that cannot run here is refused with the reason,
-    // never dropped; M5 without a picked voice plans on and the plan says its lines are not voiced
-    if (pickedAiVoice(body.inputs)) { const why = aiVoiceUnavailable(aiVoiceEnv()); if (why) throw new UnprocessableEntityException(`the AI voice is not available here (${why}): add ELEVENLABS_API_KEY to .env and restart, or add a recording of your voice`); }
-    // a real video that opens the transition film = the world-A room clip (its audio is the voice track)
-    if (body.inputs?.video && body.inputs.video.use !== "reference" && workflowPresetFor(body).id === "transition" && !body.referenceVideo) body.referenceVideo = { assetId: body.inputs.video.assetId, role: "world_a" };
-    // gap 3: a pick that cannot run here (a fal model without FAL_KEY, ...) is refused with the reason, never swapped
-    refuseUnavailablePick(body.videoModel);
-    if (body.planner === "claude" && !this.llm.claude) throw new UnprocessableEntityException("planner \"claude\" needs ANTHROPIC_API_KEY on the server (see the .env line in the report)");
-    if (body.referenceVideo) {
-      const v = await this.prisma.db.userAsset.findFirst({ where: { id: body.referenceVideo.assetId, userId, kind: "video" } });
+  /**
+   * First message: new project + session. Round 2c: never a refusal for a creative mismatch. The code-only preflight
+   * (0 tokens) runs first; anything that does not fit becomes a "Before we start" question (status "needs_answer",
+   * nothing planned or spent) and answering patches the input; when everything fits, planning starts in the background.
+   */
+  async create(userId: string, input: SessionInput) {
+    const notes: string[] = [];
+    let raw: SessionInput = { ...input };
+    // a planner that is not set up here: plan on the default one, and say so (never a refusal)
+    if (raw.planner === "claude" && !this.llm.claude) { const { planner: _p, ...rest } = raw; raw = rest; notes.push("Claude isn't set up on this server (no ANTHROPIC_API_KEY), so this film is planned on Gemini."); }
+    if (raw.referenceVideo) {
+      // integrity: only the user's own media
+      const v = await this.prisma.db.userAsset.findFirst({ where: { id: raw.referenceVideo.assetId, userId, kind: "video" } });
       if (!v) throw new UnprocessableEntityException("reference video not found");
     }
-    await this.assertConsent(userId, body.attachmentIds);
+    const questions = await this.preflightOf(userId, raw);
+    const body = questions.length ? raw : formatted(raw);
     const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
-    const first: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" || body.style === "ad" || body.style === "transition" || body.style === "action" ? { style: body.style } : {}), ...(body.style === "ad" && body.adLook ? { adLook: body.adLook } : {}), ...(body.workflow ? { workflow: body.workflow } : {}), ...(body.inputs ? { inputs: body.inputs } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}), ...(body.fps === 25 || body.fps === 30 ? { fps: body.fps } : {}), ...(body.styleBible ? { styleBible: body.styleBible } : {}), ...(typeof body.creative === "boolean" ? { creative: body.creative } : {}), ...(body.coverage ? { coverage: true } : {}) };
+    const messages: ChatMessage[] = [firstMessage(body), ...notes.map((text) => ({ id: msgId(), role: "assistant" as const, kind: "text" as const, ts: now(), text }))];
+    if (questions.length) messages.push(questionCard(questions, "start", "planning"));
     const session = await this.prisma.db.quickstartSession.create({
-      data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: [first] as unknown as Prisma.InputJsonValue },
+      data: { projectId: project.id, aspect: body.aspect, durationSec: body.durationSec, messages: messages as unknown as Prisma.InputJsonValue, ...(questions.length ? { status: "needs_answer" } : {}) },
     });
-    void this.plan(session.id, body.text, body.attachmentIds);
+    if (!questions.length) void this.plan(session.id, body.text, body.attachmentIds);
     return this.get(userId, session.id);
   }
 
-  /** Follow-up: re-plan from the previous plan + the instruction. */
+  /** The code-only preflight with what only the server knows (face checks, the Library, models and voices here). 0 tokens. */
+  private async preflightOf(userId: string, b: SessionInput): Promise<PreflightQuestion[]> {
+    const assets = b.attachmentIds.length ? await this.prisma.db.userAsset.findMany({ where: { id: { in: b.attachmentIds }, userId } }) : [];
+    const library = parseMentions(b.text).length ? await this.prisma.db.libraryItem.findMany({ where: { userId }, select: { handle: true, kind: true, name: true, labelText: true } }) : undefined;
+    const off = env.PROVIDER_MODE === "mock" ? {} : Object.fromEntries(videoChoicesFor(apiVideoEnv()).filter((c) => !c.available).map((c) => [c.id, c.reason ?? "not available"]));
+    return preflight({
+      text: b.text, inputKind: b.inputKind, aspect: b.aspect, durationSec: b.durationSec, workflow: b.workflow, style: b.style, inputs: b.inputs,
+      attachments: assets.map((a) => ({ id: a.id, hasFace: a.hasFace, consent: !!a.consentAt })), library, videoModel: b.videoModel, videoModelOff: off,
+      aiVoiceOff: aiVoiceUnavailable(aiVoiceEnv()), acks: b.acks, scriptFit: b.scriptFit,
+    });
+  }
+
+  /** Face photos among these that still need the user's yes, as consent questions (one tap, then go). */
+  private async consentQuestions(userId: string, ids: string[]): Promise<PreflightQuestion[]> {
+    if (!ids.length) return [];
+    const assets = await this.prisma.db.userAsset.findMany({ where: { id: { in: ids }, userId, hasFace: true, consentAt: null } });
+    return preflight({ text: "", aspect: "16:9", durationSec: 4, attachments: assets.map((a) => ({ id: a.id, hasFace: true, consent: false })) }).filter((q) => q.id.startsWith("consent:"));
+  }
+
+  /**
+   * Round 2c: the answer to a question (the option is looked up here, never trusted from the client). "Before we start"
+   * answers patch the input and planning starts once nothing is left; approve / animate answers continue that step;
+   * a plan-card question (the planner's own, or the place photo) re-plans or is kept. Owner-only answers need the owner.
+   */
+  async answer(userId: string, sessionId: string, a: { questionId: string; option: number }) {
+    const s = await this.own(userId, sessionId);
+    const messages = s.messages as unknown as ChatMessage[];
+    const card = [...messages].reverse().find((m) => m.kind === "question" && !m.superseded && m.questions?.some((q) => q.id === a.questionId));
+    const planCard = card ? undefined : [...messages].reverse().find((m) => m.kind === "plan" && !m.superseded && m.questions?.some((q) => q.id === a.questionId));
+    const q = (card ?? planCard)?.questions?.find((x) => x.id === a.questionId);
+    if (!q) throw new ConflictException("that question is no longer open");
+    if (card && card.stage !== "message" && (s.status === "planning" || s.status === "generating")) throw new ConflictException("still working; answer when it is done");
+    const opt = q.options[a.option];
+    if (!opt) throw new UnprocessableEntityException("that answer does not exist");
+    if (opt.owner && !isOwner(userId)) throw new ForbiddenException("only the owner of this server can raise a cap");
+    const p = opt.patch;
+    if (p.client || p.info) return this.get(userId, sessionId); // the client opens something / shows a line: nothing to change here
+    if (card) card.answered = [...(card.answered ?? []), { id: q.id, option: a.option, label: opt.label }];
+    if (p.replan) {
+      if (card) card.superseded = true;
+      if (planCard) planCard.questions = planCard.questions!.filter((x) => x.id !== q.id);
+      messages.push({ id: msgId(), role: "user", kind: "text", ts: now(), text: p.replan });
+      await this.save(sessionId, { messages, status: "planning" });
+      void this.plan(sessionId, p.replan, []);
+      return this.get(userId, sessionId);
+    }
+    if (planCard) { // "Keep the plan" / "Use my photo's place": the plan stays as it is
+      planCard.questions = planCard.questions!.filter((x) => x.id !== q.id);
+      await this.save(sessionId, { messages });
+      return this.get(userId, sessionId);
+    }
+    if (card!.stage === "start") return this.answerStart(userId, s, messages, card!, p);
+    if (card!.stage === "message") return this.answerMessage(userId, s, messages, card!, p);
+    // approve / animate: apply the answer, then continue that step
+    const plan = [...messages].reverse().find((m) => m.kind === "plan" && !m.superseded);
+    if (p.videoModel) await this.prisma.db.project.update({ where: { id: s.projectId }, data: { videoModelId: p.videoModel === "default" ? null : p.videoModel } });
+    if (p.approve && plan) {
+      if (p.approve === "realPeople" && !(await this.hasConsentedFace(userId, messages))) throw new UnprocessableEntityException("attach your photo of them and confirm you have their permission first");
+      plan.ok = [...new Set([...(plan.ok ?? []), p.approve])];
+      if (p.approve === "noPremium" && s.plan) { const fewer = withFewerPremium(s.plan as unknown as ShotList); plan.plan = fewer; await this.save(sessionId, { plan: fewer }); }
+    }
+    card!.superseded = true;
+    await this.save(sessionId, { messages, status: card!.resume ?? "ready" });
+    if (card!.stage === "approve") return this.approve(userId, sessionId);
+    await this.drain(sessionId);
+    return this.get(userId, sessionId);
+  }
+
+  /** "Before we start": patch the stored input; plan once nothing is left to ask. */
+  private async answerStart(userId: string, s: { id: string; projectId: string; aspect: string; durationSec: number }, messages: ChatMessage[], card: ChatMessage, p: PreflightPatch) {
+    const first = firstUser(messages)!;
+    const project = await this.prisma.db.project.findUniqueOrThrow({ where: { id: s.projectId }, select: { videoModelId: true } });
+    const raw = storedInput(first, s, project.videoModelId);
+    if (p.consent?.length) await this.prisma.db.userAsset.updateMany({ where: { id: { in: p.consent }, userId }, data: { consentAt: new Date() } });
+    const patched = applyPreflightPatch({ text: raw.text, aspect: raw.aspect, durationSec: raw.durationSec, workflow: raw.workflow, inputs: raw.inputs, acks: raw.acks, scriptFit: raw.scriptFit, attachments: raw.attachmentIds.map((id) => ({ id })) }, p);
+    const next: SessionInput = { ...raw, text: patched.text, aspect: patched.aspect, durationSec: patched.durationSec, ...(patched.workflow ? { workflow: patched.workflow as WorkflowId } : {}), ...(patched.inputs ? { inputs: patched.inputs } : {}), acks: patched.acks, scriptFit: patched.scriptFit, attachmentIds: (patched.attachments ?? []).map((x) => x.id), ...(p.videoModel ? { videoModel: p.videoModel === "default" ? undefined : p.videoModel } : {}) };
+    const questions = await this.preflightOf(userId, next);
+    const at = messages.indexOf(first);
+    const body = questions.length ? next : formatted(next);
+    messages[at] = { ...firstMessage(body), id: first.id, ts: first.ts };
+    if (questions.length) card.questions = questions;
+    else card.superseded = true;
+    await this.prisma.db.quickstartSession.update({ where: { id: s.id }, data: { aspect: body.aspect, durationSec: body.durationSec } });
+    await this.prisma.db.project.update({ where: { id: s.projectId }, data: { aspect: body.aspect, videoModelId: body.videoModel ?? null } });
+    await this.save(s.id, { messages, ...(questions.length ? {} : { status: "planning" }) });
+    if (!questions.length) void this.plan(s.id, body.text, body.attachmentIds);
+    return this.get(userId, s.id);
+  }
+
+  /** A follow-up with a face photo: consent inline, then the queued message runs. */
+  private async answerMessage(userId: string, s: { id: string; status: string }, messages: ChatMessage[], card: ChatMessage, p: PreflightPatch) {
+    if (p.consent?.length) await this.prisma.db.userAsset.updateMany({ where: { id: { in: p.consent }, userId }, data: { consentAt: new Date() } });
+    if (p.removeAttachment) for (const m of messages) if (m.queued && m.attachments) m.attachments = m.attachments.filter((x) => x.id !== p.removeAttachment);
+    const left = await this.consentQuestions(userId, messages.filter((m) => m.queued).flatMap((m) => m.attachments?.map((x) => x.id) ?? []));
+    card.questions = left;
+    if (!left.length) card.superseded = true;
+    await this.save(s.id, { messages, ...(!left.length && s.status === "needs_answer" ? { status: card.resume ?? "ready" } : {}) });
+    await this.drain(s.id);
+    return this.get(userId, s.id);
+  }
+
+  /** Ask one question at approve / animate: the session waits ("needs_answer"); nothing has started. */
+  private async ask(userId: string, sessionId: string, messages: ChatMessage[], q: PreflightQuestion, stage: "approve" | "animate", resume: string) {
+    for (const m of messages) if (m.kind === "question" && !m.superseded && m.stage !== "message") m.superseded = true;
+    messages.push(questionCard([q], stage, resume));
+    await this.save(sessionId, { messages, status: "needs_answer" });
+    return this.get(userId, sessionId);
+  }
+
+  /** A face photo the user confirmed (it is them, or they have the person's permission) anywhere in this thread. */
+  private async hasConsentedFace(userId: string, messages: ChatMessage[]): Promise<boolean> {
+    const ids = messages.flatMap((m) => m.attachments?.map((x) => x.id) ?? []);
+    return ids.length > 0 && (await this.prisma.db.userAsset.count({ where: { id: { in: ids }, userId, hasFace: true, consentAt: { not: null } } })) > 0;
+  }
+
+  /** A message sent while busy (or waiting on consent) runs once the session is idle again: the oldest one first. */
+  private async drain(sessionId: string) {
+    const s = await this.prisma.db.quickstartSession.findUnique({ where: { id: sessionId } });
+    if (!s || !["ready", "done", "failed"].includes(s.status)) return;
+    const messages = s.messages as unknown as ChatMessage[];
+    if (messages.some((m) => m.kind === "question" && m.stage === "message" && !m.superseded)) return;
+    const q = messages.find((m) => m.role === "user" && m.queued);
+    if (!q) return;
+    delete q.queued;
+    await this.save(sessionId, { messages, status: "planning" });
+    void this.plan(sessionId, q.text ?? "", (q.attachments ?? []).map((x) => x.id));
+  }
+
+  /** Draft quality: a cheaper video model that can run here, when there is one (paid: the Seedance draft default). */
+  private draftChoice(current: string): { id: string | null; label: string } | undefined {
+    if (env.PROVIDER_MODE === "paid") return current !== `fal:${env.SEEDANCE_DRAFT_MODEL}` ? { id: null, label: "Seedance fast" } : undefined;
+    if (env.PROVIDER_MODE === "free" && current === "modal:wan22" && !videoChoiceUnavailable("modal:ltx2", apiVideoEnv())) return { id: "modal:ltx2", label: "LTX-2" };
+    return undefined;
+  }
+
+  /**
+   * Follow-up: re-plan from the previous plan + the instruction. Round 2c: sent while planning / generating / waiting
+   * for an answer, it is queued and applied after (never a 409); a face photo without consent asks inline first.
+   */
   async message(userId: string, sessionId: string, body: { text: string; attachmentIds?: string[] }) {
     const s = await this.own(userId, sessionId);
-    await this.assertConsent(userId, body.attachmentIds ?? []);
-    if (s.status === "planning") throw new ConflictException("still planning; wait for the current plan");
-    if (s.status === "generating") throw new ConflictException("this film is generating; wait for it to finish");
     const messages = s.messages as unknown as ChatMessage[];
-    messages.push({ id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: (body.attachmentIds ?? []).map((id) => ({ id })) });
+    const msg: ChatMessage = { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: (body.attachmentIds ?? []).map((id) => ({ id })) };
+    const consent = await this.consentQuestions(userId, body.attachmentIds ?? []);
+    // waiting on an approve / plan question: a new message answers it in words (a re-plan); "Before we start" waits
+    const open = s.status === "needs_answer" ? [...messages].reverse().find((m) => m.kind === "question" && !m.superseded && m.stage !== "message") : undefined;
+    if (open && open.stage !== "start" && !consent.length) { open.superseded = true; s.status = open.resume ?? "ready"; }
+    const busy = s.status === "planning" || s.status === "generating" || s.status === "needs_answer";
+    if (busy || consent.length) {
+      // appended to the stored thread under its row lock (planning may be writing it right now), never a stale copy
+      const add: ChatMessage[] = [{ ...msg, queued: true }, ...(consent.length ? [questionCard(consent, "message", s.status)] : [])];
+      await this.prisma.db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "QuickstartSession" WHERE id = ${sessionId} FOR UPDATE`;
+        const cur = await tx.quickstartSession.findUniqueOrThrow({ where: { id: sessionId } });
+        const list = (cur.messages as unknown as ChatMessage[]).map((m) => (open?.superseded && m.id === open.id ? open : m));
+        await tx.quickstartSession.update({ where: { id: sessionId }, data: { messages: [...list, ...add] as unknown as Prisma.InputJsonValue, ...(consent.length && !busy ? { status: "needs_answer" } : {}) } });
+      });
+      await this.drain(sessionId); // planning may have finished in the meantime
+      return this.get(userId, sessionId);
+    }
+    messages.push(msg);
     // Part 1: a message while the concepts card is open asks for 3 new concepts, steered by it
     if (s.status === "concepts") supersedeOffers(messages);
     await this.save(sessionId, { messages, status: "planning" });
@@ -155,6 +301,9 @@ export class QuickstartChatService implements OnModuleDestroy {
     // generating -> done once nothing is queued or running any more (follow-ups and Remake are allowed again)
     if (s.status === "generating" && (await this.prisma.db.job.count({ where: { projectId: s.projectId, status: { in: ["queued", "running", "waiting_quota"] } } })) === 0) {
       s = await this.prisma.db.quickstartSession.update({ where: { id: s.id }, data: { status: "done" } });
+      // Round 2c: a message queued while it was generating runs now
+      await this.drain(s.id);
+      s = await this.own(userId, sessionId);
     }
     const project = await this.prisma.db.project.findUniqueOrThrow({ where: { id: s.projectId }, select: { videoModelId: true } });
     // gap 3: the model the film would use; a pick that stopped being available (the key was removed) is shown, and
@@ -174,7 +323,9 @@ export class QuickstartChatService implements OnModuleDestroy {
     const estimate = !plan?.success ? null
       : s.status === "ready" && (await this.hasGenerated(s.projectId)) ? await this.followUpEstimate(s.projectId, plan.data)
       : await planEstimate(this.prisma.db, plan.data, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL, video.modelId);
-    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits(video.modelId), estimate, videoModel: video.modelId, ...(video.unavailable ? { videoModelNote: unavailableMessage(video.unavailable) } : {}) };
+    // Round 2c: the open "Before we start" / approve questions (200, never a 4xx for a creative mismatch)
+    const open = [...messages].reverse().find((m) => m.kind === "question" && !m.superseded && (s.status === "needs_answer" || m.stage === "message"));
+    return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits(video.modelId), estimate, videoModel: video.modelId, ...(video.unavailable ? { videoModelNote: unavailableMessage(video.unavailable) } : {}), ...(open?.questions?.length ? { needsAnswer: open.questions } : {}) };
   }
 
   async latest(userId: string, projectId: string) {
@@ -268,9 +419,15 @@ export class QuickstartChatService implements OnModuleDestroy {
   /** "Animate approved shots" (Part D): the only path to video; see JobsService.animateApproved. */
   async animate(userId: string, sessionId: string, key: string) {
     const s = await this.own(userId, sessionId);
-    if (s.status === "planning" || s.status === "ready" || s.status === "failed") throw new ConflictException("approve the plan and its keyframes first");
-    const result = await this.jobs.animateApproved(userId, s.projectId, key);
+    if (s.status === "planning" || s.status === "ready" || s.status === "failed" || s.status === "needs_answer") throw new ConflictException("approve the plan and its keyframes first");
     const messages = s.messages as unknown as ChatMessage[];
+    let result: Awaited<ReturnType<JobsService["animateApproved"]>>;
+    try { result = await this.jobs.animateApproved(userId, s.projectId, key); } catch (err) {
+      // Round 2c: over a spend cap -> the estimate vs the cap and the ways in; nothing started
+      const cap = capFromError(err);
+      if (!cap) throw err;
+      return this.ask(userId, sessionId, messages, moneyQuestion({ cap: cap.cap, estimateUsd: cap.totalUsd, capUsd: cap.capUsd, durationSec: s.durationSec, stage: "animate" }), "animate", s.status);
+    }
     const waiting = result.waitingForApproval ? ` ${result.waitingForApproval} shot(s) wait for your approval; the film is cut once every shot is animated.` : "";
     messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: `Animating ${result.animated} approved shot(s).${waiting}` });
     if (!messages.some((m) => m.kind === "progress")) messages.push({ id: msgId(), role: "assistant", kind: "progress", ts: now() });
@@ -293,48 +450,75 @@ export class QuickstartChatService implements OnModuleDestroy {
    * Approve: build the graph (same path as the canvas), then make the references and keyframes ONLY (Part D: the
    * keyframe storyboard is approved shot by shot before any video; "Animate approved shots" is the only path to
    * video). `?only=images` (golden --keyframes-only) is the same now.
+   * Round 2c: nothing here refuses a creative choice. An older plan is re-planned automatically; a model that cannot run
+   * here, real people, a spend cap, the AI voice or a plan problem becomes ONE question (status "needs_answer", 200)
+   * and answering it continues the approve. Nothing starts until the user picks; nothing changes silently.
    */
   async approve(userId: string, sessionId: string, _only?: "images") {
     const s = await this.own(userId, sessionId);
     if (s.status !== "ready" || !s.plan) throw new ConflictException("nothing to approve yet");
+    const messages = s.messages as unknown as ChatMessage[];
     const parsed = ShotListSchema.safeParse(s.plan);
-    // plans made before locked appearances existed: ask for a re-plan instead of failing with a schema dump
-    if (!parsed.success) throw new UnprocessableEntityException("this plan is from an older version; send any change (e.g. \"keep it as is\") to re-plan it");
+    if (!parsed.success) {
+      // a plan from an older schema: re-plan it as it is, automatically
+      messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "This plan was made by an older version of the planner, so I'm re-planning it as it is first." });
+      await this.save(sessionId, { messages, status: "planning" });
+      void this.plan(sessionId, "Keep the plan as it is.", []);
+      return this.get(userId, sessionId);
+    }
     const plan = parsed.data;
-    if (plan.realPeople.length) throw new UnprocessableEntityException(`We only make films with fictional people (${plan.realPeople.join(", ")}). Ask me to make them fictional first.`);
+    const ok = new Set([...messages].reverse().find((m) => m.kind === "plan" && !m.superseded)?.ok ?? []);
+    const project = await this.prisma.db.project.findUniqueOrThrow({ where: { id: s.projectId }, select: { videoModelId: true } });
+    // a picked video model that stopped being available here (its key was removed): switch, the film goes on
+    const video = videoModelFor(project.videoModelId);
+    if (video.unavailable) {
+      const q = modelQuestion(video.unavailable.picked, video.unavailable.reason, videoChoicesFor(apiVideoEnv()));
+      if (q) return this.ask(userId, sessionId, messages, q, "approve", "ready");
+    }
+    // a real person: their face only with their permission (Shayan: real faces are allowed with consent)
+    if (plan.realPeople.length && !ok.has("realPeople")) return this.ask(userId, sessionId, messages, realPeopleQuestion(plan.realPeople, await this.hasConsentedFace(userId, messages)), "approve", "ready");
     // WORKFLOWS_PLAN §2.4: the preset's cost cap, checked on the same estimate the plan card shows, before anything runs
     const generated = await this.hasGenerated(s.projectId);
-    const project = await this.prisma.db.project.findUniqueOrThrow({ where: { id: s.projectId }, select: { videoModelId: true } });
     const est = generated ? await this.followUpEstimate(s.projectId, plan) : await planEstimate(this.prisma.db, plan, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL, defaultModel("shot_video", project.videoModelId).modelId);
-    const overCap = presetCapProblem(plan, s.durationSec, est);
-    if (overCap) throw new HttpException({ code: "workflow_cap", message: overCap }, HttpStatus.PAYMENT_REQUIRED);
+    const preset = workflowPresetFor(plan);
+    const cap = capFor(preset, s.durationSec);
+    const money = (c: { cap: "preset" | "film" | "day" | "elevenlabs"; estimateUsd: number; capUsd: number }) => moneyQuestion({ ...c, durationSec: s.durationSec, stage: "approve", presetLabel: preset.label, premium: premiumCount(plan), draft: this.draftChoice(video.modelId) });
+    if (!est.free && est.usd > cap && !ok.has("cap")) return this.ask(userId, sessionId, messages, money({ cap: "preset", estimateUsd: est.usd, capUsd: cap }), "approve", "ready");
     // GAPS_1126 #9: the AI voice is spoken now (after the estimate and the cap, before the graph): each line becomes its
     // shot's own recording, so keyframes, clips, lip sync and the mix are made exactly as for a user's recording
-    let voiced = plan;
-    if (pendingLines(plan).length) {
+    let voiced: ShotList = ok.has("noAiVoice") ? { ...plan, aiVoice: undefined } : plan;
+    if (pendingLines(voiced).length) {
       const why = aiVoiceUnavailable(aiVoiceEnv());
       const { tts } = speechProviders(this.storage.storage);
-      if (why || !tts) throw new UnprocessableEntityException(`this plan has lines in an AI voice, which is not available here (${why ?? "no voice provider"}): add ELEVENLABS_API_KEY to .env and restart`);
+      if (why || !tts) return this.ask(userId, sessionId, messages, aiVoiceQuestion(why ?? "no voice provider", false), "approve", "ready");
       try {
         voiced = (await renderAiVoice({ db: this.prisma.db as unknown as AssetDb, storage: this.storage.storage, tts }, plan, { userId })).plan;
       } catch (err) {
-        if (err instanceof ElevenLabsPausedError) throw new HttpException({ code: "elevenlabs_paused", message: err.message }, HttpStatus.PAYMENT_REQUIRED);
-        throw new UnprocessableEntityException(`the AI voice could not speak the lines (${(err as Error).message.slice(0, 200)}); nothing was started`);
+        if (err instanceof ElevenLabsPausedError) return this.ask(userId, sessionId, messages, money({ cap: "elevenlabs", estimateUsd: 0, capUsd: env.ELEVENLABS_MAX_USD }), "approve", "ready");
+        return this.ask(userId, sessionId, messages, aiVoiceQuestion((err as Error).message.slice(0, 200), true), "approve", "ready");
       }
       await this.save(sessionId, { plan: voiced });
     }
-    if (generated) {
-      // follow-up plan on a film that was already generated: update the graph, regenerate only what is stale or new
-      await this.prisma.db.$transaction(async (tx) => {
-        await lockProject(tx, s.projectId);
-        await this.quickstart.syncIn(tx, s.projectId, voiced);
-        await recomputeStatuses(tx, s.projectId);
-      });
-    } else {
-      await this.quickstart.approve(userId, s.projectId, voiced);
+    let result: Awaited<ReturnType<JobsService["generateProject"]>>;
+    try {
+      if (generated) {
+        // follow-up plan on a film that was already generated: update the graph, regenerate only what is stale or new
+        await this.prisma.db.$transaction(async (tx) => {
+          await lockProject(tx, s.projectId);
+          await this.quickstart.syncIn(tx, s.projectId, voiced);
+          await recomputeStatuses(tx, s.projectId);
+        });
+      } else {
+        await this.quickstart.approve(userId, s.projectId, voiced);
+      }
+      result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, "images");
+    } catch (err) {
+      const c = capFromError(err);
+      if (c) return this.ask(userId, sessionId, messages, money({ cap: c.cap, estimateUsd: c.totalUsd, capUsd: c.capUsd }), "approve", "ready");
+      // the plan still breaks a rule the graph needs (after the repairs): fix it, never a dead end
+      if (err instanceof UnprocessableEntityException) { const r = err.getResponse() as { message?: unknown }; return this.ask(userId, sessionId, messages, fixPlanQuestion(typeof r.message === "string" ? r.message : err.message), "approve", "ready"); }
+      throw err;
     }
-    const result = await this.jobs.generateProject(userId, s.projectId, `qs-${sessionId}-${randomUUID().slice(0, 6)}`, "images");
-    const messages = s.messages as unknown as ChatMessage[];
     messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Making the storyboard: one keyframe per shot. Approve or redo each one; videos start only when you press Animate." }, { id: msgId(), role: "assistant", kind: "progress", ts: now() });
     await this.save(sessionId, { messages, status: "generating" });
     return { ...(await this.get(userId, sessionId)), jobs: result.jobIds.length };
@@ -549,6 +733,9 @@ export class QuickstartChatService implements OnModuleDestroy {
         : r.role === "style" ? `The user's photo for the COLOURS, LIGHT AND MOOD only: ${r.description}`
         : `The user's photo of a ${r.role === "character" ? "PERSON (their look becomes a character's appearance)" : "SUBJECT (an animal or object to appear in the film)"}: ${r.description}`);
       if (video && refVideo) refNotes.push(referenceVideoBrief(video, refVideo.role));
+      // Round 2c: the user's answer for a script longer than the film (tighten / keep the length, best parts)
+      const fit = previous ? undefined : scriptFitNote(first?.scriptFit, s.durationSec);
+      if (fit) refNotes.push(fit);
       // screenwriter stage (ViMax Idea2Video / Script2Video): idea -> story -> script by scenes; a
       // pasted script is never rewritten (Part C: the screenwriter folded Lantern's 5 scenes into 1). Follow-ups
       // revise the plan directly.
@@ -601,6 +788,7 @@ export class QuickstartChatService implements OnModuleDestroy {
             // "change") and the copy-the-user's-words checks don't apply; checkScriptFidelity guards the script instead
             ...(scenes.length ? [] : planTextChecks(full, text)), ...checkContinuity(full), ...checkEyeLines(full, text), ...checkEmptyPublicPlaces(full, text), ...checkSurreal(full, concept), ...checkPlaceFingerprints(full), ...scriptCheck(scenes, full)]); },
           maxRepairs: 4,
+          lenient: true,
         });
         // the full plan (code-set fields get their defaults; code fills them in next)
         const full = { ...r, value: normalizePlan({ ...withSpec(ShotListSchema.parse(r.value), style, previous, adLook, mentioned, workflow), ...(styleBible ? { styleBible } : {}) }) };
@@ -635,9 +823,11 @@ export class QuickstartChatService implements OnModuleDestroy {
       }
       // a follow-up without new photos keeps the photos (and their roles) the plan already had
       Object.assign(planned, references.length ? attachReferences(timed, references) : { ...timed, references: (previous as ShotList | undefined)?.references ?? [] });
+      let planProblems: string[] = [];
       await step("check", async () => {
         const problems = waive([...checkShotList(planned, { story: !scenes.length, locks: !scenes.length }), ...lengthCheck(planned, s.durationSec, clipSec, shotRange), ...(scenes.length ? [] : planTextChecks(planned, text)), ...checkContinuity(planned), ...checkEyeLines(planned, text), ...scriptCheck(scenes, planned, { durations: true })]);
-        if (problems.length) throw new Error(problems[0]);
+        // Round 2c: still failing after the repairs = marked on the plan card ([Fix it] [Keep it]), never a failed session
+        if (problems.length) { planProblems = problems.slice(0, 5); return { value: null, note: `${problems.length} problem${problems.length > 1 ? "s" : ""} left: marked on the plan` }; }
         // no filler: a script shorter than the length picked keeps its own shots (holds run to the clip length)
         const total = planned.shots.reduce((t, x) => t + x.durationSec, 0);
         if (scenes.length && total < s.durationSec) return { value: null, note: `your script fills ${total}s of the ${s.durationSec}s picked: no filler shots added${repairs ? ` · fixed ${repairs} issue${repairs > 1 ? "s" : ""}` : ""}` };
@@ -701,7 +891,8 @@ export class QuickstartChatService implements OnModuleDestroy {
       await step("save", async () => {
         for (const m of messages) if (m.kind === "plan") m.superseded = true;
         messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: previous ? "Here's the revised plan. Check the estimate and approve to generate." : "Your video is ready to review. Check the estimate and approve to generate." });
-        messages.push({ id: msgId(), role: "assistant", kind: "plan", ts: now(), plan: planned, estimate });
+        const cardQuestions = [...plannerQuestions(planned.questions), placePhotoMismatch(text, references)].filter((q): q is PreflightQuestion => !!q);
+        messages.push({ id: msgId(), role: "assistant", kind: "plan", ts: now(), plan: planned, estimate, ...(planProblems.length ? { problems: planProblems } : {}), ...(cardQuestions.length ? { questions: cardQuestions } : {}) });
         await this.prisma.db.project.update({ where: { id: projectId }, data: { title: planned.title } });
         return { value: null };
       });
@@ -713,10 +904,18 @@ export class QuickstartChatService implements OnModuleDestroy {
       const reason = (err as Error).message;
       const outage = isResourceOutage(err);
       if (outage) Logger.warn(`planning stopped (resource outage): ${reason.slice(0, 400)}`, "Chat");
-      messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: outage ? OUTAGE_TEXT : `I couldn't finish the plan: ${reason}. Try rephrasing, or send it again.` });
-      await this.save(sessionId, { messages, status: previous ? "ready" : "failed" });
+      if (outage) {
+        messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: OUTAGE_TEXT });
+        await this.save(sessionId, { messages, status: previous ? "ready" : "failed" });
+      } else {
+        // Round 2c: never a dead end: [Try again] [Change my idea]
+        messages.push(questionCard([planFailedQuestion(reason, text)], "approve", previous ? "ready" : "failed"));
+        await this.save(sessionId, { messages, status: "needs_answer" });
+      }
     }
     await this.emit({ type: "plan.ready", projectId, sessionId });
+    // Round 2c: a message that came in while planning runs now
+    await this.drain(sessionId).catch((err: Error) => Logger.warn(`queued message not started: ${err.message.slice(0, 200)}`, "Chat"));
   }
 
   /**
@@ -776,14 +975,24 @@ export class QuickstartChatService implements OnModuleDestroy {
     await this.emit({ type: "agent.step", projectId, sessionId, phase: def.phase, step: st.id, status: st.status === "error" ? "error" : st.status === "done" ? "done" : "active", startedAt: st.startedAt!, endedAt: st.endedAt, note: st.note });
   }
 
-  private save(sessionId: string, data: { messages?: ChatMessage[]; plan?: ShotList; status?: string }) {
-    return this.prisma.db.quickstartSession.update({
+  private async save(sessionId: string, data: { messages?: ChatMessage[]; plan?: ShotList; status?: string }) {
+    const write = (db: Prisma.TransactionClient, messages: ChatMessage[] | undefined) => db.quickstartSession.update({
       where: { id: sessionId },
       data: {
-        ...(data.messages ? { messages: data.messages as unknown as Prisma.InputJsonValue } : {}),
+        ...(messages ? { messages: messages as unknown as Prisma.InputJsonValue } : {}),
         ...(data.plan ? { plan: data.plan as unknown as Prisma.InputJsonValue } : {}),
         ...(data.status ? { status: data.status } : {}),
       },
+    });
+    if (!data.messages) return write(this.prisma.db, undefined);
+    // Round 2c: planning holds its own copy of the thread; a message queued (or a consent card added) meanwhile is kept.
+    // Read + write under the session's row lock, so two writers never drop each other's queued message.
+    return this.prisma.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "QuickstartSession" WHERE id = ${sessionId} FOR UPDATE`;
+      const cur = await tx.quickstartSession.findUnique({ where: { id: sessionId }, select: { messages: true } });
+      const have = new Set(data.messages!.map((m) => m.id));
+      const extra = ((cur?.messages ?? []) as unknown as ChatMessage[]).filter((m) => !have.has(m.id) && (m.queued || (m.kind === "question" && m.stage === "message")));
+      return write(tx, extra.length ? [...data.messages!, ...extra] : data.messages);
     });
   }
 
@@ -922,3 +1131,41 @@ export function copyReferenceVideo(list: ShotList, a: ReferenceVideoAnalysis, ro
   return { ...list, shots: list.shots.map((s) => next.find((x) => x.id === s.id)!) };
 }
 
+
+/** What a session is created from (SessionCreateBody, parsed) + the Round 2c answers. */
+export type SessionInput = {
+  text: string; aspect: string; durationSec: number; attachmentIds: string[]; videoModel?: string; inputKind?: "idea" | "script";
+  referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude";
+  style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; inputs?: FilmInputs;
+  concepts?: boolean; fps?: 24 | 25 | 30; styleBible?: StyleBibleId; creative?: boolean; coverage?: boolean; acks?: string[]; scriptFit?: "tighten" | "best_parts";
+};
+
+/** The preset's format rules applied (only once nothing is left to ask: a preflight question is never answered silently). */
+export function formatted(input: SessionInput): SessionInput {
+  // Part 8: the social format is vertical and at most 35 s, whatever the composer sent
+  const body = withFormat(input);
+  // a real video that opens the transition film = the world-A room clip (its audio is the voice track)
+  if (body.inputs?.video && body.inputs.video.use !== "reference" && workflowPresetFor(body).id === "transition" && !body.referenceVideo) return { ...body, referenceVideo: { assetId: body.inputs.video.assetId, role: "world_a" } };
+  return body;
+}
+
+/** The first message stores everything the session was created with (a reload rebuilds it; answers patch it). */
+export function firstMessage(body: SessionInput): ChatMessage {
+  return { id: msgId(), role: "user", kind: "text", ts: now(), text: body.text, attachments: body.attachmentIds.map((id) => ({ id })), ...(body.inputKind === "script" ? { inputKind: "script" as const } : {}), ...(body.referenceVideo ? { referenceVideo: body.referenceVideo } : {}), ...(body.planner ? { planner: body.planner } : {}), ...(body.style === "calm_wide" || body.style === "social" || body.style === "ad" || body.style === "transition" || body.style === "action" ? { style: body.style } : {}), ...(body.style === "ad" && body.adLook ? { adLook: body.adLook } : {}), ...(body.workflow ? { workflow: body.workflow } : {}), ...(body.inputs ? { inputs: body.inputs } : {}), ...(conceptsOn(body) ? { concepts: true as const } : {}), ...(body.fps === 25 || body.fps === 30 ? { fps: body.fps } : {}), ...(body.styleBible ? { styleBible: body.styleBible } : {}), ...(typeof body.creative === "boolean" ? { creative: body.creative } : {}), ...(body.coverage ? { coverage: true } : {}), ...(body.acks?.length ? { acks: body.acks } : {}), ...(body.scriptFit ? { scriptFit: body.scriptFit } : {}) };
+}
+
+/** The input back from a stored first message (to patch it with an answer). */
+export function storedInput(first: ChatMessage, s: { aspect: string; durationSec: number }, videoModelId: string | null): SessionInput {
+  return {
+    text: first.text ?? "", aspect: s.aspect, durationSec: s.durationSec, attachmentIds: (first.attachments ?? []).map((a) => a.id), ...(videoModelId ? { videoModel: videoModelId } : {}),
+    inputKind: first.inputKind === "script" ? "script" : "idea", concepts: first.concepts === true,
+    ...(first.referenceVideo ? { referenceVideo: first.referenceVideo } : {}), ...(first.planner ? { planner: first.planner } : {}), ...(first.style ? { style: first.style } : {}), ...(first.adLook ? { adLook: first.adLook } : {}),
+    ...(first.workflow ? { workflow: first.workflow } : {}), ...(first.inputs ? { inputs: first.inputs } : {}), ...(first.fps ? { fps: first.fps } : {}), ...(first.styleBible ? { styleBible: first.styleBible } : {}),
+    ...(typeof first.creative === "boolean" ? { creative: first.creative } : {}), ...(first.coverage ? { coverage: true } : {}), ...(first.acks ? { acks: first.acks } : {}), ...(first.scriptFit ? { scriptFit: first.scriptFit } : {}),
+  };
+}
+
+/** A "Before we start" / approve card in the thread. */
+export function questionCard(questions: PreflightQuestion[], stage: NonNullable<ChatMessage["stage"]>, resume: string): ChatMessage {
+  return { id: msgId(), role: "assistant", kind: "question", ts: now(), text: stage === "start" ? "Before we start" : undefined, questions, stage, resume };
+}

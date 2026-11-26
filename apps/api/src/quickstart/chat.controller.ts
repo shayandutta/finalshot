@@ -2,7 +2,7 @@ import { Query, BadRequestException, Body, Controller, Delete, Get, Headers, Htt
 import { voiceOptions } from "./voiceProviders";
 import { FACE_CHECK_SYSTEM } from "@frameloop/llm";
 import { LlmService } from "../llm/llm.service";
-import { AUDIO_UPLOAD, checkUserUpload, ConceptChooseBody, ConceptRegenerateBody, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
+import { AUDIO_UPLOAD, checkUserUpload, ConceptChooseBody, ConceptRegenerateBody, SessionAnswerBody, REF_VIDEO_MAX_BYTES, REF_VIDEO_MAX_SEC, SessionCreateBody, SessionMessageBody } from "@frameloop/shared";
 import { z } from "zod";
 import { UserId } from "../common/user-id.decorator";
 import { validate } from "../common/validate";
@@ -34,6 +34,10 @@ export class QuickstartChatController {
   message(@UserId() u: string, @Param("id") id: string, @Body() body: unknown) {
     return this.chat.message(u, id, validate(SessionMessageBody, body));
   }
+
+  /** Round 2c: the answer to a "Before we start" / approve question (200; the option is looked up on the server). */
+  @Post("quickstart/sessions/:id/answer") @HttpCode(200)
+  answer(@UserId() u: string, @Param("id") id: string, @Body() body: unknown) { return this.chat.answer(u, id, validate(SessionAnswerBody, body)); }
 
   // Part 1 Creative Director: "Use this one" (or skip) and "Regenerate" on the concepts card
   @Post("quickstart/sessions/:id/concept") @HttpCode(200)

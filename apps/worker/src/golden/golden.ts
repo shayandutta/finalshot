@@ -152,6 +152,8 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
     for (const t0 = Date.now(); ;) {
       const cur = await call<{ status: string }>("GET", `/quickstart/sessions/${sessionId}`);
       if (cur.status === "ready") break;
+      // Round 2c: the session asks instead of refusing; a golden run has nobody to answer, so it stops with the questions
+      if (cur.status === "needs_answer") throw new Error(`the session asks first: ${((cur as { needsAnswer?: { text: string }[] }).needsAnswer ?? []).map((q) => q.text).join(" | ") || "see the session in the app"}`);
       if (cur.status === "failed") {
         // the step's own error note (a quota stop is "blocked": resumed after the reset, not a failure)
         const note = ((cur as { messages?: { steps?: { status: string; note?: string }[] }[] }).messages ?? []).flatMap((m) => m.steps ?? []).find((x) => x.status === "error")?.note;
@@ -163,7 +165,8 @@ async function runIdea(prisma: PrismaClient, storage: ReturnType<typeof createSt
     // --plan-only: check the planner (story, beats, shots, references) for $0, no images
     if (has("plan-only")) return await collectRun(prisma, storage, dir, { ...base(), status: "done" });
     // Part D: approve makes references + keyframes only (the storyboard); videos only via "Animate approved shots"
-    await call("POST", `/quickstart/sessions/${sessionId}/approve`);
+    const approved = await call<{ status: string; needsAnswer?: { text: string }[] }>("POST", `/quickstart/sessions/${sessionId}/approve`);
+    if (approved.status === "needs_answer") throw new Error(`approve asks first: ${(approved.needsAnswer ?? []).map((q) => q.text).join(" | ")}`);
     console.log(`  ${idea.id}: approved, generating references + keyframes${mode === "full" ? " (then every keyframe is approved and animated)" : ""}`);
     /** until nothing is in flight; a quota stop longer than 3 min -> the blocked message */
     const waitIdle = async (minutes: number): Promise<string | null> => {

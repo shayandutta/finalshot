@@ -153,7 +153,7 @@ export interface ChatMessage {
   superseded?: boolean;
   // Round 2c ("never reject, ask instead")
   questions?: PreflightQuestion[]; // kind "question": the "Before we start" card; kind "plan": questions on the plan card
-  stage?: "start" | "approve" | "animate"; // kind "question": what answering continues (planning, approve, animate)
+  stage?: "start" | "message" | "approve" | "animate"; // kind "question": what answering continues (planning, a queued follow-up, approve, animate)
   resume?: string; // kind "question": the session status to go back to once answered
   answered?: { id: string; option: number; label: string }[]; // kind "question": the answers given so far
   acks?: string[]; // first user message: the questions accepted as they are
