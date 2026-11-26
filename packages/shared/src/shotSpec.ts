@@ -1,6 +1,6 @@
 import { STYLE_BIBLE_IDS } from "./style/bibles";
 import { ACTION_BEATS, ContactPlanSchema } from "./action";
-import { blockingLines, COVERAGE_ROLES } from "./blocking";
+import { blockingFor, blockingLines, COVERAGE_ROLES } from "./blocking";
 import { PlannedTextListSchema } from "./inPictureText";
 import { heldObjects, mergeStates, poseKey, wardrobeStatesIn } from "./shotStates";
 import { z } from "zod";
@@ -865,6 +865,8 @@ export function checkScreenFacing(list: PlanLike): string[] {
   const firstWay = new Map<string, { shotId: string; way: "left" | "right" }>();
   for (const shot of shots) {
     if (!shot.locationId || (!shot.characterIds.length && !shot.subjectIds.length)) continue;
+    // a blocked scene is covered from both sides of its people: screen direction is per person there (checkSceneAxis)
+    if (blockingFor(list, shot)) continue;
     const r = resolveSpec(list, shot);
     if (r.facing !== "left" && r.facing !== "right") continue;
     const set = firstWay.get(shot.locationId);
@@ -875,6 +877,52 @@ export function checkScreenFacing(list: PlanLike): string[] {
     const swapped = isAnchorLocked(shots[shots.indexOf(shot) - 1]?.spec?.transitionOut); // portal film: framing copied from the shot before
     if (set.way !== r.facing && shot.change?.kind !== "action" && !reported && !swapped) {
       errors.push(`shot ${shot.id} faces ${r.facing} but shot ${set.shotId} in the same place (${shot.locationId}) faces ${set.way}; keep one screen direction in a place (set ${shot.id} "spec.facing" to "${set.way}"), or make turning round the action of ${shot.id} (change.kind "action")`);
+    }
+  }
+  return errors;
+}
+
+/**
+ * Gap #15 (scene coverage): the 180-degree rule inside a blocked scene. A scene shot from many angles keeps the camera
+ * on one side of the line between its people, so:
+ * - each person faces the same screen direction (left / right) in every single of the scene (a shot showing only them),
+ *   unless turning round is that shot's action (change.kind "action");
+ * - two people who look at each other (the map's eye lines) face OPPOSITE screen directions in their singles (shot /
+ *   reverse shot: she looks screen-right, he looks screen-left), else they seem to look the same way, past each other.
+ * Three-quarter / toward / away facings have no screen side and are not checked. A facing the user set is never reported.
+ * (checkScreenFacing's one-direction-per-place rule would be wrong here: a reverse shot faces the other way.) Pure.
+ */
+export function checkSceneAxis(list: PlanLike): string[] {
+  if (!list.blocking?.length) return [];
+  const errors: string[] = [];
+  const shots = [...list.shots].sort((a, b) => a.order - b.order);
+  const names = new Map((list.characters ?? []).map((c) => [c.id, c.name]));
+  const name = (id: string) => names.get(id) ?? id;
+  const opp = (w: "left" | "right") => (w === "left" ? "right" : "left");
+  for (const b of list.blocking) {
+    const where = `scene ${b.locationId}${b.scene !== undefined ? ` (scene ${b.scene})` : ""}`;
+    const way = new Map<string, { shotId: string; way: "left" | "right"; user: boolean }>();
+    for (const s of shots) {
+      if (s.characterIds.length !== 1 || blockingFor(list, s) !== b) continue;
+      const r = resolveSpec(list, s);
+      if (r.facing !== "left" && r.facing !== "right") continue;
+      const who = s.characterIds[0]!;
+      const user = r.sources.facing === "user" || r.sources.facing === "script";
+      const first = way.get(who);
+      if (!first) { way.set(who, { shotId: s.id, way: r.facing, user }); continue; }
+      if (first.way !== r.facing && s.change?.kind !== "action" && !user) {
+        errors.push(`shot ${s.id} has ${name(who)} facing screen-${r.facing}, but shot ${first.shotId} of ${where} has them facing screen-${first.way}; keep the camera on one side of the line (the 180-degree rule): ${name(who)} faces screen-${first.way} in every angle of this scene (set ${s.id} "spec.facing" to "${first.way}"), unless turning round is the shot's action (change.kind "action")`);
+      }
+    }
+    const done = new Set<string>();
+    for (const e of b.eyeLines) {
+      const pair = [e.from, e.to].sort().join("|");
+      const a = way.get(e.from), t = way.get(e.to);
+      if (!a || !t || e.from === e.to || done.has(pair)) continue;
+      done.add(pair);
+      if (a.way !== t.way || (a.user && t.user)) continue;
+      const [fix, keep, fixId, keepId] = t.user ? [a, t, e.from, e.to] : [t, a, e.to, e.from];
+      errors.push(`shot ${fix.shotId} has ${name(fixId)} facing screen-${fix.way}, the same way as ${name(keepId)} in shot ${keep.shotId}, but they look at each other in ${where}; in shot / reverse shot their eye lines meet: ${name(keepId)} faces screen-${keep.way}, so ${name(fixId)} faces screen-${opp(keep.way)} (set ${fix.shotId} "spec.facing" to "${opp(keep.way)}")`);
     }
   }
   return errors;

@@ -28,7 +28,7 @@ export const BlockingSchema = z.object({
 export type Blocking = z.infer<typeof BlockingSchema>;
 
 type BShot = { id: string; order: number; characterIds: string[]; subjectIds?: string[]; locationId: string | null; scene?: number; firstFrame: string; action: string; spec?: { coverage?: CoverageRole; size?: string; userFields?: string[] } };
-type BPlan = { characters?: { id: string; name: string }[]; subjects?: { id: string; name: string }[]; locations?: { id: string; name: string }[]; blocking?: Blocking[]; shots: BShot[] };
+type BPlan = { characters?: { id: string; name: string }[]; subjects?: { id: string; name: string; description?: string }[]; locations?: { id: string; name: string }[]; blocking?: Blocking[]; shots: BShot[] };
 
 /** The blocking map a shot keeps: its place's map for its script scene, else the place's map without a scene. Pure. */
 export function blockingFor(list: Pick<BPlan, "blocking">, shot: Pick<BShot, "locationId" | "scene">): Blocking | undefined {
@@ -39,15 +39,44 @@ export function blockingFor(list: Pick<BPlan, "blocking">, shot: Pick<BShot, "lo
 
 const WIDE = ["extreme_wide", "wide", "medium_wide"];
 /** The words of a prop / sign a shot must name to be its insert (4+ letters: "the boxed HUSBAND" -> boxed, husband). */
-const keyWords = (t: string) => t.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [];
+const keyWords = (t: string): string[] => t.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [];
+
+/** The scene's prop or sign an insert shows: the first one whose key words its firstFrame / action name. Pure. */
+export function insertTarget(b: Pick<Blocking, "props" | "signage">, shot: Pick<BShot, "firstFrame" | "action">): { kind: "prop" | "sign"; name: string; where: string } | undefined {
+  const text = `${shot.firstFrame} ${shot.action}`.toLowerCase();
+  const hit = (t: string) => keyWords(t).some((w) => text.includes(w));
+  const p = b.props.find((x) => hit(x.name));
+  if (p) return { kind: "prop", name: p.name, where: p.where };
+  const g = b.signage.find((x) => hit(x.text));
+  return g ? { kind: "sign", name: g.text, where: g.where } : undefined;
+}
+
+/** The plan subject (hero prop) a blocking prop is, by its key words in the subject's name. Pure. */
+function subjectOf(list: Pick<BPlan, "subjects">, prop: string): { id: string; name: string } | undefined {
+  const words = keyWords(prop);
+  return (list.subjects ?? []).find((x) => keyWords(x.name).some((w) => words.includes(w)));
+}
+
+/** The shot a reaction answers: the shot right before it (film order), when it is in the same blocked scene. Pure. */
+function reactsTo(list: Pick<BPlan, "blocking" | "shots">, shot: Pick<BShot, "id" | "locationId" | "scene">): BShot | undefined {
+  const shots = [...(list.shots ?? [])].sort((a, b) => a.order - b.order);
+  const i = shots.findIndex((x) => x.id === shot.id);
+  const prev = i > 0 ? shots[i - 1] : undefined;
+  return prev && blockingFor(list, prev) && blockingFor(list, prev) === blockingFor(list, shot) ? prev : undefined;
+}
 
 /**
  * Blocking + coverage checks (the planner's repair loop; only when the plan has blocking maps or coverage roles):
  * - a map names real places and real people / subjects; its eye lines start from someone it places;
  * - every person in a shot of a blocked scene has a position in the map (the scene's cast stands where the map says);
  * - reaction and insert shots belong to a scene: a blocked place, next to another shot of that place;
- * - an insert shows one of the scene's props or signs (it names it);
- * - a scene with coverage: a master (wide / medium-wide) that shows everyone the map places, and at least 3 roles.
+ * - an insert shows one of the scene's props or signs (it names it); when that prop is a planned subject (a hero prop with
+ *   its own reference sheet), the insert carries its subjectId, so the close detail is the SAME object as in the master;
+ * - a reaction shows the person reacting (a face), and cuts in right after what it reacts to: the shot before it is a
+ *   shot of the same scene, and not one of that same person alone (nobody reacts to themselves);
+ * - a scene with coverage: a master (wide / medium-wide) that shows everyone the map places, at least 3 roles, and a
+ *   single (medium / close / reaction showing only them) of everyone in an eye line with another person (both sides
+ *   of a conversation are covered).
  * A field the user edited on the card is never reported.
  */
 export function checkBlocking(list: BPlan): string[] {
@@ -81,8 +110,16 @@ export function checkBlocking(list: BPlan): string[] {
       else if (!near) errors.push(`shot ${s.id} is a ${role} shot cut away from its scene; put it right next to another shot of ${s.locationId} (a ${role} cuts in and out of the scene it belongs to)`);
       if (b && role === "insert") {
         const things = [...b.props.map((p) => p.name), ...b.signage.map((x) => x.text)];
-        const text = `${s.firstFrame} ${s.action}`.toLowerCase();
-        if (things.length && !things.some((t) => keyWords(t).some((w) => text.includes(w)))) errors.push(`insert shot ${s.id} shows none of the scene's props or signs (${things.map((t) => `"${t}"`).join(", ")}); an insert is a close detail of one of them: name it in the firstFrame`);
+        const target = insertTarget(b, s);
+        if (things.length && !target) errors.push(`insert shot ${s.id} shows none of the scene's props or signs (${things.map((t) => `"${t}"`).join(", ")}); an insert is a close detail of one of them: name it in the firstFrame`);
+        const subject = target?.kind === "prop" ? subjectOf(list, target.name) : undefined;
+        if (subject && !(s.subjectIds ?? []).includes(subject.id) && !locked(s, "subjectIds")) errors.push(`insert shot ${s.id} shows ${target!.name}, which is the subject "${subject.id}" (${subject.name}), but does not list it; put "${subject.id}" in its subjectIds so the close detail is the same object as in the scene's other angles`);
+      }
+      if (b && role === "reaction") {
+        const prev = reactsTo(list, s);
+        if (!s.characterIds.length) errors.push(`reaction shot ${s.id} shows nobody; a reaction is a face reacting: put the reacting person's id in its characterIds`);
+        else if (near && !prev) errors.push(`reaction shot ${s.id} opens its scene; a reaction cuts in right after what it reacts to: move it after the shot of ${s.locationId} it answers`);
+        else if (prev && prev.characterIds.length === 1 && s.characterIds.length === 1 && prev.characterIds[0] === s.characterIds[0] && prev.spec?.coverage !== "insert") errors.push(`reaction shot ${s.id} shows ${cast.get(s.characterIds[0]!) ?? s.characterIds[0]} reacting to their own shot ${prev.id}; a reaction is someone else's face answering what just happened: show another person of the scene, or make ${s.id} a "close"`);
       }
     }
   }
@@ -100,6 +137,11 @@ export function checkBlocking(list: BPlan): string[] {
     }
     const distinct = new Set(here.map((s) => s.spec?.coverage).filter(Boolean));
     if (distinct.size < 3) errors.push(`${where} asks for coverage but its shots use ${distinct.size} coverage role${distinct.size === 1 ? "" : "s"}; cover the set from at least 3 (master, medium, close, reaction, insert)`);
+    // both sides of a conversation: everyone in an eye line with another person of the map gets a single
+    const talking = [...new Set(b.eyeLines.filter((e) => e.from !== e.to && people.includes(e.from) && people.includes(e.to)).flatMap((e) => [e.from, e.to]))];
+    const single = (c: string) => here.some((s) => s.characterIds.length === 1 && s.characterIds[0] === c && ["medium", "close", "reaction"].includes(s.spec?.coverage ?? ""));
+    const uncovered = talking.filter((c) => !single(c));
+    if (uncovered.length) errors.push(`${where} covers a conversation but ${uncovered.map((c) => cast.get(c) ?? c).join(", ")} ${uncovered.length > 1 ? "have" : "has"} no single; give ${uncovered.length > 1 ? "each of them" : "them"} a "medium", "close" or "reaction" shot showing only them (shot / reverse shot)`);
   }
   return errors;
 }
@@ -108,7 +150,7 @@ export function checkBlocking(list: BPlan): string[] {
  * The keyframe lines that restate the blocking for one shot: where the people and subjects in this shot stand and face,
  * their eye lines, the set's props in their places and its signs with their exact words. Pure; [] when unblocked.
  */
-export function blockingLines(list: Pick<BPlan, "blocking" | "characters" | "subjects">, shot: Pick<BShot, "locationId" | "scene" | "characterIds" | "subjectIds" | "spec">): string[] {
+export function blockingLines(list: Pick<BPlan, "blocking" | "characters" | "subjects"> & { shots?: BShot[] }, shot: Pick<BShot, "locationId" | "scene" | "characterIds" | "subjectIds" | "spec"> & Partial<Pick<BShot, "id" | "firstFrame" | "action">>): string[] {
   const b = blockingFor(list, shot);
   if (!b) return [];
   const names = new Map([...(list.characters ?? []), ...(list.subjects ?? [])].map((x) => [x.id, x.name]));
@@ -121,8 +163,27 @@ export function blockingLines(list: Pick<BPlan, "blocking" | "characters" | "sub
     ...(eyes.length ? [`Eye lines: ${eyes.join("; ")}`] : []),
     ...(b.props.length ? [`The set's props, always in the same places: ${b.props.map((p) => `${trim(p.name)} ${trim(p.where)}`).join("; ")}`] : []),
     ...(b.signage.length ? [`The set's signs, with exactly these words wherever they are in view: ${b.signage.map((x) => `"${x.text}" ${trim(x.where)}`).join("; ")}`] : []),
-    ...(shot.spec?.coverage === "insert" ? ["An insert: a close detail of one of the set's props or signs, filling the frame"] : []),
-    ...(shot.spec?.coverage === "reaction" ? ["A reaction shot: the face reacts to what just happened in the scene"] : []),
+    ...(shot.spec?.coverage === "insert" ? [insertLine(b, shot)] : []),
+    ...(shot.spec?.coverage === "reaction" ? [reactionLine(list, shot, names)] : []),
   ];
   return lines;
+}
+
+/** Gap #15: the insert names the prop / sign it shows, in its place in the set (else the generic line). Pure. */
+function insertLine(b: Blocking, shot: Partial<Pick<BShot, "firstFrame" | "action">>): string {
+  const t = shot.firstFrame !== undefined || shot.action !== undefined ? insertTarget(b, { firstFrame: shot.firstFrame ?? "", action: shot.action ?? "" }) : undefined;
+  if (!t) return "An insert: a close detail of one of the set's props or signs, filling the frame";
+  const trim = (x: string) => x.trim().replace(/[.\s]+$/, "");
+  return t.kind === "prop"
+    ? `An insert: a close detail of ${trim(t.name)} (${trim(t.where)}), filling the frame, the same object as in every other angle of this scene`
+    : `An insert: a close detail of the sign "${t.name}" (${trim(t.where)}), filling the frame, exactly these words`;
+}
+
+/** Gap #15: the reaction names what it answers (the shot right before it in the scene), else the generic line. Pure. */
+function reactionLine(list: Pick<BPlan, "blocking"> & { shots?: BShot[] }, shot: Pick<BShot, "locationId" | "scene" | "characterIds"> & Partial<Pick<BShot, "id">>, names: Map<string, string>): string {
+  const prev = list.shots && shot.id ? reactsTo({ blocking: list.blocking, shots: list.shots }, { id: shot.id, locationId: shot.locationId, scene: shot.scene }) : undefined;
+  const face = shot.characterIds.length === 1 ? `${names.get(shot.characterIds[0]!) ?? shot.characterIds[0]}'s face` : "the face";
+  if (!prev) return `A reaction shot: ${face} reacts to what just happened in the scene`;
+  const what = `${prev.action}`.trim().replace(/[.\s]+$/, "");
+  return `A reaction shot: ${face} reacts to what just happened in the scene, outside this frame (${what.charAt(0).toLowerCase()}${what.slice(1)}); only the reaction is in the picture`;
 }

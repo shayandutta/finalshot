@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { blockingFor, blockingLines, checkBlocking, type Blocking } from "./blocking";
 import { compileGeminiKeyframePrompt, compileKeyframePrompt } from "./compilePrompt";
 import { checkShotList, ShotListSchema, type ShotList } from "./shotList";
-import { resolveSpec } from "./shotSpec";
+import { checkSceneAxis, checkScreenFacing, resolveSpec } from "./shotSpec";
 
 const person = (id: string, name: string) => ({ id, name, description: `${name}, fictional`, appearance: { face: "oval face", hair: "dark bob", build: "slim", outfit: "mustard coat", footwear: "loafers", accessories: [] } });
 const MAP: Blocking = {
@@ -66,6 +66,43 @@ describe("checkBlocking", () => {
   });
 });
 
+describe("gap #15: coverage like a real shoot", () => {
+  const ids = (e: string[]) => e.join(" | ");
+  it("a reaction is someone's face, right after what it answers, never reacting to their own shot", () => {
+    const nobody = checkBlocking(plan(GOOD.map((s) => (s.id === "s4" ? { ...s, characterIds: [] } : s))));
+    expect(ids(nobody)).toMatch(/reaction shot s4 shows nobody/);
+    const first = checkBlocking(plan([{ ...GOOD[3]!, id: "r0" }, ...GOOD]));
+    expect(ids(first)).toMatch(/reaction shot r0 opens its scene; a reaction cuts in right after what it reacts to/);
+    const self = checkBlocking(plan([GOOD[0]!, GOOD[1]!, { ...GOOD[3]!, characterIds: ["c1"] }, GOOD[2]!, { id: "s5", characterIds: ["c2"], camera: "close", spec: { coverage: "close", size: "close" } }]));
+    expect(ids(self)).toMatch(/reaction shot s4 shows Mona reacting to their own shot s2/);
+    expect(checkBlocking(plan(GOOD))).toEqual([]);
+  });
+  it("an insert of a planned hero prop carries its subjectId (the same object as in the master)", () => {
+    const box = { id: "p1", kind: "object" as const, name: "The boxed HUSBAND", description: "a pastel cardboard box with HUSBAND printed on it" };
+    const e = checkBlocking(plan(GOOD, [MAP], { subjects: [box] } as Partial<ShotList>));
+    expect(ids(e)).toMatch(/insert shot s3 shows the boxed HUSBAND, which is the subject "p1" .* put "p1" in its subjectIds/);
+    expect(checkBlocking(plan(GOOD.map((s) => (s.id === "s3" ? { ...s, subjectIds: ["p1"] } : s)), [MAP], { subjects: [box] } as Partial<ShotList>))).toEqual([]);
+  });
+  it("both sides of a conversation get a single", () => {
+    const e = checkBlocking(plan(GOOD.map((s) => (s.id === "s4" ? { ...s, characterIds: ["c1", "c2"], spec: { coverage: "medium" as const, size: "medium" as const } } : s))));
+    expect(ids(e)).toMatch(/covers a conversation but The Clerk has no single/);
+  });
+  it("the 180-degree rule: one screen side per person, eye lines meet across the cut", () => {
+    const facing = (a: "left" | "right", b: "left" | "right", over: (s: S) => S = (s) => s) => plan(GOOD.map((s) => over(s.id === "s2" ? { ...s, spec: { ...s.spec, facing: a } } : s.id === "s4" ? { ...s, spec: { ...s.spec, facing: b } } : s)));
+    expect(checkSceneAxis(facing("right", "left"))).toEqual([]);
+    expect(ids(checkSceneAxis(facing("right", "right")))).toMatch(/shot s4 has The Clerk facing screen-right, the same way as Mona in shot s2, but they look at each other .*\(set s4 "spec.facing" to "left"/);
+    const again = plan([...GOOD.map((s) => (s.id === "s2" ? { ...s, spec: { ...s.spec, facing: "right" as const } } : s)), { id: "s5", characterIds: ["c1"], camera: "close", spec: { coverage: "close", size: "close", facing: "left" } }]);
+    expect(ids(checkSceneAxis(again))).toMatch(/shot s5 has Mona facing screen-left, but shot s2 of scene l1 has them facing screen-right; keep the camera on one side of the line/);
+    // the place-wide one-direction rule no longer fights the reverse shot inside a blocked scene
+    expect(checkScreenFacing(facing("right", "left"))).toEqual([]);
+    expect(checkSceneAxis(plan(GOOD, null))).toEqual([]);
+    // a facing the user set on the card is never reported: the other side of the pair is asked to turn
+    const lock = (ids: string[]) => (s: S) => (ids.includes(s.id) ? { ...s, spec: { ...s.spec, userFields: ["facing"] } } : s);
+    expect(ids(checkSceneAxis(facing("right", "right", lock(["s4"]))))).toMatch(/shot s2 has Mona facing screen-right.*\(set s2 "spec.facing" to "left"\)/);
+    expect(checkSceneAxis(facing("right", "right", lock(["s2", "s4"])))).toEqual([]);
+  });
+});
+
 describe("the keyframe restates the blocking for each angle", () => {
   const p = plan(GOOD);
   const spec = (id: string) => resolveSpec(p, p.shots.find((s) => s.id === id)!);
@@ -78,8 +115,8 @@ describe("the keyframe restates the blocking for each angle", () => {
   });
   it("reaches both keyframe prompts, and inserts / reactions say what they are", () => {
     expect(compileKeyframePrompt(spec("s1"))).toContain("Blocking, the same in every angle of this scene: Mona");
-    expect(compileGeminiKeyframePrompt(spec("s3"))).toContain("An insert: a close detail of one of the set's props or signs");
-    expect(compileGeminiKeyframePrompt(spec("s4"))).toContain("A reaction shot");
+    expect(compileGeminiKeyframePrompt(spec("s3"))).toContain("An insert: a close detail of the boxed HUSBAND (on the counter, right of the till), filling the frame, the same object as in every other angle of this scene");
+    expect(compileGeminiKeyframePrompt(spec("s4"))).toContain("A reaction shot: The Clerk's face reacts to what just happened in the scene, outside this frame (the box sits still); only the reaction is in the picture");
   });
   it("a shot in an unblocked place gets nothing (older plans keep their prompts)", () => {
     const q = plan([...GOOD, { id: "s5", locationId: "l2", characterIds: ["c1"], spec: {} }]);

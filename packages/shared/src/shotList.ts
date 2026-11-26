@@ -12,7 +12,7 @@ import { checkPlannedText } from "./inPictureText";
 import { TitleCardSchema } from "./titleCard";
 import { PlanGraphics } from "./motionGraphics";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
-import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
+import { AnchorSchema, checkCalmWide, checkCameraMoves, checkComposition, checkSceneAxis, checkScreenFacing, checkSocial, checkTransitions, PLAN_STYLES, ShotSpecSchema } from "./shotSpec";
 import { checksFor } from "./workflows/index";
 import { checkTransition } from "./transitionFilm";
 import { DialogueSchema } from "./voice/dialogue";
@@ -745,10 +745,10 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
  * - screen direction: back-to-back shots in one place moving opposite ways (ltr then rtl) cross the line,
  *   unless the later shot's change is the action itself ("action": they turn back).
  */
-export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style">>): string[] {
+export function checkContinuity(list: Pick<ShotList, "shots"> & Partial<Pick<ShotList, "characters" | "subjects" | "locations" | "anchors" | "style" | "blocking">>): string[] {
   const errors: string[] = [];
   // Part B: composition varies across consecutive shots, one screen direction per place, the calm-wide style's rules
-  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...(checksFor(list).includes("calmWide") ? checkCalmWide(list) : []), ...checkTransitions(list), ...checkCameraMoves(list));
+  errors.push(...checkComposition(list), ...checkScreenFacing(list), ...checkSceneAxis(list), ...(checksFor(list).includes("calmWide") ? checkCalmWide(list) : []), ...checkTransitions(list), ...checkCameraMoves(list));
   if (list.locations) errors.push(...checkPlaceFit(list as Pick<ShotList, "shots" | "locations">));
   if (list.characters && list.subjects) errors.push(...checkPairs(list as CastList), ...checkAnimalContact(list as CastList));
   const shots = [...list.shots].sort((a, b) => a.order - b.order);

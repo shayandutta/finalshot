@@ -12,4 +12,10 @@ describe("the scene blocking block (ads gaps #2/#3)", () => {
     for (const r of COVERAGE_ROLES) expect(SCENE_BLOCKING).toContain(`\\"${r}\\"`.replace(/\\/g, ""));
     expect(SCENE_BLOCKING).toMatch(/never a place in the frame/);
   });
+  it("gap #15: states the 180-degree line, singles for both sides, reactions by someone else, insert subjects", () => {
+    expect(SCENE_BLOCKING).toMatch(/180-degree rule/);
+    expect(SCENE_BLOCKING).toMatch(/face OPPOSITE sides in their singles/);
+    expect(SCENE_BLOCKING).toMatch(/A reaction shows someone OTHER/);
+    expect(SCENE_BLOCKING).toMatch(/lists that subject in its "subjectIds"/);
+  });
 });
