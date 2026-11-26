@@ -87,6 +87,16 @@ export function performanceFor(list: Pick<ShotList, "shots">, shotId: string, on
   return { ...p, outSec: round3(outSec) };
 }
 
+/**
+ * The shot_video params of both routes for one shot (the API's videoParams spreads this): {} when off or not eligible, so
+ * the node's params and hash stay unchanged. A world-edit shot never also gets a performance clip.
+ */
+export function altRouteParams(list: PlanLike, shotId: string, env: Record<string, string | undefined> = process.env): { worldEdit?: WorldEditParam; performance?: PerformanceClip } {
+  const worldEdit = worldEditFor(list, shotId, worldEditOn(env));
+  const performance = performanceFor(list, shotId, performanceTransferOn(env), !!worldEdit);
+  return { ...(worldEdit ? { worldEdit } : {}), ...(performance ? { performance } : {}) };
+}
+
 /** The alternative route's $ for a shot_video node's params (the job estimate takes the larger of this and the clip). */
 export function altClipUsd(params: Record<string, unknown>): number {
   const p = params as { worldEdit?: WorldEditParam; performance?: PerformanceClip };

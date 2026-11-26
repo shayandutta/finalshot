@@ -12,7 +12,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
 import { etaMinutes, familyOf, planEstimate, presetCapProblem } from "./estimate";
-import { attachPerShotSpeech, lipSyncEstimateUsd, MIN_TALKING_SHOT_SEC, setShotSpeech as setShotSpeechIn, type ShotSpeech, stylePlannerBlock, checkInputs, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, refVideoSegments, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
+import { attachPerShotSpeech, PERFORMANCE_LIMITS, performanceTransferOn, performanceUsd, setShotPerformance as setShotPerformanceIn, type PerformanceClip, lipSyncEstimateUsd, MIN_TALKING_SHOT_SEC, setShotSpeech as setShotSpeechIn, type ShotSpeech, stylePlannerBlock, checkInputs, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, refVideoSegments, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
 import { defaultModel, refuseUnavailablePick, videoModelFor } from "../graph/defaults";
 import { unavailableMessage } from "../graph/videoModel";
@@ -230,6 +230,32 @@ export class QuickstartChatService implements OnModuleDestroy {
     const out = await this.editPlan(userId, sessionId, next);
     const shot = next.shots.find((x) => x.id === shotId)!;
     return { ...out, speech: speech ? { shotId, ...speech, durationSec: shot.durationSec, lipSyncUsd: env.FAL_KEY ? lipSyncEstimateUsd(Math.max(shot.durationSec, 2)) : 0 } : null };
+  }
+
+  /**
+   * gap #20, the card's "Use my performance": the user's own video (consent ticked: it shows a person) drives this
+   * shot's character (Kling 3 Motion Control on its approved keyframe) when PERFORMANCE_TRANSFER=1; off, it is stored
+   * and unused. 2-10 s ("auto" = from inSec, at most 10 s). `null` removes it. Then the same path as a plan edit.
+   */
+  async setShotPerformance(userId: string, sessionId: string, shotId: string, body: { assetId: string; inSec?: number; outSec?: number; part?: "face" | "body" } | null) {
+    const s = await this.own(userId, sessionId);
+    const plan = ShotListSchema.safeParse(s.plan);
+    if (!plan.success) throw new ConflictException("the plan is not ready yet");
+    let clip: PerformanceClip | null = null;
+    if (body) {
+      const asset = await this.prisma.db.userAsset.findFirst({ where: { id: body.assetId, userId } });
+      if (!asset || asset.status !== "ready" || asset.kind !== "video") throw new UnprocessableEntityException("pick one of your own uploaded videos");
+      if (!asset.consentAt) throw new UnprocessableEntityException("tick consent on the video first: it shows a person, and only your own consented clip is sent to the video model");
+      const sec = await referenceVideoDuration(this.storage.storage, asset.storageKey).catch(() => NaN);
+      if (!Number.isFinite(sec) || sec <= 0) throw new UnprocessableEntityException("could not read the video's length");
+      const inSec = Math.max(0, Math.min(body.inSec ?? 0, sec));
+      const outSec = Math.min(body.outSec ?? inSec + PERFORMANCE_LIMITS.maxSec, sec);
+      clip = { assetId: asset.id, assetKey: asset.storageKey, inSec: Math.round(inSec * 1000) / 1000, outSec: Math.round(outSec * 1000) / 1000, part: body.part ?? "body" };
+    }
+    let next: ShotList;
+    try { next = setShotPerformanceIn(plan.data, shotId, clip); } catch (err) { throw new UnprocessableEntityException((err as Error).message); }
+    const out = await this.editPlan(userId, sessionId, next);
+    return { ...out, performance: clip ? { shotId, ...clip, on: performanceTransferOn(process.env), usd: env.FAL_KEY ? performanceUsd(clip.outSec - clip.inSec) : 0 } : null };
   }
 
   /** "Animate approved shots" (Part D): the only path to video; see JobsService.animateApproved. */
