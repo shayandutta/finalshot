@@ -75,7 +75,8 @@ export class ProviderRegistry {
       // Kling (value shots, audio off: our own mix) + "best value": hero / hit shots on Seedance 720p, the rest on Kling 3
       for (const model of Object.keys(KLING_MODELS) as KlingModel[]) this.register(new KlingAdapter(model, fal, falBudget));
       const premium = this.adapters.get(`fal:${opts.paid.finalModel}`) as SeedanceAdapter;
-      this.register(new FalMixAdapter(premium, this.adapters.get(`fal:${KLING_VALUE_MODEL}`) as KlingAdapter));
+      // Leftovers L1: premium shots with the user's motion reference go to reference-to-video (mixReferenceShot)
+      this.register(new FalMixAdapter(premium, this.adapters.get(`fal:${KLING_VALUE_MODEL}`) as KlingAdapter, this.adapters.get(`fal:${SEEDANCE_REFERENCE_MODEL}`) as SeedanceAdapter));
     }
     // paid mode: gpt-image-2 keyframes; Cloudflare stays selectable
     if (mode === "paid" && opts.paid) this.register(new GptImageAdapter(opts.paid.openai));

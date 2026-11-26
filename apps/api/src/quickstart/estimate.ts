@@ -1,7 +1,7 @@
 import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
-import { faceRefineUsd, KLING_ELEMENT_LIMITS, KLING_ELEMENT_USD, KLING_MAX_ELEMENTS, KLING_VALUE_MODEL, klingSeconds, klingUsd, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
+import { faceRefineUsd, KLING_ELEMENT_LIMITS, KLING_ELEMENT_USD, KLING_MAX_ELEMENTS, KLING_VALUE_MODEL, klingSeconds, klingUsd, mixReferenceShot, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
 import { ActorPhotosSchema, faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls, multiShotGroups, multiShotOn, speechForShot, aiVoiceUsd, altClipUsd, altRouteParams } from "@frameloop/shared";
 
 import { aiVoiceShotsLipSync, pendingLines } from "./aiVoice";
@@ -95,9 +95,11 @@ export function falClipsUsd(plan: ShotList, aspect: string, model: string, env: 
     if (model !== "mix") return model;
     let spec: Record<string, unknown> | undefined;
     try { spec = resolveSpec(plan, x) as unknown as Record<string, unknown>; } catch { spec = undefined; }
+    // Leftovers L1: a premium shot with the user's motion reference video goes to reference-to-video (its seconds billed)
+    if (mixReferenceShot({ spec, refMedia: refMediaFor(plan, x.id, true) })) return SEEDANCE_REFERENCE_MODEL;
     return premiumShot({ spec }) ? MIX_PREMIUM_MODEL : KLING_VALUE_MODEL;
   };
-  const perShot = (s: number, x: ShotList["shots"][number]) => s + (model !== "mix" ? one(model, x.durationSec, x.id) : one(modelOf(x), x.durationSec));
+  const perShot = (s: number, x: ShotList["shots"][number]) => s + (model !== "mix" ? one(model, x.durationSec, x.id) : one(modelOf(x), x.durationSec, x.id));
   if (!multiShotOn(env)) return round4(plan.shots.reduce(perShot, 0));
   const groups = multiShotGroups(plan, (x) => {
     const shot = plan.shots.find((s) => s.id === x.id)!;

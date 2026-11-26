@@ -69,9 +69,12 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
 /**
  * The judge purposes that run on the judge chain (flash -> flash-lite -> Claude, quota marks shared, all out = the job
  * waits): the keyframe / clip judge and, gap #4 (2026-11-26), the in-picture text read-back (textread, purpose
- * "text_read"). The Claude link's daily judge cap counts all of them.
+ * "text_read"). Leftovers L1 (2026-11-26): the other keyframe-gate judges too: the product read (product_check), the
+ * realism reads (crowd_check, traffic_check, signage_check; worker realismGate REALISM_PURPOSE) and the face-match judge
+ * (face_match, FACE_MODEL=1). Before, those went to plain Gemini (no fallback model, no shared quota marks).
+ * The Claude link's daily judge cap counts all of them.
  */
-export const CHAIN_JUDGE_PURPOSES = ["continuity", "text_read"] as const;
+export const CHAIN_JUDGE_PURPOSES = ["continuity", "text_read", "product_check", "crowd_check", "traffic_check", "signage_check", "face_match"] as const;
 export const judgeRoutes = (judging: LlmTransport): Record<string, LlmTransport> => Object.fromEntries(CHAIN_JUDGE_PURPOSES.map((p) => [p, judging]));
 
 /** Plans on the planner model (flash); a Script-mode plan may fall back to lite when flash is out, an Idea-mode plan never. */

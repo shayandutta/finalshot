@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ProviderRegistry } from "../registry";
 import type { GenInput } from "../types";
 import { KlingAdapter, klingSeconds, klingUsd } from "./kling";
-import { FAL_MIX_ID, FalMixAdapter, premiumShot } from "./mix";
+import { FAL_MIX_ID, FalMixAdapter, mixReferenceShot, premiumShot } from "./mix";
+import { seedanceUsd } from "@frameloop/shared";
 import { falUpload } from "./storage";
 import { FalPausedError } from "./spend";
 
@@ -57,6 +58,9 @@ describe("best value route (fal:mix)", () => {
     expect(premiumShot({ spec: { beat: "impact" } })).toBe(true);
     expect(premiumShot({ spec: { intensity: "fast" } })).toBe(false);
     expect(premiumShot({})).toBe(false);
+    // Leftovers L1 (Shayan 2026-11-26): a planned impossible element goes to Seedance too
+    expect(premiumShot({ spec: { surreal: [{ element: "a whale", behaviour: "floats over the street" }] } })).toBe(true);
+    expect(premiumShot({ spec: { surreal: [] } })).toBe(false);
   });
 
   it("routes submit, status and cost to the model that made the clip", async () => {
@@ -70,6 +74,26 @@ describe("best value route (fal:mix)", () => {
     expect(mix.actualUsd("r@fal-ai/kling-video/v3/pro/image-to-video", { width: 1280, height: 720, seconds: 4 }, {})).toBeCloseTo(0.448, 4);
     expect(mix.actualUsd("r@bytedance/seedance-2.0/image-to-video", { width: 1280, height: 720, seconds: 5 }, {})).toBeCloseTo(1.512, 2);
     expect(mix.describeRequest(input({ params: { spec: { hero: true } } })).route).toMatch(/premium/);
+    expect(mix.pick(input({ params: { spec: { surreal: [{ element: "a whale", behaviour: "floats" }] } } })).id).toBe("fal:bytedance/seedance-2.0/image-to-video");
+  });
+
+  it("Leftovers L1: a premium shot with the user's motion reference video goes to reference-to-video; other premium shots stay image-to-video", () => {
+    const r = new ProviderRegistry("free", { paid: { fal: fakeFal().auth, draftModel: "bytedance/seedance-2.0/fast/image-to-video", finalModel: "bytedance/seedance-2.0/image-to-video", openai: { apiKey: "", model: "gpt-image-2", quality: "medium" } } });
+    const mix = r.get(FAL_MIX_ID) as FalMixAdapter;
+    const refMedia = { videos: [{ assetId: "v1", role: "motion", inSec: 0, outSec: 3 }] };
+    const hero = input({ durationSec: 5, params: { spec: { hero: true }, refMedia } });
+    expect(mixReferenceShot(hero.params)).toBe(true);
+    expect(mix.route(hero)).toBe("premium reference");
+    expect(mix.pick(hero).id).toBe("fal:bytedance/seedance-2.0/reference-to-video");
+    expect(mix.describeRequest(hero).route).toMatch(/reference-to-video.*@Video1.*last reference image/);
+    // the estimate bills the 3 planned reference seconds; a hero without a video (audio only, or none) stays image-to-video
+    expect(mix.estimateUsd(hero)).toBeCloseTo(seedanceUsd("bytedance/seedance-2.0/reference-to-video", 1280, 720, 5, { inputVideoSec: 3 }), 4);
+    expect(mix.pick(input({ params: { spec: { hero: true }, refMedia: { audios: [{ assetId: "a1", inSec: 0, outSec: 2 }] } } })).id).toBe("fal:bytedance/seedance-2.0/image-to-video");
+    expect(mix.pick(input({ params: { spec: { hero: true } } })).id).toBe("fal:bytedance/seedance-2.0/image-to-video");
+    // a value shot never goes there (Kling takes no reference video)
+    expect(mix.pick(input({ params: { refMedia } })).id).toBe("fal:fal-ai/kling-video/v3/pro/image-to-video");
+    // status and cost reach the reference adapter by the provider job id
+    expect(mix.actualUsd("r@bytedance/seedance-2.0/reference-to-video", { width: 1280, height: 720, seconds: 5 }, { refVideoUrls: ["u"], refVideoSec: 3 })).toBeCloseTo(seedanceUsd("bytedance/seedance-2.0/reference-to-video", 1280, 720, 5, { inputVideoSec: 3 }), 4);
   });
 });
 

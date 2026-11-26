@@ -1,7 +1,7 @@
 import { appendFalSpend, KAGGLE_MODEL_ID, KlingAdapter, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
 import { clipFrameAt, probeVideo } from "../media/frames";
-import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, multiShotOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
+import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, multiShotOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, setContinuityRetryLine, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
 import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
 import { bestOfTwo, retakeOnce } from "../continuity/retake";
 import { DelayedError, type Job as BullJob } from "bullmq";
@@ -262,14 +262,15 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   /** submit (with the exact request stored) -> poll -> download. */
   const generateOn = async (input: Awaited<ReturnType<typeof buildInput>>, extra: Record<string, unknown> = {}) => {
     const referenceAssetKeys = [...assetKeys, ...uploadedParents];
-    const kept = ((await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown } | null)?.batch;
+    const prior = (await prisma.job.findUnique({ where: { id: job.id }, select: { request: true } }))?.request as { batch?: unknown; rechain?: unknown } | null;
+    const kept = prior?.batch;
     const lf = lastFrameMemo ? await lastFrameMemo : undefined;
     // GAPS #1/#2 records: the reference files by asset id + seconds (never their links), and the chained frame (or why not)
     const rm = refMemo ? await refMemo : undefined;
     // gap #14: which identity path this clip used (elements by actor + photo ids, never links)
     const identity = elementsMemo ? (await elementsMemo).record : onKling ? { path: "references_only", elements: [], notUsed: [], note: "Kling Elements off (FAL_KEY unset or KLING_ELEMENTS=0)" } : undefined;
     const refRecord = { ...(altRecord ? { [altRecordKey(altRecord)]: altRecord } : {}), ...(identity ? { identity } : {}), ...(rm ? { refMedia: rm.record } : hasRefMedia ? { refMedia: { notSent: takesRefs ? "nothing to send" : `${falClip?.model ?? adapter.id} takes no reference video or audio (fal llms.txt, 2026-11-26): not sent` } } : {}) };
-    const request = { ...(kept ? { batch: kept } : {}), ...refRecord, ...(chainRecord ? { chainedFrame: chainRecord } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...(bridge && adapter.describeFirstLastFrame ? { bridge: { ...bridge, ...adapter.describeFirstLastFrame({ ...input, first: Buffer.alloc(0), last: Buffer.alloc(0) }) } } : adapter.describeRequest?.(input)), ...extra };
+    const request = { ...(kept ? { batch: kept } : {}), ...(prior?.rechain ? { rechain: prior.rechain } : {}), ...refRecord, ...(chainRecord ? { chainedFrame: chainRecord } : {}), ...(lf ? { lastFrame: { shotId: lf.shotId, frame: lf.frame, ...(lf.atSec !== undefined ? { atSec: lf.atSec } : {}), source: lf.source, reason: lf.reason } } : {}), ...(anchorNode && !lf ? { anchorLock: { fromNodeId: anchorNode.id, shotId: anchorNode.planKey ?? anchorNode.id } } : {}), modelId: adapter.id, ...(adapter.id !== job.node.modelId ? { routedFrom: job.node.modelId, cameraControl: useCam && camRoute.route === "wancam" ? { move: camRoute.move, pose: camRoute.code } : undefined } : {}), ...(adapter.id === deps.veo?.id ? { wanModelId: job.node.modelId } : {}), ...(veoFallback ? { veoFallback } : {}), prompt: input.prompt, seed: input.seed, ...(typeof input.params?.retakeNote === "string" && input.params.retakeNote ? { retakeNote: input.params.retakeNote } : {}), width: input.width, height: input.height, durationSec: input.durationSec, refImages: input.refImages.length, ...(referenceAssetKeys.length ? { referenceAssetKeys } : {}), ...(droppedLocation.length ? { madeWithoutLocationImage: droppedLocation.map((d) => d.id) } : {}), ...(stateDropped.length ? { objectRefsNotSent: stateDropped.map((d) => ({ nodeId: d.id, reason: "start state differs from the reference" })) } : {}), ...(bridge && adapter.describeFirstLastFrame ? { bridge: { ...bridge, ...adapter.describeFirstLastFrame({ ...input, first: Buffer.alloc(0), last: Buffer.alloc(0) }) } } : adapter.describeRequest?.(input)), ...extra };
     // Part B: a prompt compiled from the shot's spec says so on the request (with the spec's negatives, kept for
     // inspection: no provider takes a negative prompt), and the compiled prompt goes to the log
     const spec = (input.params as { spec?: ResolvedSpec } | undefined)?.spec;
@@ -388,6 +389,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   /** The retry prompt after a failed check: another seed + the planned head count spelled out. */
   let lastGazeFail = false;
   let lastTextFail = false;
+  let lastSetFail: Gate["setContinuity"]; // Leftovers L1: the failed set-continuity check, named in the redraw
   const textFailed = (g?: Gate) => !!g?.problems.some(isTextProblem);
   const gazeFailed = (g?: Gate) => !!g?.problems.some((p) => /^gaze /.test(p));
   const retryInput = async (planned: number, attempt = 1) => {
@@ -403,7 +405,8 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const small = job.node.type === "shot_keyframe" && (job.node.params as { spec?: ResolvedSpec }).spec?.subjectMaxPct ? " The subject is small in the frame: at most one fifth of the frame's height, the place filling the rest." : "";
     // ads gap #8: the planned must-read words failed the read-back: the redraw spells them out again
     const words = job.node.type === "shot_keyframe" && lastTextFail ? textRetryLine((job.node.params as { spec?: ResolvedSpec }).spec?.text) : "";
-    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place}${sheet}${gaze}${small}${words} A real photograph taken with a camera, one single image, not several views.` };
+    const setLine = job.node.type === "shot_keyframe" ? setContinuityRetryLine(lastSetFail) : "";
+    return { ...base, seed: (base.seed + 7919 * attempt) % 2_147_483_647, prompt: `${base.prompt} ${people}.${place}${sheet}${gaze}${small}${words}${setLine} A real photograph taken with a camera, one single image, not several views.` };
   };
   /** best-of-2, pairwise (ViMax): neither passed, but neither is a hard fail -> the judge picks the closer one (amber). */
   const pickOfTwo = async (first: Generated, second: Generated, tries: Gate[]): Promise<{ out: Generated; gate: Gate }> => {
@@ -539,9 +542,15 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   let msExtra: Record<string, unknown> = {};
   if (ms && ms.kind !== "solo") {
     const io = { complete: (id: string, o: Parameters<typeof completeJob>[2]) => completeJob(deps, id, o), hashes: hashesOf(deps), cancelled, log: (m: string, d?: Record<string, unknown>) => log.info(d ?? {}, m),
-      room: (takeUsd: number) => filmHasRoom(deps, job.projectId, job.id, { takeUsd, spentThisJobUsd: 0, capUsd: env.FILM_BUDGET_USD }) };
+      room: (takeUsd: number, spent = 0) => filmHasRoom(deps, job.projectId, job.id, { takeUsd, spentThisJobUsd: spent, capUsd: env.FILM_BUDGET_USD }),
+      // Leftovers L1: each part checked like a single clip (CLIP_RETAKE / BEST_OF on the group); a judge error = unchecked
+      check: async (part: Buffer, m: { shotId: string; nodeId: string }, n: 1 | 2) => {
+        try { return takeCheckOf(await checkClip(deps, { projectId: job.projectId, videoNodeId: m.nodeId, video: part, jobId: `${job.id}-${m.shotId}-group${n}` })); } catch { return null; }
+      } };
     if (ms.kind === "use") return useMultiShotPart(deps, job, ms, io);
-    const r = await callMultiShot(deps, job, ms, io, { size, ...(ms.ctx.index === 0 ? { ownInput: await buildInput() } : {}) });
+    // BEST_OF when it applies to any shot of the group (two group calls), else CLIP_RETAKE (a failed part = one more call)
+    const groupPolicy = ms.ctx.nodes.some((n) => bestOfShot(process.env, (n.params as { spec?: ResolvedSpec }).spec)) ? "best_of" as const : clipRetakeOn(process.env) ? "retake" as const : undefined;
+    const r = await callMultiShot(deps, job, ms, io, { size, ...(ms.ctx.index === 0 ? { ownInput: await buildInput() } : {}), ...(groupPolicy ? { policy: groupPolicy } : {}) });
     if (r.done) return;
     ms = { kind: "solo", ctx: ms.ctx, reason: r.reason };
   }
@@ -570,7 +579,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     let state = b!;
     if (state.phase === "gen") {
       // crashed while generating the retry: the provider job (if any) is polled again, not paid twice
-      const second = job.providerJobId && job.providerJobId !== state.candidates[0]?.id ? await fetchFinished(job.providerJobId) : await generate(await ((lastGazeFail = gazeFailed(state.gates[0])), (lastTextFail = textFailed(state.gates[0])), retryInput(state.gates[0]?.planned ?? 1)), { gateRetry: true });
+      const second = job.providerJobId && job.providerJobId !== state.candidates[0]?.id ? await fetchFinished(job.providerJobId) : await generate(await ((lastGazeFail = gazeFailed(state.gates[0])), (lastTextFail = textFailed(state.gates[0])), (lastSetFail = state.gates[0]?.setContinuity), retryInput(state.gates[0]?.planned ?? 1)), { gateRetry: true });
       await wait({ ...state, phase: "wait", since: Date.now(), candidates: [...state.candidates, await keep(1, second)] });
     }
     if (state.phase === "wait") {
@@ -589,6 +598,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
         await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `${what[0]!.toUpperCase()}${what.slice(1)} check: ${gate.problems[0]}. Trying again.` });
         lastGazeFail = gazeFailed(gate);
         lastTextFail = textFailed(gate);
+        lastSetFail = gate.setContinuity;
         const second = await generate(await retryInput(gate.planned), { gateRetry: true });
         await wait({ ...next, phase: "wait", since: Date.now(), candidates: [...state.candidates, await keep(1, second)] });
       }
@@ -628,6 +638,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       const first = out;
       lastGazeFail = gazeFailed(gate);
       lastTextFail = textFailed(gate);
+      lastSetFail = gate.setContinuity;
       out = await generate(await retryInput(gate.planned), { gateRetry: true });
       tries.push(await gateKeyframe(deps, { node: job.node, parents, image: out.bytes, projectId: job.projectId, attempt: 2 }));
       const second = out;
@@ -679,6 +690,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
         if (fm.record.flagged) await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Face check: ${fm.record.why}` });
       }
     } catch (err) {
+      if (err instanceof JudgeQuotaError) throw err; // Leftovers L1: the face judge is out of quota: the keyframe waits
       log.warn({ err: (err as Error).message }, "face model pass skipped: the keyframe is kept as made");
     }
   }

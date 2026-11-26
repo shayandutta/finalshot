@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { FixtureTransport, LlmClient, type LlmTransport } from "@frameloop/llm";
+import { FixtureTransport, LlmClient, QuotaExceededError, type LlmTransport } from "@frameloop/llm";
 import type { FaceScore } from "@frameloop/shared";
 import { applyFaceModel, linkedFaceModel, llmFaceJudge, refineFace, type LinkedFaceModel } from "./faceModel";
+import { JudgeQuotaError } from "./keyframeGate";
 
 const fixtures = join(process.cwd(), "../../fixtures/llm");
 const box = { x: 0.4, y: 0.2, w: 0.2, h: 0.3 };
@@ -104,5 +105,34 @@ describe("linkedFaceModel / applyFaceModel (fake prisma + storage)", () => {
     expect(r.frame.toString()).toBe("orig");
     expect(r.record).toBeUndefined();
     expect(llm.structured).not.toHaveBeenCalled();
+  });
+});
+
+describe("Leftovers L1: face_match on the judge chain, quota", () => {
+  const out = () => new QuotaExceededError("waiting for judge quota: flash, flash-lite are all out", 60_000);
+  it("every judge model out on the first read: JudgeQuotaError (the keyframe waits), nothing paid", async () => {
+    const p = {
+      project: { findUnique: vi.fn(async () => ({ userId: "u1" })) },
+      faceModel: { findMany: vi.fn(async () => [{ id: "fm1", libraryItemId: "item1", mainAssetKey: "k1", loraUrl: "https://x/lora", triggerWord: "fsqwert", status: "ready" }]) },
+      libraryItem: { findFirst: vi.fn(async () => null) },
+      userAsset: { findMany: vi.fn(async () => []) },
+    };
+    const llm = { structured: vi.fn(async () => { throw out(); }) };
+    const refine = vi.fn();
+    const err = await applyFaceModel({ prisma: p as never, storage: { get: vi.fn(async (k: string) => Buffer.from(k)), put: vi.fn() } as never, llm: llm as never, logger: { warn: vi.fn() } as never, faceRefine: { refine } }, { jobId: "j", projectId: "p", sheets: [{ name: "Maya", params: { kind: "person", referenceAssetKey: "k1" } }], frame: Buffer.from("orig"), seed: 1, onCost: vi.fn() }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JudgeQuotaError);
+    expect((err as Error).message).toMatch(/face check waiting for judge quota/);
+    expect((err as JudgeQuotaError).retryAfterMs).toBe(60_000);
+    expect(refine).not.toHaveBeenCalled();
+  });
+  it("out AFTER a paid refine: no wait (the refine would be paid again), the judged frames decide, the pass is recorded unjudged", async () => {
+    const f = fakes([{ faceFound: true, similarity: 0.6, faceBox: box }]);
+    let calls = 0;
+    const judge = vi.fn(async (frame: Buffer, refs: Buffer[]) => { if (++calls > 1) throw out(); return f.judge(frame, refs); });
+    const r = await refineFace({ frame: Buffer.from("orig"), model, judge, refiner: f.refiner, seed: 1 });
+    expect(f.refiner.refine).toHaveBeenCalledTimes(1);
+    expect(r.frame.toString()).toBe("orig");
+    expect(r.record).toMatchObject({ kept: "original", flagged: true, judgeQuota: { afterPass: 1, unjudged: { falJobId: "req-1@fal-ai/flux-lora/inpainting", costUsd: 0.035 } } });
+    expect(r.record.why).toMatch(/judge out of quota after pass 1/);
   });
 });

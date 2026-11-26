@@ -22,6 +22,8 @@ export type SetContinuityResult = {
   items: SetItem[];
   reply?: SetContinuityReply;
   model?: string;
+  /** Leftovers L1: earlier shots of the set compared through their CANDIDATE image (same batch, not approved yet) */
+  candidates?: string[];
 };
 
 /** One blind judge call and the code's decision. Quota errors pass through; a malformed reply = a warning. */
@@ -98,11 +100,40 @@ export async function setContinuityFor(
   const plan = (session?.plan ?? {}) as Plan;
   const now = setShotOf(node, plan);
   if (!now) return undefined;
-  const before = (await earlierShots(node)).filter((s) => s.samePlace).map((s) => s.node);
+  const raw = (await earlierShots(node)).filter((s) => s.samePlace).map((s) => s.node);
+  // Leftovers L1: keyframes of one set judged in the same batch: an earlier shot still being made is compared through its
+  // latest candidate image (so no shot is compared with fewer earlier shots than it should); one with no image yet is
+  // named in a warning (never silently left out)
+  const { nodes: before, candidates, notCompared } = await withBatchCandidates(deps, raw, (n) => { const s = setShotOf(n, plan); return !!s && sameSet(plan, s, now); });
   const picked = pickEarlier(now, before, plan);
-  if (!picked.length) return undefined;
+  const waiting = notCompared.map((id) => `set continuity: shot ${id} of this set is still being made (no image yet): not compared`);
+  if (!picked.length) return waiting.length ? { version: SET_CONTINUITY_VERSION, problems: [], warnings: waiting, against: [], items: [] } : undefined;
   const items = setContinuityItems(now, picked.map((p) => p.shot), blockingFor(plan, now));
   if (!items.length) return undefined;
   const earlier = await Promise.all(picked.map((p) => deps.storage.get(p.node.outputKey!)));
-  return checkSetContinuity(deps.llm, { now: image, earlier, items, against: picked.map((p) => p.shot.shotId), projectId: opts.projectId, ...(opts.model ? { model: opts.model } : {}) });
+  const viaCandidate = picked.map((p) => p.shot.shotId).filter((id) => candidates.includes(id));
+  const r = await checkSetContinuity(deps.llm, { now: image, earlier, items, against: picked.map((p) => p.shot.shotId), projectId: opts.projectId, ...(opts.model ? { model: opts.model } : {}) });
+  return { ...r, warnings: [...r.warnings, ...waiting], ...(viaCandidate.length ? { candidates: viaCandidate } : {}) };
+}
+
+const IN_FLIGHT = ["queued", "running", "waiting_quota"];
+type BatchRequest = { batch?: { candidates?: { key?: string }[] } } | null;
+
+/**
+ * Earlier keyframes as the check can use them: approved ones as they are; one of the same set still being made (in the
+ * same batch) as its latest batch candidate (job.request.batch.candidates, stored before judging). Pure apart from the
+ * job reads (only for in-flight same-set nodes).
+ */
+export async function withBatchCandidates<N extends Pick<Node, "id" | "planKey" | "params" | "status" | "outputKey">>(
+  deps: Pick<Deps, "prisma">, earlier: readonly N[], inSet: (n: N) => boolean,
+): Promise<{ nodes: N[]; candidates: string[]; notCompared: string[] }> {
+  const nodes: N[] = [], candidates: string[] = [], notCompared: string[] = [];
+  for (const n of earlier) {
+    if (!IN_FLIGHT.includes(n.status) || !inSet(n)) { nodes.push(n); continue; }
+    const job = await deps.prisma.job.findFirst({ where: { nodeId: n.id, kind: "generation", status: { in: IN_FLIGHT as never } }, orderBy: { createdAt: "desc" }, select: { request: true } });
+    const key = (job?.request as BatchRequest)?.batch?.candidates?.at(-1)?.key;
+    if (key) { nodes.push({ ...n, status: "succeeded", outputKey: key }); candidates.push(n.planKey ?? n.id); }
+    else { nodes.push(n); notCompared.push(n.planKey ?? n.id); }
+  }
+  return { nodes, candidates, notCompared };
 }

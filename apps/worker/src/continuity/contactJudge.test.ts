@@ -44,6 +44,11 @@ describe("contactToCheck: contact shots only, never speed alone", () => {
     expect(contactToCheck({ action: "Mira throws a punch at the bag" })).toBe("Mira throws a punch at the bag");
     expect(contactToCheck({ spec: { action: "he tackles the runner" } })).toBe("he tackles the runner");
   });
+  it("Leftovers L1: a shot_video node's motionPrompt (the plan shot's action) is read for hit words; still never speed alone", () => {
+    expect(contactToCheck({ motionPrompt: "Mira punches the heavy bag" })).toBe("Mira punches the heavy bag");
+    expect(contactToCheck({ motionPrompt: "she sprints down the alley", spec: {} })).toBeUndefined();
+    expect(contactToCheck({ action: "she runs", motionPrompt: "Mira punches the bag" })).toBeUndefined(); // the action line wins when both exist
+  });
   it("speed alone, no hit words, or a living still: not a contact shot", () => {
     expect(contactToCheck({ action: "she sprints down the alley", spec: { action: "fast skating" } })).toBeUndefined();
     expect(contactToCheck({ ...punchPlan, motion: "ambient" })).toBeUndefined();
@@ -104,6 +109,14 @@ describe("checkClipContact", () => {
     expect(await checkClipContact(llm, video, { action: "she runs fast across the roof" }, flowHit, opts)).toBeUndefined();
     expect(await checkClipContact(llm, video, punchPlan, undefined, opts)).toBeUndefined();
     expect(calls).toHaveLength(0);
+  });
+
+  it("Leftovers L1: hit words only in the node's motionPrompt: checked (one call), the whole action line asked", async () => {
+    const { llm, calls } = fakeLlm(() => reply({}));
+    const r = await checkClipContact(llm, video, { motionPrompt: "Mira punches the heavy bag" }, flowHit, opts);
+    expect(r?.what).toBe("Mira punches the heavy bag");
+    expect(r?.verdict?.landed).toBe(true);
+    expect(calls).toHaveLength(1);
   });
 
   it("quota exhaustion: no verdict, the reason recorded, never throws", async () => {

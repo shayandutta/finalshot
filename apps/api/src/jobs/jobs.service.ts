@@ -12,6 +12,8 @@ import { findRedShots } from "../fix/redShots";
 import { env } from "../env";
 import { PrismaService } from "../prisma.service";
 import { IN_FLIGHT, planNode } from "./plan";
+import { groupJobEstimate, type GroupEstimate } from "./multiShotEstimate";
+import { chainedFollowers, followerTakeFrom, type RechainRecord } from "./chainFollowers";
 import { PipelineService } from "../pipeline/pipeline.service";
 
 type Tx = Prisma.TransactionClient;
@@ -71,7 +73,9 @@ export class JobsService implements OnModuleDestroy {
           return { jobId: null, reused: true };
         }
         const { jobId } = await this.createJob(tx, userId, fresh, hashes.get(nodeId)!, key);
-        return { jobId, reused: false };
+        // Leftovers L1 (GAPS #2): a new take of a shot video re-makes the next shot that continued from its old take
+        const rechained = fresh.type === "shot_video" && fresh.outputKey ? await this.rechainFollowers(tx, userId, node.projectId, key, [fresh], new Set([nodeId]), "regenerate") : undefined;
+        return { jobId, reused: false, ...(rechained?.jobIds.length || rechained?.skipped.length ? { rechained } : {}) };
       }),
     );
   }
@@ -97,7 +101,7 @@ export class JobsService implements OnModuleDestroy {
 
         const wanted = new Set(scope === "stale" ? ["stale"] : ["idle", "stale", "failed"]);
         const images = (node: Node) => scope !== "images" || (node.type !== "shot_video" && node.type !== "final_film");
-        return this.createJobsIn(tx, userId, projectId, key, (node) => wanted.has(node.status) && images(node));
+        return this.createJobsIn(tx, userId, projectId, key, (node) => wanted.has(node.status) && images(node), scope === "images" ? undefined : "regenerate");
       }),
     );
   }
@@ -107,12 +111,16 @@ export class JobsService implements OnModuleDestroy {
    * inside the caller's transaction (project lock already held). Used by
    * regenerate-stale and by "fix drifted shots". A final film in the batch
    * waits in the worker until its shot videos are done. Job keys are `<key>:<nodeId>`.
+   * `rechain` (Leftovers L1, GAPS #2): a shot video that gets a new take here re-makes the shot videos whose current
+   * take continued from its old take's last frame (recorded; see rechainFollowers).
    */
-  async createJobsIn(tx: Tx, userId: string, projectId: string, key: string, include: (node: Node) => boolean) {
+  async createJobsIn(tx: Tx, userId: string, projectId: string, key: string, include: (node: Node) => boolean, rechain?: RechainRecord["after"]) {
     const { nodes, dagEdges, hashes } = await projectHashes(tx, projectId);
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const parentIds = parentsOf(dagEdges);
     const willBeDone = new Set<string>();
+    // gap #10 job estimate: the nodes this batch selects (a grouped shot whose first shot is among them is a $0 member)
+    const batch: ReadonlySet<string> = new Set(nodes.filter(include).map((n) => n.id));
     const jobIds: string[] = [];
     const skipped: { nodeId: string; reason: string }[] = [];
     let estimatedCredits = 0;
@@ -127,12 +135,52 @@ export class JobsService implements OnModuleDestroy {
         continue;
       }
       if (plan.kind !== "run") continue;
-      const job = await this.createJob(tx, userId, node, hashes.get(id)!, `${key}:${id}`);
+      const job = await this.createJob(tx, userId, node, hashes.get(id)!, `${key}:${id}`, undefined, batch);
       estimatedCredits += job.estimate;
       jobIds.push(job.jobId);
       willBeDone.add(id);
     }
-    return { jobIds, skipped, estimatedCredits };
+    const remade = rechain ? [...willBeDone].map((id) => byId.get(id)!).filter((n) => n.type === "shot_video" && !!n.outputKey) : [];
+    if (!remade.length) return { jobIds, skipped, estimatedCredits };
+    const rechained = await this.rechainFollowers(tx, userId, projectId, key, remade, willBeDone, rechain!);
+    return { jobIds: [...jobIds, ...rechained.jobIds], skipped: [...skipped, ...rechained.skipped], estimatedCredits: estimatedCredits + rechained.estimatedCredits, ...(rechained.jobIds.length || rechained.skipped.length ? { rechained } : {}) };
+  }
+
+  /**
+   * Leftovers L1 (GAPS #2): `roots` get a new take, so a shot video whose CURRENT take continued from a root's (old) take
+   * (job.request.chainedFrame.fromNodeId) is made again too, never kept on a frame from a take that is no longer used.
+   * The new job keeps the node's seed and hash; the worker's chainedFrame waits while the root is being made, then uses
+   * its new take's last frame. Recorded on the job (request.rechain). Followers of a re-made follower are re-made too.
+   * `skip`: nodes already getting a job in this batch. A follower already being made, or whose keyframe is not approved,
+   * is not queued and is listed in `skipped` with why (said, never silent).
+   */
+  private async rechainFollowers(tx: Tx, userId: string, projectId: string, key: string, roots: Node[], skip: ReadonlySet<string>, after: RechainRecord["after"]) {
+    const { hashes } = await projectHashes(tx, projectId);
+    const done = new Set(skip);
+    const out = { jobIds: [] as string[], skipped: [] as { nodeId: string; reason: string }[], estimatedCredits: 0, followers: [] as { nodeId: string; shotId: string | null; jobId: string; ofShotId: string | null; staleFromJobId?: string }[] };
+    const queue = [...roots];
+    while (queue.length) {
+      const root = queue.shift()!;
+      for (const f of await chainedFollowers(tx, projectId, root.id)) {
+        if (done.has(f.node.id)) continue;
+        done.add(f.node.id);
+        const why = `continues shot ${root.planKey ?? root.id}, which gets a new take`;
+        if (await tx.job.findFirst({ where: { nodeId: f.node.id, status: ACTIVE } })) {
+          out.skipped.push({ nodeId: f.node.id, reason: `${why}: it is being made right now (it uses the take that is current when it starts)` });
+          continue;
+        }
+        const into = await tx.edge.findMany({ where: { toNodeId: f.node.id }, include: { from: true } });
+        const gate = keyframeGateReason(f.node.type, into.map((e) => e.from));
+        if (gate) { out.skipped.push({ nodeId: f.node.id, reason: `${why}, but it can't be re-made now (${gate}): its clip still starts from the old take's frame` }); continue; }
+        const rechain: RechainRecord = { after, ofShotId: root.planKey, ofNodeId: root.id, ...(f.chain.fromJobId ? { staleFromJobId: f.chain.fromJobId } : {}), reason: `${why}; this clip continued from the old take's last frame` };
+        const job = await this.createJob(tx, userId, f.node, hashes.get(f.node.id)!, `${key}:rechain:${f.node.id}`, { rechain });
+        out.jobIds.push(job.jobId);
+        out.estimatedCredits += job.estimate;
+        out.followers.push({ nodeId: f.node.id, shotId: f.node.planKey, jobId: job.jobId, ofShotId: root.planKey, ...(f.chain.fromJobId ? { staleFromJobId: f.chain.fromJobId } : {}) });
+        queue.push(f.node);
+      }
+    }
+    return out;
   }
 
   /** POST /nodes/:id/continuity: re-check a finished shot video. Same frames -> cached verdict, no LLM call. */
@@ -153,7 +201,7 @@ export class JobsService implements OnModuleDestroy {
   }
 
   /** Credits + $ estimate for one generation of this node (optionally on another model). Assembly is free. */
-  async estimate(tx: Tx, node: Node, modelId = node.modelId): Promise<{ credits: number; usd: number }> {
+  async estimate(tx: Tx, node: Node, modelId = node.modelId, opts: { batch?: ReadonlySet<string> } = {}): Promise<{ credits: number; usd: number; group?: GroupEstimate }> {
     const params = node.params as Record<string, unknown>;
     if (node.type === "final_film") return { credits: estimateCredits("final_film", params), usd: 0 };
     if (modelId === UPLOAD_MODEL) return { credits: 0, usd: 0 }; // the user's own photo, copied
@@ -170,7 +218,11 @@ export class JobsService implements OnModuleDestroy {
     const lipSync = node.type === "shot_video" && params.speech && env.FAL_KEY ? lipSyncEstimateUsd(Math.max(Number(params.durationSec ?? 5), 2)) : 0;
     // gaps #19 / #20: a world-edit / performance shot costs its edit, or the generated clip when it falls back: the larger
     const alt = node.type === "shot_video" && env.FAL_KEY ? altClipUsd(params) : 0;
-    return { credits: adapter.estimateCost(input), usd: round4(Math.max(adapter.estimateUsd?.(input) ?? 0, alt) + lipSync) };
+    // Leftovers L1 (gap #10, MULTI_SHOT=1): a grouped shot is priced as its share of ONE group call (the call's job: the
+    // whole group; a member whose first shot is being made: $0), so FILM_BUDGET_USD counts a group once
+    const group = modelId === node.modelId ? await groupJobEstimate(tx, this.registry, node, size, { batch: opts.batch }) : undefined;
+    const clipUsd = group ? group.usd : adapter.estimateUsd?.(input) ?? 0;
+    return { credits: adapter.estimateCost(input), usd: round4(Math.max(clipUsd, alt) + lipSync), ...(group ? { group } : {}) };
   }
 
   /** The model "final" tier videos use: Seedance Standard 720p when paid, else the node's own model. */
@@ -282,11 +334,15 @@ export class JobsService implements OnModuleDestroy {
       this.retakeState(db as unknown as Tx, node),
     ]);
     const clip = await this.estimate(db as unknown as Tx, node);
+    // Leftovers L1 (GAPS #2): a retake also re-makes the next shot(s) that continued from this shot's current take
+    const followers = await chainedFollowers(db as unknown as Tx, node.projectId, nodeId);
+    const follow = await Promise.all(followers.map(async (f) => ({ nodeId: f.node.id, shotId: f.node.planKey, usd: round4((await this.estimate(db as unknown as Tx, f.node)).usd) })));
     return {
       nodeId, takes: clipTakes(node, jobs), outputKeys: Object.fromEntries(jobs.map((j) => [j.id, j.outputKey!])),
       canRetake: state.blocked === null, blocked: state.blocked, filmStale: state.film?.status === "stale",
       // re-finishing is an ffmpeg assembly + the Modal CPU finisher: no $ estimate exists for it (NOT MEASURED)
-      estimate: { clipUsd: round4(clip.usd), clipCredits: clip.credits },
+      estimate: { clipUsd: round4(clip.usd), clipCredits: clip.credits, ...(follow.length ? { followersUsd: round4(follow.reduce((t, x) => t + x.usd, 0)) } : {}) },
+      ...(follow.length ? { chainedFollowers: follow } : {}),
     };
   }
 
@@ -311,7 +367,7 @@ export class JobsService implements OnModuleDestroy {
         const params = note ? { ...rest, retakeNote: note } : rest;
         await tx.node.update({ where: { id: nodeId }, data: { seed: randomInt(1, 2_147_483_647), params: params as object } });
         await recomputeStatuses(tx, node.projectId);
-        return this.createJobsIn(tx, userId, node.projectId, key, (n) => n.id === nodeId);
+        return this.createJobsIn(tx, userId, node.projectId, key, (n) => n.id === nodeId, "retake");
       }),
     );
   }
@@ -346,12 +402,62 @@ export class JobsService implements OnModuleDestroy {
         if (nodes.find((n) => n.id === nodeId)?.status !== "succeeded") {
           throw new UnprocessableEntityException("this take was made from an earlier version of the shot (it was edited since), so it can't be used as it is");
         }
+        // Leftovers L1 (GAPS #2): the next shot(s) that continued from another take of this shot follow the pick
+        const chained = await this.followPickedTake(tx, userId, node.projectId, key, fresh, jobId);
+        const changed = chained.switched.length + chained.jobIds.length > 0;
+        const extra = changed || chained.skipped.length ? { chained } : {};
         const film = nodes.find((n) => n.type === "final_film");
-        if (!film || film.status === "succeeded") return { picked: jobId, jobIds: [], filmQueued: false };
+        if (!film) return { picked: jobId, jobIds: chained.jobIds, filmQueued: false, ...extra };
+        if (film.status === "succeeded") {
+          if (!changed) return { picked: jobId, jobIds: [], filmQueued: false, ...extra };
+          // the film's recipe did not change, but a continuing shot's clip did: assemble it again (it waits for that clip)
+          const { hashes } = await projectHashes(tx, node.projectId);
+          const filmJob = await this.createJob(tx, userId, film, hashes.get(film.id)!, `${key}:${film.id}`);
+          return { picked: jobId, jobIds: [...chained.jobIds, filmJob.jobId], filmQueued: true, ...extra };
+        }
         const result = await this.createJobsIn(tx, userId, node.projectId, key, (n) => n.id === film.id);
-        return { picked: jobId, jobIds: result.jobIds, filmQueued: result.jobIds.length > 0, skipped: result.skipped };
+        return { picked: jobId, jobIds: [...chained.jobIds, ...result.jobIds], filmQueued: result.jobIds.length > 0, skipped: [...chained.skipped, ...result.skipped], ...extra };
       }),
     );
+  }
+
+  /**
+   * Leftovers L1 (GAPS #2) for "pick a take": a shot video whose current take continued from ANOTHER take of the picked
+   * shot follows the pick: its own take that continued from the picked one (same version) is picked too ($0); else it is
+   * made again from the picked take's last frame (recorded: request.rechain). The followers of a switched or re-made
+   * shot follow in turn. A follower still being made blocks the pick (409: its frame may already be from another take).
+   */
+  private async followPickedTake(tx: Tx, userId: string, projectId: string, key: string, picked: Node, pickedJobId: string) {
+    const { hashes } = await projectHashes(tx, projectId);
+    const out = { switched: [] as { nodeId: string; shotId: string | null; toJobId: string }[], jobIds: [] as string[], remade: [] as { nodeId: string; shotId: string | null; jobId: string }[], skipped: [] as { nodeId: string; reason: string }[] };
+    const seen = new Set<string>([picked.id]);
+    const visit = async (root: Node, rootTakeId: string | null): Promise<void> => {
+      for (const f of await chainedFollowers(tx, projectId, root.id)) {
+        if (seen.has(f.node.id)) continue;
+        seen.add(f.node.id);
+        if (rootTakeId && f.chain.fromJobId === rootTakeId) continue; // already continues from the take now used
+        if (await tx.job.findFirst({ where: { nodeId: f.node.id, status: ACTIVE } })) throw new ConflictException(`shot ${f.node.planKey ?? f.node.id} continues from this shot and is still being made; pick again when it is done`);
+        const hash = hashes.get(f.node.id)!;
+        const alt = rootTakeId ? await followerTakeFrom(tx, f.node, rootTakeId, hash) : undefined;
+        if (alt) {
+          await tx.node.update({ where: { id: f.node.id }, data: { outputKey: alt.outputKey, outputHash: hash, status: "succeeded" } });
+          out.switched.push({ nodeId: f.node.id, shotId: f.node.planKey, toJobId: alt.id });
+          await visit({ ...f.node, outputKey: alt.outputKey }, alt.id);
+          continue;
+        }
+        const into = await tx.edge.findMany({ where: { toNodeId: f.node.id }, include: { from: true } });
+        const gate = keyframeGateReason(f.node.type, into.map((e) => e.from));
+        const why = `continues shot ${root.planKey ?? root.id}, whose take changed`;
+        if (gate) { out.skipped.push({ nodeId: f.node.id, reason: `${why}, but it can't be re-made now (${gate}): its clip still starts from the other take's frame` }); continue; }
+        const rechain: RechainRecord = { after: "pick", ofShotId: root.planKey, ofNodeId: root.id, ...(f.chain.fromJobId ? { staleFromJobId: f.chain.fromJobId } : {}), reason: `${why}; this clip continued from a take that is no longer used` };
+        const job = await this.createJob(tx, userId, f.node, hash, `${key}:rechain:${f.node.id}`, { rechain });
+        out.jobIds.push(job.jobId);
+        out.remade.push({ nodeId: f.node.id, shotId: f.node.planKey, jobId: job.jobId });
+        await visit(f.node, null);
+      }
+    };
+    await visit(picked, pickedJobId);
+    return out;
   }
 
   /**
@@ -454,7 +560,7 @@ export class JobsService implements OnModuleDestroy {
    * job + outbox + hold, inside the caller's transaction.
    * A final film is an ffmpeg assembly job (no provider), on its own queue.
    */
-  private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string) {
+  private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string, request?: Record<string, unknown>, batch?: ReadonlySet<string>) {
     if (node.type === "shot_video") {
       // last line of the storyboard gate (planNode checks it first): read the keyframe approvals fresh
       const into = await tx.edge.findMany({ where: { toNodeId: node.id }, include: { from: true } });
@@ -463,11 +569,11 @@ export class JobsService implements OnModuleDestroy {
     }
     const assembly = node.type === "final_film";
     const provider = assembly ? "ffmpeg" : node.modelId === UPLOAD_MODEL ? UPLOAD_MODEL : this.registry.get(node.modelId).id;
-    const { credits: estimate, usd: estimateUsd } = await this.estimate(tx, node);
+    const { credits: estimate, usd: estimateUsd } = await this.estimate(tx, node, node.modelId, { batch });
     await assertBudget(tx, node.projectId, estimateUsd); // refuses (402) above FILM_BUDGET_USD / DAILY_SPEND_USD
 
     const job = await tx.job.create({
-      data: { projectId: node.projectId, nodeId: node.id, kind: assembly ? "assembly" : "generation", provider, costEstimate: estimate, estimateUsd, inputHash, idempotencyKey },
+      data: { projectId: node.projectId, nodeId: node.id, kind: assembly ? "assembly" : "generation", provider, costEstimate: estimate, estimateUsd, inputHash, idempotencyKey, ...(request ? { request: request as Prisma.InputJsonValue } : {}) },
     });
     await tx.outbox.create({ data: { jobId: job.id, queue: assembly ? QUEUES.assembly : QUEUES.generation, payload: { jobId: job.id } } });
     await holdCredits(tx, { userId, jobId: job.id, amount: estimate });

@@ -1,5 +1,6 @@
 import { aspectOf, klingMultiPrompt, multiShotSupport, seedanceDims, seedanceMultiShotPrompt, seedanceUsd } from "@frameloop/shared";
-import { PermanentError, type GenInput } from "../types";
+import { PermanentError, type GenInput, type ProviderAdapter } from "../types";
+import { FalMixAdapter } from "./mix";
 import { KlingAdapter, klingUsd } from "./kling";
 import { SeedanceAdapter } from "./seedance";
 
@@ -22,6 +23,19 @@ export function multiShotAdapter(a: unknown): a is MultiShotAdapter {
   if (a instanceof KlingAdapter) return !!multiShotSupport(a.model);
   if (a instanceof SeedanceAdapter) return !a.reference && !!multiShotSupport(a.model);
   return false;
+}
+
+/**
+ * The adapter that would make this shot_video node's clip as part of a group, or undefined (never grouped): a bridge, a
+ * speaking shot (its own voice + lip sync), reference media (reference-to-video) or real footage never are; fal:mix picks
+ * the shot's side first. One rule for the worker (job time) and the API (the job estimate). Pure.
+ */
+export function multiShotTarget(a: ProviderAdapter, node: { type: string; params: unknown }): MultiShotAdapter | undefined {
+  if (node.type !== "shot_video") return undefined;
+  const p = (node.params ?? {}) as Record<string, unknown>;
+  if (p.bridge || p.speech || p.refMedia || p.realFootage) return undefined;
+  const t = a instanceof FalMixAdapter ? a.pick({ params: p }) : a;
+  return multiShotAdapter(t) ? t : undefined;
 }
 
 const secondsOf = (inputs: GenInput[]) => inputs.map((i) => Math.max(1, Math.round(i.durationSec ?? 5)));

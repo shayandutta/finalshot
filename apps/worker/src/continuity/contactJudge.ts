@@ -37,6 +37,8 @@ export interface ContactCheckRecord {
 /** What the check needs from the shot_video node's params. */
 export interface ContactShotPlan {
   action?: string;
+  /** Leftovers L1: a shot_video node carries the plan shot's action as motionPrompt (read when `action` is absent) */
+  motionPrompt?: string;
   motion?: string;
   spec?: { contact?: ContactPlan; action?: string };
 }
@@ -44,10 +46,11 @@ export interface ContactShotPlan {
 /** Pure: the contact line to check, or undefined when the shot is not a contact shot (never speed alone). */
 export function contactToCheck(plan: ContactShotPlan): string | undefined {
   if (plan.motion === "ambient") return undefined; // a living still is not meant to move
-  const c = contactOf(plan.spec, plan.action);
+  const action = plan.action ?? plan.motionPrompt;
+  const c = contactOf(plan.spec, action);
   if (!c) return undefined;
   // a hit named only in words: the whole action line says more than the matched word ("punch")
-  return plan.spec?.contact ? c.what : (plan.spec?.action ?? plan.action ?? c.what);
+  return plan.spec?.contact ? c.what : (plan.spec?.action ?? action ?? c.what);
 }
 
 /**
