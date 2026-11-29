@@ -3,7 +3,8 @@
  * queue ($0, no network). Fictional people only.
  */
 import { describe, expect, it } from "vitest";
-import { compileKlingPrompt, compileSeedancePrompt, compileVideoPrompt, resolveSpec, ShotListSchema, SPEAKING_LINE, type ResolvedSpec } from "@frameloop/shared";
+import { compileH3Prompt, compileKlingPrompt, compileSeedancePrompt, compileVideoPrompt, H3_SOUND_LINE, resolveSpec, ShotListSchema, SPEAKING_LINE, type ResolvedSpec } from "@frameloop/shared";
+import { H3Adapter, H3_MAX_R2V_MODEL, H3_TURBO_I2V_MODEL } from "./h3";
 import { SEEDANCE_REFERENCE_MODEL } from "../registry";
 import type { GenInput } from "../types";
 import { KlingAdapter } from "./kling";
@@ -101,5 +102,22 @@ describe("fal:mix sends each model its own form", () => {
     await mix.submit(input());
     expect(fal.sent[0]!.prompt).toBe(compileSeedancePrompt({ ...spec, hero: true }, { audio: true }));
     expect(fal.sent[1]!.prompt).toBe(compileKlingPrompt(spec).prompt);
+  });
+});
+
+describe("H3 gets the H3-shaped prompt (UNVERIFIED wording, fal H3 guide 2026-11-29)", () => {
+  it("Turbo i2v: the motion, then what stays as in the still, a Sound line; r2v adds the Image legend", async () => {
+    const fal = fakeFal();
+    await new H3Adapter(H3_TURBO_I2V_MODEL, fal.auth).submit(input());
+    const p = String(fal.sent[0]!.prompt);
+    expect(p).toBe(compileH3Prompt(spec));
+    expect(p.startsWith("Jon hands Mira a mug of tea.")).toBe(true);
+    expect(p).toContain("exactly as they are in the still");
+    expect(p).toContain(`${H3_SOUND_LINE}.`);
+    expect(p).not.toBe(wan);
+    await new H3Adapter(H3_MAX_R2V_MODEL, fal.auth).submit(input({ refImages: [Buffer.from("mira"), Buffer.from("keyframe")], refLabels: [{ kind: "person", name: "Mira" }] }));
+    const r = String(fal.sent[1]!.prompt);
+    expect(r.startsWith("Image 1 is Mira: keep this person's face")).toBe(true);
+    expect(r).toContain("consistent with their reference images");
   });
 });

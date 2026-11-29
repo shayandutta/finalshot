@@ -23,7 +23,7 @@ describe("video choice availability", () => {
   const modal = { MODAL_VIDEO_URL: "https://m", MODAL_PROXY_KEY: "k", MODAL_PROXY_SECRET: "s" };
   const fal = VIDEO_CHOICES.filter((c) => c.id.startsWith("fal:")).map((c) => c.id);
   it("fal models (Seedance, Kling, fal:mix) need FAL_KEY in every real mode", () => {
-    expect(fal).toEqual(expect.arrayContaining(["fal:mix", "fal:bytedance/seedance-2.0/image-to-video", "fal:fal-ai/kling-video/v3/pro/image-to-video"]));
+    expect(fal).toEqual(expect.arrayContaining(["fal:mix", "fal:h3", "fal:bytedance/seedance-2.0/image-to-video", "fal:fal-ai/kling-video/v3/pro/image-to-video"]));
     for (const mode of ["free", "paid"]) for (const id of fal) {
       expect(videoChoiceUnavailable(id, { PROVIDER_MODE: mode, ...modal })).toBe("needs FAL_KEY");
       expect(videoChoiceUnavailable(id, { PROVIDER_MODE: mode, FAL_KEY: "x" })).toBeNull();
@@ -50,6 +50,8 @@ describe("video choice availability", () => {
     expect(list.map((c) => c.id)).toEqual(VIDEO_CHOICES.map((c) => c.id));
     expect(list.find((c) => c.id === "modal:wan22")).toEqual({ ...VIDEO_CHOICES[0], available: true });
     expect(list.find((c) => c.id === "fal:mix")).toMatchObject({ available: false, reason: "needs FAL_KEY" });
+    // H3 (2026-11-29): shown with its price, disabled without FAL_KEY (never swapped)
+    expect(list.find((c) => c.id === "fal:h3")).toMatchObject({ available: false, reason: "needs FAL_KEY", note: expect.stringMatching(/\$0\.20 per 5s clip/) });
   });
   it("the session schema accepts every composer choice (fal ones too) and nothing else", () => {
     const base = { text: "a film", aspect: "16:9", durationSec: 20, attachmentIds: [] };

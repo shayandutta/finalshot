@@ -42,6 +42,49 @@ export function seedanceUsd(model: string, width: number, height: number, second
   return round4(((width * height * (seconds + inSec) * 24) / 1024 / 1000) * rate);
 }
 
+/**
+ * MiniMax H3 Max / H3 Max Turbo on fal (docs/H3_ROUTE.md). Billed per REQUESTED second at the requested resolution
+ * (standard rates from 2026-11-16, fal llms.txt pages read 2026-11-29:
+ * fal.ai/models/minimax/h3-max/image-to-video/llms.txt, .../h3-max/reference-to-video/llms.txt,
+ * .../h3-max-turbo/image-to-video/llms.txt). Turbo has no reference-to-video endpoint.
+ */
+export const H3_MAX_I2V_MODEL = "minimax/h3-max/image-to-video";
+export const H3_MAX_R2V_MODEL = "minimax/h3-max/reference-to-video";
+export const H3_TURBO_I2V_MODEL = "minimax/h3-max-turbo/image-to-video";
+export type H3Resolution = "480P" | "768P" | "1080P";
+export const H3_USD_PER_SEC: Record<string, Record<H3Resolution, number>> = {
+  [H3_MAX_I2V_MODEL]: { "480P": 0.05, "768P": 0.08, "1080P": 0.16 },
+  [H3_MAX_R2V_MODEL]: { "480P": 0.05, "768P": 0.08, "1080P": 0.16 },
+  [H3_TURBO_I2V_MODEL]: { "480P": 0.025, "768P": 0.04, "1080P": 0.08 },
+};
+/**
+ * H3 reference tokens (r2v llms.txt, 2026-11-29): 4,096 per request are included; past that $0.02 per 1,000 (prorated).
+ * A square reference image = 1,024 tokens; a start / middle / end frame adds the output canvas (w/32 x h/32: ~1,008
+ * for 16:9 768p). NOT STATED by fal: non-square reference images (taken as 1,024) and reference videos (taken as one
+ * canvas per second: NOT MEASURED, an assumption that errs high) / audio (taken as 0).
+ */
+export const H3_REF_TOKENS_INCLUDED = 4096;
+export const H3_USD_PER_KTOK = 0.02;
+export const H3_IMAGE_REF_TOKENS = 1024;
+/** H3 output canvas at 768P by aspect (the canvas follows the start image; 1080P is refined from 768P). */
+export function h3CanvasTokens(aspect: string): number {
+  const d = aspect === "9:16" ? { w: 432, h: 768 } : aspect === "1:1" ? { w: 768, h: 768 } : { w: 1366, h: 768 };
+  return Math.floor(d.w / 32) * Math.floor(d.h / 32);
+}
+/** Reference tokens a reference-to-video request uses (the estimate; the result's reference_tokens is the real count). */
+export function h3RefTokens(r: { images: number; startFrame: boolean; videoSec?: number; aspect: string }): number {
+  const canvas = h3CanvasTokens(r.aspect);
+  return r.images * H3_IMAGE_REF_TOKENS + (r.startFrame ? canvas : 0) + Math.ceil(Math.max(0, r.videoSec ?? 0)) * canvas;
+}
+/** The billed seconds: fal takes 0.92-15 s and bills the requested duration; we send whole seconds, 1-15. */
+export const h3Seconds = (want: number | undefined) => Math.min(15, Math.max(1, Math.round(want ?? 5)));
+/** $ of one H3 clip: requested seconds x the rate (+ reference tokens past the included 4,096 on reference-to-video). */
+export function h3Usd(model: string, resolution: H3Resolution, seconds: number, refTokens = 0): number {
+  const rate = (H3_USD_PER_SEC[model] ?? H3_USD_PER_SEC[H3_MAX_R2V_MODEL]!)[resolution]; // unknown model: the dearer one
+  const extra = model === H3_MAX_R2V_MODEL ? (Math.max(0, refTokens - H3_REF_TOKENS_INCLUDED) / 1000) * H3_USD_PER_KTOK : 0;
+  return round4(h3Seconds(seconds) * rate + extra);
+}
+
 /** gpt-image-2 medium, per generated image, by output size (OpenAI calculator figures). */
 export const GPT_IMAGE_USD: Record<string, number> = { "1024x1024": 0.053, "1536x1024": 0.079, "1024x1536": 0.079 };
 export const GPT_IMAGE_INPUT_IMAGE_USD = 0.012; // per reference image sent to an edit

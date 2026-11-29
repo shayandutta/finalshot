@@ -282,6 +282,64 @@ export function compileSeedancePrompt(spec: ResolvedSpec, x: ShapeExtras & { ref
   return finish(lines, fast, SEEDANCE_PROMPT_SOFT_MAX);
 }
 
+/**
+ * MiniMax H3 Max / Turbo (docs/H3_ROUTE.md; fal guide https://fal.ai/learn/tools/how-to-use-minimax-h3-max, read
+ * 2026-11-29; UNVERIFIED against a real render). The guide's pattern: subject and action first ("a specific noun and a
+ * specific verb survive to the render"), then camera, then light / look, then a "Sound:" line (H3 always makes sound:
+ * there is no audio switch, so the line asks for scene sound only). Image-to-video: describe the motion, then name what
+ * stays unchanged "exactly as in the still". Reference-to-video: each file named by modality and position ("Image 1 is
+ * ...") and kept "consistent with their reference images"; the keyframe is sent as the first frame (image_url), so the
+ * look is locked there too. No negative field: exclusions inline, as on Seedance.
+ */
+export const H3_SOUND_LINE = "Sound: only the natural sounds of the scene; no music, no voiceover, no on-screen text";
+export const H3_PROMPT_SOFT_MAX = 1200;
+export function compileH3Prompt(spec: ResolvedSpec, x: ShapeExtras & { reference?: boolean } = {}): string {
+  const fast = fastActionShot(spec);
+  const action = trim(x.action ?? spec.action);
+  const subject = who(spec);
+  const neg = negativesOf(spec).map((n) => trim(n).replace(/^(a|an|the|any)\s+/i, "")).filter(Boolean);
+  const keep = x.reference
+    ? `Keep ${subject || "every person and product"} consistent with their reference images, and the framing and light as in the first frame`
+    : `Keep the framing, the light${subject ? `, ${subject}'s look` : ""} and the place exactly as they are in the still`;
+  const lines: Line[] = [
+    ...worldSwapMotion(spec).map((t) => ({ text: t })),
+    ...actionLines(spec, action, fast),
+    cameraWords(spec, SEEDANCE_MOVE, fast),
+    ...(x.reference && spec.light ? [{ text: `Light: ${trim(spec.light)}`, optional: true }] : []),
+    ...backgroundLines(spec),
+    ...holdLines(spec),
+    { text: keep },
+    ...(spec.mood ? [{ text: `Mood: ${trim(spec.mood)}`, optional: true }] : []),
+    { text: SEEDANCE_PACE[fast ? "fast" : spec.intensity ?? "calm"] },
+    ...(neg.length ? [{ text: `No ${listOr(neg)} in the frame` }] : []),
+    { text: H3_SOUND_LINE },
+  ];
+  return finish(lines, fast, H3_PROMPT_SOFT_MAX);
+}
+
+/** The H3 reference legend ("Image 1 is Mira: ..."), for reference_image_urls in send order; the keyframe is the first frame. */
+export function h3ReferenceLegend(images: number, refs?: SeedanceRef[], counts: { videos?: number; chained?: boolean } = {}): string {
+  const lines: string[] = [];
+  const chained = !!counts.chained && images >= 1;
+  const own = chained ? images - 1 : images;
+  if (refs && refs.length === own) {
+    refs.forEach((r, i) => {
+      const n = `Image ${i + 1}`;
+      const name = trim(r.name);
+      lines.push(r.kind === "person" ? `${n} is ${name}: keep this person's face, hair, build and clothes exactly.`
+        : r.kind === "product" ? `${n} is the product (${name}): keep its exact shape, colours and printed label.`
+        : r.kind === "place" ? `${n} is the place (${name}): keep its layout and light.`
+        : `${n} is the ${r.kind} (${name}): keep its exact look.`);
+    });
+  } else if (own === 1) lines.push("Image 1 shows the people, products and places in this shot: keep them exactly as shown.");
+  else if (own > 1) lines.push(`Image 1 to Image ${own} show the people, products and places in this shot: keep them exactly as shown.`);
+  if (chained) lines.push(`Image ${images} is the last instant of the previous shot: this shot continues that moment in the same place.`);
+  const v = counts.videos ?? 0;
+  if (v) lines.push(`Video 1${v > 1 ? ` to Video ${v}` : ""}: follow the motion and performance shown.`);
+  lines.push("The first frame is this shot's planned opening view: start exactly from it.");
+  return lines.join(" ");
+}
+
 /** A full v2 resolved spec (stored on the node by the planner); partial or older objects keep the worker's prompt. */
 export function shapeableSpec(spec: unknown): spec is ResolvedSpec {
   const s = spec as Partial<ResolvedSpec> | undefined;

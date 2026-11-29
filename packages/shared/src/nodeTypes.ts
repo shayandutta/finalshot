@@ -84,6 +84,10 @@ export const ParamsSchemas = {
     worldEdit: WorldEditParamSchema.optional(),
     // gap #20 (PERFORMANCE_TRANSFER=1): the user's own performance clip that drives the keyframe
     performance: PerformanceClipSchema.optional(),
+    // H3 route (fal:h3, Shayan 2026-11-29): the user's own references in this shot (shotUserRefs); set only on fal:h3
+    // nodes whose shot has one (every other node: no key, params and hash unchanged). Non-empty = H3 Max
+    // reference-to-video, absent = H3 Max Turbo image-to-video.
+    userRefs: z.array(z.enum(["person", "subject", "place", "video"])).max(12).optional(),
   }),
   final_film: z.object({
     // ordered shot_video node ids; empty means "use edge order"

@@ -70,6 +70,12 @@ export const VIDEO_MODELS: VideoModelInfo[] = [
   { id: "fal:bytedance/seedance-2.0/image-to-video", provider: "fal", label: "Seedance 2.0, 720p, audio (fal)", usdPerSec: 0.3024, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
   { id: "fal:bytedance/seedance-2.0/reference-to-video", provider: "fal", label: "Seedance 2.0 references (faces, products, place), 720p, audio (fal)", usdPerSec: 0.3024, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
   { id: "fal:bytedance/seedance-2.0/fast/image-to-video", provider: "fal", label: "Seedance 2.0 Fast, 480p draft, audio (fal)", usdPerSec: 0.1076, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
+  // MiniMax H3 on fal (Shayan 2026-11-29; docs/H3_ROUTE.md). Rates: H3_USD_PER_SEC (pricing.ts; fal llms.txt, 2026-11-29),
+  // 768P. "fal:h3" = per shot: the user's references -> Max reference-to-video, else Turbo image-to-video.
+  { id: "fal:h3", provider: "fal", label: "Cheap: MiniMax H3 (shots with your photos on H3 Max references, the rest on H3 Max Turbo), 768p, audio", usdPerSec: 0.04, licence: { name: "fal + MiniMax model terms (NOT CHECKED)", commercial: null, note: "fal / MiniMax API terms not read yet" }, defaultable: false },
+  { id: "fal:minimax/h3-max-turbo/image-to-video", provider: "fal", label: "MiniMax H3 Max Turbo, 768p, audio (fal)", usdPerSec: 0.04, licence: { name: "fal + MiniMax model terms (NOT CHECKED)", commercial: null }, defaultable: false },
+  { id: "fal:minimax/h3-max/image-to-video", provider: "fal", label: "MiniMax H3 Max, 768p, audio (fal)", usdPerSec: 0.08, licence: { name: "fal + MiniMax model terms (NOT CHECKED)", commercial: null }, defaultable: false },
+  { id: "fal:minimax/h3-max/reference-to-video", provider: "fal", label: "MiniMax H3 Max references (faces, products, place), 768p, audio (fal)", usdPerSec: 0.08, licence: { name: "fal + MiniMax model terms (NOT CHECKED)", commercial: null }, defaultable: false },
   { id: "cfv:bytedance/seedance-2.0", provider: "cloudflare", label: "Seedance 2.0, 480p, audio (Cloudflare)", usdPerSec: 0.07, licence: { name: "Cloudflare third-party model terms", commercial: true }, defaultable: false },
   // study only (vendor-study/, docs/VIMAX_PORT.md): bake-off experiments, NOT SHIPPABLE
   { id: "study:holocine", provider: "study", label: "HoloCine multi-shot (study only)", usdPerSec: null, licence: { name: "CC BY-NC-SA 4.0", commercial: false, note: "non-commercial: study and bake-offs only, never in apps/ or packages/" }, defaultable: false, shippable: false },
@@ -96,6 +102,7 @@ export const VIDEO_CHOICES = [
   { id: "modal:wan22", label: "Wan2.2", note: "Best quality · 720p · ~$0.14 per 5s clip" },
   { id: "modal:ltx2", label: "LTX-2", note: "Faster, with audio · ~$0.07 per 5s clip · licence not yet checked for commercial use" },
   { id: "fal:mix", label: "Best value (Kling + Seedance)", note: "Hero, hit and impossible-moment shots on Seedance (with your motion video: Seedance + references), the rest on Kling 3 · 720p · ~$5 per 20s film (fal)" },
+  { id: "fal:h3", label: "Cheapest (MiniMax H3)", note: "Shots with your photos, actors or products on H3 Max + references (~$0.40 per 5s clip), the rest on H3 Max Turbo (~$0.20 per 5s clip) · 768p, audio · quality not yet tested (fal)" },
   { id: "fal:fal-ai/kling-video/v3/pro/image-to-video", label: "Kling 3", note: "Good motion and faces · 720p · ~$0.56 per 5s clip (fal)" },
   { id: "fal:bytedance/seedance-2.0/image-to-video", label: "Seedance 2.0", note: "Big motion, native audio · 720p · ~$1.50 per 5s clip (fal)" },
   { id: "fal:bytedance/seedance-2.0/reference-to-video", label: "Seedance 2.0 + references", note: "Faces, products and place sent as references · 720p · ~$1.50 per 5s clip (fal)" },

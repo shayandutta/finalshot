@@ -11,6 +11,7 @@ export * from "./fal/spend";
 export * from "./fal/kling";
 export * from "./fal/klingElements";
 export * from "./fal/mix";
+export * from "./fal/h3";
 export * from "./fal/multiShot";
 export * from "./fal/storage";
 export * from "./fal/face";

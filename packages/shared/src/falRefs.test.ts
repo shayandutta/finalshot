@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chainDecision, refMediaFor, refVideoSecOf, refVideoSegments, refVideoSize } from "./falRefs";
+import { chainDecision, refMediaFor, refVideoSecOf, refVideoSegments, refVideoSize, shotUserRefs } from "./falRefs";
 import { parseParams } from "./nodeTypes";
 import { ShotListSchema, type ShotList } from "./shotList";
 
@@ -73,5 +73,28 @@ describe("shot_video params schema", () => {
     expect(p.speech).toEqual({ assetId: "a", inSec: 0, outSec: 2, source: "shot" });
     expect(p.refMedia).toBeDefined();
     expect(parseParams("shot_keyframe", { action: "x", camera: "wide", speaking: true }).speaking).toBe(true);
+  });
+});
+
+describe("shotUserRefs (H3 route: references -> H3 Max r2v)", () => {
+  const ref = (role: "character" | "subject" | "location" | "style", targetId?: string) => ({ assetId: `a-${role}`, assetKey: `k-${role}`, role, ...(targetId ? { targetId } : {}) });
+  it("counts the user's photos / Library @mentions bound to someone or something in THIS shot, and a motion video segment", () => {
+    const p = plan([{}, { characterIds: [], locationId: "l2" }, { characterIds: [], subjectIds: ["x1"] }], {
+      subjects: [{ id: "x1", name: "Bottle", kind: "product", description: "A bottle." }] as never,
+      references: [ref("character", "c1"), ref("subject", "x1"), ref("location", "l2"), ref("style")],
+      refVideo: { assetId: "v1", role: "motion", segments: [{ shotId: "s1", inSec: 0, outSec: 3 }] },
+    });
+    expect(shotUserRefs(p, "s1")).toEqual(["person", "video"]);
+    expect(shotUserRefs(p, "s2")).toEqual(["place"]);
+    expect(shotUserRefs(p, "s3")).toEqual(["subject"]);
+  });
+  it("a prompt-only film (no uploads, a style photo only, a speaking slice only) has none", () => {
+    expect(shotUserRefs(plan([{}]), "s1")).toEqual([]);
+    expect(shotUserRefs(plan([{}], { references: [ref("style")] }), "s1")).toEqual([]);
+    expect(shotUserRefs(plan([{ spec: { speech: { assetId: "a1", inSec: 2, outSec: 5 } } as never }]), "s1")).toEqual([]);
+    expect(shotUserRefs(plan([{}]), "nope")).toEqual([]);
+  });
+  it("the node param survives parseParams (zod would strip an unlisted key)", () => {
+    expect(parseParams("shot_video", { motionPrompt: "x", durationSec: 4, userRefs: ["person", "video"] }).userRefs).toEqual(["person", "video"]);
   });
 });

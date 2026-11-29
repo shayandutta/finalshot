@@ -11,6 +11,7 @@ import { SeedanceAdapter } from "./fal/seedance";
 import type { FalBudget } from "./fal/spend";
 import { KLING_MODELS, KlingAdapter, type KlingModel } from "./fal/kling";
 import { FalMixAdapter } from "./fal/mix";
+import { FalH3Adapter, H3Adapter, H3_MAX_I2V_MODEL, H3_MAX_R2V_MODEL, H3_TURBO_I2V_MODEL } from "./fal/h3";
 import type { FalAuth } from "./fal/queue";
 import { GptImageAdapter, type OpenAiOptions } from "./openai/gptImage";
 import { MockImageAdapter } from "./mock/mockImage";
@@ -75,6 +76,13 @@ export class ProviderRegistry {
       const premium = this.adapters.get(`fal:${opts.paid.finalModel}`) as SeedanceAdapter;
       // Leftovers L1: premium shots with the user's motion reference go to reference-to-video (mixReferenceShot)
       this.register(new FalMixAdapter(premium, this.adapters.get(`fal:${KLING_VALUE_MODEL}`) as KlingAdapter, this.adapters.get(`fal:${SEEDANCE_REFERENCE_MODEL}`) as SeedanceAdapter));
+      // "Cheapest" (Shayan 2026-11-29, docs/H3_ROUTE.md): MiniMax H3 at 768P; shots with the user's references on H3 Max
+      // reference-to-video, the rest on H3 Max Turbo image-to-video
+      const h3 = { r2v: new H3Adapter(H3_MAX_R2V_MODEL, fal, falBudget), turbo: new H3Adapter(H3_TURBO_I2V_MODEL, fal, falBudget) };
+      this.register(h3.r2v);
+      this.register(h3.turbo);
+      this.register(new H3Adapter(H3_MAX_I2V_MODEL, fal, falBudget));
+      this.register(new FalH3Adapter(h3.r2v, h3.turbo));
     }
     // paid mode: gpt-image-2 keyframes; Cloudflare stays selectable
     if (mode === "paid" && opts.paid) this.register(new GptImageAdapter(opts.paid.openai));

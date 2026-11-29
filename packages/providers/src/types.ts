@@ -55,6 +55,8 @@ export interface ProviderAdapter {
    */
   actualUsd?(providerJobId: string, clip: { width: number; height: number; seconds: number }, params: Record<string, unknown>): number;
   spendApp?: "fal";
+  /** The spend ledger line's `source` for this adapter's clips (absent: the ledger's default wording). */
+  ledgerSource?(): string;
 }
 
 /** Part 3 morph bridge request: the two frames to join (GenInput.refImages is unused). */

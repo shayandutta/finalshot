@@ -98,3 +98,27 @@ export function chainDecision(list: Pick<ShotList, "shots">, shotId: string): { 
 }
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/** One user reference a shot carries (H3 route: decides reference-to-video). */
+export type UserRefKind = "person" | "subject" | "place" | "video";
+
+/**
+ * The user's own references in this shot (Shayan 2026-11-29, H3 route): the plan's references (uploaded photos and
+ * Library @mentions: actors as "character", products/things as "subject", place plates as "location") bound to someone
+ * or something IN this shot, plus the motion / structure reference video segment refMediaFor gives it. A style photo
+ * is not counted (it only shapes the keyframe's look, which the start frame already carries). Generated portraits and
+ * plates are not references: they are our own pictures, already in the keyframe. Empty = a prompt-only shot. Pure.
+ */
+export function shotUserRefs(list: Pick<ShotList, "shots" | "references" | "refVideo" | "voiceTrack" | "dialogue">, shotId: string): UserRefKind[] {
+  const shot = list.shots.find((s) => s.id === shotId);
+  if (!shot || shot.spec?.realFootage) return [];
+  const out: UserRefKind[] = [];
+  for (const r of list.references ?? []) {
+    if (!r.targetId) continue;
+    if (r.role === "character" && shot.characterIds.includes(r.targetId)) out.push("person");
+    else if (r.role === "subject" && (shot.subjectIds ?? []).includes(r.targetId)) out.push("subject");
+    else if (r.role === "location" && shot.locationId === r.targetId) out.push("place");
+  }
+  if (refMediaFor(list, shotId, true)?.videos?.length) out.push("video");
+  return out;
+}
