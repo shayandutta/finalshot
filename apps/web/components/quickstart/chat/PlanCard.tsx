@@ -38,8 +38,10 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
   const shortBy = total - real >= 1;
   const why = limits?.maxClipSec ? `The video model makes clips of up to ${limits.maxClipSec}s.` : "";
   const approved = live && (status === "generating" || status === "done");
-  const price = estimate ? (estimate.free ? "free" : `~${usd(estimate.usd)}`) : `~${credits} credits`;
-  const time = estimate ? ` · ~${estimate.minutes} min` : "";
+  // price before spend (one unit, USD): Approve makes references + keyframes only, so it shows THAT price; the whole film
+  // (videos are priced again on Animate) is a muted line under it
+  const price = !estimate ? null : estimate.approveUsd !== undefined ? `~${usd(estimate.approveUsd)}` : estimate.free ? "free" : null;
+  const filmLine = estimate && !estimate.free && estimate.usd > 0 ? `Whole film about ~${usd(estimate.usd)} · ~${estimate.minutes} min (the videos are priced again at Animate)` : estimate ? `Whole film ~${estimate.minutes} min` : null;
   const paragraph = plan.shots.length === 1 ? plan.shots[0]!.action : plan.logline ?? plan.shots.map((s) => s.action).slice(0, 2).join(" ");
   const chip = "inline-flex items-center gap-1.5 text-[14px] text-smoke";
 
@@ -129,15 +131,16 @@ export function PlanCard({ msg, aspect, limits, estimate, live, status, balance,
             <div className="flex flex-wrap items-center gap-5">
               <button
                 disabled={busy || status !== "ready"}
-                title={tooLow ? `You have ${balance} credits; this needs ~${credits}` : `~${credits} credits`}
+                title="Makes the references and one keyframe per shot. No video yet."
                 onClick={async () => { setBusy(true); try { await onApprove(); } finally { setBusy(false); } }}
                 className="h-11 rounded-[6px] bg-bone px-5 text-[15px] font-medium text-kohl hover:opacity-90 disabled:opacity-50"
               >
-                {busy ? "Approving…" : `Approve · ${price}${time}`}
+                {busy ? "Approving…" : price ? `Approve · ${price}` : "Approve"}
               </button>
               {status === "ready" && <button onClick={() => setEdit(true)} className="h-11 rounded-[6px] border border-line-strong px-5 text-[15px] text-bone hover:bg-ink-2">Edit</button>}
-              {tooLow && <span className="text-[14px] text-warn">Needs ~{credits} credits, you have {balance}</span>}
+              {tooLow && <span className="text-[14px] text-warn">Not enough credits left in your allowance to start this film.</span>}
               <span className="w-full text-[13px] text-smoke">Keyframes first: you approve or redo each one, and videos start only when you press Animate.</span>
+              {filmLine && <span className="w-full text-[13px] text-smoke">{filmLine}</span>}
               {estimate?.regenerate !== undefined && (
                 <span className="text-[14px] text-smoke">{estimate.regenerate === 0 ? "Nothing changed: everything is reused" : `Regenerates ${estimate.regenerate} · reuses ${estimate.reused}`}</span>
               )}

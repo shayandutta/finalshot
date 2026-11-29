@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { FLAGS } from "@/lib/flags";
 import type { ApiNode } from "@/lib/types";
 import { useProject } from "@/lib/useProject";
+import { price, useCostPreview } from "@/lib/useCostPreview";
 import { HowItWasMadePanel } from "./HowItWasMadePanel";
 
 const fmt = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
@@ -27,10 +28,13 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
   const [history, setHistory] = useState(false);
   const [made, setMade] = useState(false);
   const [duration, setDuration] = useState<number | null>(null);
+  // price before spend: Remake and Regenerate ask once, inline, with their price
+  const [confirm, setConfirm] = useState<"remake" | "retry" | null>(null);
   const nodes = project?.nodes ?? [];
   const filmNode = nodes.find((n) => n.type === "final_film");
   const view = movieView(nodes, { finish: report?.film?.nodeId === filmNode?.id ? report?.film?.finish : null, filmMessage: filmNode ? messages[filmNode.id] : null });
   const stage = view.progress;
+  const cost = useCostPreview(projectId, project?.nodes);
   useEffect(() => { if (project) api.report(projectId).then(setReport).catch(() => undefined); }, [projectId, stage.label, !!project]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!project) return <div className="h-40 w-full rounded-[6px] border border-line bg-ink shimmer" />;
 
@@ -53,14 +57,33 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
     try { const { url } = await api.filmDownload(projectId); window.location.href = url; } catch (e) { toast.error((e as Error).message); }
   };
   const remake = async () => {
+    setConfirm(null);
     setRemaking(true);
     try { const r = await api.remake(sessionId); toast.success(r.queued ? "Remake queued: it starts when this take finishes" : "Making new takes"); onRemade(); void refresh(); }
     catch (e) { toast.error((e as Error).message); } finally { setRemaking(false); }
   };
   const retry = async () => {
+    setConfirm(null);
     try { await api.generateProject(projectId, "all"); toast.success("Regenerating"); void refresh(); }
     catch (e) { toast.error((e as Error).message); }
   };
+
+  // while it is made: spend so far (job records) and an ETA only from our own past runs, else the stage's count
+  const progress = cost.preview?.progress;
+  const working = !stage.done && !stage.stopped && nodes.some((n) => ["queued", "running", "waiting_quota"].includes(n.status));
+  const countText = !progress ? null : stage.step === "Frames" ? `${progress.frames.done} of ${progress.frames.total} keyframes` : stage.step === "Shots" ? `${progress.clips.done} of ${progress.clips.total} clips` : null;
+  const progressLine = working && progress
+    ? [`Spent ${price(progress.spentDoneUsd)} so far`, progress.inFlightUsd > 0 ? `${price(progress.inFlightUsd)} running` : null, progress.etaMinutes !== null ? `about ${progress.etaMinutes} min left` : countText].filter(Boolean).join(" · ")
+    : null;
+  const remakePrice = cost.preview?.remake ? price(cost.preview.remake.usd) : null;
+  const retryPrice = cost.preview ? price(cost.preview.regenerate.usd) : null;
+  const confirmRow = (text: string, yes: string, onYes: () => void) => (
+    <div role="group" aria-label="Confirm" className="mt-3 flex flex-wrap items-center gap-3 rounded-[6px] border border-line-strong px-3 py-2.5 text-[13px]">
+      <span className="flex-1 text-bone/85">{text}</span>
+      <button disabled={cost.loading} onClick={onYes} className="h-8 rounded-[6px] bg-bone px-3 text-[13px] font-medium text-kohl hover:opacity-90 disabled:opacity-50">{cost.loading ? "Pricing…" : yes}</button>
+      <button onClick={() => setConfirm(null)} className="text-smoke hover:text-bone">Cancel</button>
+    </div>
+  );
 
   return (
     <section className="w-full overflow-hidden rounded-[12px] border border-line bg-ink motion-safe:animate-[rise_250ms_ease-out]" aria-label="Movie">
@@ -91,6 +114,7 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
               <ProgressSteps index={stage.index} label={stage.label} stopped={stage.stopped} />
             </div>
           )}
+          {progressLine && <p className="mt-2 text-center font-mono text-[12px] tabular-nums text-smoke" data-testid="film-spend">{progressLine}</p>}
           {view.note && <p className="mt-2 text-center text-[12px] text-warn">{view.note}</p>}
           {view.player && (
             <p className="mt-2 text-center font-mono text-[12px] tabular-nums text-smoke">
@@ -108,27 +132,34 @@ export function MovieCard({ projectId, sessionId, title, aspect, onRemade }: { p
                 ) : (
                   <>
                     <span className="text-bad">{what(n, i)} failed{messages[n.id] ? `: ${messages[n.id]}` : ""}</span>
-                    <button onClick={() => void retry()} className="text-bone underline decoration-line-strong underline-offset-4 hover:decoration-bone">Regenerate?</button>
+                    <button onClick={() => setConfirm("retry")} className="text-bone underline decoration-line-strong underline-offset-4 hover:decoration-bone">Regenerate?{retryPrice ? ` ${retryPrice}` : ""}</button>
                   </>
                 )}
               </li>
             ))}
           </ul>
         )}
+        {confirm === "retry" && confirmRow(
+          `Regenerate everything that failed${cost.preview?.regenerate.videos ? ` (${cost.preview.regenerate.videos} clip${cost.preview.regenerate.videos === 1 ? "" : "s"})` : ""}: ${retryPrice ?? "price unknown"}.`,
+          `Regenerate · ${retryPrice ?? "?"}`, () => void retry())}
 
         <div className="mt-4 border-t border-line pt-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex gap-2">
               {FLAGS.canvas && <Link href={`/projects/${projectId}`} className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-line-strong px-3 text-[13px] hover:bg-ink-2"><Workflow size={14} aria-hidden /> Edit in Canvas</Link>}
               {view.player && !view.player.previous && (
-                <button onClick={() => void remake()} disabled={remaking} title="New video takes from the same plan and images"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-line-strong px-3 text-[13px] hover:bg-ink-2 disabled:opacity-50"><RotateCcw size={14} aria-hidden /> Remake</button>
+                <button onClick={() => setConfirm("remake")} disabled={remaking || confirm === "remake"} title="New video takes from the same plan and images"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-line-strong px-3 text-[13px] hover:bg-ink-2 disabled:opacity-50"><RotateCcw size={14} aria-hidden /> Remake{remakePrice ? ` · ${remakePrice}` : ""}</button>
               )}
             </div>
             {view.download && (
               <button onClick={() => void download()} className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-bone px-3 text-[13px] font-medium text-kohl hover:opacity-90"><Download size={14} aria-hidden /> Download</button>
             )}
           </div>
+
+          {confirm === "remake" && confirmRow(
+            `Remake makes ${cost.preview?.remake?.videos ?? "every"} new clip${cost.preview?.remake?.videos === 1 ? "" : "s"} from the same plan and keyframes, then cuts the film again: ${remakePrice ?? "price unknown"}.`,
+            `Remake · ${remakePrice ?? "?"}`, () => void remake())}
 
           {/* clips, keyframes and earlier takes: only here, collapsed by default */}
           <button onClick={() => setMade((m) => !m)} aria-expanded={made} className="mt-3 flex items-center gap-1 text-[12px] text-smoke hover:text-bone">

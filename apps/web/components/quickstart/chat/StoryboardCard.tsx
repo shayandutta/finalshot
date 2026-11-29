@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api, type Session } from "@/lib/api";
 import { useProject } from "@/lib/useProject";
+import { price, useCostPreview } from "@/lib/useCostPreview";
 import { ShotCard } from "../ShotCard";
 import { ClipTakes } from "./ClipTakes";
 
@@ -22,6 +23,9 @@ export function StoryboardCard({ session, onSession }: { session: Session; onSes
   const [draft, setDraft] = useState<ShotList>(plan);
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => { if (!editing) setDraft(plan); }, [plan, editing]);
+  const cost = useCostPreview(session.projectId, project?.nodes);
+  // price before spend: Animate's own price (the clips it starts, the film once every shot is in), from the API's dry run
+  const animatePrice = cost.loading ? "pricing…" : cost.failed || !cost.preview?.animate ? null : price(cost.preview.animate.usd);
   const view = useMemo(() => storyboardView(plan, project?.nodes ?? []), [plan, project?.nodes]);
   const ratio = session.aspect.replace(":", " / ");
   // "Retake clip" is offered once the film exists
@@ -125,15 +129,16 @@ export function StoryboardCard({ session, onSession }: { session: Session; onSes
       </div>
 
       <footer className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-4">
-        <button disabled={!!busy || view.animatable === 0} onClick={() => void animate()} title="Videos are made only for shots whose keyframe you approved"
+        <button disabled={!!busy || view.animatable === 0 || cost.loading} onClick={() => void animate()} title="Videos are made only for shots whose keyframe you approved"
           className="inline-flex h-10 items-center gap-1.5 rounded-[6px] bg-bone px-4 text-[14px] font-medium text-kohl hover:opacity-90 disabled:opacity-40">
-          <Clapperboard size={15} aria-hidden /> {busy === "animate" ? "Starting…" : `Animate approved shots (${view.animatable})`}
+          <Clapperboard size={15} aria-hidden /> {busy === "animate" ? "Starting…" : `Animate approved shots (${view.animatable})${animatePrice ? ` · ${animatePrice}` : ""}`}
         </button>
         {view.anyInFlight && (
           <button disabled={busy === "cancel"} onClick={() => void cancel()} className="inline-flex h-10 items-center gap-1.5 rounded-[6px] border border-bad/60 px-4 text-[14px] text-bad hover:bg-bad/10 disabled:opacity-50">
             <Square size={13} aria-hidden /> Cancel film
           </button>
         )}
+        {cost.failed && view.animatable > 0 && <span className="text-[12px] text-warn">Couldn't price this right now.</span>}
         {view.approved < view.total && view.animatable > 0 && <span className="text-[12px] text-smoke">The film is cut once every shot is approved and animated.</span>}
       </footer>
     </section>

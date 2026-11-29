@@ -647,6 +647,8 @@ export interface PlanEstimate {
   credits?: number; // follow-up plans: only what regenerates
   regenerate?: number; // follow-up: nodes that will be generated (new or changed)
   reused?: number; // follow-up: nodes whose outputs are reused as they are
+  /** What Approve itself starts: references + keyframes (+ the AI voice's speech), never videos. Undefined: not priced. */
+  approveUsd?: number;
 }
 
 /** "The Ascent" -> "The Ascent.mp4"; strips characters file systems reject. */

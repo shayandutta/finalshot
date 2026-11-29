@@ -198,9 +198,14 @@ export async function faceModelUsd(db: Pick<Db, "faceModel">, plan: Pick<ShotLis
 /** GAPS_1126 #9: the AI voice's $ before approve: TTS of the lines not yet rendered + lip sync of their talking shots. */
 export function aiVoicePlanUsd(plan: ShotList, env: Record<string, string | undefined> = process.env): number {
   if (!plan.aiVoice) return 0;
+  return round4(aiVoiceTtsUsd(plan, env) + (env.FAL_KEY ? aiVoiceShotsLipSync(plan, lipSyncEstimateUsd) : 0));
+}
+
+/** The AI voice's speech alone (TTS of the lines not yet rendered): spent at Approve, before any keyframe. */
+export function aiVoiceTtsUsd(plan: ShotList, env: Record<string, string | undefined> = process.env): number {
+  if (!plan.aiVoice) return 0;
   const pending = new Set(pendingLines(plan));
-  const tts = aiVoiceUsd({ ...plan.aiVoice, lines: plan.aiVoice.lines.filter((l) => pending.has(l)) }, env.ELEVENLABS_TTS_MODEL || undefined);
-  return round4(tts + (env.FAL_KEY ? aiVoiceShotsLipSync(plan, lipSyncEstimateUsd) : 0));
+  return round4(aiVoiceUsd({ ...plan.aiVoice, lines: plan.aiVoice.lines.filter((l) => pending.has(l)) }, env.ELEVENLABS_TTS_MODEL || undefined));
 }
 
 /**

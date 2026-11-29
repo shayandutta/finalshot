@@ -72,6 +72,10 @@ describe("Quickstart session (Q2)", () => {
     expect(s.status).toBe("ready");
     expect(s.estimate).toMatchObject({ usd: 0, free: true });
     expect(s.estimate!.minutes).toBeGreaterThanOrEqual(1);
+    // price before spend: Approve's own price (references + keyframes, dry run), and the dry run saved no graph or job
+    expect(s.estimate!.approveUsd).toBe(0);
+    expect(await prisma.node.count({ where: { projectId: s.projectId } })).toBe(0);
+    expect(await prisma.job.count({ where: { projectId: s.projectId } })).toBe(0);
   });
 
   it("Remake makes new video takes from the same plan and images, then Download is named after the film", async () => {
@@ -136,6 +140,7 @@ describe("Quickstart session (Q2)", () => {
     const ready = await chat.get(user, s.id);
     expect(ready.estimate).toMatchObject({ regenerate: 2, free: true }); // shot 2's keyframe + video
     expect(ready.estimate!.reused).toBeGreaterThan(2);
+    expect(ready.estimate!.approveUsd).toBe(0); // Approve starts only shot 2's keyframe (mock: $0)
     expect(await prisma.node.count({ where: { projectId: s.projectId, status: "stale" } })).toBe(0); // the preview saved nothing
 
     const jobsBefore = await prisma.job.count({ where: { projectId: s.projectId } });

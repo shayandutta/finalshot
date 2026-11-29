@@ -1,10 +1,10 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, releaseCredits, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
-import { altClipUsd, CANCELLED_BY_USER, canApproveKeyframe, clipTakes, retakeBlockReason, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, lipSyncEstimateUsd, parentsOf, QUEUES, RETIRED_VIDEO_MODELS, retiredVideoModel, round4, videoSizeFor, topoOrder, type CostPreview, type NodeType } from "@frameloop/shared";
+import { altClipUsd, CANCELLED_BY_USER, canApproveKeyframe, clipTakes, retakeBlockReason, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, lipSyncEstimateUsd, parentsOf, QUEUES, RETIRED_VIDEO_MODELS, retiredVideoModel, round4, videoSizeFor, topoOrder, type CostPreview, type GenerationProgress, type NodeType } from "@frameloop/shared";
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { assertBudget, spendSoFar } from "./budget";
 import { shotApprovals } from "./approval";
 import { recomputeStatuses } from "../graph/stale";
@@ -16,6 +16,8 @@ import { IN_FLIGHT, planNode } from "./plan";
 import { groupJobEstimate, type GroupEstimate } from "./multiShotEstimate";
 import { chainedFollowers, followerTakeFrom, type RechainRecord } from "./chainFollowers";
 import { PipelineService } from "../pipeline/pipeline.service";
+import { etaMinutes, familyOf } from "../quickstart/estimate";
+import { actionPrice, etaFromHistory, generateSelection, PREVIEW_ROLLBACK, type StartedNode } from "./preview";
 
 type Tx = Prisma.TransactionClient;
 const ACTIVE = { in: [...IN_FLIGHT] };
@@ -100,9 +102,7 @@ export class JobsService implements OnModuleDestroy {
         const replay = await tx.job.findMany({ where: { idempotencyKey: { startsWith: `${key}:` } } });
         if (replay.length > 0) return { jobIds: replay.map((j) => j.id), skipped: [], estimatedCredits: sum(replay) };
 
-        const wanted = new Set(scope === "stale" ? ["stale"] : ["idle", "stale", "failed"]);
-        const images = (node: Node) => scope !== "images" || (node.type !== "shot_video" && node.type !== "final_film");
-        return this.createJobsIn(tx, userId, projectId, key, (node) => wanted.has(node.status) && images(node), scope === "images" ? undefined : "regenerate");
+        return this.createJobsIn(tx, userId, projectId, key, generateSelection(scope), scope === "images" ? undefined : "regenerate");
       }),
     );
   }
@@ -115,8 +115,8 @@ export class JobsService implements OnModuleDestroy {
    * `rechain` (Leftovers L1, GAPS #2): a shot video that gets a new take here re-makes the shot videos whose current
    * take continued from its old take's last frame (recorded; see rechainFollowers).
    */
-  async createJobsIn(tx: Tx, userId: string, projectId: string, key: string, include: (node: Node) => boolean, rechain?: RechainRecord["after"]) {
-    const swaps = await retireVideoModels(tx, projectId);
+  async createJobsIn(tx: Tx, userId: string, projectId: string, key: string, include: (node: Node) => boolean, rechain?: RechainRecord["after"], opts: { dry?: boolean } = {}) {
+    const swaps = await retireVideoModels(tx, projectId, opts.dry);
     const swapInfo = swaps.size ? { modelSwaps: [...swaps.entries()].map(([nodeId, sw]) => ({ nodeId, ...sw })) } : {};
     const { nodes, dagEdges, hashes } = await projectHashes(tx, projectId);
     const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -126,7 +126,8 @@ export class JobsService implements OnModuleDestroy {
     const batch: ReadonlySet<string> = new Set(nodes.filter(include).map((n) => n.id));
     const jobIds: string[] = [];
     const skipped: { nodeId: string; reason: string }[] = [];
-    let estimatedCredits = 0;
+    let estimatedCredits = 0, estimatedUsd = 0;
+    const started: StartedNode[] = [];
 
     for (const id of topoOrder(nodes.map((n) => n.id), dagEdges)) {
       const node = byId.get(id)!;
@@ -138,15 +139,17 @@ export class JobsService implements OnModuleDestroy {
         continue;
       }
       if (plan.kind !== "run") continue;
-      const job = await this.createJob(tx, userId, node, hashes.get(id)!, `${key}:${id}`, swaps.get(id) ? { modelSwap: swaps.get(id) } : undefined, batch);
+      const job = await this.createJob(tx, userId, node, hashes.get(id)!, `${key}:${id}`, swaps.get(id) ? { modelSwap: swaps.get(id) } : undefined, batch, opts.dry);
       estimatedCredits += job.estimate;
+      estimatedUsd += job.estimateUsd;
+      started.push({ type: node.type, modelId: node.modelId });
       jobIds.push(job.jobId);
       willBeDone.add(id);
     }
     const remade = rechain ? [...willBeDone].map((id) => byId.get(id)!).filter((n) => n.type === "shot_video" && !!n.outputKey) : [];
-    if (!remade.length) return { jobIds, skipped, estimatedCredits, ...swapInfo };
-    const rechained = await this.rechainFollowers(tx, userId, projectId, key, remade, willBeDone, rechain!);
-    return { ...swapInfo, jobIds: [...jobIds, ...rechained.jobIds], skipped: [...skipped, ...rechained.skipped], estimatedCredits: estimatedCredits + rechained.estimatedCredits, ...(rechained.jobIds.length || rechained.skipped.length ? { rechained } : {}) };
+    if (!remade.length) return { jobIds, skipped, estimatedCredits, estimatedUsd: round4(estimatedUsd), started, ...swapInfo };
+    const rechained = await this.rechainFollowers(tx, userId, projectId, key, remade, willBeDone, rechain!, opts.dry);
+    return { ...swapInfo, jobIds: [...jobIds, ...rechained.jobIds], skipped: [...skipped, ...rechained.skipped], estimatedCredits: estimatedCredits + rechained.estimatedCredits, estimatedUsd: round4(estimatedUsd + rechained.estimatedUsd), started: [...started, ...rechained.started], ...(rechained.jobIds.length || rechained.skipped.length ? { rechained } : {}) };
   }
 
   /**
@@ -157,10 +160,10 @@ export class JobsService implements OnModuleDestroy {
    * `skip`: nodes already getting a job in this batch. A follower already being made, or whose keyframe is not approved,
    * is not queued and is listed in `skipped` with why (said, never silent).
    */
-  private async rechainFollowers(tx: Tx, userId: string, projectId: string, key: string, roots: Node[], skip: ReadonlySet<string>, after: RechainRecord["after"]) {
+  private async rechainFollowers(tx: Tx, userId: string, projectId: string, key: string, roots: Node[], skip: ReadonlySet<string>, after: RechainRecord["after"], dry = false) {
     const { hashes } = await projectHashes(tx, projectId);
     const done = new Set(skip);
-    const out = { jobIds: [] as string[], skipped: [] as { nodeId: string; reason: string }[], estimatedCredits: 0, followers: [] as { nodeId: string; shotId: string | null; jobId: string; ofShotId: string | null; staleFromJobId?: string }[] };
+    const out = { jobIds: [] as string[], skipped: [] as { nodeId: string; reason: string }[], estimatedCredits: 0, estimatedUsd: 0, started: [] as StartedNode[], followers: [] as { nodeId: string; shotId: string | null; jobId: string; ofShotId: string | null; staleFromJobId?: string }[] };
     const queue = [...roots];
     while (queue.length) {
       const root = queue.shift()!;
@@ -176,9 +179,11 @@ export class JobsService implements OnModuleDestroy {
         const gate = keyframeGateReason(f.node.type, into.map((e) => e.from));
         if (gate) { out.skipped.push({ nodeId: f.node.id, reason: `${why}, but it can't be re-made now (${gate}): its clip still starts from the old take's frame` }); continue; }
         const rechain: RechainRecord = { after, ofShotId: root.planKey, ofNodeId: root.id, ...(f.chain.fromJobId ? { staleFromJobId: f.chain.fromJobId } : {}), reason: `${why}; this clip continued from the old take's last frame` };
-        const job = await this.createJob(tx, userId, f.node, hashes.get(f.node.id)!, `${key}:rechain:${f.node.id}`, { rechain });
+        const job = await this.createJob(tx, userId, f.node, hashes.get(f.node.id)!, `${key}:rechain:${f.node.id}`, { rechain }, undefined, dry);
         out.jobIds.push(job.jobId);
         out.estimatedCredits += job.estimate;
+        out.estimatedUsd += job.estimateUsd;
+        out.started.push({ type: f.node.type, modelId: f.node.modelId });
         out.followers.push({ nodeId: f.node.id, shotId: f.node.planKey, jobId: job.jobId, ofShotId: root.planKey, ...(f.chain.fromJobId ? { staleFromJobId: f.chain.fromJobId } : {}) });
         queue.push(f.node);
       }
@@ -492,22 +497,52 @@ export class JobsService implements OnModuleDestroy {
       this.prisma.db.$transaction(async (tx) => {
         await lockProject(tx, projectId);
         const replay = await tx.job.findMany({ where: { idempotencyKey: { startsWith: `${key}:` } } });
-        if (replay.length > 0) return { jobIds: replay.map((j) => j.id), skipped: [], estimatedCredits: sum(replay), animated: 0, filmQueued: false, waitingForApproval: 0 };
-        const [nodes, edges] = await Promise.all([tx.node.findMany({ where: { projectId } }), tx.edge.findMany({ where: { projectId } })]);
-        const byId = new Map(nodes.map((n) => [n.id, n]));
-        const parents = (id: string) => edges.filter((e) => e.toNodeId === id).map((e) => byId.get(e.fromNodeId)!);
-        const videos = nodes.filter((n) => n.type === "shot_video");
-        const ready = videos.filter((v) => { const k = parents(v.id).filter((p) => p.type === "shot_keyframe"); return k.length > 0 && k.every(keyframeApproved); });
-        if (ready.length === 0) throw new UnprocessableEntityException("approve at least one keyframe first");
-        const readyIds = new Set(ready.map((v) => v.id));
-        const film = nodes.find((n) => n.type === "final_film");
-        const filmShots = film ? parents(film.id).filter((p) => p.type === "shot_video") : [];
-        const filmQueued = !!film && filmShots.length > 0 && filmShots.every((v) => readyIds.has(v.id));
-        const nextKeyframes = new Set(nodes.filter((n) => n.type === "shot_keyframe" && ["idle", "stale", "failed"].includes(n.status) && parents(n.id).some((p) => readyIds.has(p.id))).map((n) => n.id));
-        const result = await this.createJobsIn(tx, userId, projectId, key, (n) => readyIds.has(n.id) || nextKeyframes.has(n.id) || (filmQueued && n.id === film!.id)); // current outputs are reused (planNode)
-        return { ...result, animated: ready.length, filmQueued, waitingForApproval: videos.length - ready.length };
+        if (replay.length > 0) return { jobIds: replay.map((j) => j.id), skipped: [], estimatedCredits: sum(replay), estimatedUsd: round4(replay.reduce((t, j) => t + Number(j.estimateUsd), 0)), started: [], animated: 0, filmQueued: false, waitingForApproval: 0 };
+        return this.animateIn(tx, userId, projectId, key);
       }),
     );
+  }
+
+  /** The approved shots' videos (and the film once every shot is in), inside the caller's transaction. `dry`: price only. */
+  private async animateIn(tx: Tx, userId: string, projectId: string, key: string, dry = false) {
+    const [nodes, edges] = await Promise.all([tx.node.findMany({ where: { projectId } }), tx.edge.findMany({ where: { projectId } })]);
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const parents = (id: string) => edges.filter((e) => e.toNodeId === id).map((e) => byId.get(e.fromNodeId)!);
+    const videos = nodes.filter((n) => n.type === "shot_video");
+    const ready = videos.filter((v) => { const k = parents(v.id).filter((p) => p.type === "shot_keyframe"); return k.length > 0 && k.every(keyframeApproved); });
+    if (ready.length === 0) throw new UnprocessableEntityException("approve at least one keyframe first");
+    const readyIds = new Set(ready.map((v) => v.id));
+    const film = nodes.find((n) => n.type === "final_film");
+    const filmShots = film ? parents(film.id).filter((p) => p.type === "shot_video") : [];
+    const filmQueued = !!film && filmShots.length > 0 && filmShots.every((v) => readyIds.has(v.id));
+    const nextKeyframes = new Set(nodes.filter((n) => n.type === "shot_keyframe" && ["idle", "stale", "failed"].includes(n.status) && parents(n.id).some((p) => readyIds.has(p.id))).map((n) => n.id));
+    const result = await this.createJobsIn(tx, userId, projectId, key, (n) => readyIds.has(n.id) || nextKeyframes.has(n.id) || (filmQueued && n.id === film!.id), undefined, { dry }); // current outputs are reused (planNode)
+    return { ...result, animated: ready.length, filmQueued, waitingForApproval: videos.length - ready.length };
+  }
+
+  /**
+   * Remake (Quickstart): a new seed on every shot video, then their jobs and the film's (references and keyframes are
+   * reused as they are), inside the caller's transaction (project lock held). `dry`: price only (previewIn rolls back).
+   */
+  async remakeIn(tx: Tx, userId: string, projectId: string, key: string, dry = false) {
+    const videos = await tx.node.findMany({ where: { projectId, type: "shot_video" } });
+    for (const v of videos) await tx.node.update({ where: { id: v.id }, data: { seed: randomInt(1, 2_147_483_647) } });
+    await recomputeStatuses(tx, projectId);
+    const ids = new Set([...videos.map((v) => v.id), ...(await tx.node.findMany({ where: { projectId, type: "final_film" }, select: { id: true } })).map((n) => n.id)]);
+    return this.createJobsIn(tx, userId, projectId, key, (n) => ids.has(n.id) && n.status !== "succeeded", undefined, { dry });
+  }
+
+  /**
+   * A price preview: run the SAME job-creating path as the button (same selection, same per-job estimate the budget gate
+   * uses) in a transaction that is always rolled back, so nothing is saved, queued, held or charged.
+   */
+  async previewIn<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    let out: { value: T } | null = null;
+    await this.prisma.db.$transaction(async (tx) => {
+      out = { value: await fn(tx) };
+      throw PREVIEW_ROLLBACK;
+    }, { timeout: 20_000 }).catch((e) => { if (e !== PREVIEW_ROLLBACK) throw e; });
+    return out!.value;
   }
 
   /**
@@ -571,6 +606,39 @@ export class JobsService implements OnModuleDestroy {
       fixUsd: await usdOf(red.flatMap((r) => [r.keyframe, r.video])),
       rerenderFinalUsd: await usdOf(approved, (n) => this.finalModel(n)),
       approvedShots: approved.length,
+      ...(await this.actionPrices(userId, projectId)),
+      progress: await this.progress(projectId, nodes),
+    };
+  }
+
+  /**
+   * The price on each money button, BEFORE it is pressed: the button's own job-creating path (same selection, same
+   * per-job estimate the budget gate counts) run dry in a rolled-back transaction. Nothing is saved, queued or held.
+   */
+  private async actionPrices(userId: string, projectId: string): Promise<Pick<CostPreview, "animate" | "remake" | "regenerate">> {
+    const key = `preview-${randomUUID()}`;
+    const animate = await this.previewIn((tx) => this.animateIn(tx, userId, projectId, `${key}-a`, true)).then(actionPrice).catch((e) => {
+      if (e instanceof UnprocessableEntityException) return null; // no keyframe approved yet: nothing to animate
+      throw e;
+    });
+    const hasVideos = (await this.prisma.db.node.count({ where: { projectId, type: "shot_video" } })) > 0;
+    const remake = hasVideos ? actionPrice(await this.previewIn((tx) => this.remakeIn(tx, userId, projectId, `${key}-m`, true))) : null;
+    const regenerate = actionPrice(await this.previewIn((tx) => this.createJobsIn(tx, userId, projectId, `${key}-g`, generateSelection("all"), "regenerate", { dry: true })));
+    return { animate, remake, regenerate };
+  }
+
+  /** Spend so far (job records: succeeded at cost, in flight at estimate), counts done, and an ETA only from past runs. */
+  private async progress(projectId: string, nodes: Node[]): Promise<GenerationProgress> {
+    const jobs = await this.prisma.db.job.findMany({ where: { projectId, status: { in: ["succeeded", ...IN_FLIGHT] } }, select: { status: true, costUsd: true, estimateUsd: true } });
+    const spentDoneUsd = round4(jobs.filter((j) => j.status === "succeeded").reduce((t, j) => t + Number(j.costUsd ?? j.estimateUsd), 0));
+    const inFlightUsd = round4(jobs.filter((j) => j.status !== "succeeded").reduce((t, j) => t + Number(j.estimateUsd), 0));
+    const count = (types: string[]) => { const of = nodes.filter((n) => types.includes(n.type)); return { done: of.filter((n) => n.status === "succeeded").length, total: of.length }; };
+    const left = nodes.filter((n) => n.type === "shot_video" && n.modelId !== "still:ffmpeg" && (IN_FLIGHT as readonly string[]).includes(n.status));
+    const family = env.PROVIDER_MODE === "mock" || !left[0] ? null : familyOf(left[0].modelId);
+    return {
+      spentDoneUsd, inFlightUsd,
+      clips: count(["shot_video"]), frames: count(["shot_keyframe"]),
+      etaMinutes: family ? etaFromHistory(await etaMinutes(this.prisma.db, family, left.length)) : null,
     };
   }
 
@@ -578,7 +646,7 @@ export class JobsService implements OnModuleDestroy {
    * job + outbox + hold, inside the caller's transaction.
    * A final film is an ffmpeg assembly job (no provider), on its own queue.
    */
-  private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string, request?: Record<string, unknown>, batch?: ReadonlySet<string>) {
+  private async createJob(tx: Tx, userId: string, node: Node, inputHash: string, idempotencyKey: string, request?: Record<string, unknown>, batch?: ReadonlySet<string>, dry = false) {
     if (node.type === "shot_video") {
       // last line of the storyboard gate (planNode checks it first): read the keyframe approvals fresh
       const into = await tx.edge.findMany({ where: { toNodeId: node.id }, include: { from: true } });
@@ -588,20 +656,21 @@ export class JobsService implements OnModuleDestroy {
     const assembly = node.type === "final_film";
     const provider = assembly ? "ffmpeg" : node.modelId === UPLOAD_MODEL ? UPLOAD_MODEL : this.registry.get(node.modelId).id;
     const { credits: estimate, usd: estimateUsd } = await this.estimate(tx, node, node.modelId, { batch });
-    await assertBudget(tx, node.projectId, estimateUsd); // refuses (402) above FILM_BUDGET_USD / DAILY_SPEND_USD
+    // a price preview (dry, rolled back by previewIn) only counts: never refused for the budget or the credit balance
+    if (!dry) await assertBudget(tx, node.projectId, estimateUsd); // refuses (402) above FILM_BUDGET_USD / DAILY_SPEND_USD
 
     const job = await tx.job.create({
       // Kaggle removed: a shot moved off a retired model says so on its job record (request.modelSwap; never a silent swap)
       data: { projectId: node.projectId, nodeId: node.id, kind: assembly ? "assembly" : "generation", provider, costEstimate: estimate, estimateUsd, inputHash, idempotencyKey, ...(request ? { request: request as Prisma.InputJsonValue } : {}) },
     });
     await tx.outbox.create({ data: { jobId: job.id, queue: assembly ? QUEUES.assembly : QUEUES.generation, payload: { jobId: job.id } } });
-    await holdCredits(tx, { userId, jobId: job.id, amount: estimate });
+    if (!dry) await holdCredits(tx, { userId, jobId: job.id, amount: estimate });
     // a new keyframe image needs a new yes: any keyframe job clears the approval (also in memory, so a video later
     // in the same batch sees it)
     const resetApproval = node.type === "shot_keyframe";
     await tx.node.update({ where: { id: node.id }, data: { status: "queued", ...(resetApproval ? { approved: null } : {}) } });
     if (resetApproval) node.approved = null;
-    return { jobId: job.id, estimate };
+    return { jobId: job.id, estimate, estimateUsd };
   }
 }
 
@@ -636,7 +705,7 @@ export interface ModelSwap { from: string; to: string; reason: string }
  * logged and returned (the job record keeps it as request.modelSwap); the nodes go stale (their model is part of the
  * hash) so they are made again. A retired pick on the project is cleared. Nothing retired: nothing changes.
  */
-export async function retireVideoModels(tx: Tx, projectId: string): Promise<Map<string, ModelSwap>> {
+export async function retireVideoModels(tx: Tx, projectId: string, quiet = false): Promise<Map<string, ModelSwap>> {
   const out = new Map<string, ModelSwap>();
   const nodes = await tx.node.findMany({ where: { projectId, type: "shot_video", OR: RETIRED_VIDEO_MODELS.map((r) => ({ modelId: { startsWith: r.prefix } })) }, select: { id: true, modelId: true } });
   const project = await tx.project.findUnique({ where: { id: projectId }, select: { videoModelId: true } });
@@ -650,6 +719,6 @@ export async function retireVideoModels(tx: Tx, projectId: string): Promise<Map<
     out.set(n.id, swap);
   }
   await recomputeStatuses(tx, projectId);
-  Logger.warn(`${nodes.length} shot video(s) of project ${projectId} moved off a retired model to ${to.modelId} (${out.values().next().value!.reason})`, "Jobs");
+  if (!quiet) Logger.warn(`${nodes.length} shot video(s) of project ${projectId} moved off a retired model to ${to.modelId} (${out.values().next().value!.reason})`, "Jobs");
   return out;
 }
