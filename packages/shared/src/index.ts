@@ -19,6 +19,7 @@ export * from "./pricing";
 export * from "./live";
 export * from "./realism";
 export * from "./models";
+export * from "./falImage";
 export * from "./referenceVideo";
 export * from "./words";
 export * from "./filmView";

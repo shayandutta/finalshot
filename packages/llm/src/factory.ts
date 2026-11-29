@@ -27,6 +27,8 @@ export interface LlmConfig {
   CLAUDE_JUDGE_MODEL?: string;
   /** daily cap on Claude JUDGE spend ($), from the ledger (env JUDGE_CLAUDE_DAILY_CAP_USD, default 3) */
   JUDGE_CLAUDE_DAILY_CAP_USD?: number;
+  /** "flash" = judges on Gemini Flash only (+ Claude as the outage fallback); unset = flash -> flash-lite -> Claude */
+  JUDGE_CHAIN?: string;
 }
 
 /** Same choice in the API and the worker: Gemini, or saved fixtures (zero calls). */
@@ -46,13 +48,7 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
       onSchemaRejected: (message) => appendInvalidReply({ purpose: "schema", model, attempt: 0, text: "", errors: [`structured outputs rejected our schema: ${message}`] }) });
     const note = (from: string, to: string | null, why: string) => opts.onError?.({ purpose: "continuity", model: from, attempt: 0, message: `${from} unavailable (${why}); ${to ? `switching to ${to}` : "no model left: waiting for the quota reset"}`, final: false });
     // judging: flash -> flash-lite -> Claude Sonnet (Claude only when both Gemini models are out; $3/day cap)
-    const lite = cfg.GEMINI_JUDGE_FALLBACK_MODEL || cfg.GEMINI_TEXT_MODEL;
-    const links: ChainLink[] = [{ model: cfg.GEMINI_VISION_MODEL, transport: gemini }];
-    if (cfg.JUDGE_ON_QUOTA !== "wait" && lite !== cfg.GEMINI_VISION_MODEL) links.push({ model: lite, transport: gemini });
-    if (hasClaude) {
-      const cap = claudeCaps(cfg).judge;
-      links.push({ model: cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5", transport: claudeFor(cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5"), capUsd: cap, spentUsd: () => claudeSpentUsd(undefined, undefined, CHAIN_JUDGE_PURPOSES) });
-    }
+    const links = judgeChainLinks(cfg, gemini, hasClaude ? claudeFor : undefined);
     const judging = new ChainTransport(links, store, { onSwitch: note });
     // planning: Gemini first (skipped at once when the registry says it is out), Claude after; LLM_PLANNER=claude: Claude only
     const planNote = (purpose: string, reason: string) => opts.onError?.({ purpose, model: "claude", attempt: 0, message: `Gemini unavailable, planning on Claude: ${reason}`, final: false });
@@ -64,6 +60,32 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     return new RoutedTransport(gemini, { ...judgeRoutes(judging), ...Object.fromEntries(CLAUDE_PLANNING_PURPOSES.map((p) => [p, planning])) });
   }
   return new FixtureTransport(findFixtures());
+}
+
+/**
+ * JUDGE_CHAIN (Shayan 2026-11-29, docs/CHEAP_SETUP_1129.md): unset / "default" = today's chain (flash -> flash-lite ->
+ * Claude). "flash" = every check on Gemini Flash (paid tier allowed): no flash-lite link, a 429 retried in place (up to 2
+ * times, <= 20 s each) and then marked out for 60 s only, an old free-tier "out until midnight" mark ignored; Claude stays
+ * the outage fallback under its daily judge cap. Read from the config, else the process env (.env). Unknown = default.
+ */
+export type JudgeChainMode = "default" | "flash";
+export function judgeChainMode(cfg: { JUDGE_CHAIN?: string } = {}, env: Record<string, string | undefined> = process.env): JudgeChainMode {
+  return ((cfg.JUDGE_CHAIN ?? env.JUDGE_CHAIN ?? "").trim().toLowerCase() === "flash") ? "flash" : "default";
+}
+export const FLASH_ONLY_RETRY = { tries: 2, maxWaitMs: 20_000, markMs: 60_000 } as const;
+
+/** The judge chain's links for this config (pure apart from the transports it is handed). */
+export function judgeChainLinks(cfg: LlmConfig, gemini: LlmTransport, claudeFor?: (model: string) => LlmTransport, env: Record<string, string | undefined> = process.env): ChainLink[] {
+  const flashOnly = judgeChainMode(cfg, env) === "flash";
+  const lite = cfg.GEMINI_JUDGE_FALLBACK_MODEL || cfg.GEMINI_TEXT_MODEL;
+  const links: ChainLink[] = [{ model: cfg.GEMINI_VISION_MODEL, transport: gemini, ...(flashOnly ? { shortRetry: { ...FLASH_ONLY_RETRY } } : {}) }];
+  if (!flashOnly && cfg.JUDGE_ON_QUOTA !== "wait" && lite !== cfg.GEMINI_VISION_MODEL) links.push({ model: lite, transport: gemini });
+  if (claudeFor) {
+    const cap = claudeCaps(cfg, env).judge;
+    const model = cfg.CLAUDE_JUDGE_MODEL || "claude-sonnet-5-5";
+    links.push({ model, transport: claudeFor(model), capUsd: cap, spentUsd: () => claudeSpentUsd(undefined, undefined, CHAIN_JUDGE_PURPOSES) });
+  }
+  return links;
 }
 
 /**

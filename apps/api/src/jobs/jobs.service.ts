@@ -1,7 +1,7 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { enqueueContinuityJob, holdCredits, InsufficientCreditsError, lockProject, projectHashes, Prisma, releaseCredits, type Node } from "@frameloop/db";
 import { ProviderRegistry } from "@frameloop/providers";
-import { altClipUsd, CANCELLED_BY_USER, canApproveKeyframe, clipTakes, retakeBlockReason, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, lipSyncEstimateUsd, parentsOf, QUEUES, RETIRED_VIDEO_MODELS, retiredVideoModel, round4, videoSizeFor, topoOrder, type CostPreview, type GenerationProgress, type NodeType } from "@frameloop/shared";
+import { altClipUsd, falStillUsd, CANCELLED_BY_USER, canApproveKeyframe, clipTakes, retakeBlockReason, estimateCredits, imageSizeFor, keyframeApproved, keyframeGateReason, lipSyncEstimateUsd, parentsOf, QUEUES, RETIRED_VIDEO_MODELS, retiredVideoModel, round4, videoSizeFor, topoOrder, type CostPreview, type GenerationProgress, type NodeType } from "@frameloop/shared";
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import { randomInt, randomUUID } from "node:crypto";
@@ -214,9 +214,13 @@ export class JobsService implements OnModuleDestroy {
     if (node.type === "final_film") return { credits: estimateCredits("final_film", params), usd: 0 };
     if (modelId === UPLOAD_MODEL) return { credits: 0, usd: 0 }; // the user's own photo, copied
     const adapter = this.registry.get(modelId);
-    const project = await tx.project.findUnique({ where: { id: node.projectId }, select: { aspect: true } });
+    const project = await tx.project.findUnique({ where: { id: node.projectId }, select: { aspect: true, videoModelId: true } });
     const size = adapter.capabilities.kind === "video" ? videoSizeFor(project?.aspect, node.modelId) : imageSizeFor(project?.aspect, node.type);
     const refCount = await tx.edge.count({ where: { toNodeId: node.id } }); // keyframes: sheets + location go in as input images
+    // cheap setup (2026-11-29): an H3 / mix film's stills are made on fal (the worker's falImageRoute): priced at fal's rate,
+    // so FILM_BUDGET_USD and the cost preview count them
+    const falStill = falStillUsd(node.type, project?.videoModelId, refCount, { PROVIDER_MODE: env.PROVIDER_MODE, FAL_KEY: env.FAL_KEY, FAL_KEYFRAMES: process.env.FAL_KEYFRAMES, FAL_IMAGE_MODEL: process.env.FAL_IMAGE_MODEL });
+    if (falStill !== undefined) return { credits: estimateCredits(node.type as NodeType, params), usd: falStill };
     const input = {
       nodeType: node.type as NodeType, params, prompt: "", seed: node.seed, width: size.width, height: size.height,
       refImages: Array.from({ length: refCount }, () => Buffer.alloc(0)),

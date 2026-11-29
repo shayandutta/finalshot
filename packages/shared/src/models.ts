@@ -1,10 +1,12 @@
+import { FAL_IMAGE_MODELS } from "./falImage";
+
 /**
  * Model registry, minimal version (QUICKSTART_MASTERPLAN §5.2; Q3 Settings reads it).
  * Speed/quality/cost hints and the licence. `defaultable: false` = never picked automatically.
  */
 export interface ImageModelInfo {
   id: string; // adapter id
-  provider: "cloudflare" | "openai" | "modal" | "mock";
+  provider: "cloudflare" | "openai" | "modal" | "fal" | "mock";
   label: string;
   quality: "basic" | "good" | "high";
   speed: "fast" | "medium" | "slow";
@@ -40,6 +42,12 @@ export const IMAGE_MODELS: ImageModelInfo[] = [
     id: "openai:gpt-image-2", provider: "openai", label: "gpt-image-2", quality: "high", speed: "medium",
     costNote: "~$0.05-0.08 per image (medium)", licence: { name: "OpenAI terms", commercial: true }, defaultable: true,
   },
+  // cheap setup (2026-11-29, falImage.ts): portraits, plates and keyframes when the film's clips are on fal (H3 or the
+  // "best value" mix) and FAL_KEY is set; FAL_IMAGE_MODEL picks one (default Seedream 5 Lite). Quality NOT MEASURED.
+  ...Object.values(FAL_IMAGE_MODELS).map((m): ImageModelInfo => ({
+    id: `falimg:${m.key}`, provider: "fal", label: m.label, quality: "high", speed: "medium",
+    costNote: `$${m.usdPerImage} per image (${m.source})`, licence: { name: "fal + model vendor terms", commercial: true }, defaultable: false,
+  })),
 ];
 
 export const imageModel = (id: string) => IMAGE_MODELS.find((m) => m.id === id);

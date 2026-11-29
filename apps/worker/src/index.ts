@@ -20,6 +20,7 @@ import { createQueues } from "./queues";
 import { startSweeper } from "./sweeper";
 import { veoAdapterFromEnv } from "./generation/veoAdapter";
 import { geminiImageAdapterFromEnv } from "./generation/geminiImageAdapter";
+import { falImageAdapterFromEnv } from "./generation/falImageRoute";
 
 /**
  * Worker process: outbox relay -> BullMQ queues -> generation worker,
@@ -57,6 +58,8 @@ async function main() {
     llm: createWorkerLlm(prisma, env, logger, redis), // the shared quota registry lives in Redis
     logger,
     transfer, // R2: Cloudflare LTX image links
+    // cheap setup (2026-11-29): fal stills for films on fal H3 / mix (FAL_KEY; FAL_KEYFRAMES=0 turns it off)
+    falImage: falImageAdapterFromEnv({ ...process.env, PROVIDER_MODE: env.PROVIDER_MODE, FAL_KEY: env.FAL_KEY }, falCap),
     gimage: geminiImageAdapterFromEnv(), // parity P1: KEYFRAME_ENGINE=gemini + Vertex -> Gemini 3 Pro Image (3.1 Flash on 429)
     veo: veoAdapterFromEnv(), // A1/Part 6: PREMIUM_VIDEO=all|hero (PREMIUM_HERO=1 = hero) + Vertex -> Veo 3.1 Fast
     // trained face model (FACE_MODEL=1 + FAL_KEY): the LoRA face-refine pass, under the same FAL_MAX_USD cap

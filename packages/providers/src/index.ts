@@ -9,6 +9,7 @@ export * from "./fal/queue";
 export { SeedanceAdapter, SEEDANCE_REF_LIMITS, seedanceRefusal } from "./fal/seedance";
 export * from "./fal/spend";
 export * from "./fal/kling";
+export * from "./fal/falImage";
 export * from "./fal/klingElements";
 export * from "./fal/mix";
 export * from "./fal/h3";
