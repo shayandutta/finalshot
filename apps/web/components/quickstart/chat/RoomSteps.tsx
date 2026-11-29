@@ -10,9 +10,11 @@ import { ArrowLeft, Check, Clapperboard, Mic, PenLine, Plus, Video, X } from "lu
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { inputsFromDrops, needsFromShots, photoCoach, type CoachPhoto, type Dropped, type FilmInputs, type VideoUseChoice } from "@frameloop/shared";
 import { api, ApiError, type LibraryItemView } from "@/lib/api";
+import { AddDialog } from "@/components/library/AddDialog";
 import { useTrimPicker } from "./TrimPicker";
 
 export interface RoomState { actorId?: string; drops: (Dropped & { name: string })[]; videoUse?: VideoUseChoice; nothing?: boolean }
@@ -31,8 +33,10 @@ function Tile({ on, onClick, children, label, dashed, as = "button", href }: { o
   return <button type="button" aria-pressed={on} aria-label={label} onClick={onClick} className={cls}>{children}{on && <Check size={14} aria-hidden className="absolute right-2 top-2 text-[#C2410C]" />}</button>;
 }
 
-export function RoomCarousel({ library, state, onState, text }: { library: LibraryItemView[]; state: RoomState; onState: (s: RoomState) => void; text: string }) {
+export function RoomCarousel({ library, state, onState, text, onLibraryChanged }: { library: LibraryItemView[]; state: RoomState; onState: (s: RoomState) => void; text: string; onLibraryChanged?: () => void }) {
   const reduced = useReducedMotion();
+  // "Add yourself" opens the Library's add-actor dialog here (consent asked there), so the typed text and settings stay
+  const [adding, setAdding] = useState(false);
   // 0 = the presets, 1 = Who's in it?, 2 = What do you have? (picking Room to anywhere lands on step 1)
   const [page, setPage] = useState(1);
   const actors = library.filter((i) => i.kind === "actor");
@@ -75,9 +79,10 @@ export function RoomCarousel({ library, state, onState, text }: { library: Libra
         {a.imageUrl ? <img src={a.imageUrl} alt="" className="h-12 w-12 rounded-full object-cover" /> : <span className="h-12 w-12 rounded-full bg-ink-2" />}
         <span className="line-clamp-1">{a.name}</span>
       </Tile>) })),
-    { key: "add", node: <Tile as="link" href="/assets" label="Add yourself" dashed><Plus size={18} aria-hidden /><span>Add yourself</span></Tile> },
+    { key: "add", node: <Tile label="Add yourself" dashed onClick={() => setAdding(true)}><Plus size={18} aria-hidden /><span>Add yourself</span></Tile> },
     ...(coach && coach.level !== "ok" ? [{ key: "coach", node: (
-      <Link href="/assets" className="flex aspect-square h-full shrink-0 flex-col justify-center rounded-[14px] border-2 border-[#FF8A1F]/70 bg-white p-2.5 text-left text-[12px] leading-snug hover:bg-[#FF8A1F]/8">
+      // more photos of an existing actor: the Library in a new tab (the composer keeps its text; its list reloads on focus)
+      <Link href="/assets" target="_blank" rel="noopener" className="flex aspect-square h-full shrink-0 flex-col justify-center rounded-[14px] border-2 border-[#FF8A1F]/70 bg-white p-2.5 text-left text-[12px] leading-snug hover:bg-[#FF8A1F]/8">
         <span className="font-medium text-bone">{coach.message}</span>
         <span className="mt-1 font-medium text-[#C2410C]">Add photos</span>
       </Link>) }] : []),
@@ -108,6 +113,8 @@ export function RoomCarousel({ library, state, onState, text }: { library: Libra
       </div>
       <input ref={file} type="file" multiple accept={accept.current} className="sr-only" tabIndex={-1} onChange={(e) => void drop(e.target.files)} />
       {trimPicker.picker}
+      {/* a portal: the composer's transformed / blurred ancestors would otherwise clip the fixed overlay */}
+      {adding && createPortal(<AddDialog kind="actor" onClose={() => setAdding(false)} onSaved={(item) => { setAdding(false); onLibraryChanged?.(); onState({ ...state, actorId: item.id }); setPage(2); }} />, document.body)}
     </>
   );
 }

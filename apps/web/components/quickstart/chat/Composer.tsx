@@ -2,7 +2,7 @@
 import { ArrowRight, ArrowUp, ChevronDown, Clapperboard, Crop, FileText, Paperclip, Plus, Sparkles, Timer, X } from "lucide-react";
 import { applyPreflightPatch, ASPECT_IDS, CONVERT_UPLOAD, DURATIONS, FILM_FPS_OPTIONS, getStyleBible, getWorkflow, isWorkflowId, listStyleBibles, patchInputs, preflight, type PreflightOption, type PreflightQuestion, type StyleBibleId, listWorkflows, parseMentions, suggestWorkflow, VIDEO_CHOICES, type WorkflowId } from "@frameloop/shared";
 import type { LibraryItemView, RefVideoAnalysisView } from "@/lib/api";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { QuestionCard } from "./QuestionCard";
@@ -130,9 +130,15 @@ export const Composer = forwardRef<ComposerHandle, {
   // every preset: the options live behind More options, so the box keeps one size (Shayan 2026-11-25)
   const showPills = !hero || more;
   const [menu, setMenu] = useState(false);
-  // E1: @mentions from the user's library (loaded once; the list pops up while typing "@...")
+  // E1: @mentions from the user's library (the list pops up while typing "@..."); reloaded after an actor is added in
+  // place, and when the tab comes back into focus (the Library opened in another tab)
   const [library, setLibrary] = useState<LibraryItemView[]>([]);
-  useEffect(() => { api.library().then(setLibrary).catch(() => undefined); }, []);
+  const reloadLibrary = useCallback(() => { api.library().then(setLibrary).catch(() => undefined); }, []);
+  useEffect(() => {
+    reloadLibrary();
+    window.addEventListener("focus", reloadLibrary);
+    return () => window.removeEventListener("focus", reloadLibrary);
+  }, [reloadLibrary]);
   const [mention, setMention] = useState<{ query: string; start: number; index: number } | null>(null);
   const matches = mention ? library.filter((i) => i.handle.startsWith(mention.query) || i.name.toLowerCase().includes(mention.query)).slice(0, 6) : [];
   const mentioned = parseMentions(text).map((h) => library.find((i) => i.handle === h)).filter((i): i is LibraryItemView => !!i);
@@ -273,7 +279,7 @@ export const Composer = forwardRef<ComposerHandle, {
         // tiles beside the presets (RoomCarousel), nothing underneath
         <div className="relative mb-5">
           <ViewfinderPicker className="" presets={listWorkflows()} value={workflow} onChange={onWorkflow} />
-          {roomFlow && <RoomCarousel library={library} state={room} onState={setRoom} text={text} />}
+          {roomFlow && <RoomCarousel library={library} state={room} onState={setRoom} text={text} onLibraryChanged={reloadLibrary} />}
         </div>
       )}
       {showSuggestion && onWorkflow && (
