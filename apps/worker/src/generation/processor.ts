@@ -34,6 +34,7 @@ import { premiumVideoRoute, veoFallbackRecord, veoScopeForJob, veoFallsBack } fr
 import { realFrame, realSegment } from "../media/realFootage";
 import { needsPhoto } from "./identityGate";
 import { geminiImageRoute } from "./geminiImageAdapter";
+import { falImageRoute } from "./falImageRoute";
 import { chainedFrame, falTarget, nextShotContinues, type ChainRecord } from "./chainFrame";
 import { uploadRefMedia } from "./refMedia";
 import { identityElementsOn, klingElementsForShot } from "./identityElements";
@@ -117,8 +118,14 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   });
   const useCam = heroRoute.route !== "veo" && veoScope !== "all" && camRoute.route === "wancam";
   // parity P1 (KEYFRAME_ENGINE=gemini + Vertex): portraits, plates and keyframes from Gemini's image model
-  const onGemini = geminiImageRoute(job, !!deps.gimage);
-  let adapter = onGemini ? deps.gimage! : heroRoute.route === "veo" ? deps.veo! : useCam && camRoute.route === "wancam" ? deps.registry.get(camRoute.modelId) : wanAdapter;
+  // cheap setup (2026-11-29): a film whose clips are on fal H3 / mix makes its stills on the fal image model (FAL_KEY
+  // set; FAL_IMAGE_MODEL, default Seedream 5 Lite), before the Gemini route
+  const filmVideoModelId = deps.falImage && job.node.type !== "shot_video" ? (await prisma.project.findUnique({ where: { id: job.projectId }, select: { videoModelId: true } }))?.videoModelId : undefined;
+  const onFalImage = falImageRoute(job, filmVideoModelId, !!deps.falImage);
+  const onGemini = !onFalImage && geminiImageRoute(job, !!deps.gimage);
+  // both take whole portraits, the multi-reference prompt compiler and no Modal batching
+  const richImage = onGemini || onFalImage;
+  let adapter = onFalImage ? deps.falImage! : onGemini ? deps.gimage! : heroRoute.route === "veo" ? deps.veo! : useCam && camRoute.route === "wancam" ? deps.registry.get(camRoute.modelId) : wanAdapter;
   let veoFallback = (job.request as { veoFallback?: { reason: string; at: string } } | null)?.veoFallback;
   if (heroRoute.route === "veo") log.info({ modelId: adapter.id, wan: job.node.modelId, scope: veoScope }, veoScope === "all" ? "clip: Veo route (PREMIUM_VIDEO=all)" : "hero close-up: premium route (Veo)");
   else if (useCam && camRoute.route === "wancam") log.info({ move: camRoute.move, pose: camRoute.code }, "clip routed to camera control (modal:wancam)");
@@ -223,7 +230,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const lastFrame = keyframe ? await lastFrameOf() : undefined;
     const parentImages = await Promise.all(usedRefs.map(async (p) => {
       const img = await deps.storage.get(p.outputKey!);
-      return keyframe && isPerson(p) && viewOf(p) !== "back" && !onGemini ? cropFace(img) : img; // Gemini gets the whole portrait (clothes too)
+      return keyframe && isPerson(p) && viewOf(p) !== "back" && !richImage ? cropFace(img) : img; // Gemini / fal image get the whole portrait (clothes too)
     }));
     const extra = await Promise.all(assetKeys.map(async (k) => toPng(await deps.storage.get(k))));
     // order matters: the prompt's "Image N" lines follow it (identity photo first, style photo last)
@@ -236,7 +243,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
     // M2/M3: memory lines (Gemini keyframes only, MEMORY_PROMPTS=1); never blocks the shot
     const memory = keyframe && onGemini && memoryPromptsOn() ? await memoryFor(deps, job.node) : undefined;
-    const built = await buildGenInput(textOff || (await videoTextOff) ? withoutPlannedText(node) : node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
+    const built = await buildGenInput(textOff || (await videoTextOff) ? withoutPlannedText(node) : node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(richImage ? { engine: "gemini" as const } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
     // Seedance reference-to-video: the shot's people/places/products go in as @Image1..N before the keyframe (last)
     const seeded = (adapter instanceof SeedanceAdapter && adapter.reference) || takesRefs;
@@ -279,6 +286,12 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     }
     await prisma.job.update({ where: { id: job.id }, data: { request } });
     if (await cancelled()) throw new PermanentError(CANCELLED_BY_USER); // never submit (and pay for) a cancelled job
+    // cheap setup: a fal still (first try or gate redraw) only while the film is under FILM_BUDGET_USD
+    if (onFalImage && adapter === deps.falImage) {
+      const spent = [...attemptCost.values()].reduce((a, b) => a + b, 0);
+      const room = await filmHasRoom(deps, job.projectId, job.id, { takeUsd: adapter.estimateUsd?.(input) ?? 0, spentThisJobUsd: spent, capUsd: env.FILM_BUDGET_USD });
+      if (!room.ok) throw new PermanentError(`film budget: this image would take the film to $${room.filmUsd.toFixed(2)} > FILM_BUDGET_USD $${env.FILM_BUDGET_USD} (not made; raise the cap)`);
+    }
     // Part 3 morph bridge: first-last-frame from the previous shot's last frame to the next shot's keyframe
     const { providerJobId: id } = bridge ? await submitBridge(input) : await adapter.submit(input);
     await prisma.job.update({ where: { id: job.id }, data: { providerJobId: id } });
@@ -591,7 +604,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   if (ms?.kind === "solo") msExtra = { multiShot: { role: "solo", ...groupRecord(ms.ctx), reason: ms.reason } };
 
   let out: Generated;
-  if (gated && !onGemini && batchedOnModal(job.node.modelId)) {
+  if (gated && !richImage && batchedOnModal(job.node.modelId)) {
     // Batched (Modal keyframes): generate every candidate first, let the GPU scale down, judge them,
     // then regenerate only the failures in one more batch. The job re-enters here after each wait.
     const b = await readBatch(prisma, job.id);

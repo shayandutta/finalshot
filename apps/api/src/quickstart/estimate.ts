@@ -2,7 +2,7 @@ import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
 import { faceRefineUsd, KLING_ELEMENT_LIMITS, KLING_ELEMENT_USD, KLING_MAX_ELEMENTS, KLING_VALUE_MODEL, klingSeconds, klingUsd, mixReferenceShot, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
-import { ActorPhotosSchema, faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls, multiShotGroups, multiShotOn, speechForShot, aiVoiceUsd, altClipUsd, altRouteParams } from "@frameloop/shared";
+import { ActorPhotosSchema, faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls, multiShotGroups, multiShotOn, speechForShot, aiVoiceUsd, altClipUsd, altRouteParams, falImagesUsd } from "@frameloop/shared";
 
 import { aiVoiceShotsLipSync, pendingLines } from "./aiVoice";
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
@@ -255,7 +255,8 @@ async function planEstimateClips(db: Db, plan: ShotList, aspect: string, mode: s
   }
   const paid = family === "fal";
   // free mode + a Seedance pick: Gemini keyframes (when on) + Seedance clips at the picked model
-  if (paid && mode !== "paid") return { usd: round4(falClipsUsd(plan, aspect, videoModelId.slice("fal:".length), env) + (geminiImagesUsd(plan, env) ?? 0)), free: false, ...eta };
+  // cheap setup (2026-11-29): an H3 / mix film's stills are fal images (falImagesUsd, the worker's falImageRoute) when FAL_KEY is set
+  if (paid && mode !== "paid") return { usd: round4(falClipsUsd(plan, aspect, videoModelId.slice("fal:".length), env) + (falImagesUsd(plan, videoModelId, { ...env, PROVIDER_MODE: mode }) ?? geminiImagesUsd(plan, env) ?? 0)), free: false, ...eta };
   return { usd: planUsd(plan, aspect, paid ? { draftModel } : null), free: !paid, ...eta };
 }
 
