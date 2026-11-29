@@ -55,6 +55,17 @@ export class BudgetExceededError extends Error {
   }
 }
 
+/**
+ * Harness 1129 (VIDEO_JUDGE): the transport cannot take this input (Claude takes images only, not video). Thrown
+ * BEFORE any call is made (no spend); the judge chain passes it straight to the caller, which falls back to frames.
+ */
+export class UnsupportedInputError extends Error {
+  constructor(readonly model: string, readonly mimeType: string) {
+    super(`${model} cannot take ${mimeType} input`);
+    this.name = "UnsupportedInputError";
+  }
+}
+
 /** The model kept returning invalid output after all repairs. */
 export class LlmOutputError extends Error {
   constructor(

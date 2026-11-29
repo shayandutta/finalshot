@@ -1,0 +1,9 @@
+{
+  "_fixture": "reconstructed (invented: an invalid reply, a fault past the clip's end and an audio fault on a silent clip)",
+  "description": "A woman pours tea at a table.",
+  "hasSound": false,
+  "faults": [
+    { "type": "physics", "start": 6.0, "end": 7.5, "severity": "hard", "what": "the tea pours through the cup", "fix": "the tea fills the cup" },
+    { "type": "audio", "start": 0.5, "end": 0.9, "severity": "soft", "what": "a click in the sound", "fix": "no clicks" }
+  ]
+}

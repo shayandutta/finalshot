@@ -1,0 +1,9 @@
+{
+  "_fixture": "reconstructed (invented for harness 1129 tests; no real reply existed)",
+  "description": "A rider on a camel crosses the dunes left to right; near the end the rider's legs merge into the camel's side.",
+  "hasSound": false,
+  "faults": [
+    { "type": "body_break", "start": 3.4, "end": 4.6, "severity": "hard", "what": "the rider's legs merge into the camel's flank", "fix": "keep the rider's legs apart from the camel, both feet in the stirrups" },
+    { "type": "artifact", "start": 1.0, "end": 1.3, "severity": "soft", "what": "dune ridge shimmers behind the camel", "fix": "keep the background dunes still" }
+  ]
+}

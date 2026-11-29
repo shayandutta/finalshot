@@ -1,9 +1,11 @@
 import { appendFalSpend, KlingAdapter, MODAL_IMAGE_MODEL_ID, modalAppNameFromUrl, modalBreaker, nextUtcReset, NotDeployedError, PermanentError, ProviderQuotaError, SeedanceAdapter } from "@frameloop/providers";
 import { ledgerPath } from "@frameloop/llm";
-import { clipFrameAt, probeVideo } from "../media/frames";
+import { clipFrameAt, extractFrames, probeVideo } from "../media/frames";
 import { bestOfShot, CANCELLED_BY_USER, clipRetakeOn, multiShotOn, faceModelOn, compileNegative, imageSizeFor, keyframeGateReason, setContinuityRetryLine, videoSizeFor, type ResolvedSpec } from "@frameloop/shared";
-import { checkClip, clipResultData, takeCheckOf } from "../continuity/processor";
-import { bestOfTwo, retakeOnce } from "../continuity/retake";
+import { checkClip, clipResultData, takeCheckOf, type ClipCheck } from "../continuity/processor";
+import { bestOfTwo, retakeOnce, type PickOpts } from "../continuity/retake";
+import { actionOf, knownProblems, pickClipTake, promptRetakeOn, retakePrompt, type ClipPick, type RetakePlan, type TakePrompt } from "../continuity/promptRetake";
+import { videoJudgeMaxBytes, videoJudgeOn } from "../continuity/videoJudge";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
@@ -215,7 +217,9 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // gap #12: no planned text in the prompts for the no-writing redraw, and for the video of a shot redrawn that way
   let textOff = false;
   const videoTextOff = job.node.type === "shot_video" ? keyframeTextFallbackOf(prisma, job.nodeId).then(textDroppedBy, () => false) : Promise.resolve(false);
-  const buildInput = async () => {
+  /** `params`: PROMPT_RETAKE's rewritten node params for one retake (the same builders compile them); none = the node's own */
+  const buildInput = async (params?: Record<string, unknown>) => {
+    const node = params ? { ...job.node, params: params as typeof job.node.params } : job.node;
     const lastFrame = keyframe ? await lastFrameOf() : undefined;
     const parentImages = await Promise.all(usedRefs.map(async (p) => {
       const img = await deps.storage.get(p.outputKey!);
@@ -232,7 +236,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const priorState = keyframe ? await priorStateFor(deps, job.node).catch(() => undefined) : undefined;
     // M2/M3: memory lines (Gemini keyframes only, MEMORY_PROMPTS=1); never blocks the shot
     const memory = keyframe && onGemini && memoryPromptsOn() ? await memoryFor(deps, job.node) : undefined;
-    const built = await buildGenInput(textOff || (await videoTextOff) ? withoutPlannedText(job.node) : job.node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
+    const built = await buildGenInput(textOff || (await videoTextOff) ? withoutPlannedText(node) : node, [...usedRefs, ...droppedLocation.map((d) => ({ ...d, textOnly: true })), ...stateDropped.map((d) => ({ ...d, textOnly: true }))], images, size, { ...(priorState ? { priorState } : {}), ...(memory ? { memory } : {}), ...(lastFrame ? { lastFrame: true } : {}), ...(anchorPng ? { anchor: true } : {}), ...(onGemini ? { engine: "gemini" as const } : {}) });
     // the camera-control adapter reads the move from the input (the prompt keeps its camera words too)
     // Seedance reference-to-video: the shot's people/places/products go in as @Image1..N before the keyframe (last)
     const seeded = (adapter instanceof SeedanceAdapter && adapter.reference) || takesRefs;
@@ -420,11 +424,39 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     }
     return { out, gate };
   };
+  /**
+   * PROMPT_RETAKE=1 (harness 1129): the rewritten prompt for a retake after a failed check (never throws: a failed
+   * rewriter = the seed-only retake), and the pairwise judge between two checked takes. Off = undefined (as before).
+   */
+  const vista = promptRetakeOn();
+  const vistaClips = new Map<Generated, ClipCheck>();
+  let vistaPick: ClipPick | undefined;
+  const vistaRewrite = async (firstTake: Generated, why: { reason: string }) => {
+    const rw = await retakePrompt(deps.llm, { params: job.node.params as Record<string, unknown>, clip: vistaClips.get(firstTake), fallbackReason: why.reason, modelId: adapter.id, projectId: job.projectId });
+    log.info({ rewrite: rw.record }, rw.params ? "retake prompt rewritten from the judge's faults" : "retake prompt not rewritten (seed-only retake)");
+    return { params: rw.params, prompts: [{ take: 1, source: "plan", motionPrompt: actionOf(job.node.params as RetakePlan) }, rw.record] as TakePrompt[] };
+  };
+  const vistaPickOpts: PickOpts<Generated> | undefined = !vista ? undefined : {
+    pick: async (a, b) => {
+      if (a.take === b.take) return null; // the retake was not made (the provider failed): nothing to compare
+      vistaPick = await pickClipTake(deps.llm, {
+        a: a.take.bytes, b: b.take.bytes, action: actionOf(job.node.params as RetakePlan), known: { a: knownProblems(vistaClips.get(a.take)), b: knownProblems(vistaClips.get(b.take)) },
+        projectId: job.projectId, video: videoJudgeOn(), maxBytes: videoJudgeMaxBytes(), frames: extractFrames,
+      });
+      log.info({ pick: vistaPick }, `pairwise judge kept take ${vistaPick.take}`);
+      return { take: vistaPick.take, reason: vistaPick.reason };
+    },
+  };
+  const vistaRecord = (prompts: TakePrompt[] | undefined, keptTake: 1 | 2, picked: unknown) => (!vista ? {} : {
+    promptRetake: { prompts: prompts ?? [{ take: 1, source: "plan", motionPrompt: actionOf(job.node.params as RetakePlan) }], keptPrompt: prompts?.[keptTake - 1]?.source ?? "plan", ...(picked ? { picked } : {}), ...(vistaPick ? { pick: vistaPick } : {}) },
+  });
   /** Check a finished clip; failed -> one retake (another seed); failed twice -> the better take, flagged. */
   const clipRetake = async (first: Generated): Promise<Generated> => {
+    let prompts: TakePrompt[] | undefined;
     const check = async (take: Generated, n: 1 | 2) => {
       try {
         const c = await checkClip(deps, { projectId: job.projectId, videoNodeId: job.nodeId, video: take.bytes, jobId: `${job.id}-take${n}` });
+        if (vista) vistaClips.set(take, c);
         // stored, so the continuity job on the kept take is a cache hit (no second judge call)
         await prisma.continuityResult.create({ data: clipResultData(job.nodeId, job.id, c) });
         log.info({ take: n, providerJobId: take.id, score: c.verdict.score, judgedBy: c.judgedBy, clipProblems: c.verdict.clip?.hard ?? [] }, `clip take ${n} checked (judged by ${c.judgedBy})`);
@@ -438,16 +470,18 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const r = await retakeOnce(first, check, async (why) => {
       log.warn({ reason: why.reason, judgedBy: why.judgedBy }, "clip failed its check, retaking once");
       await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Clip check: ${why.reason}. Making it again once.` });
-      const base = await buildInput();
+      const rw = vista ? await vistaRewrite(first, why) : undefined;
+      prompts = rw?.prompts;
+      const base = await buildInput(rw?.params);
       // a retake the provider could not make keeps the first take (never a living still instead of a real clip)
-      return generate({ ...base, seed: (base.seed + 7919) % 2_147_483_647 }, { clipRetake: true }).catch((err: Error) => {
+      return generate({ ...base, seed: (base.seed + 7919) % 2_147_483_647 }, { clipRetake: true, ...(rw?.params ? { promptRetake: true } : {}) }).catch((err: Error) => {
         log.warn({ err: err.message }, "clip retake failed at the provider: keeping the first take");
         return first;
       });
-    });
+    }, vistaPickOpts);
     const request = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as Record<string, unknown>;
     const takes = r.checks.map((c, i) => (c ? { take: i + 1, ...c } : { take: i + 1, unchecked: true }));
-    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, clipTakes: takes, clipKept: { take: r.keptTake, retook: r.retook, flagged: r.flagged } } as never } });
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, clipTakes: takes, clipKept: { take: r.keptTake, retook: r.retook, flagged: r.flagged }, ...vistaRecord(prompts, r.keptTake, r.picked) } as never } });
     if (r.flagged) {
       const kept = r.checks[r.keptTake - 1];
       log.warn({ keptTake: r.keptTake, takes }, "clip failed its check twice: kept the better take (flagged)");
@@ -465,6 +499,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     const check = async (take: Generated, n: 1 | 2) => {
       try {
         const c = await checkClip(deps, { projectId: job.projectId, videoNodeId: job.nodeId, video: take.bytes, jobId: `${job.id}-take${n}` });
+        if (vista) vistaClips.set(take, c);
         await prisma.continuityResult.create({ data: clipResultData(job.nodeId, job.id, c) });
         log.info({ take: n, providerJobId: take.id, score: c.verdict.score, judgedBy: c.judgedBy }, `best-of-2: take ${n} checked (judged by ${c.judgedBy})`);
         return takeCheckOf(c);
@@ -475,14 +510,18 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
     };
     await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: "Best of 2: making a second take of this shot" });
     let seeds: number[] = [];
-    const r = await bestOfTwo(first, check, async () => {
-      const base = await buildInput();
+    let prompts: TakePrompt[] | undefined;
+    const r = await bestOfTwo(first, check, async (c1) => {
+      // PROMPT_RETAKE: a failed first take -> the second take is made from the rewritten prompt (still one second take)
+      const rw = vista && c1?.failed ? await vistaRewrite(first, c1) : undefined;
+      prompts = rw?.prompts;
+      const base = await buildInput(rw?.params);
       seeds = [base.seed, (base.seed + 104_729) % 2_147_483_647];
-      return generate({ ...base, seed: seeds[1]! }, { bestOfTake: 2 }).catch((err: Error) => {
+      return generate({ ...base, seed: seeds[1]! }, { bestOfTake: 2, ...(rw?.params ? { promptRetake: true } : {}) }).catch((err: Error) => {
         log.warn({ err: err.message }, "best-of-2: the second take failed at the provider, keeping the first");
         return first;
       });
-    });
+    }, vistaPickOpts);
     const request = (await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).request as Record<string, unknown>;
     const takes = r.checks.map((c, i) => (c ? { take: i + 1, ...c } : { take: i + 1, unchecked: true }));
     let otherJobId: string | undefined;
@@ -498,7 +537,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       await prisma.job.update({ where: { id: alt.id }, data: { outputKey: key } });
       otherJobId = alt.id;
     }
-    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, ...(seeds.length ? { seed: seeds[r.keptTake - 1] } : {}), clipTakes: takes, bestOf: { kept: r.keptTake, made: r.checks.length, flagged: r.flagged, ...(otherJobId ? { otherJobId } : {}) } } as never } });
+    await prisma.job.update({ where: { id: job.id }, data: { request: { ...request, ...(seeds.length ? { seed: seeds[r.keptTake - 1] } : {}), clipTakes: takes, bestOf: { kept: r.keptTake, made: r.checks.length, flagged: r.flagged, ...(otherJobId ? { otherJobId } : {}) }, ...vistaRecord(prompts, r.keptTake, r.picked) } as never } });
     log.info({ keptTake: r.keptTake, takes, otherJobId }, `best-of-2: kept take ${r.keptTake}`);
     if (r.flagged) await publish(deps.redis, { projectId: job.projectId, nodeId: job.nodeId, jobId: job.id, status: "running", message: `Both takes have problems: kept the better one (${r.checks[r.keptTake - 1]?.reason ?? ""})` });
     return r.kept;

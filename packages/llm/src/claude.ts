@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { ModelExhaustedError, nextPacificMidnight, type ExhaustionStore } from "./quota";
-import { BudgetExceededError, QuotaExceededError, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
+import { BudgetExceededError, QuotaExceededError, UnsupportedInputError, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
 
 /**
  * Claude for the planning steps (Shayan approved a paid key for Claude only, 2026-11-22).
@@ -97,6 +97,9 @@ export class ClaudeTransport implements LlmTransport {
       if (spent >= this.opts.capUsd) throw new BudgetExceededError(spent, this.opts.capUsd, "Claude daily cap reached (all projects, today, CLAUDE_MAX_USD)");
     }
     const model = this.opts.model;
+    // VIDEO_JUDGE: Claude takes images only; a video is refused before any call (no spend), the caller uses frames
+    const notImage = (req.images ?? []).find((img) => !img.mimeType.startsWith("image/"));
+    if (notImage) throw new UnsupportedInputError(model, notImage.mimeType);
     const content: Anthropic.Beta.BetaContentBlockParam[] = [
       ...(req.images ?? []).map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mimeType as "image/png", data: img.data.toString("base64") } })),
       { type: "text" as const, text: req.prompt },

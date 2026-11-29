@@ -1,10 +1,11 @@
-import { CLIP_CHECK_VERSION, CONTINUITY_PROMPT_VERSION, QuotaExceededError } from "@frameloop/llm";
+import { CLIP_CHECK_VERSION, CONTINUITY_PROMPT_VERSION, QuotaExceededError, VIDEO_JUDGE_VERSION } from "@frameloop/llm";
 import { applyKeyframeCheck, FIRST_FRAME_MIN, judgedBy, type ClipResult, type ShotVerdict } from "@frameloop/shared";
 import { sha256 } from "@frameloop/shared/hash";
 import { DelayedError, type Job as BullJob } from "bullmq";
 import type { Deps } from "../deps";
 import { publish } from "../events";
-import { extractFrames, keyframeSimilarity } from "../media/frames";
+import { extractFrames, keyframeSimilarity, probeVideo } from "../media/frames";
+import { judgeClipWithVideo, videoJudgeOn } from "./videoJudge";
 import { judgeShot } from "./judge";
 import { loadReferences } from "./references";
 import { CLIP_FRAMES, clipFailed, clipJudgeInput } from "./clipCheck";
@@ -39,6 +40,14 @@ export interface ClipCheck {
 }
 
 /**
+ * The clip verdict's cache key: frames + references + other shots + the prompt versions. VIDEO_JUDGE=1 (harness 1129)
+ * gets its own key (the whole clip + the video judge's version); without a video it is the key it always was.
+ */
+export function clipCacheKey(images: Buffer[], video?: Buffer): string {
+  return sha256(Buffer.concat([...images, Buffer.from(video ? `${CLIP_JUDGE_VERSION}+${VIDEO_JUDGE_VERSION}+${sha256(video)}` : CLIP_JUDGE_VERSION)]));
+}
+
+/**
  * One clip's check (SPEC §6.3 + Desert Sunset item 4), shared by the continuity job and the CLIP_RETAKE path:
  * 1. 5 frames (start, 25%, 50%, 75%, end) -> MinIO
  * 2. references from the DAG (character sheets: people and animals; location)
@@ -70,7 +79,8 @@ export async function checkClip(deps: Deps, args: { projectId: string; videoNode
   });
   const otherShots = await Promise.all(siblings.map((n) => storage.get(n.outputKey!)));
 
-  const cacheKey = sha256(Buffer.concat([...frames, ...refImages, ...otherShots, Buffer.from(CLIP_JUDGE_VERSION)]));
+  const video = videoJudgeOn();
+  const cacheKey = clipCacheKey([...frames, ...refImages, ...otherShots], video ? args.video : undefined);
   const cached = await prisma.continuityResult.findFirst({ where: { cacheKey }, orderBy: { createdAt: "desc" } });
 
   let verdict: ShotVerdict & { clip?: ClipResult };
@@ -87,14 +97,15 @@ export async function checkClip(deps: Deps, args: { projectId: string; videoNode
     };
   } else {
     const p = (n: { params: unknown }) => n.params as Record<string, string>;
-    verdict = await judgeShot(deps.llm, clipJudgeInput({
+    const input = clipJudgeInput({
       frames,
       keyframe: { params: p(refs.keyframe) },
       sheets: refs.characters.map((c, i) => ({ params: p(c), image: refImages[i]! })),
       ...(refs.location ? { location: { params: p(refs.location), image: refImages[refs.characters.length]! } } : {}),
       otherShots,
       projectId: args.projectId,
-    }));
+    });
+    verdict = video ? (await judgeClipWithVideo(deps.llm, input, args.video, await videoMetaOf(deps, args.video, args.videoNodeId))).verdict : await judgeShot(deps.llm, input);
   }
 
   // programmatic first/last-frame check against the keyframe (free, no LLM)
@@ -114,6 +125,14 @@ export async function checkClip(deps: Deps, args: { projectId: string; videoNode
   return { verdict, cacheKey, framesKeys, cached: !!cached, judgedBy: judgedBy(verdict.model), motion, motionJudge, ...(contact ? { contact } : {}), ...(surreal ? { surreal } : {}) };
 }
 
+/** VIDEO_JUDGE: the clip's length and sound (ffprobe) and its planned camera move, for the video call. */
+async function videoMetaOf(deps: Deps, video: Buffer, nodeId: string) {
+  const [probe, node] = await Promise.all([probeVideo(video), deps.prisma.node.findUnique({ where: { id: nodeId }, select: { params: true } })]);
+  const params = (node?.params ?? {}) as { cameraMove?: string; spec?: { move?: string } };
+  const cameraMove = params.spec?.move ?? params.cameraMove;
+  return { durationSec: probe.duration, audio: probe.audio, ...(cameraMove ? { cameraMove } : {}) };
+}
+
 /** The ContinuityResult row of one clip check (the verdict, which model judged it, which prompt versions). */
 export function clipResultData(nodeId: string, jobId: string, c: ClipCheck) {
   return { nodeId, jobId, cacheKey: c.cacheKey, framesKeys: c.framesKeys, ...stored(c.verdict), judgeVersion: CLIP_JUDGE_VERSION };
@@ -124,6 +143,8 @@ export function clipJudgeRecord(c: ClipCheck) {
   return {
     judgedBy: c.judgedBy, judgeModel: c.verdict.model ?? null, judgeVersion: CLIP_JUDGE_VERSION, frames: CLIP_FRAMES, cached: c.cached,
     score: c.verdict.score, reason: c.verdict.reason, ...(c.verdict.clip ? { clipProblems: c.verdict.clip.hard } : {}),
+    // VIDEO_JUDGE=1: the whole clip was judged; its timestamped faults (absent on frame-judged clips)
+    ...(c.verdict.clip?.faults ? { clipJudge: VIDEO_JUDGE_VERSION, videoFaults: c.verdict.clip.faults } : {}),
     // near-still: fail -> counted by takeCheckOf (retake); flag only -> recorded here
     ...(c.motion ? { motion: c.motion } : {}),
     // item 1: the motion judge, next to the near-still record
@@ -167,6 +188,8 @@ export function takeCheckOf(c: Pick<ClipCheck, "verdict" | "motion" | "motionJud
     ...(c.motion ? { flowMean: c.motion.flowMean, ...(c.motion.nearStill ? { nearStill: c.motion.fail ? "fail" as const : "flag" as const } : {}) } : {}),
     // item 1: best-of-2 tie-break (betterTake) and the clipTakes record
     ...(c.motionJudge ? { motion: { score: c.motionJudge.score, energy: c.motionJudge.energy, slowMo: c.motionJudge.slowMo, camera: c.motionJudge.camera.measured, cameraFits: c.motionJudge.camera.fits, ...(c.motionJudge.contact ? { contactStrength: c.motionJudge.contact.strength } : {}) } } : {}),
+    // VIDEO_JUDGE=1: the timestamped faults, for the prompt rewriter (PROMPT_RETAKE) and the clipTakes record
+    ...(v.clip?.faults ? { faults: v.clip.faults } : {}),
     // gap #6: the hit verdict in the clipTakes record
     ...(c.contact?.verdict ? { contact: { landed: c.contact.verdict.landed, ...(c.contact.verdict.problem ? { problem: c.contact.verdict.problem } : {}), reason: c.contact.verdict.reason } } : {}),
   };

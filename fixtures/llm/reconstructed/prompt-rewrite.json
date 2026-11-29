@@ -1,0 +1,6 @@
+{
+  "_fixture": "reconstructed (invented for harness 1129 tests; no real reply existed)",
+  "action": "The rider sits upright on the walking camel, both feet in the stirrups and legs apart from its flank; the camel walks slowly left to right across the dunes.",
+  "avoid": ["legs merging into the camel", "shimmering dunes"],
+  "why": "Keeps the rider's legs separate from the camel and the dunes still, the two faults in the last take."
+}
