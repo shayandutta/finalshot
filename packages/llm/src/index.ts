@@ -10,6 +10,7 @@ export { FixtureTransport } from "./fixture";
 export * from "./prompts/shotlist";
 export * from "./prompts/continuity";
 export * from "./prompts/clipCheck";
+export * from "./prompts/videoJudge";
 export * from "./prompts/contactCheck";
 export * from "./prompts/setContinuity";
 export * from "./prompts/sceneAxis";

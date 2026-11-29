@@ -1,4 +1,4 @@
-import { BudgetExceededError, QuotaExceededError, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
+import { BudgetExceededError, QuotaExceededError, UnsupportedInputError, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
 
 /**
  * Quota-aware model switching (Shayan's decision, 2026-11-22): judging runs flash -> flash-lite -> Claude
@@ -115,6 +115,7 @@ export class ChainTransport implements LlmTransport {
         return res;
       } catch (err) {
         if ((err as Error)?.name === "VertexPausedError") throw err; // paused for Shayan: no other model takes over
+        if (err instanceof UnsupportedInputError) throw err; // VIDEO_JUDGE: not an error of the model (no mark, no count); the caller falls back to frames
         const quota = err instanceof QuotaExceededError || err instanceof BudgetExceededError;
         const paid = link.capUsd !== undefined;
         const n = (this.errors.get(link.model) ?? 0) + 1;

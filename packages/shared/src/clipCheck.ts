@@ -38,7 +38,10 @@ export const ClipReplySchema = z.object({
   bodiesIntact: answer,
 });
 export type ClipReply = z.infer<typeof ClipReplySchema>;
-export interface ClipResult extends ClipReply { hard: string[]; soft: string[]; model?: string }
+/** Harness 1129 (VIDEO_JUDGE=1): one timestamped fault from the native-video clip judge (video-judge-v1). */
+export interface VideoFault { type: string; start: number; end: number; severity: "hard" | "soft"; what: string; fix: string }
+/** `faults` / `source` only on a clip judged as a whole video (VIDEO_JUDGE=1); frame-judged clips never carry them. */
+export interface ClipResult extends ClipReply { hard: string[]; soft: string[]; model?: string; faults?: VideoFault[]; source?: "video" }
 
 /** Repair-loop rule: one description per frame. */
 export function checkClipReply(reply: ClipReply, frames: number): string[] {

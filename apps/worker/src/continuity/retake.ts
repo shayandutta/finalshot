@@ -1,4 +1,4 @@
-import type { ContinuityScore } from "@frameloop/shared";
+import type { ContinuityScore, VideoFault } from "@frameloop/shared";
 import { MOTION_SCORE_TIE } from "./motionJudge";
 
 /** One take's clip check, as the retake rule needs it. null = the judge could not answer (quota, outage). */
@@ -18,6 +18,8 @@ export interface TakeCheck {
   motion?: TakeMotion;
   /** gap #6: the "did the hit land" verdict (contact shots only); missed / passes_through is already one of `soft` */
   contact?: { landed: boolean; problem?: string; reason: string };
+  /** VIDEO_JUDGE=1: the native-video judge's timestamped faults (PROMPT_RETAKE feeds them to the prompt rewriter) */
+  faults?: VideoFault[];
 }
 export interface TakeMotion { score: number; energy: number; slowMo: boolean; camera: string; cameraFits: boolean | null; contactStrength?: number }
 export type TakeAxes = Record<"motion" | "artifacts" | "identity" | "startState" | "action", boolean>;
