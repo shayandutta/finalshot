@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { ModelExhaustedError, nextPacificMidnight, type ExhaustionStore } from "./quota";
 import { BudgetExceededError, QuotaExceededError, UnsupportedInputError, type LlmRequest, type LlmResponse, type LlmTransport } from "./types";
+import { assertLiveCallAllowed } from "./gemini";
 
 /**
  * Claude for the planning steps (Shayan approved a paid key for Claude only, 2026-11-22).
@@ -90,6 +91,7 @@ export class ClaudeTransport implements LlmTransport {
   }
 
   async complete(req: LlmRequest): Promise<LlmResponse> {
+    if (!this.opts.client) assertLiveCallAllowed("claude");
     const out = await this.opts.store?.until(this.opts.model);
     if (out) throw new ModelExhaustedError(this.opts.model, out, "marked out in the quota registry");
     if (this.opts.capUsd !== undefined && this.opts.spentUsd) {

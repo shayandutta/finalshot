@@ -38,6 +38,14 @@ export function retryDelayMs(message: string): number | undefined {
 }
 
 type GenerateContent = (args: unknown) => Promise<{ text?: string; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } }>;
+/** Tests never reach a real (possibly paid) LLM by accident: under vitest a real call needs LIVE_TESTS=1.
+ *  (2026-11-29: a vitest run without the test config picked up the dev .env and made 7 paid Vertex calls.) */
+export function assertLiveCallAllowed(provider: string, env: NodeJS.ProcessEnv = process.env): void {
+  if (env.VITEST && env.LIVE_TESTS !== "1") {
+    throw new Error(`${provider}: real LLM call blocked under vitest (set LIVE_TESTS=1 for a live test, or use a fake/fixture transport)`);
+  }
+}
+
 export class GeminiTransport implements LlmTransport {
   readonly name = "gemini";
   private client: InstanceType<GenAIModule["GoogleGenAI"]> | undefined;
@@ -68,6 +76,7 @@ export class GeminiTransport implements LlmTransport {
   }
 
   async complete(req: LlmRequest): Promise<LlmResponse> {
+    if (!this.opts.generateContent) assertLiveCallAllowed("gemini");
     // pinned (golden judges, chain links) or the default text / vision model; switching between models on
     // quota is the ChainTransport's job (flash -> flash-lite -> Claude), driven by the shared registry
     return this.call(req, req.model ?? (req.purpose === "continuity" ? this.opts.visionModel : this.opts.textModel));
