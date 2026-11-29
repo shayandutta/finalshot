@@ -11,7 +11,8 @@ import { creativeNote, directCreative } from "./creative";
 import { randomInt, randomUUID } from "node:crypto";
 import { lockProject } from "@frameloop/db";
 import { recomputeStatuses } from "../graph/stale";
-import { etaMinutes, familyOf, planEstimate } from "./estimate";
+import { aiVoiceTtsUsd, etaMinutes, faceModelUsd, familyOf, planEstimate } from "./estimate";
+import { actionPrice, generateSelection } from "../jobs/preview";
 import { aiVoiceQuestion, capFromError, fixPlanQuestion, isOwner, modelQuestion, moneyQuestion, performanceFix, planEditQuestion, planFailedQuestion, plannerQuestions, planSchemaQuestion, premiumCount, realPeopleQuestion, speechFix, withFewerPremium, type EditAsset } from "./askInstead";
 import { attachPerShotSpeech, PERFORMANCE_LIMITS, performanceTransferOn, performanceUsd, setShotPerformance as setShotPerformanceIn, type PerformanceClip, lipSyncEstimateUsd, MIN_TALKING_SHOT_SEC, setShotSpeech as setShotSpeechIn, type ShotSpeech, stylePlannerBlock, creativeBrief, creativeOn, graphicsFor, sessionUserText, findPlacePack, perShotDurations, pickSegments, PlacePackSchema, refVideoSegments, sceneCutsFromShots, workflowPresetFor, worldsOf, type FilmInputs, type StyleBibleId, type WorkflowId } from "@frameloop/shared";
 import { PLACE_RESEARCH_SYSTEM, placeResearchPrompt } from "@frameloop/llm";
@@ -341,6 +342,11 @@ export class QuickstartChatService implements OnModuleDestroy {
     const estimate = !plan?.success ? null
       : s.status === "ready" && (await this.hasGenerated(s.projectId)) ? await this.followUpEstimate(s.projectId, plan.data)
       : await planEstimate(this.prisma.db, plan.data, s.aspect, env.PROVIDER_MODE, env.SEEDANCE_DRAFT_MODEL, video.modelId);
+    // price before spend: what Approve itself starts (references + keyframes, never videos), shown on the button
+    if (estimate && plan?.success && s.status === "ready") {
+      const approveUsd = await this.approveUsd(userId, s.projectId, plan.data).catch((err) => { Logger.warn(`approve price preview failed: ${(err as Error).message}`, "Chat"); return undefined; });
+      if (approveUsd !== undefined) estimate.approveUsd = approveUsd;
+    }
     // Round 2c: the open "Before we start" / approve questions (200, never a 4xx for a creative mismatch)
     const open = [...messages].reverse().find((m) => m.kind === "question" && !m.superseded && (s.status === "needs_answer" || m.stage === "message"));
     return { id: s.id, projectId: s.projectId, status: s.status, aspect: s.aspect, durationSec: s.durationSec, plan: s.plan, messages, limits: outputLimits(video.modelId), estimate, videoModel: video.modelId, ...(video.unavailable ? { videoModelNote: unavailableMessage(video.unavailable) } : {}), ...(open?.questions?.length ? { needsAnswer: open.questions } : {}) };
@@ -606,11 +612,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     const s = await this.own(userId, sessionId);
     const result = await this.prisma.db.$transaction(async (tx) => {
       await lockProject(tx, s.projectId);
-      const videos = await tx.node.findMany({ where: { projectId: s.projectId, type: "shot_video" } });
-      for (const v of videos) await tx.node.update({ where: { id: v.id }, data: { seed: randomInt(1, 2_147_483_647) } });
-      await recomputeStatuses(tx, s.projectId);
-      const ids = new Set([...videos.map((v) => v.id), ...(await tx.node.findMany({ where: { projectId: s.projectId, type: "final_film" }, select: { id: true } })).map((n) => n.id)]);
-      return this.jobs.createJobsIn(tx, userId, s.projectId, `remake-${sessionId}-${randomUUID().slice(0, 6)}`, (n) => ids.has(n.id) && n.status !== "succeeded");
+      return this.jobs.remakeIn(tx, userId, s.projectId, `remake-${sessionId}-${randomUUID().slice(0, 6)}`); // the same path its price preview runs
     });
     const messages = s.messages as unknown as ChatMessage[];
     messages.push({ id: msgId(), role: "assistant", kind: "text", ts: now(), text: "Making new takes from the same plan and images." });
@@ -620,6 +622,22 @@ export class QuickstartChatService implements OnModuleDestroy {
 
   private async hasGenerated(projectId: string) {
     return (await this.prisma.db.job.count({ where: { projectId } })) > 0;
+  }
+
+  /**
+   * Approve's own price (price before spend): the plan applied to the graph and Approve's job selection (references +
+   * keyframes, generateProject "images") run dry in a rolled-back transaction, so each job is priced by the same
+   * estimate the budget gate uses; plus what Approve spends outside jobs (the AI voice's speech) and the face-model passes
+   * on the keyframes. Nothing is saved, queued or held.
+   */
+  private async approveUsd(userId: string, projectId: string, plan: ShotList): Promise<number> {
+    const batch = await this.jobs.previewIn(async (tx) => {
+      await this.quickstart.syncIn(tx, projectId, plan);
+      await recomputeStatuses(tx, projectId);
+      return this.jobs.createJobsIn(tx, userId, projectId, `preview-approve-${randomUUID()}`, generateSelection("images"), undefined, { dry: true });
+    });
+    const extra = env.PROVIDER_MODE === "mock" ? 0 : aiVoiceTtsUsd(plan) + (await faceModelUsd(this.prisma.db, plan));
+    return Math.round((actionPrice(batch).usd + extra) * 10_000) / 10_000;
   }
 
   /**

@@ -1,5 +1,5 @@
 import type { BrandKit, FilmInputs, PerformanceClip, PreflightQuestion, StyleBibleId, WorkflowId } from "@frameloop/shared";
-import type { ChatMessage, ClipTake, OutputLimits, VideoChoice, VideoChoiceStatus, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
+import type { ChatMessage, ClipTake, CostPreview,OutputLimits, VideoChoice, VideoChoiceStatus, PlanEstimate, CreateNodeInput, FixPreview, PublicPipelineEvent, RunReport, ShotList, StalePreview } from "@frameloop/shared";
 import { precheckUpload } from "@frameloop/shared";
 import type { ApiNode, ApiProject, ProjectSummary } from "./types";
 import { mediaDuration } from "./mediaDuration";
@@ -63,6 +63,8 @@ export const api = {
   fixConfirm: (projectId: string, shots: { keyframeNodeId: string; newPrompt: string }[]) =>
     request<{ jobIds: string[]; estimatedCredits: number }>("POST", `/projects/${projectId}/fix-drifted?confirm=true`, { shots }, idem()),
   report: (projectId: string) => request<RunReport>("GET", `/projects/${projectId}/report`),
+  /** price before spend: each money button's price (Animate / Remake / Regenerate) and spend so far */
+  costPreview: (projectId: string) => request<CostPreview>("GET", `/projects/${projectId}/cost-preview`),
   usage: () => request<{ providerMode: string; cloudflare: { neuronsToday: number; neuronBudget: number } }>("GET", "/usage"),
   pipeline: (projectId: string) => request<{ runId: string | null; events: PublicPipelineEvent[]; stats: null | { elapsedSec: number; retries: number; cloudflareImages: number; llmCalls: number; stages: Record<string, { first: string; last: string; count: number }> } }>("GET", `/projects/${projectId}/pipeline`),
   useCurrentModels: (projectId: string) => request<{ switched: number; staleNodeIds: string[]; estimatedCredits: number }>("POST", `/projects/${projectId}/use-current-models`),

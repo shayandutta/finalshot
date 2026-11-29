@@ -96,7 +96,7 @@ export function HowItWasMadePanel({ projectId, nodes, report, aspect }: { projec
           )}
           {report && (
             <p className="font-mono text-[12px] text-smoke">
-              total {usd(report.totals.usd.total)} · images {usd(report.totals.usd.byStage.references + report.totals.usd.byStage.keyframes)} · video {usd(report.totals.usd.byStage.videos)} · {report.totals.credits.charged} credits · {report.totals.llm.calls} LLM calls
+              total {usd(report.totals.usd.total)} · images {usd(report.totals.usd.byStage.references + report.totals.usd.byStage.keyframes)} · video {usd(report.totals.usd.byStage.videos)} · {report.totals.llm.calls} LLM calls
             </p>
           )}
           {FLAGS.canvas && <Link href={`/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-[14px] text-smoke hover:text-bone"><Workflow size={14} aria-hidden /> Open in Canvas</Link>}
