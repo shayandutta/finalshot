@@ -77,6 +77,12 @@ export interface ChainLink {
   /** paid links: a daily cap ($) and what was spent today; over it = out until the reset */
   capUsd?: number;
   spentUsd?: () => number;
+  /**
+   * JUDGE_CHAIN=flash (paid-tier Flash, 2026-11-29): a quota error on this link is a short rate limit, not a free-tier
+   * daily cut: retry it in place `tries` times (waiting the error's retryAfter, at most maxWaitMs), then mark it out for
+   * only markMs (never until the Pacific-midnight reset) and go on to the next link.
+   */
+  shortRetry?: { tries: number; maxWaitMs: number; markMs: number };
 }
 
 /**
@@ -88,10 +94,25 @@ export interface ChainLink {
 export class ChainTransport implements LlmTransport {
   readonly name: string;
   private readonly errors = new Map<string, number>();
-  constructor(private readonly links: ChainLink[], private readonly store: ExhaustionStore, private readonly opts: { now?: () => number; onSwitch?: (from: string, to: string | null, why: string) => void; label?: string } = {}) {
+  constructor(private readonly links: ChainLink[], private readonly store: ExhaustionStore, private readonly opts: { now?: () => number; onSwitch?: (from: string, to: string | null, why: string) => void; label?: string; sleep?: (ms: number) => Promise<void> } = {}) {
     this.name = `chain(${links.map((l) => l.model).join(">")})`;
   }
   private now() { return this.opts.now?.() ?? Date.now(); }
+
+  /** One link's call; a shortRetry link retries quota errors in place first (VertexPausedError never: it is the cap). */
+  private async callLink(link: ChainLink, req: LlmRequest): Promise<LlmResponse> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await link.transport.complete({ ...req, model: link.model, quickFail: true });
+      } catch (err) {
+        const quota = (err instanceof QuotaExceededError || err instanceof BudgetExceededError) && (err as Error)?.name !== "VertexPausedError";
+        if (!link.shortRetry || !quota || attempt >= link.shortRetry.tries) throw err;
+        const after = (err as QuotaExceededError).retryAfterMs;
+        const wait = Math.min(link.shortRetry.maxWaitMs, after && after > 0 ? after : 2000 * (attempt + 1));
+        await (this.opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(wait);
+      }
+    }
+  }
 
   async complete(req: LlmRequest): Promise<LlmResponse> {
     let earliest = Infinity;
@@ -101,7 +122,9 @@ export class ChainTransport implements LlmTransport {
       if (i < start) continue;
       const next = this.links[i + 1]?.model ?? null;
       const out = await this.store.until(link.model);
-      if (out) { earliest = Math.min(earliest, out); continue; }
+      // a shortRetry link (paid-tier Flash) ignores a long free-tier mark ("out until Pacific midnight"): no cooldown wait
+      const stale = !!out && !!link.shortRetry && out - this.now() > link.shortRetry.markMs;
+      if (out && !stale) { earliest = Math.min(earliest, out); continue; }
       if (link.capUsd !== undefined && link.spentUsd && link.spentUsd() >= link.capUsd) {
         const until = nextPacificMidnight(this.now());
         await this.store.mark(link.model, until, `daily cap $${link.capUsd} reached`);
@@ -110,10 +133,17 @@ export class ChainTransport implements LlmTransport {
         continue;
       }
       try {
-        const res = await link.transport.complete({ ...req, model: link.model, quickFail: true });
+        const res = await this.callLink(link, req);
         this.errors.set(link.model, 0);
         return res;
       } catch (err) {
+        if (link.shortRetry && (err instanceof QuotaExceededError || err instanceof BudgetExceededError) && (err as Error)?.name !== "VertexPausedError") {
+          const until = this.now() + link.shortRetry.markMs;
+          await this.store.mark(link.model, until, `rate limited after ${link.shortRetry.tries} retries: ${(err as Error).message}`);
+          earliest = Math.min(earliest, until);
+          this.opts.onSwitch?.(link.model, next, (err as Error).message.slice(0, 160));
+          continue;
+        }
         if ((err as Error)?.name === "VertexPausedError") throw err; // paused for Shayan: no other model takes over
         if (err instanceof UnsupportedInputError) throw err; // VIDEO_JUDGE: not an error of the model (no mark, no count); the caller falls back to frames
         const quota = err instanceof QuotaExceededError || err instanceof BudgetExceededError;
