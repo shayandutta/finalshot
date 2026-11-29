@@ -142,7 +142,7 @@ export const api = {
   addLibraryItem: (b: { kind: LibraryKindView; handle: string; name: string; description?: string; labelText?: string; assetId: string; consent?: boolean }) => request<LibraryItemView>("POST", "/library", b),
   updateLibraryItem: (id: string, b: Partial<{ handle: string; name: string; description: string; labelText: string; consent: boolean }>) => request<LibraryItemView>("PATCH", `/library/${id}`, b),
   // WORKFLOWS_PLAN Phase 6c: an actor's extra reference photos (angle + expression)
-  addActorPhoto: (id: string, b: { assetId: string; angle: string; expression: string; consent?: boolean }) => request<LibraryItemView>("POST", `/library/${id}/photos`, b),
+  addActorPhoto: (id: string, b: { assetId: string; angle?: string; expression?: string; consent?: boolean }) => request<LibraryItemView>("POST", `/library/${id}/photos`, b),
   removeActorPhoto: (id: string, assetId: string) => request<LibraryItemView>("DELETE", `/library/${id}/photos/${assetId}`),
   // gap #14 (Leftovers L2): an actor's short video (3-8 s, only them) for the Kling video element
   addActorVideo: (id: string, b: { assetId: string; consent?: boolean; singlePerson: true }) => request<LibraryItemView>("POST", `/library/${id}/video`, b),

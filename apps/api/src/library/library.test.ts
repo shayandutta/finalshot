@@ -110,3 +110,28 @@ describe("Leftovers L2 (gap #14): an actor's short video for the Kling video ele
     expect(r!.photos.map((p: { assetId: string }) => p.assetId)).toEqual(["p2", "p3"]);
   });
 });
+
+describe("several actor photos at once: one consent per actor, tags optional", () => {
+  function setup(mainConsent: Date | null) {
+    const item = { id: "i1", userId: "u1", kind: "actor", handle: "maya", name: "Maya", assetId: "p1", photos: [] };
+    const assets: Record<string, { id: string; hasFace: boolean; consentAt: Date | null }> = { p1: { id: "p1", hasFace: true, consentAt: mainConsent }, p2: { id: "p2", hasFace: true, consentAt: null } };
+    const update = vi.fn(async (a: { data: { photos: unknown } }) => ({ ...item, photos: a.data.photos }));
+    const prisma = { db: {
+      userAsset: { findFirst: vi.fn(async (a: { where: { id: string } }) => assets[a.where.id] ?? null), update: vi.fn(async () => ({})) },
+      libraryItem: { findFirst: vi.fn(async () => item), update },
+    } };
+    return { c: new LibraryController(prisma as never, {} as never), prisma };
+  }
+  it("a photo added to a consented actor needs no new tick (recorded on the photo); untagged = front, neutral", async () => {
+    const s = setup(new Date());
+    const r = await s.c.addPhoto("u1", "i1", { assetId: "p2" });
+    expect(r.photos).toEqual([{ assetId: "p2", angle: "front", expression: "neutral" }]);
+    expect(s.prisma.db.userAsset.update).toHaveBeenCalledWith({ where: { id: "p2" }, data: { consentAt: expect.any(Date) } });
+  });
+  it("an actor without consent still needs it (given now, or refused)", async () => {
+    await expect(setup(null).c.addPhoto("u1", "i1", { assetId: "p2" })).rejects.toThrow(/confirm it is you/);
+    const now = setup(null);
+    await now.c.addPhoto("u1", "i1", { assetId: "p2", angle: "profile_left", consent: true });
+    expect(now.prisma.db.userAsset.update).toHaveBeenCalledWith({ where: { id: "p2" }, data: { consentAt: expect.any(Date) } });
+  });
+});

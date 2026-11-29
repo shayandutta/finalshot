@@ -53,7 +53,8 @@ export function withActorVideo(photos: ActorPhoto[], stored: unknown, video?: Ac
   const v = video === undefined ? actorVideoOf(stored) : video ?? undefined;
   return [...photos, ...(v ? [v] : [])];
 }
-export const ActorPhotoBody = ActorPhotoSchema.extend({ consent: z.boolean().optional() });
+/** Adding a photo: angle and expression are optional tags (untagged = front, neutral); several photos can be added at once. */
+export const ActorPhotoBody = ActorPhotoSchema.extend({ angle: z.enum(ACTOR_ANGLES).default("front"), consent: z.boolean().optional() });
 
 /**
  * A face-similarity score of one frame against the actor's reference set (an embedding model or a vendor API, behind

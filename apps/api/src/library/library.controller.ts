@@ -77,7 +77,10 @@ export class LibraryController {
     if (photos.some((p) => p.assetId === b.assetId) || item.assetId === b.assetId) throw new BadRequestException("this photo is already on the actor");
     const asset = await this.prisma.db.userAsset.findFirst({ where: { id: b.assetId, userId, status: "ready", kind: "image" } });
     if (!asset) throw new BadRequestException("photo not found or not uploaded yet");
-    await this.requireConsent(asset, "actor", b.consent);
+    // one consent per actor: once the actor's main photo is consented, more photos of the same person need no new tick
+    // (the consent is recorded on each new photo too)
+    const main = await this.prisma.db.userAsset.findFirst({ where: { id: item.assetId, userId }, select: { consentAt: true } });
+    await this.requireConsent(asset, "actor", b.consent || !!main?.consentAt);
     const next = withActorVideo([...photos, { assetId: b.assetId, angle: b.angle, expression: b.expression }], item.photos);
     return this.prisma.db.libraryItem.update({ where: { id }, data: { photos: next } });
   }
