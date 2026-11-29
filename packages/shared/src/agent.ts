@@ -222,8 +222,10 @@ export const SessionCreateBody = z.object({
   // Round 2c: "Before we start" answers given in the composer: questions accepted as they are, and how to fit a long script
   acks: z.array(z.string().max(120)).max(30).optional(),
   scriptFit: z.enum(["tighten", "best_parts"]).optional(),
+  // the user's own empty project to plan in (Films -> "New film" makes it first); left out = a new "Untitled film"
+  projectId: z.string().min(1).max(40).optional(),
 });
-export const SessionMessageBody = SessionCreateBody.omit({ acks: true, scriptFit: true,  aspect: true, durationSec: true, videoModel: true, fps: true, styleBible: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true, creative: true, coverage: true }).partial({ fictional: true });
+export const SessionMessageBody = SessionCreateBody.omit({ projectId: true, acks: true, scriptFit: true,  aspect: true, durationSec: true, videoModel: true, fps: true, styleBible: true, inputKind: true, referenceVideo: true, planner: true, style: true, workflow: true, inputs: true, concepts: true, creative: true, coverage: true }).partial({ fictional: true });
 
 /** Part 1: the user's pick on the concepts card (or a new set of 3, optionally steered by a note). */
 export const ConceptChooseBody = z.union([z.object({ index: z.number().int().min(0).max(2) }), z.object({ skip: z.literal(true) })]);

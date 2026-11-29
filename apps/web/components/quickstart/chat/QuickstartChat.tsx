@@ -199,7 +199,7 @@ export function QuickstartChat({ projectId }: { projectId?: string }) {
     try {
       nearBottom.current = true;
       if (!session) {
-        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, workflow, ...(inputs ? { inputs } : {}), ...(planStyle !== "default" ? { style: planStyle } : {}), ...(planStyle === "ad" ? { adLook } : {}), ...(fps !== 24 ? { fps } : {}), ...(styleBible ? { styleBible } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}), ...answers });
+        const s = await api.createSession({ text, aspect, durationSec: duration, inputKind, workflow, ...(inputs ? { inputs } : {}), ...(planStyle !== "default" ? { style: planStyle } : {}), ...(planStyle === "ad" ? { adLook } : {}), ...(fps !== 24 ? { fps } : {}), ...(styleBible ? { styleBible } : {}), concepts, attachmentIds, fictional: true, videoModel: videoModel as VideoChoice, ...(referenceVideo ? { referenceVideo } : {}), ...(projectId ? { projectId } : {}), ...answers });
         setSession(s);
         router.replace(`/projects/${s.projectId}/quickstart`, { scroll: false });
       } else setSession(await api.sendMessage(session.id, text, attachmentIds));

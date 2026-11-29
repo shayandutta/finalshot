@@ -602,3 +602,41 @@ describe("Kaggle removed: older projects map to the default model (never a crash
     expect((await chat.get(user, s.id)).videoModelNote).toBeUndefined();
   });
 });
+
+/** Flow bug (INDUSTRY_GAP_1129 C): Films -> "New film" makes a named project first; the first message must plan in it. */
+describe("a new session in the user's own project", () => {
+  const idea = "A keeper relights an old lighthouse at dusk.";
+  it("reuses the named empty project (no orphan), and keeps the old behaviour without one", async () => {
+    const own = await prisma.project.create({ data: { userId: user, title: "My named film" } });
+    projects.push(own.id);
+    const before = await prisma.project.count({ where: { userId: user } });
+    const s = await chat.create(user, { text: idea, aspect: "9:16", durationSec: 15, attachmentIds: [], concepts: false, projectId: own.id });
+    expect(s.projectId).toBe(own.id);
+    expect(await prisma.project.count({ where: { userId: user } })).toBe(before);
+    expect((await prisma.project.findUniqueOrThrow({ where: { id: own.id } })).aspect).toBe("9:16");
+    await settle(s.id);
+    // a project that already has a session is not taken over: a new project, as before
+    const again = await chat.create(user, { text: idea, aspect: "16:9", durationSec: 15, attachmentIds: [], concepts: false, projectId: own.id });
+    projects.push(again.projectId);
+    expect(again.projectId).not.toBe(own.id);
+    await settle(again.id);
+    // no project id: a new "Untitled film", as before
+    const plain = await chat.create(user, { text: idea, aspect: "16:9", durationSec: 15, attachmentIds: [], concepts: false });
+    projects.push(plain.projectId);
+    expect(plain.projectId).not.toBe(own.id);
+    await settle(plain.id);
+  });
+
+  it("someone else's project is refused (404) and gets no session", async () => {
+    const other = `someone-${randomUUID()}`;
+    await prisma.user.create({ data: { id: other, name: "Other" } });
+    const theirs = await prisma.project.create({ data: { userId: other, title: "theirs" } });
+    try {
+      await expect(chat.create(user, { text: idea, aspect: "16:9", durationSec: 15, attachmentIds: [], concepts: false, projectId: theirs.id })).rejects.toMatchObject({ status: 404 });
+      expect(await prisma.quickstartSession.count({ where: { projectId: theirs.id } })).toBe(0);
+    } finally {
+      await prisma.project.delete({ where: { id: theirs.id } });
+      await prisma.user.delete({ where: { id: other } });
+    }
+  });
+});

@@ -81,7 +81,7 @@ export class QuickstartChatService implements OnModuleDestroy {
     }
     const questions = await this.preflightOf(userId, raw);
     const body = questions.length ? raw : formatted(raw);
-    const project = await this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
+    const project = await this.projectFor(userId, body);
     const messages: ChatMessage[] = [firstMessage(body), ...notes.map((text) => ({ id: msgId(), role: "assistant" as const, kind: "text" as const, ts: now(), text }))];
     if (questions.length) messages.push(questionCard(questions, "start", "planning"));
     const session = await this.prisma.db.quickstartSession.create({
@@ -89,6 +89,22 @@ export class QuickstartChatService implements OnModuleDestroy {
     });
     if (!questions.length) void this.plan(session.id, body.text, body.attachmentIds);
     return this.get(userId, session.id);
+  }
+
+  /**
+   * The project a new session plans in: the user's own project when one is named (Films -> "New film" makes it
+   * first, so it must not be left empty), else a new "Untitled film" (as before). A named project that already has a
+   * session is not reused (its thread stays as it is): a new project, as before.
+   */
+  private async projectFor(userId: string, body: SessionInput) {
+    if (body.projectId) {
+      const p = await this.prisma.db.project.findFirst({ where: { id: body.projectId, userId }, select: { id: true } });
+      if (!p) throw new NotFoundException("project not found");
+      if (!(await this.prisma.db.quickstartSession.count({ where: { projectId: p.id } }))) {
+        return this.prisma.db.project.update({ where: { id: p.id }, data: { aspect: body.aspect, videoModelId: body.videoModel ?? null } });
+      }
+    }
+    return this.prisma.db.project.create({ data: { userId, title: "Untitled film", aspect: body.aspect, videoModelId: body.videoModel ?? null } });
   }
 
   /** The code-only preflight with what only the server knows (face checks, the Library, models and voices here). 0 tokens. */
@@ -1206,6 +1222,7 @@ export type SessionInput = {
   referenceVideo?: { assetId: string; role: "structure" | "style" | "motion" | "world_a" }; planner?: "claude";
   style?: "default" | "calm_wide" | "social" | "ad" | "transition" | "action"; adLook?: ChatMessage["adLook"]; workflow?: WorkflowId; inputs?: FilmInputs;
   concepts?: boolean; fps?: 24 | 25 | 30; styleBible?: StyleBibleId; creative?: boolean; coverage?: boolean; acks?: string[]; scriptFit?: "tighten" | "best_parts";
+  projectId?: string;
 };
 
 /** The preset's format rules applied (only once nothing is left to ask: a preflight question is never answered silently). */
