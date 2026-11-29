@@ -84,6 +84,8 @@ export const api = {
   remake: (id: string) => request<Session & { jobs: number; skipped: number; queued?: boolean }>("POST", `/quickstart/sessions/${id}/remake`, undefined, idem()),
   /** Part D storyboard: approve a keyframe (or a shot video for Re-render final) */
   setApproval: (nodeId: string, approved: boolean | null) => request<{ nodeId: string; approved: boolean | null; effective: boolean }>("PATCH", `/nodes/${nodeId}/approval`, { approved }),
+  /** storyboard "Approve all": every keyframe with a current image, in one request (starts no video) */
+  approveAllKeyframes: (projectId: string) => request<{ approved: string[]; skipped: string[] }>("POST", `/projects/${projectId}/keyframes/approve-all`),
   /** a new take of one keyframe only (its approval is cleared) */
   redoKeyframe: (nodeId: string) => request<{ jobIds: string[]; skipped: { nodeId: string; reason: string }[]; estimatedCredits: number }>("POST", `/nodes/${nodeId}/redo`, undefined, idem()),
   /** "Retake clip" (after the film exists): the shot video's takes, whether it can be retaken, the estimate */

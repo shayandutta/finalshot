@@ -34,6 +34,12 @@ export function StoryboardCard({ session, onSession }: { session: Session; onSes
     try { await fn(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); void refresh(); }
   };
   const approve = (s: StoryboardShot, yes: boolean) => run(`approve-${s.shotId}`, async () => { await api.setApproval(s.keyframe!.id, yes ? true : null); });
+  // one request for every keyframe ready for review; approval only, Animate still starts the videos
+  const approvable = view.shots.filter((s) => s.canApprove).length;
+  const approveAll = () => run("approve-all", async () => {
+    const r = await api.approveAllKeyframes(session.projectId);
+    toast.success(`Approved ${r.approved.length} keyframe(s)${r.skipped.length ? `; ${r.skipped.length} not ready yet` : ""}`);
+  });
   const redo = (s: StoryboardShot) => run(`redo-${s.shotId}`, async () => { await api.redoKeyframe(s.keyframe!.id); toast.success(`Shot ${s.order}: new keyframe on the way`); });
   const save = (s: StoryboardShot, thenRedo: boolean) => run(`save-${s.shotId}`, async () => {
     onSession(await api.editPlan(session.id, draft));
@@ -61,6 +67,12 @@ export function StoryboardCard({ session, onSession }: { session: Session; onSes
           <p className="font-serif text-[20px] leading-tight">Storyboard</p>
           <p className="text-[12px] text-smoke">{view.approved} of {view.total} keyframes approved · approve or redo each one, then animate</p>
         </div>
+        {approvable > 0 && (
+          <button disabled={!!busy} onClick={() => void approveAll()} title="Approves every keyframe ready for review; no video starts until you animate"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[6px] bg-bone px-2.5 text-[12px] font-medium text-kohl hover:opacity-90 disabled:opacity-40">
+            <Check size={12} aria-hidden /> {busy === "approve-all" ? "Approving…" : `Approve all (${approvable})`}
+          </button>
+        )}
       </header>
 
       <div className="grid gap-3 p-4 sm:grid-cols-2">

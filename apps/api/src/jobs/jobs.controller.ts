@@ -54,6 +54,13 @@ export class JobsController {
     return this.jobs.setApproval(userId, id, validate(ApprovalBody, body).approved);
   }
 
+  /** Storyboard "Approve all": { approved, skipped } node ids. Approval only: starts no job (Animate does). */
+  @Post("projects/:id/keyframes/approve-all")
+  @HttpCode(200)
+  approveAllKeyframes(@UserId() userId: string, @Param("id") id: string) {
+    return this.jobs.approveAllKeyframes(userId, id);
+  }
+
   /** Part D storyboard: 202 { jobIds, skipped, estimatedCredits }: a new take of this keyframe only (approval cleared). */
   @Post("nodes/:id/redo")
   @HttpCode(202)

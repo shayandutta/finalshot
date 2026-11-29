@@ -289,6 +289,21 @@ export class JobsService implements OnModuleDestroy {
   }
 
   /**
+   * POST /projects/:id/keyframes/approve-all (storyboard "Approve all"): every keyframe that could be approved one by
+   * one (a current image, not yet approved) is approved in one request. Approval only: no job is created, so no
+   * video starts; Animate stays the only path to video. Keyframes still being made / stale / failed are skipped.
+   */
+  async approveAllKeyframes(userId: string, projectId: string) {
+    const project = await this.prisma.db.project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
+    if (!project) throw new NotFoundException(`project ${projectId} not found`);
+    const keyframes = await this.prisma.db.node.findMany({ where: { projectId, type: "shot_keyframe" }, select: { id: true, type: true, status: true, outputKey: true, approved: true } });
+    const pending = keyframes.filter((n) => n.approved !== true);
+    const ready = pending.filter((n) => canApproveKeyframe(n)).map((n) => n.id);
+    if (ready.length) await this.prisma.db.node.updateMany({ where: { id: { in: ready }, projectId, type: "shot_keyframe" }, data: { approved: true } });
+    return { approved: ready, skipped: pending.filter((n) => !ready.includes(n.id)).map((n) => n.id) };
+  }
+
+  /**
    * POST /nodes/:id/redo (Part D storyboard): a new take of ONE keyframe (new seed, approval cleared), after any
    * field edits the user saved. Its references that are not made yet (an added location's plate) are made first.
    * Nothing else is regenerated; its video waits for the new image's approval.

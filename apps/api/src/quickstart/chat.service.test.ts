@@ -349,6 +349,25 @@ describe("storyboard gate (Part D)", () => {
     await expect(jobs.generateNode(user, other.id, `gen-${randomUUID()}`)).rejects.toMatchObject({ status: 422 });
   });
 
+  it("Approve all approves every keyframe with a current image in one call and starts no job; others are skipped", async () => {
+    const s = await planned();
+    await chat.approve(user, s.id);
+    await imagesDone(s.projectId);
+    const keyframes = await prisma.node.findMany({ where: { projectId: s.projectId, type: "shot_keyframe" }, orderBy: { createdAt: "asc" } });
+    expect(keyframes.length).toBeGreaterThan(1);
+    const jobs = new JobsService(db, new ProviderRegistry("mock"));
+    await jobs.setApproval(user, keyframes[0]!.id, true); // already approved: not counted again
+    await prisma.node.update({ where: { id: keyframes[1]!.id }, data: { status: "running" } }); // still being made: skipped
+    const before = await prisma.job.count({ where: { projectId: s.projectId } });
+    const r = await jobs.approveAllKeyframes(user, s.projectId);
+    expect(r.skipped).toEqual([keyframes[1]!.id]);
+    expect(r.approved.sort()).toEqual(keyframes.slice(2).map((k) => k.id).sort());
+    const after = await prisma.node.findMany({ where: { projectId: s.projectId, type: "shot_keyframe" } });
+    expect(after.filter((k) => k.approved === true).length).toBe(keyframes.length - 1);
+    expect(await prisma.job.count({ where: { projectId: s.projectId } })).toBe(before); // no video (or anything) started
+    await expect(jobs.approveAllKeyframes(`someone-${randomUUID()}`, s.projectId)).rejects.toMatchObject({ status: 404 });
+  });
+
   it("Redo makes a new take of one keyframe only and clears its approval; Cancel film stops everything", async () => {
     const s = await planned();
     await chat.approve(user, s.id);
