@@ -10,12 +10,14 @@
  * - Seedance / Kling image-to-video (one start image, no extra reference images): it becomes the start image ONLY when
  *   the shot keeps the previous camera set-up (same size + angle): then the previous last frame IS this shot's opening
  *   view. A new set-up keeps the approved keyframe as the first frame (a cut on action) and the frame is not used.
+ * - MiniMax H3 (fal:h3, 2026-11-29): r2v takes extra reference images (like Seedance reference-to-video), Turbo i2v one
+ *   start image (like Kling). H3 returns no last frame: the frame is always cut from the clip (ffmpeg).
  * The approved storyboard stays the plan: the keyframe node is never changed; the job records the chained frame
  * (from which shot, job and take, how it was used) or why it was not used.
  * Plan + graph derived at job time, never a node param (params are hashed: old films keep their hashes).
  */
 import { chainDecision, type ShotList } from "@frameloop/shared";
-import { SeedanceAdapter, KlingAdapter, FalMixAdapter, type ProviderAdapter } from "@frameloop/providers";
+import { SeedanceAdapter, KlingAdapter, FalMixAdapter, FalH3Adapter, H3Adapter, type ProviderAdapter } from "@frameloop/providers";
 import type { Deps } from "../deps";
 import { clipFrameAt } from "../media/frames";
 
@@ -24,11 +26,16 @@ const IN_FLIGHT = new Set(["queued", "running", "waiting_quota"]);
 export type ChainUse = "reference image" | "start image";
 export type ChainRecord = { fromShotId: string; fromNodeId?: string; fromJobId?: string; source?: "seedance return_last_frame" | "clip last frame (ffmpeg)"; use?: ChainUse; notUsed?: string };
 
-/** The fal adapter that will really make this clip (fal:mix picks per shot), or undefined for every other route. */
-export function falTarget(adapter: ProviderAdapter, params: Record<string, unknown>): SeedanceAdapter | KlingAdapter | undefined {
-  const a = adapter instanceof FalMixAdapter ? adapter.pick({ params }) : adapter;
-  return a instanceof SeedanceAdapter || a instanceof KlingAdapter ? a : undefined;
+export type FalClipTarget = SeedanceAdapter | KlingAdapter | H3Adapter;
+
+/** The fal adapter that will really make this clip (fal:mix / fal:h3 pick per shot), or undefined for every other route. */
+export function falTarget(adapter: ProviderAdapter, params: Record<string, unknown>): FalClipTarget | undefined {
+  const a = adapter instanceof FalMixAdapter || adapter instanceof FalH3Adapter ? adapter.pick({ params }) : adapter;
+  return a instanceof SeedanceAdapter || a instanceof KlingAdapter || a instanceof H3Adapter ? a : undefined;
 }
+
+/** Does this target take extra reference images (people / products / place, a chained frame) besides the keyframe? */
+export const takesReferenceImages = (t: FalClipTarget | undefined): t is SeedanceAdapter | H3Adapter => (t instanceof SeedanceAdapter || t instanceof H3Adapter) && t.reference;
 
 export async function planOf(deps: Pick<Deps, "prisma">, projectId: string): Promise<Pick<ShotList, "shots"> | undefined> {
   const s = await deps.prisma.quickstartSession.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { plan: true } });
@@ -53,7 +60,7 @@ export async function nextShotContinues(deps: Pick<Deps, "prisma">, node: { proj
  * dependency: no graph edge, so no hash change), "use" with the frame and how, or "skip" with the record of why.
  * Only for fal targets (Seedance / Kling); every other route returns undefined (unchanged behaviour).
  */
-export async function chainedFrame(deps: Pick<Deps, "prisma" | "storage">, node: { id: string; projectId: string; planKey: string | null; type: string; params: unknown }, target: SeedanceAdapter | KlingAdapter | undefined): Promise<
+export async function chainedFrame(deps: Pick<Deps, "prisma" | "storage">, node: { id: string; projectId: string; planKey: string | null; type: string; params: unknown }, target: FalClipTarget | undefined): Promise<
   | { kind: "wait"; prevNodeId: string }
   | { kind: "use"; png: Buffer; use: ChainUse; record: ChainRecord }
   | { kind: "skip"; record?: ChainRecord }
@@ -64,7 +71,7 @@ export async function chainedFrame(deps: Pick<Deps, "prisma" | "storage">, node:
   const d = chainDecision(plan, node.planKey);
   const continues = !!plan.shots.find((s) => s.id === node.planKey)?.continues;
   if (!("sameSetup" in d)) return { kind: "skip", ...(continues && d.prevId ? { record: { fromShotId: d.prevId, notUsed: d.reason } } : {}) };
-  const reference = target instanceof SeedanceAdapter && target.reference;
+  const reference = takesReferenceImages(target);
   const base: ChainRecord = { fromShotId: d.prevId };
   if (!reference && !d.sameSetup) return { kind: "skip", record: { ...base, notUsed: "a new camera set-up (cut on action): the approved keyframe stays the first frame; this model takes no extra reference image" } };
   const prev = await deps.prisma.node.findFirst({ where: { projectId: node.projectId, type: "shot_video", planKey: d.prevId }, select: { id: true, status: true, outputKey: true } });

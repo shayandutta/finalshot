@@ -2,7 +2,7 @@ import type { Prisma } from "@frameloop/db";
 import { MODAL_CONTAINER_USD_PER_SEC, MODAL_GEN_SEC_PER_CLIP_SEC, MODAL_MAX_CLIP_SEC, MODAL_OVERHEAD_SEC, type ModalVideoModel } from "@frameloop/providers";
 import { geminiImageEstimateUsd, heroTierModel, VEO_DEFAULT_MODEL, veoCostUsd, veoDurationSec } from "@frameloop/llm";
 import { faceRefineUsd, KLING_ELEMENT_LIMITS, KLING_ELEMENT_USD, KLING_MAX_ELEMENTS, KLING_VALUE_MODEL, klingSeconds, klingUsd, mixReferenceShot, premiumShot, SEEDANCE_REFERENCE_MODEL, type KlingModel } from "@frameloop/providers";
-import { ActorPhotosSchema, faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls, multiShotGroups, multiShotOn, speechForShot, aiVoiceUsd, altClipUsd, altRouteParams } from "@frameloop/shared";
+import { ActorPhotosSchema, faceModelOn, faceRefineEstimateUsd, lipSyncEstimateUsd, speakingShots, bestOfShot, capFor, findPlacePack, morphBridges, realismChecksForShot, renderRouteFor, veoAvailable, workflowPresetFor, GPT_IMAGE_INPUT_IMAGE_USD, GPT_IMAGE_USD, gptImageSize, refMediaFor, refVideoSecOf, resolveSpec, round4, seedanceDims, seedanceUsd, type PlanEstimate, type ShotList, setContinuityJudgeCalls, multiShotGroups, multiShotOn, speechForShot, aiVoiceUsd, altClipUsd, altRouteParams, shotUserRefs, h3RefTokens, h3Seconds, h3Usd, H3_MAX_R2V_MODEL, H3_TURBO_I2V_MODEL, renderAspect } from "@frameloop/shared";
 
 import { aiVoiceShotsLipSync, pendingLines } from "./aiVoice";
 import { filmUsdFromRates, spendRates, type BridgeEstimate, type VeoEstimate } from "./spendRates";
@@ -78,14 +78,25 @@ export function planUsd(plan: ShotList, aspect: string, paid: { draftModel: stri
  */
 export function falClipsUsd(plan: ShotList, aspect: string, model: string, env: Record<string, string | undefined> = process.env): number {
   // GAPS_1126 #1: reference-to-video also bills the reference video seconds the shot sends (the same refMedia the graph sets)
+  // H3 (2026-11-29): requested seconds x rate at 768P (+ r2v reference tokens: the planned image refs + the start frame
+  // + the motion video seconds, as the adapter estimates them)
+  const h3 = (m: string, sec: number, shotId?: string) => {
+    const shot = shotId ? plan.shots.find((s) => s.id === shotId) : undefined;
+    const userRefs = shot ? shotUserRefs(plan, shot.id) : [];
+    const refMedia = shot && m === H3_MAX_R2V_MODEL ? refMediaFor(plan, shot.id, true) : undefined;
+    const videoSec = refMedia?.videos?.length ? refVideoSecOf({ refMedia: { videos: refMedia.videos } }) : 0;
+    const tokens = m === H3_MAX_R2V_MODEL ? h3RefTokens({ images: userRefs.filter((k) => k !== "video").length, startFrame: true, videoSec, aspect: renderAspect(aspect) }) : 0;
+    return h3Usd(m, "768P", h3Seconds(sec), tokens);
+  };
   const seedance = (m: string, sec: number, shotId?: string) => {
     const { width, height } = seedanceDims(m.includes("/fast/") ? "480p" : "720p", aspect);
     const refMedia = shotId ? refMediaFor(plan, shotId, m === SEEDANCE_REFERENCE_MODEL) : undefined;
     return seedanceUsd(m, width, height, Math.min(15, Math.max(4, Math.round(sec))), { inputVideoSec: refMedia ? refVideoSecOf({ refMedia }) : 0 });
   };
-  const one = (m: string, sec: number, shotId?: string) => (m.startsWith("fal-ai/kling-video/") ? klingUsd(m, klingSeconds(m as KlingModel, sec)) : seedance(m, sec, shotId));
-  // "best value": the same per-shot pick as the worker (FalMixAdapter.pick)
+  const one = (m: string, sec: number, shotId?: string) => (m.startsWith("fal-ai/kling-video/") ? klingUsd(m, klingSeconds(m as KlingModel, sec)) : m.startsWith("minimax/") ? h3(m, sec, shotId) : seedance(m, sec, shotId));
+  // "best value": the same per-shot pick as the worker (FalMixAdapter.pick); "cheapest" (h3): FalH3Adapter.pick
   const modelOf = (x: ShotList["shots"][number]) => {
+    if (model === "h3") return shotUserRefs(plan, x.id).length ? H3_MAX_R2V_MODEL : H3_TURBO_I2V_MODEL;
     if (model !== "mix") return model;
     let spec: Record<string, unknown> | undefined;
     try { spec = resolveSpec(plan, x) as unknown as Record<string, unknown>; } catch { spec = undefined; }
@@ -93,11 +104,12 @@ export function falClipsUsd(plan: ShotList, aspect: string, model: string, env: 
     if (mixReferenceShot({ spec, refMedia: refMediaFor(plan, x.id, true) })) return SEEDANCE_REFERENCE_MODEL;
     return premiumShot({ spec }) ? MIX_PREMIUM_MODEL : KLING_VALUE_MODEL;
   };
-  const perShot = (s: number, x: ShotList["shots"][number]) => s + (model !== "mix" ? one(model, x.durationSec, x.id) : one(modelOf(x), x.durationSec, x.id));
+  const perShot = (s: number, x: ShotList["shots"][number]) => s + (model !== "mix" && model !== "h3" ? one(model, x.durationSec, x.id) : one(modelOf(x), x.durationSec, x.id));
   if (!multiShotOn(env)) return round4(plan.shots.reduce(perShot, 0));
   const groups = multiShotGroups(plan, (x) => {
     const shot = plan.shots.find((s) => s.id === x.id)!;
     if (speechForShot(plan, shot.id) || refMediaFor(plan, shot.id, modelOf(shot) === SEEDANCE_REFERENCE_MODEL)) return undefined;
+    if (model === "h3") return undefined; // H3 has no multi-shot input in our code: never grouped (as the worker)
     return modelOf(shot);
   });
   const grouped = new Set(groups.flatMap((g) => g.shotIds));

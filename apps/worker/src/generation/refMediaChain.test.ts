@@ -9,10 +9,10 @@
  */
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { FalMixAdapter, KlingAdapter, SEEDANCE_REFERENCE_MODEL, SeedanceAdapter, type GenInput } from "@frameloop/providers";
+import { FalH3Adapter, FalMixAdapter, H3Adapter, H3_MAX_R2V_MODEL, H3_TURBO_I2V_MODEL, KlingAdapter, SEEDANCE_REFERENCE_MODEL, SeedanceAdapter, type GenInput } from "@frameloop/providers";
 import { ShotListSchema, type ShotList } from "@frameloop/shared";
 import { uploadRefMedia } from "./refMedia";
-import { chainedFrame, falTarget, nextShotContinues } from "./chainFrame";
+import { chainedFrame, falTarget, nextShotContinues, takesReferenceImages } from "./chainFrame";
 
 const ff = (() => { try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); return true; } catch { return false; } })();
 const video = (w: number, h: number, sec: number) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", `testsrc=s=${w}x${h}:r=24:d=${sec}`, "-f", "lavfi", "-i", `sine=frequency=330:sample_rate=48000:duration=${sec}`, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "-f", "mp4", "-movflags", "frag_keyframe+empty_moov", "pipe:1"], { maxBuffer: 1 << 27 });
@@ -181,5 +181,37 @@ describe("GAPS #2: the previous shot's last frame", () => {
     expect(await nextShotContinues(chainDeps(plan([{}, { continues: true }]), done).deps, { projectId: "p1", planKey: "s1" })).toBe(true);
     expect(await nextShotContinues(chainDeps(plan([{}, { locationId: "l2" }]), done).deps, { projectId: "p1", planKey: "s1" })).toBe(false);
     expect(await nextShotContinues(chainDeps(plan([{}, { continues: true }]), done).deps, { projectId: "p1", planKey: "s2" })).toBe(false);
+  });
+});
+
+describe("H3 route (fal:h3, 2026-11-29): chaining through the endpoint it picks", () => {
+  const done = { status: "succeeded", outputKey: "clip-prev.mp4", returnedKey: "clip-prev.last.png" };
+  const h3r = new H3Adapter(H3_MAX_R2V_MODEL, fal.auth);
+  const h3t = new H3Adapter(H3_TURBO_I2V_MODEL, fal.auth);
+  const router = new FalH3Adapter(h3r, h3t);
+
+  it("references -> Max r2v (an extra reference image, also across a new set-up); none -> Turbo (start image, same set-up only)", async () => {
+    expect(falTarget(router, { userRefs: ["person"] })).toBe(h3r);
+    expect(falTarget(router, {})).toBe(h3t);
+    expect(takesReferenceImages(h3r)).toBe(true);
+    expect(takesReferenceImages(h3t)).toBe(false);
+    expect(takesReferenceImages(r2v)).toBe(true);
+    expect(takesReferenceImages(kling)).toBe(false);
+    expect(await chainedFrame(chainDeps(plan([{}, { continues: true, camera: "close" }]), done).deps, node("s2"), h3r)).toMatchObject({ kind: "use", use: "reference image" });
+    expect(await chainedFrame(chainDeps(plan([{}, { continues: true }]), done).deps, node("s2"), h3t)).toMatchObject({ kind: "use", use: "start image" });
+    const c = await chainedFrame(chainDeps(plan([{}, { continues: true, camera: "close" }]), done).deps, node("s2"), h3t);
+    expect(c?.kind === "skip" && c.record?.notUsed).toMatch(/new camera set-up/);
+  });
+
+  it("r2v sends the chained frame as the last reference image; the keyframe stays the first frame (image_url)", async () => {
+    const f = fakeFal();
+    const a = new H3Adapter(H3_MAX_R2V_MODEL, f.auth);
+    const input: GenInput = { nodeType: "shot_video", prompt: "p", seed: 1, width: 1280, height: 720, durationSec: 5, refImages: [Buffer.from("mira"), Buffer.from("prev-last"), Buffer.from("keyframe")], refLabels: [{ kind: "person", name: "Mira" }], params: { chainedFrame: true, userRefs: ["person"] } };
+    await a.submit(input);
+    const body = f.submits[0]!.body;
+    const uri = (s: string) => `data:image/png;base64,${Buffer.from(s).toString("base64")}`;
+    expect(body.image_url).toBe(uri("keyframe"));
+    expect(body.reference_image_urls).toEqual([uri("mira"), uri("prev-last")]);
+    expect(String(body.prompt)).toMatch(/^Image 1 is Mira: .* Image 2 is the last instant of the previous shot/);
   });
 });

@@ -34,7 +34,7 @@ import { premiumVideoRoute, veoFallbackRecord, veoScopeForJob, veoFallsBack } fr
 import { realFrame, realSegment } from "../media/realFootage";
 import { needsPhoto } from "./identityGate";
 import { geminiImageRoute } from "./geminiImageAdapter";
-import { chainedFrame, falTarget, nextShotContinues, type ChainRecord } from "./chainFrame";
+import { chainedFrame, falTarget, nextShotContinues, takesReferenceImages, type ChainRecord } from "./chainFrame";
 import { uploadRefMedia } from "./refMedia";
 import { identityElementsOn, klingElementsForShot } from "./identityElements";
 import { callMultiShot, groupRecord, hashesOf, multiShotDecision, multiShotFor, useMultiShotPart, type MsDecision } from "./multiShot";
@@ -138,10 +138,11 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
   // Seedance image-to-video: ask for the last frame only when the next shot continues from this one (other requests unchanged)
   const returnLastFrame = falClip instanceof SeedanceAdapter && !falClip.reference ? await nextShotContinues(deps, job.node) : false;
   // GAPS_1126 #1: the user's reference video / audio, uploaded to fal storage once per job (retakes reuse the links)
-  const takesRefs = falClip instanceof SeedanceAdapter && falClip.reference;
+  // (MiniMax H3 Max reference-to-video too: fal:h3's referenced shots, 2026-11-29)
+  const takesRefs = takesReferenceImages(falClip);
   const hasRefMedia = !!(job.node.params as { refMedia?: unknown }).refMedia;
   let refMemo: ReturnType<typeof uploadRefMedia> | undefined;
-  const refsOf = () => (refMemo ??= takesRefs && hasRefMedia ? uploadRefMedia(deps, job.node, (b, t, n) => (falClip as SeedanceAdapter).upload(b, t, n)) : Promise.resolve(undefined));
+  const refsOf = () => (refMemo ??= takesRefs && hasRefMedia ? uploadRefMedia(deps, job.node, (b, t, n) => falClip.upload(b, t, n)) : Promise.resolve(undefined));
   let refJobParams: Record<string, unknown> = {};
   // gap #14: Kling Elements for the shot's Library actors (consented photos; once per job, retakes reuse them; never a bridge)
   const onKling = falClip instanceof KlingAdapter && !(job.node.params as { bridge?: unknown }).bridge;
@@ -347,7 +348,7 @@ export async function processGeneration(deps: Deps, bull: BullJob<{ jobId: strin
       const usd = adapter.actualUsd(id, { width: p.width, height: p.height, seconds: p.duration }, { ...(job.node.params as Record<string, unknown>), ...refJobParams });
       attemptCost.set(id, usd);
       if (adapter.spendApp === "fal") {
-        try { appendFalSpend(ledgerPath(), { item: `${id.slice(id.indexOf("@") + 1)} ${p.duration.toFixed(1)}s ${p.width}x${p.height} shot ${job.node.planKey ?? job.nodeId} (${job.id})`, costUsd: usd }); } catch (err) { log.warn({ err: (err as Error).message }, "fal ledger line not written"); }
+        try { appendFalSpend(ledgerPath(), { item: `${id.slice(id.indexOf("@") + 1)} ${p.duration.toFixed(1)}s ${p.width}x${p.height} shot ${job.node.planKey ?? job.nodeId} (${job.id})`, costUsd: usd, ...(adapter.ledgerSource ? { source: adapter.ledgerSource() } : {}) }); } catch (err) { log.warn({ err: (err as Error).message }, "fal ledger line not written"); }
       }
     }
     return { id, status, bytes };

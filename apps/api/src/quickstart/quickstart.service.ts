@@ -1,10 +1,10 @@
 import { ConflictException, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { lockProject, type Prisma } from "@frameloop/db";
 import { SHOTLIST_SYSTEM, shotlistPrompt } from "@frameloop/llm";
-import { anchorLockedPairs, bridgePrompt, morphBridges, renderRouteFor, TRANSITION_BRIDGE_NEGATIVE, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, altRouteParams, refMediaFor, resolveSpec, ShotListSchema, speechForShot, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
+import { anchorLockedPairs, bridgePrompt, morphBridges, renderRouteFor, TRANSITION_BRIDGE_NEGATIVE, characterDescription, checkShotList, continuityLastFrameOn, eyeLineFor, identityIds, placeLife, altRouteParams, refMediaFor, resolveSpec, shotUserRefs, ShotListSchema, speechForShot, stableJson, usesSpec, type ShotList } from "@frameloop/shared";
 import { connectIn, createNodeIn } from "../graph/graph.service";
 import { defaultModel } from "../graph/defaults";
-import { FAL_MIX_ID, mixReferenceShot, SEEDANCE_REFERENCE_MODEL } from "@frameloop/providers";
+import { FAL_H3_ID, FAL_MIX_ID, mixReferenceShot, SEEDANCE_REFERENCE_MODEL } from "@frameloop/providers";
 import { llmHttpError, LlmService } from "../llm/llm.service";
 import { PipelineService } from "../pipeline/pipeline.service";
 import { PrismaService } from "../prisma.service";
@@ -151,9 +151,18 @@ export const takesRefMedia = (modelId: string | null | undefined) => modelId ===
  */
 export function refMediaParam(list: ShotList, shot: ShotList["shots"][number], modelId: string | null | undefined) {
   if (takesRefMedia(modelId)) return refMediaFor(list, shot.id, true);
+  // H3 route (2026-11-29): the motion / structure video segment only (H3 Max r2v takes reference videos; the speaking
+  // slice is lip-synced afterwards, never sent as reference audio)
+  if (modelId === FAL_H3_ID) { const m = refMediaFor(list, shot.id, true); return m?.videos?.length ? { videos: m.videos } : undefined; }
   if (modelId !== FAL_MIX_ID || !usesSpec(list)) return undefined;
   const refMedia = refMediaFor(list, shot.id, true);
   return refMedia && mixReferenceShot({ spec: resolveSpec(list, shot), refMedia }) ? refMedia : undefined;
+}
+/** fal:h3 only: `userRefs` when the shot carries the user's references (FalH3Adapter routes on it). */
+export function userRefsParam(list: ShotList, shot: ShotList["shots"][number], modelId: string | null | undefined): { userRefs?: ReturnType<typeof shotUserRefs> } {
+  if (modelId !== FAL_H3_ID) return {};
+  const refs = shotUserRefs(list, shot.id);
+  return refs.length ? { userRefs: refs } : {};
 }
 const videoParams = (shot: ShotList["shots"][number], list: ShotList, modelId?: string | null) => ({
   motionPrompt: shot.action, durationSec: shot.durationSec,
@@ -175,6 +184,9 @@ const videoParams = (shot: ShotList["shots"][number], list: ShotList, modelId?: 
   // only for a shot that has one (every other node: no key, so its params and hash are unchanged). The files go to fal
   // at job time (worker generation/refMedia.ts), never here.
   ...(() => { const refMedia = refMediaParam(list, shot, modelId); return refMedia ? { refMedia } : {}; })(),
+  // H3 route (fal:h3 only): the user's own references in this shot (shotUserRefs) -> H3 Max reference-to-video; none
+  // -> H3 Max Turbo image-to-video. Every other model: no key (params and hash unchanged).
+  ...userRefsParam(list, shot, modelId),
   // gaps #19 / #20 (off by default: WORLD_EDIT=1 / PERFORMANCE_TRANSFER=1): an M1 world-B shot edits the real video's
   // segment under it; a shot with the user's own performance clip drives its keyframe with it. Off, or a shot without
   // one: no key (params and hash unchanged). The worker falls back to the generated clip on any problem.
@@ -201,7 +213,7 @@ const locationParams = (l: ShotList["locations"][number], list?: ShotList) => ({
 async function setVideo(tx: Tx, node: NodeRow, shot: ShotList["shots"][number], list: ShotList) {
   const next: Record<string, unknown> = { ...(node.params as Record<string, unknown>), motionPrompt: shot.action, durationSec: shot.durationSec };
   if (shot.motion === "ambient") next.motion = "ambient"; else delete next.motion;
-  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera", "eyeLine", "spec", "speech", "refMedia", "worldEdit", "performance"] as const) delete next[k];
+  for (const k of ["cameraMove", "cameraMoveText", "framingText", "light", "camera", "eyeLine", "spec", "speech", "refMedia", "worldEdit", "performance", "userRefs"] as const) delete next[k];
   // every shot is a video-model clip (supervisor review P0.2: the living still jittered and moved off its
   // keyframe); a node left on the still from an older plan goes back to the live model (gap 3: asked only then, so an
   // unavailable pick refuses only when a node would really move to it)
