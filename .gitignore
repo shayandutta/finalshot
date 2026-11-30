@@ -36,3 +36,8 @@ evals/golden/gallery/*
 # CC0 ambience beds (added by hand); large audio never committed
 assets/ambience/
 assets/sfx/
+
+# private working notes (never committed: the repo is public)
+CLAUDE.md
+notes/
+docs/private/
