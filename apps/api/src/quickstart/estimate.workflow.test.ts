@@ -128,7 +128,7 @@ describe("falClipsUsd: best value (fal:mix)", () => {
     const usd = falClipsUsd(plan, "16:9", "mix");
     expect([round(1.512 + 0.56), round(0.56 * 2)]).toContain(round(usd));
   });
-  it("Leftovers L1 (Shayan 2026-11-26): a shot with a planned impossible element (spec.surreal) is priced on Seedance like the worker routes it", () => {
+  it("Leftovers L1: a shot with a planned impossible element (spec.surreal) is priced on Seedance like the worker routes it", () => {
     const surreal = base({ shots: base().shots.map((s, i) => (i === 0 ? { ...s, spec: { surreal: [{ element: "a humpback whale", behaviour: "floats slowly above the tram" }] } } : s)) });
     expect(premiumShot({ spec: resolveSpec(surreal, surreal.shots[0]!) })).toBe(true);
     const plainSh1 = premiumShot({ spec: resolveSpec(base(), base().shots[0]!) });

@@ -9,10 +9,10 @@ import { z } from "zod";
 import { GOLDEN_DIR, type GoldenIdea } from "./types";
 
 /**
- * A2.5 benchmark: the 6 public-gallery videos Shayan downloaded, kept PRIVATE (storage under
+ * A2.5 benchmark: the 6 public-gallery videos the owner downloaded, kept PRIVATE (storage under
  * golden/gallery/, files in evals/golden/gallery/ which git ignores; only /admin/golden shows them).
  * Each is analyzed (local + flash-lite) into a shot list, and gets a DRAFT idea text written from
- * that analysis (generic: no names, brands or on-screen text) for Shayan to replace with the real
+ * that analysis (generic: no names, brands or on-screen text) for the owner to replace with the real
  * one. Two golden ideas per video: the same idea and length, with the video as a STRUCTURE
  * reference and without it.
  */

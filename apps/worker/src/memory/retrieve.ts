@@ -1,5 +1,5 @@
 /**
- * Memory M2/M3 in the live pipeline (docs/ENTERPRISE_PLAN.md §7), OFF unless MEMORY_PROMPTS=1 (the M2 blind A/B decides
+ * Memory M2/M3 in the live pipeline, OFF unless MEMORY_PROMPTS=1 (the M2 blind A/B decides
  * whether it stays on). For a Gemini keyframe: embed the shot's recipe, find the most similar GOOD shots and the
  * approver's complaints on similar BAD ones (same user, other films), add the approver's approved craft rules, and
  * return a few prompt lines. Never blocks a shot: any failure -> no lines. Every embedding call is in the spend ledger.

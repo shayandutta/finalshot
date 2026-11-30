@@ -20,7 +20,7 @@ function Card({ label, value, hint }: { label: string; value: string; hint?: str
 const attemptText = (list: ReportAttempt[]) =>
   list.length === 0 ? "—" : list.map((a) => (a.status === "succeeded" ? "✓" : a.status === "failed" ? "✗" : "…")).join(" ");
 
-/** Run report (SPEC §9): north-star metric first, then every shot's history. */
+/** Run report: north-star metric first, then every shot's history. */
 export function RunReportView({ projectId }: { projectId: string }) {
   const [r, setR] = useState<RunReport | null>(null);
   useEffect(() => {

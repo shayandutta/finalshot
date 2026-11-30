@@ -218,7 +218,7 @@ describe("Quickstart session (Q2)", () => {
     expect(cont.map((e) => [e.fromNodeId, e.toNodeId])).toEqual([[of("shot_video", "s1").id, of("shot_keyframe", "s2").id]]);
     // the plan fields never reach node params (hashed): only the edge changes s2's keyframe hash
     for (const n of nodes) expect(JSON.stringify(n.params)).not.toMatch(/"(continues|timePasses|direction)"/);
-    // storyboard first (Part D, Shayan 2026-11-22): approve queues references + keyframes only; the keyframe that
+    // storyboard first (Part D, 2026-11-22): approve queues references + keyframes only; the keyframe that
     // continues from shot 1's video has no job until shot 1 is animated
     const kfJob = await prisma.job.findFirst({ where: { nodeId: of("shot_keyframe", "s2").id } });
     expect(kfJob).toBeNull();
@@ -601,7 +601,7 @@ describe("never reject, ask instead (Leftovers L3: card edits, Remake)", () => {
   });
 });
 
-/** Kaggle removed (Shayan 2026-11-26): an older film that still names a Kaggle model moves to the default, said and recorded. */
+/** Kaggle removed: an older film that still names a Kaggle model moves to the default, said and recorded. */
 describe("Kaggle removed: older projects map to the default model (never a crash, never silent)", () => {
   it("a Kaggle pick is shown on the session; its shot videos move to the default on the next jobs, the swap on each job record", async () => {
     const s = await planned();

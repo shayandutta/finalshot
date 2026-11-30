@@ -3,7 +3,7 @@ import { z } from "zod";
 /**
  * Action motion (docs/research/ACTION_MOTION_RESEARCH.md, docs/ACTION_MOTION_PLAN.md): one CONTACT MOMENT per action
  * shot. The cut, the speed ramp, the shutter and the hit sound all key off that one timestamp (no shake / zoom punch /
- * flash: deleted, Shayan 2026-11-26). The plan says where contact should happen (spec.contact); the editor measures where it really happens
+ * flash: deleted, 2026-11-26). The plan says where contact should happen (spec.contact); the editor measures where it really happens
  * (the motion peak near the planned point) and every later step reads the measured ContactMoment.
  *
  * Numbers marked TUNING are not sourced (the research found no published value): start values to calibrate on real
@@ -102,7 +102,7 @@ export function findContact(motion: readonly number[], fps: number, o: { shotId:
 }
 
 /**
- * Shayan 2026-11-25: the hit treatment (contact cuts, hit sound) only on a REAL hit, never at random:
+ * the hit treatment (contact cuts, hit sound) only on a REAL hit, never at random:
  * speed alone (running, skating, a fast camera, intensity "fast") is not a hit. A shot is a contact shot when the plan
  * gives it `spec.contact`, or its action words name a hit below. First match wins (order = most specific first).
  */

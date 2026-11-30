@@ -13,7 +13,7 @@ import { findRedShots } from "./redShots";
 const p = (n: { params: unknown }) => n.params as Record<string, unknown>;
 
 /**
- * Fix drifted shots (SPEC §6.4):
+ * Fix drifted shots:
  * preview -> the planner rewrites each red shot's keyframe prompt, with a cost preview;
  * confirm -> update params, mark stale, regenerate only those shots. Max 2 rounds per shot.
  */

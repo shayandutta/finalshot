@@ -6,7 +6,7 @@ import { api } from "./api";
 import type { ApiProject } from "./types";
 
 /**
- * Loads a project and keeps it live via SSE (SPEC §5.8):
+ * Loads a project and keeps it live via SSE:
  * - every event patches the node's status immediately (cheap, instant badge)
  * - terminal events trigger a debounced refetch for fresh preview URLs
  */

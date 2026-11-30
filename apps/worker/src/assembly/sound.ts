@@ -15,7 +15,7 @@ import { CONTACT_SOUND, HIT_BANK, contactCues, filmSoundSeed, heroDips, hitPlace
 const run = promisify(execFile);
 
 /**
- * Part 5 sound (docs/SOUND.md): after the edit, a music bed (ACE-Step on Modal, as long as the film) with its beats,
+ * Part 5 sound: after the edit, a music bed (ACE-Step on Modal, as long as the film) with its beats,
  * the cuts snapped to the beat where the plan allows, one CC0 ambience bed per place with J-cuts, the music ducked
  * under the hero moment and dropped out on silence beats, the whole mix normalised to -14 LUFS
  * (ebur128 measure + one linear gain, true peak <= -1.5 dBTP). OFF by default:

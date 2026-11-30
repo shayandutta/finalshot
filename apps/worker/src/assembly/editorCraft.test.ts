@@ -183,7 +183,7 @@ describe("Part 3 morph plumbing (no paid call: Wan FLF NOT deployed)", () => {
     const edit = withBridges({ shots: [{ id: "s1", plannedSec: 3, clip: Buffer.from(""), keyframe: Buffer.from("") }, { id: "s2", plannedSec: 3, clip: Buffer.from(""), keyframe: Buffer.from("") }], structure: {} }, [{ from: "s1", clip: clipBuf }]);
     expect(edit.shots.map((s) => s.bridgeAfter)).toEqual([clipBuf, undefined]);
   });
-  it("the Wan first-last-frame bridge posts both frames to the deployed /submit_flf (Shayan 2026-11-23: deploy approved)", async () => {
+  it("the Wan first-last-frame bridge posts both frames to the deployed /submit_flf (deploy approved)", async () => {
     const { ModalVideoAdapter } = await import("@frameloop/providers");
     const calls: { url: string; body: string }[] = [];
     const fetchFn = (async (url: string, init: { body: string }) => { calls.push({ url, body: init.body }); return new Response(JSON.stringify({ call_id: "fc-1" }), { status: 200 }); }) as never;

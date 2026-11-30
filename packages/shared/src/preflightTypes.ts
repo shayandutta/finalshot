@@ -1,5 +1,5 @@
 /**
- * Round 2c (Shayan 2026-11-26, "never reject, ask instead"): the shape of a "Before we start" question. A creative
+ * Round 2c ("never reject, ask instead"): the shape of a "Before we start" question. A creative
  * mismatch is never a refusal: it is a short plain question with one-tap fixes, each a patch on what the user gave.
  * Pure types only (no imports), so every module can use them without import cycles.
  */

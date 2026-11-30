@@ -9,7 +9,7 @@ import { StorageService } from "../storage.service";
 import { audit } from "./audit";
 
 /**
- * CMS media (SPEC_ADDENDUM_2 §3.3): the browser uploads straight to MinIO with
+ * CMS media: the browser uploads straight to MinIO with
  * a presigned PUT (the API never streams big files), then the worker's media
  * job makes poster / preview / optimized versions: processing -> ready | failed.
  */

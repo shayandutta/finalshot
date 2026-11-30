@@ -1,6 +1,6 @@
 import type { WorkflowPreset } from "./types";
 
-/** E3 brand film ad (the looks Shayan's blind ratings backed: overcast, teal-orange, practical dusk). */
+/** E3 brand film ad (the looks the owner's blind ratings backed: overcast, teal-orange, practical dusk). */
 export const adBrand: WorkflowPreset = {
   id: "ad-brand",
   label: "Brand film",

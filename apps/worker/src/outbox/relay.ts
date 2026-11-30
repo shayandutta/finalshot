@@ -15,7 +15,7 @@ interface OutboxRow {
 }
 
 /**
- * Transactional outbox relay (SPEC §5.7). The API never talks to Redis when
+ * Transactional outbox relay. The API never talks to Redis when
  * creating a job: it writes a job row + an outbox row in one DB transaction.
  * This moves pending outbox rows into BullMQ.
  *

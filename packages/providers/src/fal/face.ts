@@ -8,7 +8,7 @@ import { falDownload, falUpload } from "./storage";
 import { zipFiles } from "./zip";
 
 /**
- * Trained per-person face model (Shayan 2026-11-26: "if we can train face models then why not"), fal endpoints read
+ * Trained per-person face model ("if we can train face models then why not"), fal endpoints read
  * 2026-11-26 (llms.txt + model pages):
  * - TRAIN fal-ai/flux-lora-fast-training: images_data_url (zip; no captions -> trigger_word is the caption), trigger_word,
  *   steps, create_masks (face mask for people); output diffusers_lora_file.url. "$2 per training run (scales linearly

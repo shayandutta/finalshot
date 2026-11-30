@@ -448,7 +448,7 @@ def apply_lut(frames_u8: torch.Tensor, lut: np.ndarray, device, batch: int = 8) 
 
 
 # ----------------------------------------------------------------------------------------------
-# Grade v3 (GRADE_V3=1, off until Shayan approves): the v2 grade lifted the shadows (shadow_lift + a 0.022 toe ->
+# Grade v3 (GRADE_V3=1, off until the owner approves): the v2 grade lifted the shadows (shadow_lift + a 0.022 toe ->
 # milky blacks) and pushed every shot the same cool-shadow way (a global teal cast). v3 keeps the black point
 # (input black -> output black), keeps contrast on both sides of the pivot, has no global split, and gives each
 # PLACE its own look from its light / time of day (the worker sends one look per segment).

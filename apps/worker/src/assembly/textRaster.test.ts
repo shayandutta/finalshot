@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { brandFontFile } from "./endCard";
 import { fillPolygons, flattenQuadratic, loadFont, rasterizeLine } from "./textRaster";
 
-describe("end-card line in the brand font, no drawtext (Shayan 2026-11-23)", () => {
+describe("end-card line in the brand font, no drawtext", () => {
   it("fills a square exactly and flattens an all-off-curve contour into a closed loop", () => {
     const cov = fillPolygons([[[1, 1], [3, 1], [3, 3], [1, 3]]], 4, 4);
     expect(Array.from(cov).map((v) => Math.round(v))).toEqual([0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0]);

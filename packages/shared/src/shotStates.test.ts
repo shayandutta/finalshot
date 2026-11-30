@@ -15,7 +15,7 @@ const plan = (shots: { id: string; firstFrame: string; spec?: Record<string, unk
   shots: shots.map((s, i) => ({ order: i + 1, characterIds: ["c1"], subjectIds: [], locationId: s.locationId ?? "l1", camera: s.camera ?? (i % 2 ? "medium" : "wide"), action: "She looks out to sea.", ...s })),
 });
 
-describe("held props, wardrobe states, pose (Shayan 2026-11-23)", () => {
+describe("held props, wardrobe states, pose", () => {
   it("finds what a person holds; body parts and breath are not objects", () => {
     expect(heldObjects("She holds a red umbrella over him")).toEqual(["red umbrella"]);
     expect(heldObjects("Mira carries the brass lantern into the dark")).toEqual(["brass lantern"]);

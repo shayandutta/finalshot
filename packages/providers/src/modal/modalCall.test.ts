@@ -40,7 +40,7 @@ describe("modalCall network retries", () => {
   });
 });
 
-describe("network down (Shayan 2026-11-22: pause and resume, don't fail)", async () => {
+describe("network down (pause and resume, don't fail)", async () => {
   const { NetworkDownError, networkPause, NETWORK_PAUSE_MAX_MS } = await import("../types");
   it("a call that never connects after all tries is NetworkDownError (nothing reached Modal)", async () => {
     const f = fetchSeq(netErr("ENOTFOUND"), netErr("ENOTFOUND"), netErr("ENOTFOUND"));

@@ -1,5 +1,5 @@
 /**
- * GAPS_1126 #9 (TTS) and #5 (STT) on ElevenLabs (Shayan 2026-11-26). Plain fetch, no SDK. The endpoints, fields and
+ * GAPS_1126 #9 (TTS) and #5 (STT) on ElevenLabs. Plain fetch, no SDK. The endpoints, fields and
  * prices come from the public API pages; every claim has its URL in docs/research/ELEVENLABS.md (read 2026-11-26):
  * - TTS  POST /v1/text-to-speech/{voice_id}/with-timestamps  JSON {text, model_id, previous_text?, next_text?,
  *        language_code?}, query output_format; reply {audio_base64, alignment{characters[], character_start_times_seconds[],
@@ -29,11 +29,11 @@ export const ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_128"; // the default format, 
 export interface ElevenLabsAuth { apiKey: string; fetchFn?: typeof fetch; baseUrl?: string }
 export interface ElevenLabsBudget { capUsd: number; spentUsd: () => number }
 
-/** The ElevenLabs cap is reached, or this call would pass it: nothing is sent; the film waits until Shayan raises it. */
+/** The ElevenLabs cap is reached, or this call would pass it: nothing is sent; the film waits until the owner raises it. */
 export class ElevenLabsPausedError extends ProviderQuotaError {
   readonly retryAfterMs = 30 * 60_000;
   constructor(detail: string) {
-    super(`ElevenLabs paused (spend cap reached): ${detail}. Tell Shayan; nothing is voiced until he raises ELEVENLABS_MAX_USD.`);
+    super(`ElevenLabs paused (spend cap reached): ${detail}. Tell the owner; nothing is voiced until he raises ELEVENLABS_MAX_USD.`);
     this.name = "ElevenLabsPausedError";
   }
 }

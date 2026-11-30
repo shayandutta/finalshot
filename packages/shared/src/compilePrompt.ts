@@ -160,7 +160,7 @@ export interface KeyframeExtras {
 }
 
 /**
- * Realism block (Shayan 2026-11-23: contact sheet row B = klein base + this block wins). Light comes from the scene,
+ * Realism block (contact sheet row B = klein base + this block wins). Light comes from the scene,
  * never from the references' studio light; light interaction, environment detail and film language.
  */
 export const REALISM_BLOCK = [

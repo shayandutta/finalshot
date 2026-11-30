@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { playVideo } from "@/lib/playVideo";
 
 /**
- * A CMS media slot (VISUAL_PASS §2). With an asset: video plays only while in
+ * A CMS media slot. With an asset: video plays only while in
  * view (poster first) or an image. Without one: a designed placeholder, an
  * unlit stage with slow drifting light, a hairline frame and a mono label.
  * `fill` makes it cover its parent (full-bleed sections); otherwise the ratio sets its height.
@@ -14,7 +14,7 @@ export function MediaSlot({ media, fill = false, className = "", showLabel = tru
 
   useEffect(() => {
     const v = video.current;
-    // reduced motion: never autoplay, the poster stays (VISUAL_PASS §4)
+    // reduced motion: never autoplay, the poster stays
     if (!v || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const io = new IntersectionObserver(([e]) => (e?.isIntersecting ? playVideo(v) : v.pause()), { threshold: 0.2 });
     io.observe(v);

@@ -1,4 +1,4 @@
-// Part 6 premium hero (Shayan 2026-11-23: "Veo on for the CHECKPOINT close-up"): Veo 3.1 Fast image-to-video on
+// Part 6 premium hero ("Veo on for the CHECKPOINT close-up"): Veo 3.1 Fast image-to-video on
 // Vertex AI for the film's ONE hero close-up. Same auth as the Gemini Vertex client (project + service-account key
 // file or Vertex API key); its own location (VEO_LOCATION, default us-central1: Veo is not served from "global").
 type GenAIModule = typeof import("@google/genai", { with: { "resolution-mode": "import" } });
@@ -32,7 +32,7 @@ export const VEO_FULL_MODEL = "veo-3.1-generate-001";
 
 /**
  * B5 hero tier: which Veo the film's ONE hero close-up uses. HERO_TIER=fast (default: the client's own model and
- * resolution, Veo 3.1 Fast 720p) | full (Veo 3.1, 720p) | full1080 (Veo 3.1, 1080p). OFF (fast) until Shayan's yes.
+ * resolution, Veo 3.1 Fast 720p) | full (Veo 3.1, 720p) | full1080 (Veo 3.1, 1080p). OFF (fast) until the owner's yes.
  * A 6 s hero, video only (VEO_PRICES): fast 720p $0.48, full 720p $1.20, full1080 $1.20.
  */
 export type HeroTier = "fast" | "full" | "full1080";

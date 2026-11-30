@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Readiness check before a paid fal film (Shayan 2026-11-26: "take all precautions"). Reads .env for the PRESENCE of
+// Readiness check before a paid fal film ("take all precautions"). Reads .env for the PRESENCE of
 // keys (never prints a key) and the numeric caps; sums the spend ledger. Exit 1 when something blocks the film.
 import { existsSync, readFileSync } from "node:fs";
 

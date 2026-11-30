@@ -9,7 +9,7 @@ import { blur, greyFrames } from "../media/motion";
 const run = promisify(execFile);
 
 /**
- * Item 1 (docs/ACTION_MOTION_PLAN.md): the MOTION JUDGE. $0 (ffmpeg decode + CPU), per clip:
+ * Item 1: the MOTION JUDGE. $0 (ffmpeg decode + CPU), per clip:
  * - energy: how much the clip moves (mean block flow, px per SECOND at 320 px wide, so 16 fps Wan and 24 fps Veo
  *   compare), against the planned intensity (calm / brisk / fast);
  * - slowMo: a fast shot that barely moves (the "floaty" Wan look; research: "chronometric hallucination");

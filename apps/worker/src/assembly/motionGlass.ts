@@ -1,5 +1,5 @@
 /**
- * Glass v2 (Shayan 2026-11-26, his 6 liquid-glass references): the still layers of liquid glass and the glass UI kit
+ * Glass v2 (his 6 liquid-glass references): the still layers of liquid glass and the glass UI kit
  * as RGBA rasters in plain TypeScript (no image library, no new dependency, no AI model). ffmpeg does the per-frame
  * part (motion.ts): it cuts what is behind each panel at the panel's moving position, bends it with `displace` using
  * the maps made here, frosts and lifts it, masks it to the panel and lays these rasters over it. Pure.

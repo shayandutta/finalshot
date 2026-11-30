@@ -6,7 +6,7 @@ import { PipelineRail } from "./PipelineRail";
 
 type Data = Awaited<ReturnType<typeof api.pipeline>>;
 
-/** In-app Pipeline drawer (SPEC_ADDENDUM_2 §4.4): the same rail + log, plus durations, retries and free-tier usage. */
+/** In-app Pipeline drawer: the same rail + log, plus durations, retries and free-tier usage. */
 export function PipelineDrawer({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const [data, setData] = useState<Data | null>(null);
   useEffect(() => {

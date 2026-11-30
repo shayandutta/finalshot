@@ -21,7 +21,7 @@ import { PlacePackSchema } from "./places/types";
 import { WORKFLOW_IDS } from "./workflows/types";
 import { RefVideoPlanSchema } from "./falRefsSchema";
 
-/** Quickstart output (SPEC §6.2): what the LLM must return for a script. */
+/** Quickstart output: what the LLM must return for a script. */
 const Entity = z.object({
   id: z.string().min(1).max(40),
   name: z.string().min(1).max(80),
@@ -40,7 +40,7 @@ export const AppearanceSchema = z.object({
   footwear: z.string().min(1).max(120), // "barefoot" if none
   // things the person always wears or carries that must never disappear (glasses, a red scarf, a watch)
   accessories: z.array(z.string().min(1).max(80)).max(5).default([]),
-  // small wardrobe states the lock holds (Shayan 2026-11-23): "hood up, glasses on, sleeves rolled up, coat open"
+  // small wardrobe states the lock holds: "hood up, glasses on, sleeves rolled up, coat open"
   wardrobeState: z.string().max(120).optional(),
 });
 export type Appearance = z.infer<typeof AppearanceSchema>;
@@ -109,7 +109,7 @@ export function characterDescription(c: { name: string; description: string; app
 }
 
 /**
- * PHASE 4 free continuity option (docs/EDITOR_PASS.md §7): a shot with continues: true gets its keyframe
+ * PHASE 4 free continuity option: a shot with continues: true gets its keyframe
  * drawn from the previous shot's trimmed last frame. Off by default; CONTINUITY_LAST_FRAME=1 turns it on
  * (the API adds the graph edge, the worker adds the frame).
  */
@@ -291,7 +291,7 @@ export const MAX_SHOTS = 20;
 export const MIN_SHOT_SEC = 3;
 
 /**
- * Checks Zod cannot express (SPEC §6.2). Returns a list of problems; empty
+ * Checks Zod cannot express. Returns a list of problems; empty
  * means valid. These messages are fed back to the LLM in the repair loop,
  * so they are written as instructions it can act on.
  */
@@ -557,7 +557,7 @@ export function minShotsWithHandles(targetSec: number, clipSec: number): number 
   return 1 + Math.ceil(Math.max(0, Math.round(targetSec) - clipSec) / Math.max(1, clipSec - 1));
 }
 
-/** Part 2 calm wide: 4-5 s holds (Shayan 2026-11-23: 6-7 shots per 30 s). */
+/** Part 2 calm wide: 4-5 s holds (6-7 shots per 30 s). */
 export const CALM_HOLD_SEC = [4, 5] as const;
 export function calmWideShotRange(targetSec: number, clipSec: number = CALM_HOLD_SEC[1]): { min: number; max: number } {
   const hi = Math.min(clipSec, CALM_HOLD_SEC[1]);
@@ -742,7 +742,7 @@ export function checkDirections(list: Pick<ShotList, "shots">): string[] {
 }
 
 /**
- * PHASE 4 continuity checks (docs/EDITOR_PASS.md §6), in the planner's repair loop:
+ * PHASE 4 continuity checks, in the planner's repair loop:
  * - continues: true needs a shot right before it in the same place (it picks up that shot's moment), and
  *   never goes with timePasses (a continuous cut is not a time jump);
  * - composition (Part B): no two consecutive shots with the same size + third + facing; one facing (screen-left or
@@ -890,7 +890,7 @@ export function checkAnimalContact(list: CastList): string[] {
 export const FACES_CAMERA = /\b(front(?:al)?(?:[- ]on)? (?:angle|view)|from the front|facing (?:the )?(?:camera|lens|viewer)|faces (?:the )?(?:camera|lens)|head-on|straight-on|frontal)\b/i;
 
 /**
- * Eye lines (Shayan 2026-11-22, prevention first): a person in a close or medium shot faces three-quarter or
+ * Eye lines (prevention first): a person in a close or medium shot faces three-quarter or
  * profile and looks at something NAMED (the horizon, an object, the other person). A face to the camera only
  * when the idea or the shot asks for a look into the lens (a talking-to-camera ad). Ridge at Dawn s3 planned a
  * front-angle close-up and the image stared into the lens; flash-lite could not catch it.
@@ -920,7 +920,7 @@ const NOBODY = /\b(deserted|desolate|lifeless|uninhabited|unpopulated|no one|nob
 const EMPTY_PLACE = new RegExp(`\\b(?:(?:empty|vacant|abandoned)\\s+(?:[\\w-]+\\s+){0,2}(?:${PLACE_NOUNS})|(?:${PLACE_NOUNS})\\s+(?:[\\w-]+\\s+){0,3}(?:empty|vacant|abandoned))\\b`, "i");
 const emptyWords = (t: string): string | undefined => NOBODY.exec(t)?.[0] ?? EMPTY_PLACE.exec(t)?.[0];
 /**
- * D8 (Shayan 2026-11-23, DROP IN): the planner never makes a public place (street, plaza, market, station, bus...)
+ * D8 (DROP IN): the planner never makes a public place (street, plaza, market, station, bus...)
  * "empty" / "deserted" unless the user's own text says so: real places have life in them. A repair (planner loop):
  * flags a location or a shot that pairs a public place with "nobody here" wording the user never wrote.
  */

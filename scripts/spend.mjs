@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Spend ledger (CLAUDE.md): every paid call appends one line to out/spend/ledger.jsonl.
+ * Spend ledger: every paid call appends one line to out/spend/ledger.jsonl.
  *   node scripts/spend.mjs add --app frameloop-video --item "Ridge regression" --guard 0.41 --job 0.33 --source "guard /usage since 1763... + job records"
  *   node scripts/spend.mjs usage [--since <unix seconds>]   GPU $ from container start (guard meter, frameloop-video)
  *   node scripts/spend.mjs total [--day 2026-11-22]           totals from the ledger

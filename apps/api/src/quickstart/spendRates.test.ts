@@ -4,7 +4,7 @@ import { computeRates, DEFAULT_RATES, filmUsdFromRates, JUDGE_CALLS_PER_SHOT, ty
 const L = (time: string, app: string, item: string, jobUsd: number | null, guardUsd: number | null = null): LedgerLine => ({ time, app, item, jobUsd, guardUsd });
 const plan = (shots: number, refs = 2) => ({ shots: Array.from({ length: shots }, () => ({})), characters: Array.from({ length: refs - 1 }, () => ({})), locations: [{}], subjects: [] }) as never;
 
-describe("film estimate from real ledger averages (Shayan 2026-11-23)", () => {
+describe("film estimate from real ledger averages", () => {
   it("no data: every rate falls back to its constant and says so", () => {
     const r = computeRates([], { images: [], clips: [] });
     expect(r).toMatchObject({ ...DEFAULT_RATES });

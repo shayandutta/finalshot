@@ -1,7 +1,7 @@
 /**
- * E3 Ad mode (docs/ENTERPRISE_PLAN.md §4): a brand ad from a brief. Structure from the market research (TikTok: 63% of
+ * E3 Ad mode: a brand ad from a brief. Structure from the market research (TikTok: 63% of
  * top-CTR ads show the product or message in the first 3 s; Meta: slice-of-life people; Kantar/NIQ: obvious AI hurts)
- * and from Shayan's blind ratings (M1b: phone-real UGC and clear brand light win; on-camera flash, retouched skin and
+ * and from the owner's blind ratings (M1b: phone-real UGC and clear brand light win; on-camera flash, retouched skin and
  * golden backlight lose). The planner gets the rules; code checks the plan (checkAd) and the editor keeps text in
  * the platform safe zones.
  */
@@ -12,7 +12,7 @@ export const AD_MAX_SEC = 60;
 /** The product (or the problem it solves) must be on screen this early. */
 export const AD_PRODUCT_BY_SEC = 3;
 
-/** The ad looks Shayan's ratings backed (M1b, 2026-11-24): each scored 5 in its use case. */
+/** The ad looks the owner's ratings backed (M1b, 2026-11-24): each scored 5 in its use case. */
 export const AD_LOOKS = ["ugc-phone", "brand-overcast", "brand-teal-orange", "brand-practical-dusk"] as const satisfies readonly LookPreset[];
 export type AdLook = (typeof AD_LOOKS)[number];
 

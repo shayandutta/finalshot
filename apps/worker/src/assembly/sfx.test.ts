@@ -27,7 +27,7 @@ const edl4 = (over: Partial<Edl> = {}): Edl => ({
 });
 
 describe("C6 SFX manifest (CC0, no downloads)", () => {
-  it("every sound has a file name and NO source yet: nothing is used until Shayan records its CC0 page", () => {
+  it("every sound has a file name and NO source yet: nothing is used until the owner records its CC0 page", () => {
     expect(SFX.map((e) => e.key)).toEqual(["whoosh", "impact", "hit"]);
     expect(SFX.every((e) => e.source === null && /\.flac$/.test(e.file))).toBe(true);
   });

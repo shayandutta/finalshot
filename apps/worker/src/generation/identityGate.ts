@@ -1,7 +1,7 @@
 /**
  * WORKFLOWS_PLAN §4g-2 + §4i (Phases 6c/6e): the face-similarity score in the keyframe gate, and pause-and-ask on drift.
  * Runs only when an IdentityScoreProvider is configured (today: tests with the fake; a real one needs a commercial-OK
- * licence + Shayan's yes). A frame below the threshold is a HARD problem (redrawn); when the redraws run out without a
+ * licence + the owner's yes). A frame below the threshold is a HARD problem (redrawn); when the redraws run out without a
  * consented face-refine, the shot STOPS with a coaching message (no more spend on it) asking for the photo it needs.
  */
 import { PermanentError, type IdentityScoreProvider } from "@frameloop/providers";

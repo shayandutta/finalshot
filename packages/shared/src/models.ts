@@ -78,7 +78,7 @@ export const VIDEO_MODELS: VideoModelInfo[] = [
   { id: "fal:bytedance/seedance-2.0/image-to-video", provider: "fal", label: "Seedance 2.0, 720p, audio (fal)", usdPerSec: 0.3024, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
   { id: "fal:bytedance/seedance-2.0/reference-to-video", provider: "fal", label: "Seedance 2.0 references (faces, products, place), 720p, audio (fal)", usdPerSec: 0.3024, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
   { id: "fal:bytedance/seedance-2.0/fast/image-to-video", provider: "fal", label: "Seedance 2.0 Fast, 480p draft, audio (fal)", usdPerSec: 0.1076, licence: { name: "fal + ByteDance model terms", commercial: true }, defaultable: false },
-  // MiniMax H3 on fal (Shayan 2026-11-29; docs/H3_ROUTE.md). Rates: H3_USD_PER_SEC (pricing.ts; fal llms.txt, 2026-11-29),
+  // MiniMax H3 on fal. Rates: H3_USD_PER_SEC (pricing.ts; fal llms.txt, 2026-11-29),
   // 768P. "fal:h3" = per shot: the user's references -> Max reference-to-video, else Turbo image-to-video.
   { id: "fal:h3", provider: "fal", label: "Cheap: MiniMax H3 (shots with your photos on H3 Max references, the rest on H3 Max Turbo), 768p, audio", usdPerSec: 0.04, licence: { name: "fal + MiniMax model terms (NOT CHECKED)", commercial: null, note: "fal / MiniMax API terms not read yet" }, defaultable: false },
   { id: "fal:minimax/h3-max-turbo/image-to-video", provider: "fal", label: "MiniMax H3 Max Turbo, 768p, audio (fal)", usdPerSec: 0.04, licence: { name: "fal + MiniMax model terms (NOT CHECKED)", commercial: null }, defaultable: false },
@@ -119,7 +119,7 @@ export type VideoChoice = (typeof VIDEO_CHOICES)[number]["id"];
 export const DEFAULT_VIDEO_MODEL: VideoChoice = "modal:wan22";
 
 /**
- * Video models that were removed (Kaggle, Shayan 2026-11-26: "no usecase"). An older project, session or shot node
+ * Video models that were removed (Kaggle, "no usecase"). An older project, session or shot node
  * that still names one is moved to the default model, and the swap is shown or recorded (never silent).
  */
 export const RETIRED_VIDEO_MODELS: readonly { prefix: string; reason: string }[] = [{ prefix: "kaggle:", reason: "Kaggle was removed (2026-11-26)" }];
@@ -138,7 +138,7 @@ export interface VideoModelEnv {
 }
 
 /**
- * Gap 3 (docs/GAPS_1126_PLAN.md): why a composer choice cannot run in this environment, or null when it can. Mirrors
+ * Gap 3: why a composer choice cannot run in this environment, or null when it can. Mirrors
  * ProviderRegistry: fal models need FAL_KEY (any real mode), Modal needs its URL + proxy key + secret. A retired model
  * (Kaggle) is never available: the film moves to the default, said. Mock mode makes every clip a mock clip, so every
  * offered choice is "available" there. Pure.

@@ -169,7 +169,7 @@ export function surrealPlain(s: Surreal): string {
 export const surrealText = (s: Surreal) => `${trim(s.element)}: ${trim(s.behaviour)}${s.scale ? ` (${trim(s.scale)})` : ""}`;
 
 /**
- * G (batch 2, Shayan 2026-11-23): place fingerprints. Short generic descriptions ("a wet cobblestone street") pull the
+ * G (batch 2, 2026-11-23): place fingerprints. Short generic descriptions ("a wet cobblestone street") pull the
  * image model to its default street, so places look the same across films. A location's description must carry
  * concrete specifics: the city or region, the architecture and its era, 2-3 details, weather and time.
  */

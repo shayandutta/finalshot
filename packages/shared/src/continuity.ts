@@ -19,7 +19,7 @@ export type CheckName = (typeof CHECKS)[number];
 export type Answer = "yes" | "no" | "n/a";
 /** Asked only when the plan gives what to compare against (n/a otherwise); a "no" means regenerate. */
 export const EXTRA_CHECKS = ["framing", "emotion", "surface", "gaze", "props", "samePerson", "sameLight", "onePlace", "lens", "backdrop", "placeTruth", "lightTruth", "startState", "equipment", "handHold", "wardrobeState", "surreal", "anchorLock"] as const;
-/** Shayan 2026-11-23: soft on the first try (regenerate), hard after a retry (never picked). Prop colour works the same way. */
+/** soft on the first try (regenerate), hard after a retry (never picked). Prop colour works the same way. */
 export const SOFT_THEN_HARD: readonly ExtraCheckName[] = ["handHold", "wardrobeState", "surreal", "anchorLock"];
 
 /** Does the shot itself ask for a look into the camera? Otherwise nobody looks into the lens (A3 notes, 2026-11-21). */
@@ -427,7 +427,7 @@ export function filmProblems(r: FilmReply): string[] {
 }
 
 /**
- * Editor pass §8 (docs/EDITOR_PASS.md): "do the cuts feel continuous?" One question per cut, shown the
+ * Editor pass §8: "do the cuts feel continuous?" One question per cut, shown the
  * last frame of shot N and the first frame of shot N+1 AFTER trimming. Four yes/no checks (person,
  * place, light, direction), "n/a" when a check doesn't apply (no person on one side, a deliberate
  * change of place). A cut is continuous when none is "no". Added to the golden ledger as

@@ -37,7 +37,7 @@ export async function completeJob(deps: Deps, jobId: string, output: { bytes: Bu
     const status = open.inputHash === hashes.get(open.nodeId) ? ("succeeded" as const) : ("stale" as const);
     const node = await tx.node.update({ where: { id: open.nodeId }, data: { status, outputKey: key, outputHash: open.inputHash } });
 
-    // every finished shot video gets a continuity check (SPEC §6.3), queued in the same transaction
+    // every finished shot video gets a continuity check, queued in the same transaction
     // (a bridge clip, params.bridge, has no shot plan to check: none)
     if (node.type === "shot_video" && status === "succeeded" && !(node.params as { bridge?: unknown } | null)?.bridge) {
       await enqueueContinuityJob(tx, {

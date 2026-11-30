@@ -20,7 +20,7 @@ import { countBodies, judgeShot, judgeWithRetry, withGazeVote } from "./judge";
  * printed, written to the results file, never counted as a pass or a fail (re-run it later).
  * Asserted: gaze on BOTH models; object count, ground (onePlace) and sameLight on gemini-3.5-flash (the
  * product judge); flash-lite's answers on those are recorded only. "disputed" cases are recorded only.
- * Desert Sunset (Shayan's review items 1-3, 2026-11-22): REFERENCE cases ("reference": the sheet's node type and
+ * Desert Sunset (the owner's review items 1-3, 2026-11-22): REFERENCE cases ("reference": the sheet's node type and
  * params) are asked exactly what the reference gate asks (referenceJudgeInput) and expect the whole gate to
  * fail or pass; keyframe cases with "animalHard" expect a HARD gate problem about an animal, from the separate
  * no-plan body count (countBodies, 1 call; a case expecting only that skips the big judge). Both asserted on

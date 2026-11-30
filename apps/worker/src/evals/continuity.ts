@@ -6,7 +6,7 @@ import { extractFrames } from "../media/frames";
 import { avg, EVALS, evalLlm, loadShotFolder, pct, saveResults } from "./common";
 
 /**
- * pnpm eval:continuity (SPEC §11): run the checker on labelled cases in
+ * pnpm eval:continuity: run the checker on labelled cases in
  * evals/continuity/good/<case>/ and evals/continuity/drifted/<case>/ and report
  * precision / recall for "red" (= drifted). Used to tune the score thresholds.
  */

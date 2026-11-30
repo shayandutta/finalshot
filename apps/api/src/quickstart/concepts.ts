@@ -42,7 +42,7 @@ export function supersedeOffers(messages: ChatMessage[]) {
   for (const m of messages) if (m.kind === "concepts" && m.offer?.chosen === undefined && !m.offer?.skipped) m.superseded = true;
 }
 
-/** Part 1 (Shayan 2026-11-23): Creative Director concepts are ON by default in Idea mode (an explicit false turns them
+/** Part 1: Creative Director concepts are ON by default in Idea mode (an explicit false turns them
  * off); in Script mode they are an optional layer, off unless asked for. */
 export function conceptsOn(body: { inputKind?: "idea" | "script"; concepts?: boolean }): boolean {
   return body.concepts ?? body.inputKind !== "script";

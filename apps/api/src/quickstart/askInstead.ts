@@ -1,5 +1,5 @@
 /**
- * Round 2c (Shayan 2026-11-26, "never reject, ask instead"): the questions the session asks AFTER the code-only
+ * Round 2c ("never reject, ask instead"): the questions the session asks AFTER the code-only
  * preflight (packages/shared/src/preflight.ts), when approving or animating: an unavailable video model, real people,
  * the AI voice, a spend cap, a plan problem. Each is a plain question with one-tap answers; nothing starts until the
  * user picks, and nothing is changed silently. Pure (no DB, no Nest), so it is tested without a server.
@@ -18,7 +18,7 @@ export class SpendCapError extends HttpException {
 
 /**
  * The server's owners (the only ones who may raise a cap): the explicit `OWNER_USER_IDS` list (comma-separated user ids,
- * Shayan 2026-11-26). Unset, local dev (NODE_ENV not "production") falls back to the dev operator, DEV_USER_ID; unset
+ * 2026-11-26). Unset, local dev (NODE_ENV not "production") falls back to the dev operator, DEV_USER_ID; unset
  * in production = nobody (a cap is never raised by a user the server cannot name).
  */
 export function isOwner(userId: string, owners = process.env.OWNER_USER_IDS, nodeEnv = process.env.NODE_ENV): boolean {
@@ -102,7 +102,7 @@ export function modelQuestion(picked: string, reason: string, choices: VideoChoi
   return { id: "model:unavailable", text: `${label} can't run here (${reason}). Use another video model?`, default: 0, options: ok.slice(0, 3).map((c) => ({ label: `Use ${c.label}`, patch: { videoModel: c.id } })) };
 }
 
-/** A real person named: their face only with their permission (Shayan: real faces are allowed with consent). */
+/** A real person named: their face only with their permission (real faces are allowed with consent). */
 export function realPeopleQuestion(names: string[], hasConsentedFace: boolean): PreflightQuestion {
   const who = names.join(", ");
   return { id: "people:real", text: `Your film names real people (${who}). Real faces need that person's permission.`, default: 1,

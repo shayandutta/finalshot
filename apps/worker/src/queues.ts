@@ -2,7 +2,7 @@ import { QUEUES, type QueueName } from "@frameloop/shared";
 import { Queue, type JobsOptions } from "bullmq";
 import type { Redis } from "ioredis";
 
-/** Retry policy (SPEC §5.7): 3 attempts, exponential backoff, for transient errors. */
+/** Retry policy: 3 attempts, exponential backoff, for transient errors. */
 export const JOB_OPTIONS: JobsOptions = {
   attempts: 3,
   backoff: { type: "exponential", delay: 5_000 },

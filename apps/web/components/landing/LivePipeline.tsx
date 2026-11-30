@@ -9,7 +9,7 @@ const SPEEDS = [1, 8, 32] as const;
 const since = (iso: string) => { const s = Math.floor((Date.now() - Date.parse(iso)) / 1000); return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`; };
 
 /**
- * Live pipeline (SPEC_ADDENDUM_2 §4.2): LIVE only when a showcase run really is
+ * Live pipeline: LIVE only when a showcase run really is
  * running; otherwise a clearly labelled replay of the latest recorded run at 8x;
  * with nothing recorded, the honest empty state. Never a fake "LIVE".
  */

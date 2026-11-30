@@ -127,7 +127,7 @@ export function keyframeJudgeInput(c: KeyframeJudgeContext): { input: JudgeInput
     ...(spec?.subjectMaxPct ? { subjectScale: true } : {}),
     ...(startState ? { startState } : {}),
     equipment: true,
-    // Shayan 2026-11-23: a held prop is held by a hand; the wardrobe lock's small states (hood, glasses, sleeves, coat)
+    // a held prop is held by a hand; the wardrobe lock's small states (hood, glasses, sleeves, coat)
     ...(spec?.held?.length ? { heldObjects: spec.held } : {}),
     ...(spec?.wardrobe.some((w) => w.state) ? { wardrobeState: spec.wardrobe.filter((w) => w.state).map((w) => `${w.name}: ${w.state}`) } : {}),
     ...(params.light || location?.params.light ? { lightTruth: String(params.light ?? location?.params.light) } : {}),
@@ -378,7 +378,7 @@ export async function priorStateFor(deps: Deps, node: Node): Promise<string | un
 /** Part A4: the composition the judge described for the shot right before this one (any place), from its gate record. */
 async function previousComposition(deps: Deps, node: Node): Promise<Composition | undefined> {
   const [first] = await earlierShots(deps, node);
-  // only within one place: the same framing across a cut to a new place is a deliberate match cut (Shayan 2026-11-23)
+  // only within one place: the same framing across a cut to a new place is a deliberate match cut
   if (!first || !first.samePlace) return undefined;
   const job = await deps.prisma.job.findFirst({ where: { nodeId: first.node.id, kind: "generation" }, orderBy: { createdAt: "desc" }, select: { request: true } });
   const gate = (job?.request as { gate?: { composition?: Composition }[] } | null)?.gate;

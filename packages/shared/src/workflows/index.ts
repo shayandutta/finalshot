@@ -1,5 +1,5 @@
 /**
- * The workflow preset registry (docs/WORKFLOWS_PLAN.md §3). Every existing style is a preset; old sessions and plans
+ * The workflow preset registry. Every existing style is a preset; old sessions and plans
  * (which only carry `style` + `adLook`) map onto one with workflowFor(). All pure.
  */
 import type { PlanStyle } from "../shotSpec";

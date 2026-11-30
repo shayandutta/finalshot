@@ -33,7 +33,7 @@ async function fitToAspect(png: Buffer, aspect: keyof typeof MASTER): Promise<Bu
 }
 
 /**
- * OpenAI gpt-image-2 (PAID_MODELS.md): character sheets and locations from text;
+ * OpenAI gpt-image-2: character sheets and locations from text;
  * keyframes as an EDIT with the character sheet(s) + location ref as input images,
  * so the first frame of every shot already has the right face, outfit and set.
  * Synchronous API, so submit() does the call and getStatus() reports it.

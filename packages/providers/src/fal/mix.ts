@@ -6,7 +6,7 @@ export const FAL_MIX_ID = "fal:mix";
 
 /**
  * Which shots earn the premium model: the film's hero shot, a real hit (a planned contact, an attack / impact beat) or
- * (Shayan 2026-11-26, Leftovers L1) a shot with a planned impossible element (`spec.surreal`: stronger big-motion
+ * (Leftovers L1) a shot with a planned impossible element (`spec.surreal`: stronger big-motion
  * physics on Seedance, docs/GAPS_1126_PLAN.md #15/17). Speed alone (running, a fast camera) never does: it would put
  * most of an action film on the dear model.
  */
@@ -17,7 +17,7 @@ export function premiumShot(params: Record<string, unknown>): boolean {
 }
 
 /**
- * Shayan 2026-11-26 (Leftovers L1): a premium shot that carries the user's motion reference (params.refMedia with a
+ * 2026-11-26 (Leftovers L1): a premium shot that carries the user's motion reference (params.refMedia with a
  * video) goes to Seedance REFERENCE-to-video: the uploaded video is @Video1 and the approved keyframe is the LAST
  * reference image (not a locked first frame). Every other premium shot stays image-to-video (exact first frame).
  */
@@ -29,7 +29,7 @@ export function mixReferenceShot(params: Record<string, unknown>): boolean {
 export type MixRoute = "premium" | "premium reference" | "value";
 
 /**
- * "Best value" (Shayan 2026-11-26: production level at ~$5-6 per 15-20 s film): one adapter id for the node, two models
+ * "Best value" (production level at ~$5-6 per 15-20 s film): one adapter id for the node, two models
  * underneath (three with the reference-to-video side), picked per shot from its spec. The provider job id names the real
  * model, so polling / cost always reach the adapter that made the clip, even after a restart.
  */

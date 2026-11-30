@@ -95,7 +95,7 @@ describe("GeminiTransport: 5xx / overloaded: at most 2 retries", () => {
   });
 });
 
-describe("GeminiTransport: judge calls think minimally, the planner keeps its thinking (Shayan 2026-11-23)", () => {
+describe("GeminiTransport: judge calls think minimally, the planner keeps its thinking", () => {
   const run = async (purpose: string, model?: string) => {
     const f = fake([]);
     const t = new GeminiTransport({ apiKey: "k", textModel: "gemini-3.5-flash", visionModel: "gemini-3.5-flash", generateContent: f.generateContent, sleep: async () => undefined });

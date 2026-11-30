@@ -2,7 +2,7 @@ import { z } from "zod";
 import { surrealAppears, surrealText, type Surreal } from "./world";
 
 /**
- * Gap #17 (docs/GAPS_1126_PLAN.md): the clip-level check that a planned mid-shot impossible event (`surrealAppears`:
+ * Gap #17: the clip-level check that a planned mid-shot impossible event (`surrealAppears`:
  * wings sprout, the box turns into a bird, a door appears in the wall) actually happens in the clip. The keyframe is the
  * instant BEFORE it (the keyframe prompts leave it out), so only the clip can show it. The judge sees frames before and
  * after the planned moment and says, per frame, whether the described thing has happened in that frame (blind: it is

@@ -58,7 +58,7 @@ describe("best value route (fal:mix)", () => {
     expect(premiumShot({ spec: { beat: "impact" } })).toBe(true);
     expect(premiumShot({ spec: { intensity: "fast" } })).toBe(false);
     expect(premiumShot({})).toBe(false);
-    // Leftovers L1 (Shayan 2026-11-26): a planned impossible element goes to Seedance too
+    // Leftovers L1: a planned impossible element goes to Seedance too
     expect(premiumShot({ spec: { surreal: [{ element: "a whale", behaviour: "floats over the street" }] } })).toBe(true);
     expect(premiumShot({ spec: { surreal: [] } })).toBe(false);
   });

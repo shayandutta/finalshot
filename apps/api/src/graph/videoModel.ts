@@ -2,7 +2,7 @@ import { UnprocessableEntityException } from "@nestjs/common";
 import { DEFAULT_VIDEO_MODEL, retiredVideoModel, videoChoiceUnavailable, type VideoModelEnv } from "@frameloop/shared";
 
 /**
- * Gap 3 (docs/GAPS_1126_PLAN.md): the shot-video model a film uses for the user's pick. Pure (the env is passed in;
+ * Gap 3: the shot-video model a film uses for the user's pick. Pure (the env is passed in;
  * defaults.ts passes the API's), so it is tested without a server or a database.
  * A film never silently swaps the pick for another model: a pick that cannot run here (a fal model without FAL_KEY,
  * Modal without its URL, a retired model such as Kaggle) is refused at session create and wherever a shot video is made,

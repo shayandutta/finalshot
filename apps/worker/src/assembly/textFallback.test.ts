@@ -29,7 +29,7 @@ const darkShare = (rgb: Buffer, b: { x: number; y: number; w: number; h: number 
   for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) { const i = (y * W + x) * 3; if (rgb[i]! + rgb[i + 1]! + rgb[i + 2]! < 200) n++; }
   return n / (b.w * b.h);
 };
-/** TEXTFB_DUMP=<dir>: keep the drawn frames for a look by eye (Shayan reviews visuals) */
+/** TEXTFB_DUMP=<dir>: keep the drawn frames for a look by eye (the owner reviews visuals) */
 const dump = (name: string, b: Buffer, ext = "png") => { if (process.env.TEXTFB_DUMP) writeFileSync(join(process.env.TEXTFB_DUMP, `${name}.${ext}`), b); };
 const meanDiff = (a: Buffer, b: Buffer, box?: { x: number; y: number; w: number; h: number }) => {
   let s = 0, n = 0;

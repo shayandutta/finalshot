@@ -31,7 +31,7 @@ interface RefParams { refVideoUrls?: string[]; refAudioUrls?: string[]; refVideo
 const isReferenceModel = (model: string) => model.includes("reference-to-video");
 
 /**
- * ByteDance Seedance 2.0 on fal (PAID_MODELS.md).
+ * ByteDance Seedance 2.0 on fal.
  * - image-to-video: the keyframe is the exact first frame (identity is already in it); audio on.
  * - reference-to-video: up to 9 images (character photos, products, place, the keyframe last) named @Image1..N in the
  *   prompt, plus optional reference videos/audio (@Video1, @Audio1) from the shot's params. No first-frame lock.

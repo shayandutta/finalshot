@@ -5,7 +5,7 @@ import { env } from "../env";
 import { pickVideoModel, refusePick, type VideoEnv } from "./videoModel";
 
 /**
- * Which provider/model a NEW node uses. Mock by default (SPEC §5.5). With
+ * Which provider/model a NEW node uses. Mock by default. With
  * PROVIDER_MODE=free, images use Cloudflare (9a) and video uses Wan2.2 on Modal (the bake-off
  * pick), else living stills (Kaggle removed 2026-11-26); the composer's picker can choose per film.
  * Existing nodes keep their model: it is part of their content hash.

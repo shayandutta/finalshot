@@ -1,5 +1,5 @@
 /**
- * Editor pass, one look (docs/EDITOR_PASS.md §4): colour match of each clip toward the hero shot, then
+ * Editor pass, one look: colour match of each clip toward the hero shot, then
  * ONE grade over the whole film. Both are 3D LUTs computed here and applied by ffmpeg `lut3d`
  * (no new dependency). Pure functions: no ffmpeg, no files.
  */

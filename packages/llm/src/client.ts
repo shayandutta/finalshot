@@ -67,7 +67,7 @@ export interface Pricing {
 }
 
 /**
- * LLM wrapper (SPEC §6.1): ask for JSON only, parse, validate with Zod,
+ * LLM wrapper: ask for JSON only, parse, validate with Zod,
  * run extra checks; on failure re-prompt WITH the errors, up to 2 repairs.
  */
 export class LlmClient {
@@ -152,7 +152,7 @@ export function validate<T>(schema: z.ZodType<T>, text: string, check?: (v: T) =
   return { value: parsed.data, errors: check?.(parsed.data) ?? [] };
 }
 
-/** Same task again, plus what was wrong and the previous reply (SPEC §6.1). */
+/** Same task again, plus what was wrong and the previous reply. */
 function repairPrompt(original: string, previous: string, errors: string[]): string {
   return [
     original,

@@ -3,7 +3,7 @@ import type { DagEdge } from "@frameloop/shared";
 import { currentHashes } from "@frameloop/shared/hash";
 
 /**
- * Current content hash of every node in a project (SPEC §5.3).
+ * Current content hash of every node in a project.
  * Shared by the API (stale marking, job creation) and the worker
  * (deciding if a finished output still matches the node's recipe).
  */

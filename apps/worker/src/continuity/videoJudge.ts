@@ -3,7 +3,7 @@ import type { ClipResult, ShotVerdict, VideoFault } from "@frameloop/shared";
 import { judgeClipOverTime, judgeShot, type JudgeInput } from "./judge";
 
 /**
- * Harness 1129 item 1 (docs/HARNESS_1129.md): VIDEO_JUDGE=1 (off by default) sends the WHOLE clip, with its sound
+ * Harness 1129 item 1: VIDEO_JUDGE=1 (off by default) sends the WHOLE clip, with its sound
  * when it has any, to the judge chain (purpose "continuity": flash -> flash-lite -> Claude, the same quota marks,
  * JUDGE_ON_QUOTA=wait, Claude's daily judge cap, cache and budget hooks; invalid replies are recorded raw in
  * out/llm/replies/<date>.jsonl by the client's onInvalid hook). It replaces only the clip-over-time call (clip-v1,

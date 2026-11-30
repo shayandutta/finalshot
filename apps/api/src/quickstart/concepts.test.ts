@@ -54,7 +54,7 @@ describe("Part 1 concept step (fixture LLM)", () => {
   });
 });
 
-describe("concepts default (Shayan 2026-11-23)", () => {
+describe("concepts default", () => {
   it("on in Idea mode unless turned off; off in Script mode unless asked for", () => {
     expect(conceptsOn({})).toBe(true);
     expect(conceptsOn({ inputKind: "idea" })).toBe(true);

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Face-match judge (Shayan 2026-11-26: the user's face must match in every shot). Image 1 is the generated frame; the
+ * Face-match judge (the user's face must match in every shot). Image 1 is the generated frame; the
  * rest are the person's own photos. The judge finds the main person's face in the frame (a normalised box: the face
  * model's inpaint mask is drawn from it) and scores how sure it is that it is the SAME person, ignoring clothes, hair
  * styling, light and expression. Wired in apps/worker/src/generation/faceModel.ts (purpose "face_match", minimal

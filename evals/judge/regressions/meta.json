@@ -124,7 +124,7 @@
    "expect": {
     "gaze": "yes"
    },
-   "why": "MUST-PASS CONTROL (Shayan, 2026-11-22): his pupils point upward as the plan asks (\"eyes softly focused upward\"), not into the lens."
+   "why": "MUST-PASS CONTROL: his pupils point upward as the plan asks (\"eyes softly focused upward\"), not into the lens."
   },
   {
    "id": "gallery-anywhere-door/sh2",
@@ -241,7 +241,7 @@
     "gate": "fail"
    },
    "source": "Desert Sunset (project cmwrqo3uf0006unuyfp75dw7t, 2026-11-22): node params read from the job DB, images from out/desert-sunset/before (jpg)",
-   "why": "The animal reference has TWO HEADS (one body, two necks); it passed and was copied into the shots (Shayan's review item 1)."
+   "why": "The animal reference has TWO HEADS (one body, two necks); it passed and was copied into the shots (the owner's review item 1)."
   },
   {
    "id": "desert-sunset/ref-1",

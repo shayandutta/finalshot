@@ -1,5 +1,5 @@
 /**
- * Pure graph helpers for the canvas DAG (SPEC §5.2).
+ * Pure graph helpers for the canvas DAG.
  * Nodes are identified by string ids; edges point parent -> child.
  * Nothing here touches the database, so it is easy to test.
  */

@@ -8,7 +8,7 @@ import { audit } from "./audit";
 const SLUG = "home";
 
 /**
- * Landing page content (SPEC_ADDENDUM_2 §3): draft sections are edited, then
+ * Landing page content: draft sections are edited, then
  * published as a snapshot. Draft and published rows live side by side, so the
  * public site never shows half-edited content.
  */

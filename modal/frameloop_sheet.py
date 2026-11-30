@@ -1,9 +1,9 @@
 """
-STEP 1 keyframe-engine contact sheet (Shayan, master prompt v2, 2026-11-22). Ephemeral app, on the budget guard.
+STEP 1 keyframe-engine contact sheet (the owner, master prompt v2, 2026-11-22). Ephemeral app, on the budget guard.
 
 Rows (same 4 shots each):
   A   klein 4B as the app runs it today: the exact prompts + references from the job records, 1024x576, 4 steps, cfg 1
-  A+  klein 4B + the realism block (Shayan's script text kept word for word, own place per shot, scene light)
+  A+  klein 4B + the realism block (the owner's script text kept word for word, own place per shot, scene light)
   B   klein base 4B (undistilled, Apache-2.0) + realism, 1920x1088, 50 steps, cfg 4
   C   FireRed-Image-Edit-1.0 (20B, Apache-2.0, Qwen-Image based) + realism, 1344x768, 40 steps, true cfg 4
 Columns: Lantern s1 salt flat, s3 sea cliff, s5 stone house; Desert Sunset s2 (rider in profile on the camel).

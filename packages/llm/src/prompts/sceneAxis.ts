@@ -1,5 +1,5 @@
 /**
- * Gap #15 (docs/GAPS_1126_PLAN.md): the 180-degree-line judge. It gets ONE keyframe of a blocked scene and the people to
+ * Gap #15: the 180-degree-line judge. It gets ONE keyframe of a blocked scene and the people to
  * find (a name and a short look each). It is BLIND: it is never told which way anyone should face or where they should
  * stand; it reports where each person is in the frame and which way they face. Code compares that with the scene's
  * sides (packages/shared/src/sceneAxis.ts sceneAxisProblems). Wired into the keyframe gate

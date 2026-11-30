@@ -16,7 +16,7 @@ function frame(w: number, h: number, dx: number): Uint8Array {
   return f;
 }
 
-describe("clip motion (near-still check, Shayan 2026-11-23)", () => {
+describe("clip motion (near-still check, 2026-11-23)", () => {
   const w = 96, h = 64;
   it("identical frames = 0 motion", () => {
     const a = blur(frame(w, h, 0), w, h);

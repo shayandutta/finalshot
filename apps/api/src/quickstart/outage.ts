@@ -1,5 +1,5 @@
 /**
- * A resource outage (Shayan, 2026-11-22): every model the step could use is overloaded, out of quota or capped.
+ * A resource outage: every model the step could use is overloaded, out of quota or capped.
  * The UI shows one plain line for it; the raw provider error stays in the server log only. While retries are
  * still running the step just stays active (no error text).
  */

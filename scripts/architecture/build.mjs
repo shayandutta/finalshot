@@ -9,7 +9,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = join(root, "docs", "architecture");
 const iconDir = join(out, "icons");
 const Z = C.zone;
-// Every diagram goes into ONE file, stacked top to bottom with a small gap between them (Shayan, 2026-11-25).
+// Every diagram goes into ONE file, stacked top to bottom with a small gap between them.
 const parts = [];
 const save = (name, s) => parts.push({ tag: name.slice(0, 2), name: name.replace(".excalidraw", ""), s });
 const GAP_Y = 320;

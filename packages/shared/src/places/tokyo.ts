@@ -1,5 +1,5 @@
 /**
- * The Tokyo place pack (docs/WORKFLOWS_PLAN.md §4d): the first hand-written gold pack. Data, not code. No real building
+ * The Tokyo place pack: the first hand-written gold pack. Data, not code. No real building
  * names, no brands, no real people: "Shibuya-style" describes a layout, never a landmark by name in the prompt text.
  */
 import type { PlacePack } from "./types";

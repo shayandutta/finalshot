@@ -1,5 +1,5 @@
 """
-4b Wan camera-control test (Shayan, filmmaking upgrade 2026-11-23, cap $2): does a real camera-control model move the
+4b Wan camera-control test (the owner, filmmaking upgrade 2026-11-23, cap $2): does a real camera-control model move the
 camera better than camera words in the prompt? Same keyframes as 4a (out/wan-motion/inputs), pairs of clips:
 
   camera  alibaba-pai/Wan2.2-Fun-A14B-Control-Camera @ da1f119d (base Wan-AI/Wan2.2-I2V-A14B), run with VideoX-Fun's

@@ -73,7 +73,7 @@ model Project {
   id          String   @id @default(cuid())
   userId      String
   title       String
-  showcase    Boolean  @default(false) // only showcase projects stream publicly (SPEC_ADDENDUM_2 §4)
+  showcase    Boolean  @default(false) // only showcase projects stream publicly
   aspect      String   @default("16:9") // 16:9 | 9:16 | 1:1: sets image/video/film sizes
   videoTier   String   @default("draft") // draft (Seedance Fast 480p) | final (Seedance 720p)
   imageProvider String @default("gpt-image-2") // gpt-image-2 | cloudflare
@@ -242,7 +242,7 @@ model LlmCall {
   @@index([createdAt])
 }
 
-// ---------- CMS + admin auth (SPEC_ADDENDUM_2 §3) ----------
+// ---------- CMS + admin auth ----------
 
 enum AdminRole {
   ADMIN // everything, including users
@@ -370,7 +370,7 @@ model AuditLog {
   @@index([createdAt])
 }
 
-// Every pipeline step, persisted for the live view, replays and the in-app drawer (SPEC_ADDENDUM_2 §4.1)
+// Every pipeline step, persisted for the live view, replays and the in-app drawer
 model PipelineEvent {
   id        String   @id @default(cuid())
   projectId String
@@ -421,7 +421,7 @@ model UserAsset {
   @@index([userId, createdAt])
 }
 
-// ---- Golden gate (ROADMAP.md §3): Shayan's ratings and private gallery comparisons ----
+// ---- Golden gate: the owner's ratings and private gallery comparisons ----
 
 /// "Would I post this?" 1-5, per golden run and idea (/admin/golden).
 model GoldenRating {
@@ -437,7 +437,7 @@ model GoldenRating {
   @@unique([runId, ideaId])
 }
 
-/// A video Shayan uploaded by hand from a public gallery (Keyframe / Higgsfield) to compare against.
+/// A video the owner uploaded by hand from a public gallery (Keyframe / Higgsfield) to compare against.
 /// Private to /admin/golden: never shown anywhere else, never used for training or generation.
 model GoldenGallery {
   id          String   @id @default(cuid())
@@ -451,7 +451,7 @@ model GoldenGallery {
   createdAt   DateTime @default(now())
 }
 
-/// Memory M1 (docs/ENTERPRISE_PLAN.md §7): one row per finished keyframe / clip take: what was asked and how it turned
+/// Memory M1: one row per finished keyframe / clip take: what was asked and how it turned
 /// out, with a good / bad / unknown label. Rebuilt idempotently by `pnpm memory:collect`; ratings survive rebuilds.
 model ShotMemory {
   jobId      String   @id

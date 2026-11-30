@@ -8,7 +8,7 @@ import { checkFalBudget, type FalBudget } from "./spend";
 import { falDownload, falUpload } from "./storage";
 
 /**
- * Lip sync on fal (lip-sync stream, Shayan 2026-11-26). Both re-render the mouth of an EXISTING clip to the user's own
+ * Lip sync on fal (lip-sync stream, 2026-11-26). Both re-render the mouth of an EXISTING clip to the user's own
  * recorded voice (input "video"); schemas from the fal llms.txt pages (read 2026-11-26):
  * - fal-ai/kling-video/lipsync/audio-to-video {video_url, audio_url}: $0.014 per input video second, billed in 5 s
  *   blocks rounded up; video 2-10 s, .mp4, <= 100 MB, 720p/1080p (each side 720-1920 px); audio 2-60 s, <= 5 MB.

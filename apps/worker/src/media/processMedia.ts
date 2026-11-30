@@ -15,7 +15,7 @@ interface Probe {
 }
 
 /**
- * CMS media job (SPEC_ADDENDUM_2 §3.3): probe the upload (the real content, not
+ * CMS media job: probe the upload (the real content, not
  * the claimed type), then make a poster frame; for video also a muted low-res
  * preview loop and a web-optimized MP4. processing -> ready | failed.
  */

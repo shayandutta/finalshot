@@ -16,7 +16,7 @@ Tests that call real Gemini or any real provider only run with `LIVE_TESTS=1` (p
 images, downscaled to 768 px wide), their references and the previous shot the gate would attach.
 `regressions/meta.json`: each case's plan params, refs, and what it must fail and why:
 - gaze (a stare into the lens): ridge-dawn s3, gallery-anywhere-door sh7, paratha sh3 (DISPUTED: at
-  full size Arthur's pupils point upward, as his plan asks; recorded, not asserted, until Shayan decides)
+  full size Arthur's pupils point upward, as his plan asks; recorded, not asserted, until the owner decides)
 - hero-object count (two red doors, one planned): gallery-anywhere-door sh2, sh4
 - ground under a wide keyframe (a flat ice slab under "a steep, jagged mountain ridge"): ridge-dawn s1
 - sameLight vs the previous shot: ridge-dawn s1->s2 (blue dusk -> day), s2->s3 (cool -> warm golden;

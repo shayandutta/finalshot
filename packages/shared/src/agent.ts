@@ -198,7 +198,7 @@ export const SessionCreateBody = z.object({
   // locked-off shots with the subject small and exactly one close-up as the emotional hero shot
   // Part 8: "social" = vertical 9:16, <= 35 s, a hook in the first 2 s, text overlays (withFormat)
   style: z.enum(["default", "calm_wide", "social", "ad", "transition", "action"]).optional(),
-  // E3 Ad mode: the look (one of the presets Shayan's blind ratings backed)
+  // E3 Ad mode: the look (one of the presets the owner's blind ratings backed)
   adLook: z.enum(["ugc-phone", "brand-overcast", "brand-teal-orange", "brand-practical-dusk"]).optional(),
   // WORKFLOWS_PLAN Phase 3: what the user is making (the preset); old clients send only style + adLook
   workflow: z.enum(WORKFLOW_IDS).optional(),

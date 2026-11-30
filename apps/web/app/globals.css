@@ -6,8 +6,8 @@
  */
 :root {
   /* farsight brand tokens (source: brand/styles.css) */
-  --kohl: #000000; /* page: pure black (Shayan, 2026-11-22); brand kohl was #0e0b14 */
-  --ink: #111111; /* raised surfaces: neutral charcoal on pure black (Shayan: no purple) */
+  --kohl: #000000; /* page: pure black; brand kohl was #0e0b14 */
+  --ink: #111111; /* raised surfaces: neutral charcoal on pure black (no purple) */
   --ink-2: #1a1a1a; /* chips, hover on surfaces */
   --ink-3: #242424; /* hover on chips */
   --bone: #f2eee6; /* text */
@@ -73,7 +73,7 @@
 }
 
 /*
- * The app in the /launch look (Shayan 2026-11-25): light, orange on warm white. Ink #141210 on #FFFCF8 (18:1),
+ * The app in the /launch look: light, orange on warm white. Ink #141210 on #FFFCF8 (18:1),
  * secondary #57534E (7.6:1), orange text #C2410C (5.2:1); the primary button is #FF8A1F with ink text (8:1).
  * Headlines: Outfit (var(--display)). The same tokens as the dark theme, so every screen follows.
  */
@@ -156,7 +156,7 @@ body {
 }
 ::selection { background: var(--rani); color: var(--kohl); }
 
-/* Type scale (VISUAL_PASS §1) */
+/* Type scale */
 .display { font-family: var(--sans); font-weight: 550; letter-spacing: -0.05em; line-height: 0.9; }
 .t-hero { font-size: clamp(64px, 10vw, 200px); }
 .t-section { font-size: clamp(52px, 8vw, 160px); }
@@ -166,7 +166,7 @@ body {
 .wrap { max-width: 1600px; margin-inline: auto; padding-inline: 6vw; }
 .section-pad { padding-block: clamp(120px, 18vh, 220px); }
 
-/* Pills (VISUAL_PASS §1): glass for nav/secondary, solid off-white for the primary CTA */
+/* Pills: glass for nav/secondary, solid off-white for the primary CTA */
 .pill { display: inline-flex; align-items: center; gap: 0.5rem; height: 44px; padding-inline: 20px; border-radius: 999px; font-size: 15px; font-weight: 500; transition: background 200ms, transform 200ms; }
 .pill-glass { background: rgb(242 238 230 / 0.06); border: 1px solid var(--border); color: var(--text); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 .pill-glass:hover { background: rgb(242 238 230 / 0.12); }

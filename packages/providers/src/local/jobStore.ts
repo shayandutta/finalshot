@@ -49,7 +49,7 @@ export async function readState(id: string): Promise<ProviderStatus> {
 
 /**
  * Run the fake generation in the background, the way a real provider would:
- * submit returns at once, getStatus reports progress. ~3s delay (SPEC §5.5).
+ * submit returns at once, getStatus reports progress. ~3s delay.
  * A prompt containing "[fail]" fails on purpose, to test credit release.
  */
 export function runInBackground(id: string, prompt: string, render: () => Promise<string>, delayMs = 3000): void {

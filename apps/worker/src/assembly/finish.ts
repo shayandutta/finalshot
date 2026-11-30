@@ -11,7 +11,7 @@ import { entryFrames, type Edl } from "./edl";
 const run = promisify(execFile);
 
 /**
- * A7 finishing (docs/A7_FINISHING.md): after assembly, interpolate each shot to 24 fps and apply one grade
+ * A7 finishing: after assembly, interpolate each shot to 24 fps and apply one grade
  * (optionally a plain resize to exact 1080p, FINISH_RESIZE_1080=1). OFF by default until the look is approved:
  * FINISH_ENABLED=1 turns it on for every film, a film's params.finish = true / false overrides.
  * Off -> the assembled film is returned untouched (same Buffer). Any failure -> the un-finished film,
@@ -23,7 +23,7 @@ export interface FinishOutcome {
   record?: { applied: boolean; provider?: string; reason?: string; seconds?: Record<string, number>; size?: [number, number]; usd?: number; rawKey?: string };
 }
 
-/** Shayan's pick from the face panels (option C without grain): lanczos + this mild luma unsharp. */
+/** The owner's pick from the face panels (option C without grain): lanczos + this mild luma unsharp. */
 export const RESIZE_UNSHARP = 0.35;
 
 /**

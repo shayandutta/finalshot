@@ -6,7 +6,7 @@ import { publish } from "./events";
 export const NETWORK_PAUSED_MESSAGE = "Paused: no internet connection. It resumes by itself when the network is back.";
 
 /**
- * Shayan (2026-11-22): if DNS drops mid-run, pause and resume, don't fail the job. A NetworkDownError means the
+ * The owner (2026-11-22): if DNS drops mid-run, pause and resume, don't fail the job. A NetworkDownError means the
  * request never reached the provider (nothing started or billed). The job is delayed 60 s at a time without
  * using up an attempt, up to NETWORK_PAUSE_MAX_MS (2 h); then it is treated as an ordinary failure.
  * true = paused (the caller throws DelayedError); false = not a network-down error, or paused too long.

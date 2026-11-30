@@ -4,7 +4,7 @@ import { Check, CircleHelp } from "lucide-react";
 import { useState } from "react";
 
 /**
- * Round 2c (Shayan 2026-11-26, "never reject, ask instead"): "Before we start". Each question names what does not fit,
+ * Round 2c ("never reject, ask instead"): "Before we start". Each question names what does not fit,
  * with one-tap answers; the default ("Go anyway") is the filled button. Used under the composer (live, code-only, 0
  * tokens), in the thread (a session waiting for an answer) and on the plan card (the planner's own questions).
  */

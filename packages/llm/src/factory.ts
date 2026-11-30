@@ -23,7 +23,7 @@ export interface LlmConfig {
   CLAUDE_PLANNER_MODEL?: string;
   /** hard cap on Claude spend per UTC day, from the ledger ($) */
   CLAUDE_MAX_USD?: number;
-  /** the paid last link of the judge chain (Shayan, 2026-11-22: claude-sonnet-5-5, 91.2% agreement) */
+  /** the paid last link of the judge chain (claude-sonnet-5-5, 91.2% agreement) */
   CLAUDE_JUDGE_MODEL?: string;
   /** daily cap on Claude JUDGE spend ($), from the ledger (env JUDGE_CLAUDE_DAILY_CAP_USD, default 3) */
   JUDGE_CLAUDE_DAILY_CAP_USD?: number;
@@ -39,7 +39,7 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     // quota marks are per backend: an AI Studio daily-quota mark must never block flash on Vertex (2026-11-23:
     // a stale "flash out until 13:30 IST" mark sent a Vertex Script-mode plan to flash-lite)
     const store = scopeStore(opts.store ?? new MemoryExhaustionStore(), vertex ? "vertex:" : "");
-    // Vertex is paid: every call in the ledger, VERTEX_MAX_USD (default $30) pauses jobs (Shayan 2026-11-22)
+    // Vertex is paid: every call in the ledger, VERTEX_MAX_USD (default $30) pauses jobs
     const vertexBudget = vertex ? { capUsd: vertexCap(), spentUsd: () => vertexSpentUsd(ledgerPath()), onSpend: (s: Parameters<typeof appendVertexSpend>[1]) => appendVertexSpend(ledgerPath(), s) } : undefined;
     const gemini = new GeminiTransport({ apiKey: cfg.GEMINI_API_KEY, ...(vertex ? { vertex, vertexBudget } : {}), textModel: cfg.GEMINI_TEXT_MODEL, visionModel: cfg.GEMINI_VISION_MODEL, onError: opts.onError, store });
     // Claude needs a key (read by the SDK from the environment, never logged)
@@ -53,7 +53,7 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
     // planning: Gemini first (skipped at once when the registry says it is out), Claude after; LLM_PLANNER=claude: Claude only
     const planNote = (purpose: string, reason: string) => opts.onError?.({ purpose, model: "claude", attempt: 0, message: `Gemini unavailable, planning on Claude: ${reason}`, final: false });
     const planner = hasClaude ? claudeFor(cfg.CLAUDE_PLANNER_MODEL || "claude-sonnet-5-5") : null;
-    // Part E (Shayan 2026-11-22): plans are made on flash; flash-lite only for a Script-mode plan when flash is out
+    // Part E: plans are made on flash; flash-lite only for a Script-mode plan when flash is out
     // (Script mode parses, it doesn't write); an Idea-mode plan waits (or goes to Claude) instead
     const gemPlan = new PlanModelTransport(gemini, cfg.GEMINI_PLANNER_MODEL || cfg.GEMINI_VISION_MODEL, cfg.GEMINI_JUDGE_FALLBACK_MODEL || cfg.GEMINI_TEXT_MODEL);
     const planning = !planner ? gemPlan : cfg.LLM_PLANNER === "claude" ? planner : new FallbackTransport(gemPlan, planner, planNote);
@@ -63,7 +63,7 @@ export function createTransport(cfg: LlmConfig, opts: { onError?: (e: LlmErrorEv
 }
 
 /**
- * JUDGE_CHAIN (Shayan 2026-11-29, docs/CHEAP_SETUP_1129.md): unset / "default" = today's chain (flash -> flash-lite ->
+ * JUDGE_CHAIN: unset / "default" = today's chain (flash -> flash-lite ->
  * Claude). "flash" = every check on Gemini Flash (paid tier allowed): no flash-lite link, a 429 retried in place (up to 2
  * times, <= 20 s each) and then marked out for 60 s only, an old free-tier "out until midnight" mark ignored; Claude stays
  * the outage fallback under its daily judge cap. Read from the config, else the process env (.env). Unknown = default.
@@ -205,7 +205,7 @@ export function lastQuotaReset(now = new Date()): Date {
 export const QUOTA_GUARD_SHARE = 0.9;
 
 /**
- * Record every call; refuse new calls once a project reached its budget (SPEC §6.1), and once the
+ * Record every call; refuse new calls once a project reached its budget, and once the
  * day's calls reach QUOTA_GUARD_SHARE of the free daily quota (QuotaExceededError -> the job waits
  * for the reset, golden runs stop and resume).
  */

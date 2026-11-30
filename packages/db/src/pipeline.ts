@@ -19,7 +19,7 @@ function labelFor(node: { type: string; params: unknown } | null): string {
 }
 
 /**
- * Persist one pipeline event for the project's active run (SPEC_ADDENDUM_2 §4.1).
+ * Persist one pipeline event for the project's active run.
  * Returns the row (or null when the project has no active run). The caller
  * publishes SHOWCASE_CHANNEL for showcase projects so the public stream updates.
  */

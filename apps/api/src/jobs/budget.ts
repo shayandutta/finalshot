@@ -4,7 +4,7 @@ import { env } from "../env";
 import { SpendCapError } from "../quickstart/askInstead";
 
 /**
- * Hard spend guards (PAID_MODELS.md); a 402 (SpendCapError) that the chat turns into a question (Round 2c): per film (FILM_BUDGET_USD) and per day
+ * Hard spend guards; a 402 (SpendCapError) that the chat turns into a question (Round 2c): per film (FILM_BUDGET_USD) and per day
  * across all films (DAILY_SPEND_USD). Spend = actual cost of succeeded jobs +
  * estimates of jobs still in flight. Failed jobs never count.
  * Runs inside the job-creating transaction, so jobs created earlier in the same

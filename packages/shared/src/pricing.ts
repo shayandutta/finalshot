@@ -43,7 +43,7 @@ export function seedanceUsd(model: string, width: number, height: number, second
 }
 
 /**
- * MiniMax H3 Max / H3 Max Turbo on fal (docs/H3_ROUTE.md). Billed per REQUESTED second at the requested resolution
+ * MiniMax H3 Max / H3 Max Turbo on fal. Billed per REQUESTED second at the requested resolution
  * (standard rates from 2026-11-16, fal llms.txt pages read 2026-11-29:
  * fal.ai/models/minimax/h3-max/image-to-video/llms.txt, .../h3-max/reference-to-video/llms.txt,
  * .../h3-max-turbo/image-to-video/llms.txt). Turbo has no reference-to-video endpoint.

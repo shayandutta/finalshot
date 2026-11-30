@@ -39,7 +39,7 @@ describe("shutterFor", () => {
 
 import { contactOf, hitIn } from "./action";
 
-describe("hit treatment only on a real hit (Shayan 2026-11-25)", () => {
+describe("hit treatment only on a real hit", () => {
   it("speed alone is not a hit", () => {
     for (const a of ["She runs across the rooftop", "He skateboards fast down the hill", "A car speeds past", "She sprints and leaps over the gap",
       "The camera zooms past the crowd", "She walks through the birch forest", "He throws the ball to his friend", "The wind blasts her hair"]) expect(hitIn(a), a).toBeUndefined();

@@ -19,7 +19,7 @@ export interface GenInput {
   refLabels?: { kind: string; name: string }[];
 }
 
-/** Provider responses are external input, so they are validated too (SPEC §13.5). */
+/** Provider responses are external input, so they are validated too. */
 export const ProviderStatusSchema = z.object({
   state: z.enum(["queued", "running", "succeeded", "failed"]),
   outputUrl: z.string().optional(),
@@ -88,7 +88,7 @@ export class TransientError extends Error {
 /**
  * Our own network is down (DNS / no route / connect timeout): the request never reached the provider, so
  * nothing was started or billed. Jobs PAUSE and resume when the network is back instead of failing
- * (Shayan, 2026-11-22: the Mac's network dropped twice in one afternoon; a finish shipped unfinished).
+ * (the Mac's network dropped twice in one afternoon; a finish shipped unfinished).
  */
 export class NetworkDownError extends TransientError {
   constructor(message: string, readonly code: string) {

@@ -3,7 +3,7 @@ import { contactOf, judgedBy, type ContactMoment, type ContactPlan } from "@fram
 import { END_MARGIN_SEC, extractFrames, probeVideo } from "../media/frames";
 
 /**
- * Gap #6 (docs/GAPS_1126_PLAN.md): the "did the hit land" check (`contact-v1`, packages/llm/src/prompts/contactCheck.ts)
+ * Gap #6: the "did the hit land" check (`contact-v1`, packages/llm/src/prompts/contactCheck.ts)
  * on the clips of CONTACT shots only: a planned `spec.contact` or named hit words in the action (`contactOf`); speed
  * alone never makes a shot a contact shot. It looks at a few frames around the motion judge's contact moment
  * (motionJudge.ts `contact`: the flow peak near the planned point, else the plan's point) through the same free judge

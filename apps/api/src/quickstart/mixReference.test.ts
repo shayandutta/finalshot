@@ -5,7 +5,7 @@ import { falClipsUsd } from "./estimate";
 import { refMediaParam } from "./quickstart.service";
 
 /**
- * Leftovers L1 item 7 (Shayan 2026-11-26): under "best value" (fal:mix), a premium shot (hero / real hit / impossible
+ * Leftovers L1 item 7: under "best value" (fal:mix), a premium shot (hero / real hit / impossible
  * element) that carries the user's motion reference VIDEO gets params.refMedia (the mix then sends it to Seedance
  * reference-to-video); every other shot gets none (params and hash unchanged). The plan estimate prices it there,
  * including the reference video seconds. Pure, no DB, $0.

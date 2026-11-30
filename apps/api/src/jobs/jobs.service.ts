@@ -23,7 +23,7 @@ type Tx = Prisma.TransactionClient;
 const ACTIVE = { in: [...IN_FLIGHT] };
 
 /**
- * Creates generation jobs (SPEC §5.7). For each job, in ONE transaction:
+ * Creates generation jobs. For each job, in ONE transaction:
  * job row + outbox row + credit hold. Either all three exist or none do.
  * The worker's outbox relay picks the outbox row up and enqueues it.
  */
@@ -704,7 +704,7 @@ export async function withIdempotency<T>(run: () => Promise<T>): Promise<T> {
 export interface ModelSwap { from: string; to: string; reason: string }
 
 /**
- * Kaggle removed (Shayan 2026-11-26): an older project whose shot videos (or whose pick) still name a retired model
+ * Kaggle removed: an older project whose shot videos (or whose pick) still name a retired model
  * moves them to this server's default video model before any job is made, inside the caller's transaction. The swap is
  * logged and returned (the job record keeps it as request.modelSwap); the nodes go stale (their model is part of the
  * hash) so they are made again. A retired pick on the project is cleared. Nothing retired: nothing changes.

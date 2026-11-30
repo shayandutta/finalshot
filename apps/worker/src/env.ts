@@ -50,7 +50,7 @@ const EnvSchema = z.object({
 });
 
 
-/** PROVIDER_MODE=paid needs both keys: fail at startup, not mid-run (PAID_MODELS.md). */
+/** PROVIDER_MODE=paid needs both keys: fail at startup, not mid-run. */
 function requirePaidKeys<T extends { PROVIDER_MODE: string; FAL_KEY: string; OPENAI_API_KEY: string }>(e: T): T {
   if (e.PROVIDER_MODE !== "paid") return e;
   for (const k of ["FAL_KEY", "OPENAI_API_KEY"] as const) {

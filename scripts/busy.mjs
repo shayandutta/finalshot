@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Is anything live? (Shayan, 2026-11-22: three API restarts broke a running A/B.)
+ * Is anything live? (three API restarts broke a running A/B.)
  *   pnpm busy           prints live work; exit 1 if any
  *   pnpm build:safe     builds the packages ONLY when nothing is live (a rebuild restarts the API and worker)
  * Live = jobs queued/running created in the last 12 h (older ones are stale leftovers), or a golden /

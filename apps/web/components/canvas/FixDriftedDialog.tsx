@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 
 /**
- * "Fix drifted shots" (SPEC §6.4): asks the planner for new prompts, shows
+ * "Fix drifted shots": asks the planner for new prompts, shows
  * old -> new + why + cost per red shot, regenerates only after Confirm.
  */
 export function FixDriftedDialog({ projectId, onClose, onDone }: { projectId: string; onClose: () => void; onDone: () => Promise<void> }) {

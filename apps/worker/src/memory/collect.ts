@@ -1,5 +1,5 @@
 /**
- * Memory M1 collector (docs/ENTERPRISE_PLAN.md §7): every finished keyframe / clip take in the DB -> ShotMemory rows
+ * Memory M1 collector: every finished keyframe / clip take in the DB -> ShotMemory rows
  * (idempotent: keyed by jobId, rebuilt from the source rows each time; ShotRating rows are inputs, never rebuilt).
  *   pnpm --filter @frameloop/worker exec tsx src/memory/collect.ts            # upsert into ShotMemory
  *   pnpm --filter @frameloop/worker exec tsx src/memory/collect.ts --dry      # no DB writes: out/memory/shots.jsonl

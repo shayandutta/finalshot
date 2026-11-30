@@ -83,7 +83,7 @@ describe("animal references (Desert Sunset item 2): a natural pose, one animal s
   });
 });
 
-/** Part C (Shayan 2026-11-22): in Script mode the user's own words for each shot reach its keyframe prompt unchanged. */
+/** Part C: in Script mode the user's own words for each shot reach its keyframe prompt unchanged. */
 describe("Script mode: the Lantern script, word for word in each keyframe prompt", () => {
   const scenes = parseScript(readFileSync(join(__dirname, "../../../../evals/judge/regressions/lantern/script.txt"), "utf8"));
   const parts = scenes.flatMap((s) => s.parts.map((p) => p.text)); // 6 shots: 4 wilderness places + 2 at the stone house
@@ -115,7 +115,7 @@ describe("Shot Spec v2: prompts compiled from params.spec", () => {
     const p = buildPrompt({ type: "shot_keyframe", params: { camera: "wide", people: 1, action: "x", firstFrame: spec.actionStart, spec }, seed: 1 }, [sheet as never], { priorState: "The lantern is lit." });
     expect(p).toBe(compileKeyframePrompt(spec, { images: ["Image 1 is a face reference for identity only: The Woman's face and hair; their pose, clothes and place in the frame come from the description below"], priorState: "The lantern is lit.", firstFrame: spec.actionStart }));
   });
-  it("an edited FIRST INSTANT (spec.actionStart differs from the node's old firstFrame) wins (Shayan 2026-11-23: edits were ignored)", () => {
+  it("an edited FIRST INSTANT (spec.actionStart differs from the node's old firstFrame) wins (edits were ignored)", () => {
     const edited = { ...spec, actionStart: "His right hand grips the umbrella handle." };
     const p = buildPrompt({ type: "shot_keyframe", params: { camera: "wide", people: 1, action: "x", firstFrame: "Old planner first frame.", spec: edited }, seed: 1 }, []);
     expect(p).toContain("His right hand grips the umbrella handle");

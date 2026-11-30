@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 
 /**
  * Part 5 ambience: one CC0 bed per place, picked from the place's words. Nothing is downloaded by code (CLAUDE.md:
- * media is added by hand). Shayan puts each file in AMBIENCE_DIR (default <repo>/assets/ambience, git-ignored) under
+ * media is added by hand). The owner puts each file in AMBIENCE_DIR (default <repo>/assets/ambience, git-ignored) under
  * the name below and fills its `source` (the file's own page, where CC0 1.0 was read, and the date). A bed whose
  * source is not recorded is NEVER used, even when the file is there: the film gets the fallback (a quiet ffmpeg
  * pink-noise room tone, or silence with AMBIENCE_FALLBACK=silence). docs/SOUND.md has the steps.

@@ -7,7 +7,7 @@ import { PermanentError, TransientError, type GenInput, type ProviderAdapter, ty
 import { appendGeminiImageSpend, createGeminiImageApi, GeminiImageClient, GeminiImageError, geminiImageEstimateUsd, ledgerPath, vertexCap, vertexFromEnv, vertexSpentUsd } from "@frameloop/llm";
 
 /**
- * Pipeline parity P1 (docs/PIPELINE_PARITY_PLAN.md; Shayan 2026-11-23 "go ahead with recommendations"): portraits,
+ * Pipeline parity P1 (docs/PIPELINE_PARITY_PLAN.md; 2026-11-23 "go ahead with recommendations"): portraits,
  * place plates and keyframes from Gemini's image models on Vertex. Main model Gemini 3 Pro Image; on a capacity error
  * (429 / 5xx) the same image goes to Gemini 3.1 Flash Image once. klein (Modal) stays the engine when this is off.
  * Generation is synchronous (~20-60 s): submit makes the image, the job id carries the file, getStatus hands it over.

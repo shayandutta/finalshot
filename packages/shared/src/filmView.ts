@@ -39,7 +39,7 @@ export interface FilmProgress {
 export interface MovieView {
   progress: FilmProgress;
   /** the ONE player: the final film node's file, or null while the first take is being made. During a Remake
-   *  it keeps the previous take (previous: true) under the progress line (Shayan, 2026-11-22). */
+   *  it keeps the previous take (previous: true) under the progress line. */
   player: { nodeId: string; url: string; previous?: boolean } | null;
   /** Download serves the final film node's file (the API presigns the same node's outputKey) */
   download: { nodeId: string } | null;

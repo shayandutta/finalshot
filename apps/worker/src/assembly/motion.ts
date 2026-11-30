@@ -1,5 +1,5 @@
 /**
- * Ads gap #9 (docs/ADS_GAP_ANALYSIS.md): the motion-graphics renderer. Each typed scene (packages/shared
+ * Ads gap #9: the motion-graphics renderer. Each typed scene (packages/shared
  * motionGraphics.ts) becomes an mp4 segment at the film's size and fps, made by ffmpeg only (no new dependency):
  * the still layers are RGBA rasters from motionRaster.ts (text: the brand font via textRaster.ts, no drawtext), and
  * ffmpeg animates them: overlay x / y expressions with easing (ease-out cubic in, ease-in quad out), alpha fades,

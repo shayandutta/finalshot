@@ -1,6 +1,6 @@
 /**
  * Action motion item 2's ffmpeg proof: a planned contact is measured from a real (generated) clip and kept in the cut.
- * $0: lavfi patterns, no model. (The impact effects that used to live next to this were deleted, Shayan 2026-11-26.)
+ * $0: lavfi patterns, no model. (The impact effects that used to live next to this were deleted, 2026-11-26.)
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";

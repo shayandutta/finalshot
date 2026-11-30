@@ -1,4 +1,4 @@
--- Golden gate (ROADMAP.md §3): ratings and private gallery comparison uploads
+-- Golden gate: ratings and private gallery comparison uploads
 CREATE TABLE "GoldenRating" (
     "id" TEXT NOT NULL,
     "runId" TEXT NOT NULL,

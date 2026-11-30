@@ -2,7 +2,7 @@ import { genAIClientOptions } from "./gemini";
 import { appendVertexSpend } from "./vertexSpend";
 
 /**
- * Memory M2 (docs/ENTERPRISE_PLAN.md §7): text embeddings of shot recipes on Vertex (no Modal). Model
+ * Memory M2: text embeddings of shot recipes on Vertex (no Modal). Model
  * gemini-embedding-001; price $0.15 per 1M input tokens (Vertex list price, UNVERIFIED against the rate card), tokens
  * estimated as chars/4 when the reply carries no count. Every call writes one ledger line.
  */

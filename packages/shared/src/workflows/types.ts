@@ -1,12 +1,12 @@
 /**
- * Workflow presets (docs/WORKFLOWS_PLAN.md §3): what the user is making. A preset CONFIGURES the one shared pipeline
+ * Workflow presets: what the user is making. A preset CONFIGURES the one shared pipeline
  * (plan -> keyframes -> checks -> video -> assembly); it never forks it. Data only: no prompt text lives here (the
  * planner blocks are ids the planner prompt resolves), so the registry is cheap to read anywhere (web, api, worker).
  */
 import type { PlanStyle } from "../shotSpec";
 import type { LookPreset } from "../shortPrompt";
 
-/** Phase 8 adds "cgi-product" (docs/WORKFLOWS_PLAN.md §6); it has no preset until then. */
+/** Phase 8 adds "cgi-product"; it has no preset until then. */
 export const WORKFLOW_IDS = ["cinematic", "ad-ugc", "ad-brand", "transition", "social", "action"] as const;
 export type WorkflowId = (typeof WORKFLOW_IDS)[number];
 

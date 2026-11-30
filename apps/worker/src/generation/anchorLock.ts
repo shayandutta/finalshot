@@ -1,7 +1,7 @@
 import type { Node } from "@frameloop/db";
 
 /**
- * Portal film (Shayan 2026-11-23): the shot after a world swap keeps the anchor object (a door) and the person exactly
+ * Portal film: the shot after a world swap keeps the anchor object (a door) and the person exactly
  * where they are, so its keyframe is made by EDITING the previous shot's keyframe. The API adds the graph edge
  * previous shot_keyframe -> this shot_keyframe (syncAnchorEdges), so this keyframe waits for that one; the worker sends
  * its image as Image 1 with the edit instruction (anchorEditLine) and the judge compares the two (anchorLock).

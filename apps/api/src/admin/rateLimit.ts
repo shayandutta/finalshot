@@ -6,7 +6,7 @@ const MAX_PER_IP = 20;
 const MAX_PER_EMAIL = 5;
 
 /**
- * Login rate limit in Redis, per IP and per email (SPEC_ADDENDUM_2 §3.1).
+ * Login rate limit in Redis, per IP and per email.
  * Counts every attempt; a successful login clears the email counter.
  */
 export async function checkLoginRate(redis: Redis, ip: string, email: string): Promise<void> {

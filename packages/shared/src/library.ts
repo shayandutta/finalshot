@@ -1,5 +1,5 @@
 /**
- * E1 libraries + @mentions (docs/ENTERPRISE_PLAN.md §4): a user's saved actors (real people, with consent), products,
+ * E1 libraries + @mentions: a user's saved actors (real people, with consent), products,
  * places and looks, reused across films. "@maya drinks @northfield at dawn" binds those items to the plan by role and
  * by name, instead of the planner guessing what an attached photo is for.
  */

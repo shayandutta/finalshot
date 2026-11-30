@@ -1,5 +1,5 @@
 /**
- * Lip-sync stream (Shayan 2026-11-26), the edit half: a speaking shot's clip was lip-synced to [inSec, outSec) of the
+ * Lip-sync stream, the edit half: a speaking shot's clip was lip-synced to [inSec, outSec) of the
  * user's recording (generation/lipSyncStep.ts: the slice padded with silence to the clip, so clip time t <-> recording
  * time inSec + t). The cut keeps the line's start (the window starts at the clip's first frame), and the voice under
  * each speaking entry is exactly the recording at inSec + the entry's in/out: the mouth and the voice stay in sync

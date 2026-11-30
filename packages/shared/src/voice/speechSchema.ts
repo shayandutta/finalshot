@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Lip-sync stream (Shayan 2026-11-26): the line a person speaks in ONE shot, in the user's own recorded voice. Set by
+ * Lip-sync stream: the line a person speaks in ONE shot, in the user's own recorded voice. Set by
  * code (an uploaded recording assigned to the shot, or the per-shot recordings of input mode M3), never by the LLM.
  * The clip is generated with the mouth visible, then lip-synced to [inSec, outSec) of the recording; the edit lays that
  * same slice under the shot and ducks the music. No import from shotSpec (it imports this).

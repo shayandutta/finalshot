@@ -11,7 +11,7 @@ import { StorageService } from "../storage.service";
 const IDLE_MS = 30 * 60_000;
 
 /**
- * Pipeline runs and their events (SPEC_ADDENDUM_2 §4): starting runs, recording
+ * Pipeline runs and their events: starting runs, recording
  * API-side stages (script, shotlist, fix), and turning stored events into the
  * sanitized public shape (labels, stage, status, presigned thumbnails only).
  */

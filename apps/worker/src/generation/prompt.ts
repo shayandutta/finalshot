@@ -146,7 +146,7 @@ export function buildPrompt(node: NodeLike, parents: NodeLike[], ctx: PromptCont
       // state the earlier shots at this place left them in (the eaten paratha stays eaten)
       const people = Number(params.people ?? 0) > 0;
       const noLensLook = people && !asksForCameraLook([params.firstFrame, params.action, params.framingText].filter(Boolean).join(" "));
-      // prevention first (Shayan 2026-11-22, Ridge s3): close/medium faces turn three-quarter or profile and look
+      // prevention first (Ridge s3): close/medium faces turn three-quarter or profile and look
       // at a NAMED target; a face square to the camera is where the image model makes eye contact
       const near = params.camera === "close" || params.camera === "medium";
       const target = String(params.eyeLine ?? "") || eyeLineFor(String(params.firstFrame ?? ""), String(params.action ?? "")) || "the action in front of them";

@@ -21,7 +21,7 @@ export interface Deps {
   gimage?: ProviderAdapter;
   /** cheap setup (2026-11-29): fal image (FAL_KEY set, FAL_IMAGE_MODEL) for the stills of a film whose clips are on fal H3 / mix */
   falImage?: ProviderAdapter;
-  /** WORKFLOWS_PLAN §4g-2: the face-similarity score in the keyframe gate (none until a commercial-OK provider + Shayan's yes) */
+  /** WORKFLOWS_PLAN §4g-2: the face-similarity score in the keyframe gate (none until a commercial-OK provider + the owner's yes) */
   identity?: IdentityScoreProvider;
   /** trained face model (FACE_MODEL=1 + FAL_KEY): the LoRA face-refine pass on fal (apps/worker/src/generation/faceModel.ts) */
   faceRefine?: Pick<FalLoraFaceRefine, "refine">;

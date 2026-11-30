@@ -92,7 +92,7 @@ export const WHIP_SEC = 0.3;
 export const WIPE_SEC = 0.5;
 /** Part 2: a cold-open flash is 0.5 s of a later shot before shot 1. */
 export const COLD_OPEN_SEC = 0.5;
-/** Part 2 pacing floor (Shayan 2026-11-23): the editor never trims a shot below its planned length minus 0.5 s ... */
+/** Part 2 pacing floor: the editor never trims a shot below its planned length minus 0.5 s ... */
 export const PACING_FLOOR_SEC = 0.5;
 /** ... and may hold a clip's last frame for at most 0.5 s to reach it. */
 export const MAX_HOLD_SEC = 0.5;
@@ -230,7 +230,7 @@ export const CONTACT_MOTION_FLOOR = MOTION_BAND[0];
 
 /** Action motion: a shot is an action shot when the plan gives it a contact or its intensity is fast. Pure. */
 export function isActionShot(s: Pick<ShotPlan, "contact" | "intensity">): boolean {
-  return !!s.contact; // Shayan 2026-11-25: a planned contact or named hit words (contactOf), never speed alone
+  return !!s.contact; // a planned contact or named hit words (contactOf), never speed alone
 }
 
 /**

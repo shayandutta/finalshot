@@ -9,7 +9,7 @@ import { falUpload } from "./storage";
 export { H3_MAX_I2V_MODEL, H3_MAX_R2V_MODEL, H3_TURBO_I2V_MODEL };
 export type H3Model = typeof H3_MAX_I2V_MODEL | typeof H3_MAX_R2V_MODEL | typeof H3_TURBO_I2V_MODEL;
 
-/** The cheap route's id (Shayan 2026-11-29): per shot, the user's references -> H3 Max r2v, else H3 Max Turbo i2v. */
+/** The cheap route's id: per shot, the user's references -> H3 Max r2v, else H3 Max Turbo i2v. */
 export const FAL_H3_ID = "fal:h3";
 
 /**
@@ -33,7 +33,7 @@ export function h3Refusal(message: string): string | undefined {
 }
 
 /**
- * MiniMax H3 Max (image-to-video, reference-to-video) and H3 Max Turbo (image-to-video) on fal (docs/H3_ROUTE.md).
+ * MiniMax H3 Max (image-to-video, reference-to-video) and H3 Max Turbo (image-to-video) on fal.
  * - image-to-video: the keyframe is the exact first frame (`image_url`); prompt = the motion + what stays as in the still.
  * - reference-to-video: the keyframe is STILL the first frame (`image_url`: H3 r2v takes one, unlike Seedance), and the
  *   shot's people / products / place (+ a chained previous frame) go in `reference_image_urls`, named "Image 1..N" in

@@ -1,5 +1,5 @@
 /**
- * Gap #15 (docs/GAPS_1126_PLAN.md): the 180-degree line, checked on the keyframe image. For a shot of a BLOCKED scene
+ * Gap #15: the 180-degree line, checked on the keyframe image. For a shot of a BLOCKED scene
  * with people whose screen side the scene keeps (packages/shared/src/sceneAxis.ts sceneAxisExpectations), one blind
  * judge call (sceneaxis-v1, purpose "continuity": the free judge chain with its fallback and cache) reads where each
  * person is and which way they face; code compares with the plan's sides. A crossed line is one SOFT gate problem with a

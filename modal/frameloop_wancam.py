@@ -1,5 +1,5 @@
 """
-frameloop camera-control clips on Modal (4b in films, Shayan 2026-11-23: approved, licence Apache-2.0 as listed).
+frameloop camera-control clips on Modal (4b in films, approved, licence Apache-2.0 as listed).
 
 Wan2.2-Fun-A14B-Control-Camera (VideoX-Fun Wan2_2FunControlPipeline) makes a shot's clip when its camera preset has
 engine WAN_CAM and a pose file (packages/shared/src/shotSpec.ts CAMERA_LIBRARY[...].wanCam): push_in, pull_out,
@@ -134,7 +134,7 @@ def _smoke():
 @app.cls(image=image, volumes={"/cam": cam_weights}, memory=98304,
          **gpu_kwargs(gpu="H100", timeout=1800, test=False, max_containers=1, scaledown=SCALEDOWN, startup_timeout=STARTUP_TIMEOUT))
 class WanCam(Metered):
-    """On the budget guard (CLAUDE.md). selftest=True: a separate pool whose load always fails, metered under its own name."""
+    """On the budget guard. selftest=True: a separate pool whose load always fails, metered under its own name."""
 
     usd_per_sec = CONTAINER_USD_PER_SEC
     selftest: bool = modal.parameter(default=False)

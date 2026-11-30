@@ -3,7 +3,7 @@ import { parentsOf, topoOrder, type DagEdge } from "./dag";
 import { stableJson } from "./stableJson";
 
 /**
- * Content hash of a node (SPEC §5.3). Node-only (uses node:crypto), so it is
+ * Content hash of a node. Node-only (uses node:crypto), so it is
  * exported from "@frameloop/shared/hash", not the browser-safe main entry.
  */
 

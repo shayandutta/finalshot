@@ -1,5 +1,5 @@
 /**
- * Pipeline parity P1 test (docs/PIPELINE_PARITY_PLAN.md; Shayan 2026-11-23 "do whatever is required ... lets do it").
+ * Pipeline parity P1 test (docs/PIPELINE_PARITY_PLAN.md; 2026-11-23 "do whatever is required ... lets do it").
  * Per Gemini image engine: one front portrait of the SPRING woman, then SPRING sh1 / sh3 / sh4 with the portrait as
  * "Image 1" and a short prompt (shortKeyframePrompt). Vertex only (no Modal). Cap: P1_CAP_USD (default $1.30).
  * Writes out/parity/P1/<engine>/{portrait,sh1,sh3,sh4}.png + prompts.json; every call lands in the spend ledger.
@@ -24,7 +24,7 @@ const PORTRAIT: ShortShot = {
   place: "Even soft studio light, nothing else in the frame",
 };
 
-// SPRING FOLLOWS HER (Shayan's script, 23 Nov), shots 1, 3, 4: his scene text, shortened to the first instant
+// SPRING FOLLOWS HER (the owner's script, 23 Nov), shots 1, 3, 4: his scene text, shortened to the first instant
 const SHOTS: Record<string, ShortShot> = {
   sh1: {
     framing: "Medium tracking shot beside her, seen in profile moving left to right, camera at waist height",

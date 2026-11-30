@@ -1,5 +1,5 @@
 /**
- * Gap #8 (docs/GAPS_1126_PLAN.md): the set-continuity check in the keyframe gate. A shot keyframe is compared with the
+ * Gap #8: the set-continuity check in the keyframe gate. A shot keyframe is compared with the
  * earlier APPROVED keyframes of the same set (same place, same blocking scene; at most the nearest and the place's
  * first one) for what must stay the same (packages/shared/src/setContinuity.ts decides what to check from the plan and
  * what a reply means). One blind judge call (setcontinuity-v1, purpose "continuity": the free judge chain with its

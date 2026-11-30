@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 export const EASE = [0.22, 1, 0.36, 1] as const;
 
-/** Section reveal: fade + rise once in view (VISUAL_PASS §4). */
+/** Section reveal: fade + rise once in view. */
 export function Reveal({ children, className = "", delay = 0, y = 32 }: { children: ReactNode; className?: string; delay?: number; y?: number }) {
   const reduce = useReducedMotion();
   return (

@@ -1,7 +1,7 @@
 /**
  * WORKFLOWS_PLAN §4e-2 (Phase 6b): the lip-sync pass on talking shots. Each talking shot's clip is generated SILENT; this
  * cuts the voice track's slice under that shot (ffmpeg, $0) and hands clip + slice to a LipSyncProvider (a vendor after
- * a licence check and Shayan's yes; today only FakeLipSync). The identity re-check after sync is the keyframe gate's job
+ * a licence check and the owner's yes; today only FakeLipSync). The identity re-check after sync is the keyframe gate's job
  * (lip-sync models can drift the face). Wiring into the render jobs comes with the first vendor (Phase 7).
  */
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

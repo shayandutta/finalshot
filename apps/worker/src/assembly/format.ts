@@ -1,5 +1,5 @@
 /**
- * Gap #13 (docs/ADS_GAP_ANALYSIS.md): output formats after the edit.
+ * Gap #13: output formats after the edit.
  *  - fps: the editor cuts at FILM_FPS (24: every timing in the EDL is in 24 fps frames); a film asked for at 25 or 30 fps
  *    is conformed here by frame repetition (ffmpeg `fps`: same duration, audio untouched, so sync is kept). 24 -> the
  *    film is returned untouched (same Buffer). Frame repetition adds a cadence judder on pans: NOT MEASURED by eye.

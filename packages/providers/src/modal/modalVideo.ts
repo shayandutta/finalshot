@@ -134,7 +134,7 @@ export class ModalVideoAdapter implements ProviderAdapter {
   }
 
   /**
-   * Part 3 morph bridge (Wan2.2 first-last-frame on the deployed video app's /submit_flf; Shayan 2026-11-23: deploy
+   * Part 3 morph bridge (Wan2.2 first-last-frame on the deployed video app's /submit_flf; deploy
    * approved, cap $1 for the first test). Same weights as the clips (Wan2.2 I2V A14B + Lightning, Apache-2.0); bridges
    * stay OFF in films until MORPH_BRIDGES is turned on.
    */

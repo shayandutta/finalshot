@@ -1,5 +1,5 @@
 /**
- * Vertex smoke test (Shayan 2026-11-22): ONE flash call through the app's own transport, after "vertex active".
+ * Vertex smoke test: ONE flash call through the app's own transport, after "vertex active".
  * Prints the model, tokens and $ (the call also lands in out/spend/ledger.jsonl); never prints keys or the key file.
  *   pnpm --filter @frameloop/worker exec tsx src/golden/vertexSmoke.ts
  */

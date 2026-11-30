@@ -10,7 +10,7 @@ function reads(...answers: ("yes" | "no")[]) {
   return { judge: judge as never, seen };
 }
 
-describe("gaze: 2-of-3 vote when flash-lite judges (Shayan 2026-11-22)", () => {
+describe("gaze: 2-of-3 vote when flash-lite judges", () => {
   it("lite says yes, then no, no -> no (the majority), 3 reads, each with its own read number and the same model", async () => {
     const r = reads("no", "no");
     const v = await withGazeVote({} as never, input, verdict("gemini-3.5-flash-lite", "yes"), r.judge);

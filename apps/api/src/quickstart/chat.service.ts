@@ -550,7 +550,7 @@ export class QuickstartChatService implements OnModuleDestroy {
       const q = modelQuestion(video.unavailable.picked, video.unavailable.reason, videoChoicesFor(apiVideoEnv()));
       if (q) return this.ask(userId, sessionId, messages, q, "approve", "ready");
     }
-    // a real person: their face only with their permission (Shayan: real faces are allowed with consent)
+    // a real person: their face only with their permission (real faces are allowed with consent)
     if (plan.realPeople.length && !ok.has("realPeople")) return this.ask(userId, sessionId, messages, realPeopleQuestion(plan.realPeople, await this.hasConsentedFace(userId, messages)), "approve", "ready");
     // WORKFLOWS_PLAN §2.4: the preset's cost cap, checked on the same estimate the plan card shows, before anything runs
     const generated = await this.hasGenerated(s.projectId);

@@ -5,7 +5,7 @@ loadEnv();
 const prisma = createPrisma();
 
 /**
- * Seeds the dev user and grants 1000 credits (SPEC §5.6).
+ * Seeds the dev user and grants 1000 credits.
  * Safe to run many times: upsert + a fixed idempotencyKey on the grant.
  */
 async function main() {

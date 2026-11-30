@@ -1,7 +1,7 @@
 import type { WorkflowPreset } from "./types";
 
 /**
- * "Room to anywhere" (docs/WORKFLOWS_PLAN.md §1b, §4): a real person in an ordinary place (world A), one clean switch,
+ * "Room to anywhere": a real person in an ordinary place (world A), one clean switch,
  * then a big vivid real place (world B) with the same person. Tokyo is the first place pack; any place works.
  * Default switch = snap_flash (edit-side, $0, most reliable: §8 decision 1, recommendation); world_swap + the Veo
  * first+last-frame bridge is the option (bridges: veo-flf, only made when the plan picks world_swap).

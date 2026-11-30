@@ -58,7 +58,7 @@ describe("movie view (PHASE 2a): the page shows the film, not clips", () => {
     expect(v.progress.label).toBe("Shots 1/3");
   });
 
-  it("a Remake in flight keeps the previous take on the player, with the progress line above it (Shayan, 2026-11-22)", () => {
+  it("a Remake in flight keeps the previous take on the player, with the progress line above it", () => {
     const v = movieView(project({ videos: ["queued", "queued", "queued"], film: "queued" }));
     expect(v.player).toMatchObject({ previous: true });
     expect(v.download?.nodeId).toBe(v.player?.nodeId); // Download = the file the player shows

@@ -1,5 +1,5 @@
 /**
- * Fix planner prompt (SPEC §6.4): turns a continuity complaint into a better
+ * Fix planner prompt: turns a continuity complaint into a better
  * keyframe prompt. Bump the version when the text changes.
  */
 export const FIXPLAN_PROMPT_VERSION = "fixplan-v1";

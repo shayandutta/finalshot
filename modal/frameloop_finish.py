@@ -382,8 +382,8 @@ def api():
         denoise: float = 0.2
         grain: float = 0.0
         unsharp: float = 0.0
-        motion_blur: bool = False  # FINISH_MOTION_BLUR on the worker; off until Shayan approves the look
-        grade_v3: bool = False  # GRADE_V3 on the worker: per-place look grade; off until Shayan approves
+        motion_blur: bool = False  # FINISH_MOTION_BLUR on the worker; off until the owner approves the look
+        grade_v3: bool = False  # GRADE_V3 on the worker: per-place look grade; off until the owner approves
 
     @web.post("/submit")
     def submit(job: Job):

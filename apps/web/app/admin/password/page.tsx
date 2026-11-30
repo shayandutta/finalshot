@@ -4,7 +4,7 @@ import { useState } from "react";
 import { AuthCard, field } from "@/components/admin/AuthCard";
 import { adminApi } from "@/lib/adminApi";
 
-/** Forced on first login (SPEC_ADDENDUM_2 §3.1); also reachable later to change it. */
+/** Forced on first login; also reachable later to change it. */
 export default function ChangePassword() {
   const router = useRouter();
   const [current, setCurrent] = useState("");

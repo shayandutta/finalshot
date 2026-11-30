@@ -6,7 +6,7 @@ import { isSoftProblem, keyframeJudgeInput, startStateText } from "./keyframeGat
 import { buildGenInput } from "./prompt";
 import { stateConflictRefs } from "./referencePolicy";
 
-/** Part 2 (judge v18), pure: no DB, no LLM. Red Umbrella CONSTRUCTED from Shayan's description (no saved plan here). */
+/** Part 2 (judge v18), pure: no DB, no LLM. Red Umbrella CONSTRUCTED from the owner's description (no saved plan here). */
 const img = Buffer.from("png");
 const yes = (reason: string) => ({ answer: "yes" as const, reason });
 const reply = (over: Partial<ContinuityReply> = {}): ContinuityReply => ({
@@ -91,7 +91,7 @@ describe("Part 2 items 5 and 6: prop truth, production equipment, dressed interi
   });
 });
 
-describe("held props + wardrobe state in the keyframe gate (Shayan 2026-11-23)", () => {
+describe("held props + wardrobe state in the keyframe gate", () => {
   it("first try soft (regenerate, may still be picked), after a retry hard (never picked)", () => {
     expect(isSoftProblem("handHold doesn't match the plan: the umbrella floats, both hands down")).toBe(true);
     expect(isSoftProblem("wardrobeState doesn't match the plan: hood down")).toBe(true);

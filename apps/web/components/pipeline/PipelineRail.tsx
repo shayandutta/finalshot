@@ -8,7 +8,7 @@ const clock = (ms: number) => {
 };
 
 /**
- * The glass pipeline rail + monospace log (SPEC_ADDENDUM_2 §4.3). Shared by the
+ * The glass pipeline rail + monospace log. Shared by the
  * public landing section and the in-app Pipeline drawer. Pure: it only draws
  * the events it is given.
  */

@@ -10,7 +10,7 @@ export class MediaController {
     private readonly storage: StorageService,
   ) {}
 
-  /** GET /media/<key> -> 302 to a short-lived presigned MinIO URL (SPEC §8). */
+  /** GET /media/<key> -> 302 to a short-lived presigned MinIO URL. */
   @Get("*key")
   @Redirect()
   async get(@UserId() userId: string, @Param("key") raw: string | string[]) {

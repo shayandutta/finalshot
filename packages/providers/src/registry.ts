@@ -30,7 +30,7 @@ export const SEEDANCE_MINI_MODEL = "bytedance/seedance-2.0/mini/image-to-video";
 export const KLING_VALUE_MODEL: KlingModel = "fal-ai/kling-video/v3/pro/image-to-video";
 
 /**
- * Maps a node's modelId to its adapter (SPEC §5.5). Mock adapters are always
+ * Maps a node's modelId to its adapter. Mock adapters are always
  * registered (old projects keep working); free-tier adapters only when
  * PROVIDER_MODE=free: Cloudflare images (9a); video on the user's Modal or the living still (Kaggle removed 2026-11-26).
  */
@@ -63,7 +63,7 @@ export class ProviderRegistry {
       // higher-quality Free options: selectable (bake-off, Settings), never defaults (non-commercial licences)
       for (const model of CF_EXTRA_MODELS) if (model !== opts.cloudflare.model) this.register(new CloudflareImageAdapter({ ...opts.cloudflare, model }));
     }
-    // Seedance on fal (PAID_MODELS.md): registered in ANY real mode once FAL_KEY is set, so a free-mode film (Gemini
+    // Seedance on fal: registered in ANY real mode once FAL_KEY is set, so a free-mode film (Gemini
     // keyframes) can pick it per film; every submit checks the fal cap (FAL_MAX_USD). Draft = Fast 480p, final = 720p.
     if (mode !== "mock" && opts.paid?.fal.key) {
       const { fal, falBudget } = opts.paid;
@@ -76,7 +76,7 @@ export class ProviderRegistry {
       const premium = this.adapters.get(`fal:${opts.paid.finalModel}`) as SeedanceAdapter;
       // Leftovers L1: premium shots with the user's motion reference go to reference-to-video (mixReferenceShot)
       this.register(new FalMixAdapter(premium, this.adapters.get(`fal:${KLING_VALUE_MODEL}`) as KlingAdapter, this.adapters.get(`fal:${SEEDANCE_REFERENCE_MODEL}`) as SeedanceAdapter));
-      // "Cheapest" (Shayan 2026-11-29, docs/H3_ROUTE.md): MiniMax H3 at 768P; shots with the user's references on H3 Max
+      // "Cheapest": MiniMax H3 at 768P; shots with the user's references on H3 Max
       // reference-to-video, the rest on H3 Max Turbo image-to-video
       const h3 = { r2v: new H3Adapter(H3_MAX_R2V_MODEL, fal, falBudget), turbo: new H3Adapter(H3_TURBO_I2V_MODEL, fal, falBudget) };
       this.register(h3.r2v);

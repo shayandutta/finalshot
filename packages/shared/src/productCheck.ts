@@ -1,5 +1,5 @@
 /**
- * E2 product fidelity (docs/ENTERPRISE_PLAN.md §4): a brand's product must look right in every frame. The vision judge
+ * E2 product fidelity: a brand's product must look right in every frame. The vision judge
  * only READS the frame (what text is visible, what covers the label, shape/colour vs the reference); this module
  * decides, in code, against what the brand said is printed on it. M1b showed the failure: fingers over the label
  * ("ORTHFIELD" for "NORTHFIELD").

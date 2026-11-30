@@ -4,7 +4,7 @@ import { checkComposition, checkTransitions, resolveSpec } from "./shotSpec";
 import { compileKeyframePrompt, compileVideoPrompt } from "./compilePrompt";
 
 /**
- * Portal film (Shayan 2026-11-23): a recurring door in different worlds; a world swap keeps the door and the woman
+ * Portal film: a recurring door in different worlds; a world swap keeps the door and the woman
  * exactly in place while only the world changes. Constructed fixture (fictional person, no real media).
  */
 const looks = { face: "oval face, dark eyes", hair: "short black bob", build: "slim", outfit: "a long mustard coat", footwear: "brown boots" };
@@ -148,7 +148,7 @@ describe("portal film: Script mode (item 5)", () => {
 });
 
 describe("portal film: no false triggers on the saved scripts", () => {
-  it("Lantern (Shayan's script) gets no world swap or turn reveal", async () => {
+  it("Lantern (the owner's script) gets no world swap or turn reveal", async () => {
     const { readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { applyScript, parseScript } = await import("./scriptMode");

@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { QuotaExceededError } from "./types";
 
 /**
- * Gemini on Vertex is paid (Shayan 2026-11-22: a ₹3,000 prepaid balance; the $300 trial does not cover Gemini).
+ * Gemini on Vertex is paid (a ₹3,000 prepaid balance; the $300 trial does not cover Gemini).
  * Every call goes in the spend ledger, and a hard cap (VERTEX_MAX_USD, default $30) pauses jobs.
  *
  * $ per 1M tokens. Source: third-party listings of Vertex prices (Maxim, pi.dev; 2026-11-22), the official page
@@ -23,7 +23,7 @@ export function vertexCostUsd(model: string, inputTokens: number, outputTokens: 
 /** Vertex is paused (cap reached or a billing error): jobs wait (like a quota wait) and nothing falls over to another paid model. */
 export class VertexPausedError extends QuotaExceededError {
   constructor(readonly reason: "cap" | "billing", detail: string) {
-    super(`Vertex paused (${reason === "cap" ? "spend cap reached" : "billing error"}): ${detail}. Tell Shayan; jobs wait until he resumes it.`, 30 * 60_000);
+    super(`Vertex paused (${reason === "cap" ? "spend cap reached" : "billing error"}): ${detail}. Tell the owner; jobs wait until he resumes it.`, 30 * 60_000);
     this.name = "VertexPausedError";
   }
 }

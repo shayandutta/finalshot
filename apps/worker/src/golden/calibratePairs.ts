@@ -11,7 +11,7 @@ import { keepAwake } from "./net";
  * pnpm golden:calibrate-pairs [--n 14] (A2.5, quota): before judging 2 keyframes per call, judge
  * the same images one per call and two per call (same model, same gate path) and compare every
  * answer. Pairs are switched on (evals/judge/pairs.json) only if they agree with single judging on
- * at least 95% of answers (Shayan: "if agreement drops more than 5 points, go back to 1 per call").
+ * at least 95% of answers ("if agreement drops more than 5 points, go back to 1 per call").
  * Costs n + n/2 flash-lite calls.
  */
 const argv = process.argv.slice(2);

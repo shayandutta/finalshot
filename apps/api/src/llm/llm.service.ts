@@ -7,7 +7,7 @@ import { PrismaService } from "../prisma.service";
 
 /**
  * The API's LLM client. Every call is recorded in LlmCall, and a project
- * that reached MAX_LLM_SPEND_USD cannot make more calls (SPEC §6.1).
+ * that reached MAX_LLM_SPEND_USD cannot make more calls.
  */
 @Injectable()
 export class LlmService {

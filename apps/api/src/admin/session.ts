@@ -21,7 +21,7 @@ export function readCookie(req: Request, name = COOKIE): string | null {
   return null;
 }
 
-/** httpOnly + Secure + SameSite=Strict (SPEC_ADDENDUM_2 §3.1). Browsers accept Secure on http://localhost. */
+/** httpOnly + Secure + SameSite=Strict. Browsers accept Secure on http://localhost. */
 export function setSessionCookie(res: Response, token: string, expires: Date) {
   res.cookie(COOKIE, token, { httpOnly: true, secure: true, sameSite: "strict", path: "/", expires });
 }

@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { ProviderQuotaError } from "../types";
 
 /**
- * fal (Seedance) is paid from Shayan's prepaid fal balance. Every clip goes in the spend ledger as one "fal" line, and a
+ * fal (Seedance) is paid from the owner's prepaid fal balance. Every clip goes in the spend ledger as one "fal" line, and a
  * hard cap (FAL_MAX_USD) pauses new fal jobs before they are sent: they wait like a quota wait and never move to
  * another paid model.
  */
@@ -12,11 +12,11 @@ export interface FalBudget {
   spentUsd: () => number;
 }
 
-/** The fal cap is reached (or this clip would pass it): the job waits until Shayan raises FAL_MAX_USD. */
+/** The fal cap is reached (or this clip would pass it): the job waits until the owner raises FAL_MAX_USD. */
 export class FalPausedError extends ProviderQuotaError {
   readonly retryAfterMs = 30 * 60_000;
   constructor(detail: string) {
-    super(`fal paused (spend cap reached): ${detail}. Tell Shayan; jobs wait until he raises FAL_MAX_USD.`);
+    super(`fal paused (spend cap reached): ${detail}. Tell the owner; jobs wait until he raises FAL_MAX_USD.`);
     this.name = "FalPausedError";
   }
 }

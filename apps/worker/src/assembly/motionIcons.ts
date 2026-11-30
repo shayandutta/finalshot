@@ -1,5 +1,5 @@
 /**
- * Gap #13 (docs/GAPS_1126_PLAN.md): clean line icons for the motion-graphics cards, in plain TypeScript (no image
+ * Gap #13: clean line icons for the motion-graphics cards, in plain TypeScript (no image
  * library, no new dependency). The geometry is vendored Lucide SVG data (lucideIcons.ts, ISC + MIT notice kept there);
  * this file parses the SVG elements (path / circle / rect / line / polyline / polygon / ellipse), flattens curves and
  * arcs to polylines and strokes them as a distance field: round caps and joins for free, anti-aliased edges. Pure.

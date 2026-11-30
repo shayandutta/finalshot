@@ -1,5 +1,5 @@
 /**
- * Memory M1c detail study (Shayan 2026-11-24 "do 1"): his M1b notes asked for "more character detailing" on 15 of 23
+ * Memory M1c detail study (2026-11-24 "do 1"): his M1b notes asked for "more character detailing" on 15 of 23
  * images; on the brand hero the face itself lacked detail ("too much masked"). Two levers, on the A (social) and B
  * (brand hero) baselines, nothing else changed:
  *   detail-2K = baseline prompt + a character-detail sentence, 2K output (does the prompt fix it?)

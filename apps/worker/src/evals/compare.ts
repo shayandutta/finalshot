@@ -5,7 +5,7 @@ import { extractFrames } from "../media/frames";
 import { avg, evalLlm, flag, loadShotFolder, pct, saveResults } from "./common";
 
 /**
- * pnpm compare -- --a <folder> --b <folder> (SPEC §11): run the checker on two
+ * pnpm compare -- --a <folder> --b <folder>: run the checker on two
  * sets of clips (e.g. a film made elsewhere vs one made in frameloop) and print
  * drifted shots per set + average sameFace. Each folder: sheet*.png (+ optional
  * location.png, meta.json) and the clips as *.mp4.

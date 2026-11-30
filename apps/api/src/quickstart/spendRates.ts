@@ -6,7 +6,7 @@ import { round4, type ShotList } from "@frameloop/shared";
 type Db = Prisma.TransactionClient;
 
 /**
- * Film estimate from what films really cost (Shayan 2026-11-23: the old Modal-seconds estimate said ~$1.05 for a 6-shot
+ * Film estimate from what films really cost (the old Modal-seconds estimate said ~$1.05 for a 6-shot
  * film, too low). Averages come from the spend ledger (out/spend/ledger.jsonl) and the job records; each rate falls
  * back to a constant when there is no data, and says which (basis).
  */
@@ -21,7 +21,7 @@ export interface SpendRates {
   samples: Record<"keyframe" | "clipCold" | "clipWarm" | "judge" | "plan" | "guard", number>;
 }
 
-/** Constants when there is no data: klein $0.006/image (STATUS §8), a cold 720p Wan clip $0.45 (CLAUDE.md), a warm
+/** Constants when there is no data: klein $0.006/image, a cold 720p Wan clip $0.45, a warm
  * 5 s Wan clip 5 x 25 s x $0.00123/s (modalVideo.ts), a flash judge call ~$0.002 and a plan ~$0.05 (NOT MEASURED). */
 export const DEFAULT_RATES = { keyframeUsd: 0.006, clipColdUsd: 0.45, clipWarmUsd: 0.154, judgeCallUsd: 0.002, planUsd: 0.05, guardFactor: 1 } as const;
 /** Judge calls per shot: keyframe gate ~2 (a retry on half the shots, count + gaze), clip check 1, plus a retake's check

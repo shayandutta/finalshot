@@ -4,7 +4,7 @@ import { takeCheckOf, type ClipCheck } from "./processor";
 
 const m = (flowMean: number) => ({ flowMean, flowP90: flowMean * 1.3, method: "lk-block-320" as const });
 
-describe("near-still clip check (Shayan 2026-11-23)", () => {
+describe("near-still clip check", () => {
   it("planned motion: camera move or a physical action; ambient and static+still shots plan none", () => {
     expect(plannedMotion({ spec: { move: "push_in", action: "she waits" } })).toEqual(["camera move push_in"]);
     expect(plannedMotion({ spec: { move: "static", action: "he raises the lantern" } })[0]).toMatch(/raises/);

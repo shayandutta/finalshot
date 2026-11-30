@@ -1,5 +1,5 @@
 /**
- * Lip-sync stream (Shayan 2026-11-26): after a speaking shot's clip is made (and passed its checks), its mouth is
+ * Lip-sync stream: after a speaking shot's clip is made (and passed its checks), its mouth is
  * re-rendered to the slice of the user's own recording (params.speech). The unsynced clip is kept in storage and on the
  * job record; the synced clip becomes the shot's output; its cost is added to the job's. A failure of any kind (no
  * provider, the fal cap, a refusal, a vendor error) keeps the unsynced clip and records why: it never fails the shot.

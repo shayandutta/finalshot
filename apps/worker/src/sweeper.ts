@@ -6,7 +6,7 @@ import { fetchOutput } from "./generation/poll";
 const STUCK_AFTER_MS = 15 * 60_000;
 
 /**
- * Sweeper (SPEC §5.7): jobs "running" for over 15 minutes (e.g. the worker
+ * Sweeper: jobs "running" for over 15 minutes (e.g. the worker
  * died mid-poll) are re-polled. Provider says failed or does not know the
  * job -> failed + credits released. Provider says done -> finish it normally.
  */

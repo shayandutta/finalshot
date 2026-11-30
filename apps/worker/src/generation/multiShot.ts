@@ -2,7 +2,7 @@
  * GAPS_1126 #10: multi-shot grouping at job time (MULTI_SHOT=1, off by default; with it off nothing here runs: the
  * processor checks multiShotOn before calling in, so requests, hashes and estimates are unchanged).
  *
- * Shayan, 2026-11-26: "only same-location, continuous action; not one video with all the locations, that will be a mess".
+ * "only same-location, continuous action; not one video with all the locations, that will be a mess".
  * The groups come from the plan (shared multiShotGroups: 2-3 consecutive shots, same place and script scene, each after
  * the first `continues`, no time jump / light change / non-cut transition / real footage, same fal model route, total
  * within the model's maximum). Every member computes the same groups. Per job:

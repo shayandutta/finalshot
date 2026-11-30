@@ -9,7 +9,7 @@ import { IS_PUBLIC } from "./public.decorator";
 export type AuthedRequest = Request & { userId: string };
 
 /**
- * Single dev user (SPEC §2): every request must send
+ * Single dev user: every request must send
  * `Authorization: Bearer <DEV_API_TOKEN>`. Real auth can replace this
  * later; everything downstream already works with req.userId.
  */

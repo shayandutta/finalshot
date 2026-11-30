@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { EVALS, evalLlm, pct, saveResults } from "./common";
 
 /**
- * pnpm eval:shotlist (SPEC §11): Quickstart on every evals/scripts/*.txt.
+ * pnpm eval:shotlist: Quickstart on every evals/scripts/*.txt.
  * Reports, on the FIRST reply: schema pass rate and referential-check pass rate;
  * overall: final success after the repair loop, and repairs used.
  */

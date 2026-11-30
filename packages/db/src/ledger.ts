@@ -1,7 +1,7 @@
 import type { Prisma } from "../generated/client";
 
 /**
- * Credits ledger (SPEC §5.6). Append-only: we only ever INSERT entries.
+ * Credits ledger. Append-only: we only ever INSERT entries.
  *
  *   available = grants - captures - active holds
  *

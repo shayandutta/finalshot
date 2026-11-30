@@ -1,5 +1,5 @@
 /**
- * Ads gap #9 (docs/ADS_GAP_ANALYSIS.md): typed motion-graphics scenes, the 2.5D explainer half of a SaaS brand film
+ * Ads gap #9: typed motion-graphics scenes, the 2.5D explainer half of a SaaS brand film
  * (reference ad A): a kinetic headline, a glass UI card, a split (live footage + text) and a logo sting. Pure: the
  * schemas, the brand palette (contrast-checked) and the aspect-aware layouts. The worker renders them with ffmpeg
  * (apps/worker/src/assembly/motion.ts); a plan carries them as `plan.graphics` (set by code / the planner later).
@@ -274,7 +274,7 @@ export interface LiquidGlassLook {
 /**
  * The liquid glass look of a `w` x `h` panel in a `W` x `H` frame (pure). Thick (app icons): a wide bezel, stronger
  * bending, clear; else a thinner bezel, frosted. Scaled to the panel so a small pill and a big card read alike.
- * TUNING by eye against Shayan's 6 references: NOT MEASURED on a viewer.
+ * TUNING by eye against the owner's 6 references: NOT MEASURED on a viewer.
  */
 export function liquidGlassLook(W: number, H: number, w: number, h: number, o: { thick?: boolean; frost?: GlassFrost; tone?: GlassTone } = {}): LiquidGlassLook {
   const s = Math.min(w, h), m = Math.min(W, H);

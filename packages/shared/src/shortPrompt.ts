@@ -1,5 +1,5 @@
 /**
- * Pipeline parity P1/P3 (docs/PIPELINE_PARITY_PLAN.md): a SHORT keyframe prompt for large image models (Gemini
+ * Pipeline parity P1/P3: a SHORT keyframe prompt for large image models (Gemini
  * image). The look comes from a fixed preset (Higgsfield method: camera, stock, lens as settings, not adjective piles);
  * the shot is who + doing what + where + light + lens; reference images are named "Image N" (ViMax).
  */
@@ -12,7 +12,7 @@ export const LOOK_PRESETS = {
   "night-sodium": "Shot on 35mm Kodak Vision3 500T film at night, lit only by street lamps and windows, deep shadows, visible grain, real skin texture, no retouching",
   /** cool, desaturated drama */
   "cool-drama": "Shot on 35mm film with a cool desaturated grade, soft contrast, natural film grain, real skin texture, no retouching",
-  // Ad looks (M1b/M1c study, Shayan's blind ratings 2026-11-24, docs/M1B_RESULTS.md). Avoid on ads: hard on-camera
+  // Ad looks (M1b/M1c study, the owner's blind ratings 2026-11-24, docs/M1B_RESULTS.md). Avoid on ads: hard on-camera
   // flash (3, "looks a little unreal"), flawless retouched skin (4, "detail missing"), golden backlight (4).
   /** social ad 9:16: real phone footage (baseline scored 5) */
   "ugc-phone": "Shot on a phone, like a real person's social video frame: slightly imperfect framing, phone-lens look, soft window daylight, neutral slightly muted natural colours, visible skin texture and pores, a few flyaway hairs, faint natural grain",
@@ -26,7 +26,7 @@ export const LOOK_PRESETS = {
 export type LookPreset = keyof typeof LOOK_PRESETS;
 
 /**
- * M1c (Shayan 2026-11-24): on the brand hero the baseline face read as "ai face"; this sentence fixed it at 2K (4 -> 5),
+ * M1c: on the brand hero the baseline face read as "ai face"; this sentence fixed it at 2K (4 -> 5),
  * 4K added nothing. Every frame with people gets it; wide framings get the small-in-frame clause (the face was the
  * part that lost detail). No invented props (they would break continuity between shots).
  */

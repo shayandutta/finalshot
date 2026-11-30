@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** At most this many automatic fix rounds per shot (SPEC §6.4). */
+/** At most this many automatic fix rounds per shot. */
 export const MAX_FIX_ROUNDS = 2;
 
 /** What the fix planner LLM returns for one red shot. */

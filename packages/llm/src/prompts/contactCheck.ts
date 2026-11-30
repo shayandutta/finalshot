@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Action motion item 1 (docs/ACTION_MOTION_PLAN.md): the "did the hit land" vision check. It gets a few frames around
+ * Action motion item 1: the "did the hit land" vision check. It gets a few frames around
  * the motion judge's contact moment (apps/worker/src/continuity/motionJudge.ts: the flow peak near the planned point)
  * and says whether the planned contact visibly happens: the two things touch, nothing passes through the other, the
  * struck thing reacts. Video models often swing and miss, pass a fist through a body, or stop short with no reaction

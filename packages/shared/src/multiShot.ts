@@ -2,7 +2,7 @@ import { chainDecision } from "./falRefs";
 import type { ShotList } from "./shotList";
 
 /**
- * GAPS_1126 #10: multi-shot grouping (MULTI_SHOT=1, off by default). Shayan, 2026-11-26: "only same-location,
+ * GAPS_1126 #10: multi-shot grouping (MULTI_SHOT=1, off by default). "only same-location,
  * continuous action; not one video with all the locations, that will be a mess".
  *
  * One fal call makes 2-3 consecutive shots of the SAME scene that continue the same action; the clip is split back into
@@ -16,7 +16,7 @@ import type { ShotList } from "./shotList";
  *   model its cut points (fal's Seedance 2.0 guide); 4-15 s; no per-shot timing control (under-allocated time = the
  *   model "will compress or skip shots"); no cut times in the output (`video`, `seed`, `last_frame`). Max shots:
  *   UNVERIFIED (fal shows 3-shot examples). Seedance mini / reference-to-video: no documented multi-shot -> never grouped.
- * Our own cap is 3 shots per group (Shayan's rule), whatever the vendor allows.
+ * Our own cap is 3 shots per group (the owner's rule), whatever the vendor allows.
  */
 export function multiShotOn(env: Record<string, string | undefined>): boolean {
   return env.MULTI_SHOT === "1";
@@ -31,7 +31,7 @@ export const MULTI_SHOT_MODELS: Record<string, MultiShotModel> = {
   "bytedance/seedance-2.0/image-to-video": { form: "seedance shot labels", vendorMaxShots: null, minSec: 4, maxSec: 15, minShotSec: 1 },
   "bytedance/seedance-2.0/fast/image-to-video": { form: "seedance shot labels", vendorMaxShots: null, minSec: 4, maxSec: 15, minShotSec: 1 },
 };
-/** Shayan's rule: 2-3 shots, never more. */
+/** The owner's rule: 2-3 shots, never more. */
 export const MULTI_SHOT_MAX_SHOTS = 3;
 
 export function multiShotSupport(model: string | undefined): MultiShotModel | undefined {

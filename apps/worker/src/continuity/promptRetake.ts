@@ -4,7 +4,7 @@ import type { ClipCheck } from "./processor";
 import { faultLine } from "./videoJudge";
 
 /**
- * Harness 1129 item 2 (docs/HARNESS_1129.md): PROMPT_RETAKE=1 (off by default), the VISTA-style retake. Today a failed
+ * Harness 1129 item 2: PROMPT_RETAKE=1 (off by default), the VISTA-style retake. Today a failed
  * clip's retake changes only the seed. With the flag: the judge's faults (timestamped with VIDEO_JUDGE=1, else its
  * problem lines) and the shot's plan go to an LLM rewriter (prompt-rewrite-v1) that returns a revised ACTION line and
  * a few things to avoid; the retake is built from them through the SAME per-model prompt builders as every take

@@ -1,4 +1,4 @@
-// Pipeline parity P1 (docs/PIPELINE_PARITY_PLAN.md): keyframes from Gemini's image models on Vertex ("Nano Banana"),
+// Pipeline parity P1: keyframes from Gemini's image models on Vertex ("Nano Banana"),
 // the engine ViMax uses for keyframes (configs: gemini-2.5-flash-image). Same auth, cap (VERTEX_MAX_USD) and ledger
 // as the Gemini text client and Veo.
 type GenAIModule = typeof import("@google/genai", { with: { "resolution-mode": "import" } });

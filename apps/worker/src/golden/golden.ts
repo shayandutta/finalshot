@@ -22,7 +22,7 @@ import { GOLDEN_DIR, loadIdeas, type GoldenIdea, type Metrics, type RunRecord } 
 import { HttpError, RETRY_DELAYS_MS, isTransient, keepAwake, statusWriter, withRetry } from "./net";
 
 /**
- * pnpm golden (ROADMAP.md §3): run the golden ideas through the real pipeline (the running API +
+ * pnpm golden: run the golden ideas through the real pipeline (the running API +
  * worker), collect every keyframe/clip/prompt, check the locks, write contact sheets + a report,
  * and diff against the stored baseline.
  *
@@ -57,7 +57,7 @@ function api() {
   });
 }
 
-/** Shayan pre-approved up to $1.50 for the A2.5 storyboard run (keyframes only, 2026-11-21); above it, ask. */
+/** The owner pre-approved up to $1.50 for the A2.5 storyboard run (keyframes only, 2026-11-21); above it, ask. */
 const KEYFRAMES_PREAPPROVED_USD = Number(process.env.GOLDEN_KEYFRAMES_MAX_USD ?? 1.5);
 /** Measured all-in cost of one generated image on Modal (L4), 2026-11-21. */
 const USD_PER_IMAGE = 0.0056;
@@ -410,7 +410,7 @@ async function main() {
     const estimate = Math.round((seconds * 25 + chosen.length * 180) * 0.00123 * 100) / 100;
     console.log(`Full golden run: ${chosen.length} films, ${seconds}s of video. Estimated Modal cost ~$${estimate}.`);
     console.log(spent === null ? "Modal credit left: unknown (billing report unavailable)" : `Modal this month: $${spent} spent of the $30 free credit → ~$${Math.max(0, 30 - spent).toFixed(2)} left.`);
-    if (!has("yes")) { console.log("Paid run: re-run with --yes after Shayan says yes (ROADMAP §3)."); await prisma.$disconnect(); return; }
+    if (!has("yes")) { console.log("Paid run: re-run with --yes after the owner says yes."); await prisma.$disconnect(); return; }
   }
   if (mode === "keyframes" && !has("plan-only") && (process.env.KEYFRAME_PROVIDER ?? "modal") === "modal" && process.env.MODAL_VIDEO_URL) {
     // Measured 2026-11-21: $0.0056 per generated image on the L4, idle and cold starts included
@@ -421,7 +421,7 @@ async function main() {
     const spent = await modalSpentThisMonth();
     console.log(`Keyframes on Modal: ${chosen.length} ideas, ~${count} images, estimated ~$${estimate} (pre-approved up to $${KEYFRAMES_PREAPPROVED_USD}).`);
     console.log(spent === null ? "Modal credit left: unknown (billing report unavailable)" : `Modal this month: $${spent} spent of the $30 free credit → ~$${Math.max(0, 30 - spent).toFixed(2)} left.`);
-    if (estimate > KEYFRAMES_PREAPPROVED_USD && !has("yes")) { console.log("Above the pre-approved amount: ask Shayan, then re-run with --yes."); await prisma.$disconnect(); return; }
+    if (estimate > KEYFRAMES_PREAPPROVED_USD && !has("yes")) { console.log("Above the pre-approved amount: ask the owner, then re-run with --yes."); await prisma.$disconnect(); return; }
   }
   const runDir = resumeDir ?? join(OUT, `${stamp}-${has("plan-only") ? "plan" : mode}`);
   await mkdir(runDir, { recursive: true });

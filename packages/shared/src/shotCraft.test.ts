@@ -5,7 +5,7 @@ import { checkComposition, inState, mergeUserEdits, objectStateIn, resolveSpec, 
 import { compileKeyframePrompt, compileVideoPrompt, environmentMotions } from "./compilePrompt";
 
 /**
- * Part 2 shot craft. Red Umbrella is CONSTRUCTED from Shayan's description of the 2026-11-23 test (a man holding a
+ * Part 2 shot craft. Red Umbrella is CONSTRUCTED from the owner's description of the 2026-11-23 test (a man holding a
  * closed umbrella who opens it; the umbrella's reference showed it open; the keyframe drew two umbrellas); the film's
  * own plan JSON is not in this worktree.
  */

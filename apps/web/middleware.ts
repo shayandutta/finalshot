@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 /**
- * Server-side guard for every /admin page (SPEC_ADDENDUM_2 §3.1): the session
+ * Server-side guard for every /admin page: the session
  * cookie is checked against the API before the page renders. The UI never
  * decides on its own. (Cookies are per host, so the API's cookie reaches us too.)
  */

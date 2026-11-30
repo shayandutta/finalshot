@@ -1,5 +1,5 @@
 /**
- * Trained face model in the keyframe flow (FACE_MODEL=1, off by default; Shayan 2026-11-26). After a person keyframe
+ * Trained face model in the keyframe flow (FACE_MODEL=1, off by default; 2026-11-26). After a person keyframe
  * passes its gate, if that person's actor has a READY face model (FaceModel.mainAssetKey = the character sheet's
  * params.referenceAssetKey), the face is checked against the actor's photos and, unless it is already a clear match,
  * repainted with the LoRA (face box only: Gemini's place, clothes and light stay). One more refine on a low score, then

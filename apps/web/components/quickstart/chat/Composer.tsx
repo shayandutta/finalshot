@@ -127,7 +127,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const roomFlow = hero && !!onWorkflow && workflow === "transition";
   const [room, setRoom] = useState<RoomState>({ drops: [] });
   const [more, setMore] = useState(false);
-  // every preset: the options live behind More options, so the box keeps one size (Shayan 2026-11-25)
+  // every preset: the options live behind More options, so the box keeps one size
   const showPills = !hero || more;
   const [menu, setMenu] = useState(false);
   // E1: @mentions from the user's library (the list pops up while typing "@..."); reloaded after an actor is added in
@@ -372,7 +372,7 @@ export const Composer = forwardRef<ComposerHandle, {
                   : [{ value: "default", label: "Standard", title: "Coverage cut for the story" }, { value: "calm_wide", label: "Calm wide", title: "Fewer, longer wide shots, one close-up" }, { value: "social", label: "Social", title: "Vertical 9:16, up to 35 s, a hook in the first 2 s, text on screen" }, { value: "ad", label: "Ad", title: "A brand ad: product in the first 3 s, ends on the packshot and your call to action. Mention your product with @" }]} />
             )}
             {showPills && hero && onAdLook && (onWorkflow ? preset.looks.length > 1 : planStyle === "ad") && (
-              // E3: the ad looks Shayan's blind ratings backed (M1b, 2026-11-24); the preset says which it offers
+              // E3: the ad looks the owner's blind ratings backed (M1b, 2026-11-24); the preset says which it offers
               <Pill icon={<Sparkles size={14} aria-hidden />} label="Ad look" value={adLook} onChange={(v) => onAdLook(v as AdLookChoice)}
                 options={AD_LOOK_OPTIONS.filter((o) => !onWorkflow || (preset.looks as string[]).includes(o.value))} />
             )}

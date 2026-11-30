@@ -14,7 +14,7 @@ import { AdminGuard, CurrentAdmin, Roles } from "./admin.guard";
 import { audit } from "./audit";
 
 /**
- * /admin/golden (ROADMAP.md §3): the golden runs for Shayan to watch and rate, plus private
+ * /admin/golden: the golden runs for the owner to watch and rate, plus private
  * gallery comparison uploads. Admin only (moves behind the Better Auth admin role when the
  * private beta merges). Gallery videos are never served anywhere else.
  */

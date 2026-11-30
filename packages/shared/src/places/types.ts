@@ -1,5 +1,5 @@
 /**
- * Place packs (docs/WORKFLOWS_PLAN.md §4d): what makes a place read as THAT place within one second, as data. The
+ * Place packs: what makes a place read as THAT place within one second, as data. The
  * planner gets the pack's rules (transitionBlock), keyframe prompts get the fingerprint + realism rules, and the
  * realism checks (Phase 6: trafficSide, signageText, crowdSanity) read their rules FROM the pack, never from hardcoded
  * Tokyo values. Hand-written packs (tokyo.ts) are the gold examples; Phase 6c generates packs for any place in the same

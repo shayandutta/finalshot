@@ -4,7 +4,7 @@ import { RefMediaSchema } from "./falRefsSchema";
 import { PerformanceClipSchema, WorldEditParamSchema } from "./videoEditSchema";
 import { EraSchema, ExtrasSchema, LifeSchema } from "./world";
 
-/** The five node types and their params (SPEC §5.1). */
+/** The five node types and their params. */
 export const NODE_TYPES = ["character_sheet", "location_ref", "shot_keyframe", "shot_video", "final_film"] as const;
 export const NodeTypeSchema = z.enum(NODE_TYPES);
 export type NodeType = z.infer<typeof NodeTypeSchema>;
@@ -84,7 +84,7 @@ export const ParamsSchemas = {
     worldEdit: WorldEditParamSchema.optional(),
     // gap #20 (PERFORMANCE_TRANSFER=1): the user's own performance clip that drives the keyframe
     performance: PerformanceClipSchema.optional(),
-    // H3 route (fal:h3, Shayan 2026-11-29): the user's own references in this shot (shotUserRefs); set only on fal:h3
+    // H3 route (fal:h3, 2026-11-29): the user's own references in this shot (shotUserRefs); set only on fal:h3
     // nodes whose shot has one (every other node: no key, params and hash unchanged). Non-empty = H3 Max
     // reference-to-video, absent = H3 Max Turbo image-to-video.
     userRefs: z.array(z.enum(["person", "subject", "place", "video"])).max(12).optional(),

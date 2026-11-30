@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 
 /**
- * How much a finished clip moves, in TypeScript with ffmpeg only (no OpenCV; Shayan 2026-11-23, near-still clip check).
+ * How much a finished clip moves, in TypeScript with ffmpeg only (no OpenCV; 2026-11-23, near-still clip check).
  *
  * Method (comparable to the Part 4a metric "mean OpenCV Farneback optical flow on 320 px-wide grey frames, px per frame
  * pair", modal/wan_motion.py flow_stats):
@@ -29,7 +29,7 @@ export const MOTION_WIDTH = 320;
 const BLOCK = 8;
 const MIN_EIGEN = 40; // structure-tensor floor per block (sum over the block of grey-level gradients squared)
 
-/** NEAR_STILL_FLOW_PX: below this mean flow (px/frame at 320 px wide) a clip counts as near-still (Shayan 2026-11-23;
+/** NEAR_STILL_FLOW_PX: below this mean flow (px/frame at 320 px wide) a clip counts as near-still (
  * recalibrate later). 4a: Desert s2 0.034-0.049 (reads frozen), Reader lavender 0.111-0.12, Umbrella birch 0.52. */
 export const NEAR_STILL_FLOW_PX = 0.06;
 

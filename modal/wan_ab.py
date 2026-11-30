@@ -1,5 +1,5 @@
 """
-Wan 2.2 quality A/B (2026-11-22, approved by Shayan, cap $1.50): the same Ridge at Dawn keyframes at
+Wan 2.2 quality A/B (2026-11-22, approved by the owner, cap $1.50): the same Ridge at Dawn keyframes at
 several size/step settings, to pick a "preview" and a "final" setting.
 
 An EPHEMERAL app ("frameloop-wan-ab"), separate from the deployed frameloop-video: same image (so

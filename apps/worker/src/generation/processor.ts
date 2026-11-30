@@ -48,7 +48,7 @@ type Generated = { id: string; status: { state: "succeeded" | "failed" | "queued
 const MAX_PARENT_WAIT_MS = 48 * 60 * 60_000;
 
 /**
- * Generation worker body (SPEC §5.7):
+ * Generation worker body:
  * load node + parent outputs -> pick adapter -> submit -> poll -> download into MinIO
  * -> outputHash -> capture credits. Errors are classified by the caller (handleGeneration).
  */
@@ -799,7 +799,7 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
       throw new DelayedError();
     }
     // Veo (premium hero): Vertex paused (VERTEX_MAX_USD cap or a billing error) or Veo's request quota: the shot waits
-    // (never a Kaggle / Cloudflare / still hand-over; Shayan resumes a paused Vertex)
+    // (never a Kaggle / Cloudflare / still hand-over; the owner resumes a paused Vertex)
     const name = (err as Error)?.name;
     if (name === "VertexPausedError" || name === "VeoQuotaError") {
       const ms = (err as { retryAfterMs?: number }).retryAfterMs ?? 30 * 60_000;
@@ -819,7 +819,7 @@ export async function handleGeneration(deps: Deps, bull: BullJob<{ jobId: string
     if (err instanceof PermanentError || lastAttempt) {
       // a video clip the GPU could not make becomes a living still of its keyframe (never a missing shot).
       // Only when the provider reported the job FAILED: a network outage on our side is not a GPU failure
-      // (Ridge at Dawn 2026-11-22: s3 fell back during Shayan's internet drop)
+      // (Ridge at Dawn 2026-11-22: s3 fell back during the owner's internet drop)
       if (err instanceof PermanentError && !(err instanceof StoryboardGateError) && (await fallBackToStill(deps, bull, message, token))) throw new DelayedError();
       await failJob(deps, bull.data.jobId, message);
       return;

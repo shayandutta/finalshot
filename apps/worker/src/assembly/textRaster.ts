@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 
 /**
- * The end card's line of text in the brand font WITHOUT ffmpeg drawtext and WITHOUT a new dependency (Shayan
+ * The end card's line of text in the brand font WITHOUT ffmpeg drawtext and WITHOUT a new dependency (the owner
  * 2026-11-23: this Mac's ffmpeg 8.0.1 has no libfreetype; no new ffmpeg build). Plain TypeScript, node:zlib only:
  * read the fontsource WOFF 1.0 (zlib-compressed sfnt), TrueType outlines (glyf/loca, simple + composite glyphs), cmap
  * (format 4 / 12) and hmtx advances; flatten the quadratic contours and fill them non-zero with 4x4 supersampling into

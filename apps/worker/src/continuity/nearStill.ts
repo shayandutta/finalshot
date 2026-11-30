@@ -42,7 +42,7 @@ export function plannedMotion(p: MotionPlanParams): string[] {
 }
 
 /**
- * Pure: the near-still rule (Shayan 2026-11-23). A clip whose mean flow is below NEAR_STILL_FLOW_PX FAILS (one retake
+ * Pure: the near-still rule. A clip whose mean flow is below NEAR_STILL_FLOW_PX FAILS (one retake
  * under CLIP_RETAKE) when the shot has a camera move or a planned action; otherwise it is only flagged in the job record.
  * An ambient shot (living still) is never judged on motion.
  */

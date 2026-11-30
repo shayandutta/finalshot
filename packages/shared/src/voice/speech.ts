@@ -1,5 +1,5 @@
 /**
- * Lip-sync stream (Shayan 2026-11-26: "lip-sync is so fucking important"): a person in a generated shot speaks the
+ * Lip-sync stream ("lip-sync is so fucking important"): a person in a generated shot speaks the
  * user's OWN recorded voice with matching mouth movement. Pure helpers: which shots speak and which slice of which
  * recording, the lip-sync vendor pick (fal Kling lipsync, else Sync lipsync-2) and its price, and the plan setters.
  * Prices: fal llms.txt pages read 2026-11-26 (NOT MEASURED on our clips).

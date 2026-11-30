@@ -1,6 +1,6 @@
 /**
  * Mask anything that looks like a secret before it reaches a log line
- * (SPEC §6.1). Google API keys, bearer tokens, long hex/base64 blobs.
+ *. Google API keys, bearer tokens, long hex/base64 blobs.
  */
 const PATTERNS: RegExp[] = [
   /AIza[0-9A-Za-z_-]{35}/g, // Google API key

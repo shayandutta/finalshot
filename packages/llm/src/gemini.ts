@@ -29,7 +29,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MAX_WAIT_MS = 60_000;
 
 /** Waits after a 503 / UNAVAILABLE ("model is experiencing high demand") before the next try. */
-export const OVERLOAD_DELAYS_MS = [30_000, 120_000]; // 5xx: at most 2 retries (Shayan, 2026-11-22)
+export const OVERLOAD_DELAYS_MS = [30_000, 120_000]; // 5xx: at most 2 retries
 
 /** Google's own "retry in N s" hint, from the error text (RetryInfo.retryDelay or the message). */
 export function retryDelayMs(message: string): number | undefined {
@@ -202,7 +202,7 @@ export function genAIClientOptions(o: { apiKey: string; vertex?: { project: stri
 }
 
 /**
- * Which Gemini backend (Shayan 2026-11-22: Vertex on a Cloud trial so flash judges every time). Read from the
+ * Which Gemini backend (Vertex on a Cloud trial so flash judges every time). Read from the
  * process environment like the Claude caps (the apps' parsed env does not carry these keys).
  * GEMINI_BACKEND=vertex -> { project, location, apiKey? }; anything else -> undefined (AI Studio, unchanged).
  */
@@ -215,7 +215,7 @@ export function vertexFromEnv(env: Record<string, string | undefined> = process.
 }
 
 /** Judge calls (keyframe / count / clip / reference checks all go out as "continuity"; face and reference-image checks):
- * yes/no verdicts on images, where thinking tokens are billed as output and add cost, not accuracy (Shayan 2026-11-23).
+ * yes/no verdicts on images, where thinking tokens are billed as output and add cost, not accuracy.
  * Planner purposes (shotlist, story, script, concepts, fixplan, ...) keep the model's default thinking. */
 export const JUDGE_PURPOSES: ReadonlySet<string> = new Set(["continuity", "face_check", "reference", "product_check", "crowd_check", "traffic_check", "signage_check", "text_read", "face_match"]); // WORKFLOWS_PLAN Phase 6: the realism reads, minimal thinking like product_check; // product_check: E2, ~1k thinking tokens per read without it (ledger 2026-11-24)
 export const isJudgePurpose = (purpose: string) => JUDGE_PURPOSES.has(purpose);

@@ -1,7 +1,7 @@
 import type { Prisma } from "../generated/client";
 
 /**
- * Queue a continuity check for a finished shot video (SPEC §6.3): job row +
+ * Queue a continuity check for a finished shot video: job row +
  * outbox row in the caller's transaction. No credits: the judge runs on the
  * free LLM tier. The key makes it idempotent per trigger.
  */

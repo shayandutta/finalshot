@@ -1,5 +1,5 @@
 /**
- * Action motion item R (docs/ACTION_MOTION_PLAN.md): re-cut an existing film's clips with the action edit at $0.
+ * Action motion item R: re-cut an existing film's clips with the action edit at $0.
  * Reads ONLY: the project's final_film node and its shot videos (same order rules as the assembly job), each shot's
  * keyframe and the latest plan (editShots), the clips from storage. Then editFilm (contact-aware cuts), no music,
  * no finisher, no judge. Never creates jobs, nodes or spend; writes only under out/action/<projectId>/.

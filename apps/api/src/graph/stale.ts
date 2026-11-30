@@ -8,7 +8,7 @@ type Tx = Prisma.TransactionClient;
 type NodeRow = Awaited<ReturnType<Tx["node"]["findMany"]>>[number];
 
 /**
- * Re-derive stale flags after any graph change (SPEC §5.4):
+ * Re-derive stale flags after any graph change:
  * - a succeeded node whose output no longer matches its current hash -> stale
  * - a stale node whose hash matches its existing output again -> succeeded
  *   (e.g. an edit was undone: reuse the output, never pay twice)

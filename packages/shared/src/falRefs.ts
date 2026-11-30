@@ -103,7 +103,7 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000;
 export type UserRefKind = "person" | "subject" | "place" | "video";
 
 /**
- * The user's own references in this shot (Shayan 2026-11-29, H3 route): the plan's references (uploaded photos and
+ * The user's own references in this shot (H3 route): the plan's references (uploaded photos and
  * Library @mentions: actors as "character", products/things as "subject", place plates as "location") bound to someone
  * or something IN this shot, plus the motion / structure reference video segment refMediaFor gives it. A style photo
  * is not counted (it only shapes the keyframe's look, which the start frame already carries). Generated portraits and

@@ -5,7 +5,7 @@ import { applyScript, checkScriptFidelity, parseScript, scriptedSeconds, scriptS
 import { checkContinuity, ShotListSchema, type ShotList } from "./shotList";
 import { checkCameraMoves, scriptedMove } from "./shotSpec";
 
-// Lantern (Shayan's own script, 2026-11-22): evals/judge/regressions/lantern/script.txt is plan.json's "script",
+// Lantern (the owner's own script, 2026-11-22): evals/judge/regressions/lantern/script.txt is plan.json's "script",
 // the text he wrote. plan.json is the BAD plan (4 places merged into l1, a filler shot); plan-good.json is
 // hand-corrected from it (not a planner reply).
 const dir = join(__dirname, "../../../evals/judge/regressions/lantern");
@@ -30,7 +30,7 @@ describe("parseScript (Lantern)", () => {
     expect(scenes[0]!.text).toContain("She is small in the frame, seen from behind, holding an old brass lantern");
     expect(scenes[4]!.parts.map((p) => p.text).join(" ")).toBe(scenes[4]!.text);
   });
-  it("reads the views and sizes Shayan chose", () => {
+  it("reads the views and sizes the owner chose", () => {
     expect(scenes.map((s) => s.parts[0]!.facing)).toEqual(["away", "side", "away", "side", "side"]);
     expect(scenes[0]!.parts[0]!.camera).toBe("wide"); // small in the frame
     expect(scenes[4]!.parts[0]!.camera).toBe("medium"); // "Seen from a medium side view"

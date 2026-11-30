@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ShotList } from "./shotList";
 
 /**
- * Part D, Director mode (Shayan 2026-11-22): the keyframe storyboard is approved BEFORE any video.
+ * Part D, Director mode: the keyframe storyboard is approved BEFORE any video.
  * Every shot's keyframe gets Approve / Redo; a shot video is only ever queued when its keyframe is approved
  * (Node.approved === true on the shot_keyframe node, an output that is current). "Animate approved shots" is
  * the only path to video. Approval is not part of the content hash, so approving never makes anything stale;

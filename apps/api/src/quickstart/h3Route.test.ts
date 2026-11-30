@@ -5,7 +5,7 @@ import { falClipsUsd } from "./estimate";
 import { refMediaParam, userRefsParam } from "./quickstart.service";
 
 /**
- * H3 route (Shayan 2026-11-29, docs/H3_ROUTE.md): under "cheapest" (fal:h3) a shot with the user's references (photo /
+ * H3 route: under "cheapest" (fal:h3) a shot with the user's references (photo /
  * Library actor / product / place photo / motion video) gets params.userRefs (-> H3 Max reference-to-video); a
  * prompt-only shot gets none (-> H3 Max Turbo image-to-video). The plan estimate prices each shot on its side, the same
  * pick as the worker's router. Pure, no DB, $0 (fakes only: no adapter here ever submits).

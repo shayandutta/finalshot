@@ -54,7 +54,7 @@ WAN_REPO = "Wan-AI/Wan2.2-I2V-A14B-Diffusers"
 LIGHTNING_REPO = "lightx2v/Wan2.2-Lightning"
 LIGHTNING_DIR = "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1"
 KLEIN_REPO = "black-forest-labs/FLUX.2-klein-4B"  # Apache-2.0, the same model Cloudflare serves as flux-2-klein-4b
-# engine B (Shayan 2026-11-23, contact sheet row B): the undistilled base, Apache-2.0 ("This model is licensed under the
+# engine B (contact sheet row B): the undistilled base, Apache-2.0 ("This model is licensed under the
 # https://www.apache.org/licenses/LICENSE-2.0"; "Outputs can be used for commercial purposes"), ~2 MP, 50 steps, CFG 4
 KLEIN_BASE_REPO = "black-forest-labs/FLUX.2-klein-base-4B"
 KLEIN_BASE_STEPS, KLEIN_BASE_CFG = 50, 3.0  # 4.0 cooked colour/skin with long prompts (2026-11-23)
@@ -219,7 +219,7 @@ class Wan22(Metered):
 
     @modal.method()
     def generate_flf(self, first_b64: str, last_b64: str, prompt: str, seconds: float, width: int, height: int, seed: int) -> dict:
-        """Part 3 morph bridge (Shayan 2026-11-23: deploy approved, cap $1 first test): Wan2.2 first-last-frame on the same
+        """Part 3 morph bridge (deploy approved, cap $1 first test): Wan2.2 first-last-frame on the same
         weights (the pipeline's last_image), 1-2 s from A's last frame to B's first frame."""
         self.ready()
         import torch

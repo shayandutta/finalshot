@@ -13,7 +13,7 @@ const input = "rounded-chip border border-border bg-surface-2 px-2 py-1 text-xs 
 /**
  * Lip-sync stream: "Add your voice" on a shot. The user's own recording (audio, or a video with their voice) is put on
  * the shot as spec.speech (setShotSpeech: the shot grows to fit the line + 0.3 s); the clip is lip-synced to it after it
- * is made. In / out default to the whole recording. Shows the lip-sync cost. Minimal; Shayan reviews the UI later.
+ * is made. In / out default to the whole recording. Shows the lip-sync cost. Minimal; the owner reviews the UI later.
  */
 export function VoiceRow({ shot, list, onListChange }: { shot: Shot; list: ShotList; onListChange: (next: ShotList) => void }) {
   const file = useRef<HTMLInputElement>(null);

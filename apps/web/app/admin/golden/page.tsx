@@ -5,7 +5,7 @@ import { AdminShell, input } from "@/components/admin/AdminShell";
 import { adminApi, goldenFileUrl, putWithProgress, type GoldenGalleryItem, type GoldenIdeaRun } from "@/lib/adminApi";
 
 /**
- * Golden gate (ROADMAP.md §3): every golden film of a run, its lock ledger and contact sheets,
+ * Golden gate: every golden film of a run, its lock ledger and contact sheets,
  * and a 1-5 "would I post this?" rating. Gallery comparisons (uploaded by hand from public
  * galleries) are private to this page.
  */

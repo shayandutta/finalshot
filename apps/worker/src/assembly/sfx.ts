@@ -7,7 +7,7 @@ import type { Edl } from "./edl";
 
 /**
  * C6 sound design pass: SFX accents on the big moves, music hits on the EDL's big-move peaks, and a short silence
- * before the payoff. Like the ambience beds (ambience.ts), nothing is downloaded by code: Shayan puts each CC0 file in
+ * before the payoff. Like the ambience beds (ambience.ts), nothing is downloaded by code: the owner puts each CC0 file in
  * SFX_DIR (default <repo>/assets/sfx, git-ignored) under the name below and fills its `source` (the file's own page,
  * where CC0 1.0 was read, and the date). A sound whose source is not recorded is NEVER used, even when the file is
  * there: the film gets a simple ffmpeg-synthesised one instead (lavfi), so the pass works offline with no files.
@@ -141,7 +141,7 @@ export function musicHitRanges(edl: Edl): { startSec: number; endSec: number; db
 }
 
 /* ------------------------------------------------------------------------------------------------------------------ *
- * Action motion item 6 (docs/ACTION_MOTION_PLAN.md): layered hit sound keyed to each contact moment (edl.contacts).
+ * Action motion item 6: layered hit sound keyed to each contact moment (edl.contacts).
  * The research (docs/research/ACTION_MOTION_RESEARCH.md, sound): a punch = attack + low body + tail from 2-4 stacked
  * impacts led by a whoosh; a beat of silence just before the biggest hit; separate banks per hit type.
  * ------------------------------------------------------------------------------------------------------------------ */
@@ -172,7 +172,7 @@ export interface HitBankEntry {
   source: { pack: string; licence: "sonniss-gdc" | "CC0-1.0"; checkedOn: string; url?: string } | null;
 }
 
-/** The hit banks. EMPTY until Shayan drops files in by hand (docs/SOUND.md "Hit banks"); every layer is synthesised meanwhile. */
+/** The hit banks. EMPTY until the owner drops files in by hand (docs/SOUND.md "Hit banks"); every layer is synthesised meanwhile. */
 export const HIT_BANK: readonly HitBankEntry[] = [];
 
 /** Contact sound tuning. Every number is a first guess (TUNING, NOT MEASURED): calibrate by ear on a real film. */

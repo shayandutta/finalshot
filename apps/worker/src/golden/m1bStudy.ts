@@ -1,5 +1,5 @@
 /**
- * Memory M1b parameter study (docs/ENTERPRISE_PLAN.md §7; Shayan 2026-11-24 "go"). One fictional scene per use case,
+ * Memory M1b parameter study (docs/ENTERPRISE_PLAN.md §7; 2026-11-24 "go"). One fictional scene per use case,
  * one parameter changed at a time from a baseline, Gemini 3 Pro Image, rated BLIND by the approver (shuffled codes; the
  * key is written separately). Levels come from the market research (Kantar, NIQ, Meta, TikTok, Getty, System1): see
  * docs/ENTERPRISE_PLAN.md §7 / the M1b report. Every call lands in the spend ledger. Cap: M1B_CAP_USD (default 4.25).

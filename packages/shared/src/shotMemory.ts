@@ -1,5 +1,5 @@
 /**
- * Memory M1 (docs/ENTERPRISE_PLAN.md §7; Shayan 2026-11-24 "add it and start building"): one record per finished
+ * Memory M1 (docs/ENTERPRISE_PLAN.md §7; 2026-11-24 "add it and start building"): one record per finished
  * keyframe / clip take: what was asked (spec, prompt, model) and how it turned out (judges, approval, pick, the
  * complaint on the next take, a human rating) -> a label good / bad / unknown with the reason and its strength.
  * Pure: the collector (worker) feeds plain rows in; nothing here touches the DB.

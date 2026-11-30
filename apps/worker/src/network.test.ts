@@ -13,7 +13,7 @@ function fakes(data: { jobId: string; netPausedSince?: number }) {
   return { bull, deps, calls };
 }
 
-describe("a job pauses while our network is down (Shayan 2026-11-22)", () => {
+describe("a job pauses while our network is down", () => {
   it("network down -> delayed 60 s, an attempt is not used, the UI says it resumes by itself", async () => {
     const f = fakes({ jobId: "j1" });
     const paused = await pauseForNetwork(f.deps as never, f.bull as never, new NetworkDownError("Modal request failed: fetch failed (ENOTFOUND)", "ENOTFOUND"), "t", 1_000);

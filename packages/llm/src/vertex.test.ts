@@ -7,7 +7,7 @@ import { ChainTransport, MemoryExhaustionStore } from "./quota";
 import { scopeStore } from "./factory";
 import { isVertexBillingError, vertexCostUsd, vertexSpentUsd, VertexPausedError } from "./vertexSpend";
 
-describe("Gemini on Vertex AI behind GEMINI_BACKEND=vertex (Shayan 2026-11-22; not switched on yet)", () => {
+describe("Gemini on Vertex AI behind GEMINI_BACKEND=vertex (not switched on yet)", () => {
   it("unset or anything else -> AI Studio, unchanged", () => {
     expect(vertexFromEnv({})).toBeUndefined();
     expect(vertexFromEnv({ GEMINI_BACKEND: "studio", GOOGLE_CLOUD_PROJECT: "p" })).toBeUndefined();
@@ -25,7 +25,7 @@ describe("Gemini on Vertex AI behind GEMINI_BACKEND=vertex (Shayan 2026-11-22; n
   });
 });
 
-describe("Vertex is paid (Shayan 2026-11-22): key file, ledger, $30 cap, billing error = pause", () => {
+describe("Vertex is paid: key file, ledger, $30 cap, billing error = pause", () => {
   const usage = { promptTokenCount: 1000, candidatesTokenCount: 100, thoughtsTokenCount: 50 };
   const ok = async () => ({ text: "{}", usageMetadata: usage });
   it("the service-account key: GOOGLE_APPLICATION_CREDENTIALS, else ~/.config/farsight/vertex.json when it exists", () => {

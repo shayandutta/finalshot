@@ -1,5 +1,5 @@
 /**
- * Small states the plan implies (Shayan 2026-11-23): held props (a hand must visibly hold them), wardrobe states
+ * Small states the plan implies: held props (a hand must visibly hold them), wardrobe states
  * (hood up, glasses on, sleeves rolled, coat open) and the subject's pose (two consecutive shots in one place should
  * not repeat it). Pure text rules, shared by the spec resolver, the planner checks and the keyframe judge.
  */

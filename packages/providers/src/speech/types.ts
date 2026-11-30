@@ -1,6 +1,6 @@
 /**
  * WORKFLOWS_PLAN §4e-2 / §4j (Phase 6b): vendor-neutral speech interfaces. Vendors (Sync, Kling, VEED, fal-hosted,
- * ElevenLabs...) plug in behind these, one at a time, after a licence + data-terms check and Shayan's yes. Until then
+ * ElevenLabs...) plug in behind these, one at a time, after a licence + data-terms check and the owner's yes. Until then
  * only the fakes exist: no paid call is possible through this module.
  *
  * Interface shape from the competitor brief (2026-11-25, vendor pages): lip sync has TWO contracts (an existing video +

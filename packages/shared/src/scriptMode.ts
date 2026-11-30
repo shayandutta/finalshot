@@ -2,7 +2,7 @@ import { FACES_CAMERA, MAX_SHOTS, placeKinds, type Shot, type ShotList } from ".
 import { isAnchorLocked, scriptedMove, TURN_AROUND, type CameraPreset } from "./shotSpec";
 
 /**
- * Part C (script fidelity, Shayan 2026-11-22): Script mode PARSES the user's script and never rewrites it.
+ * Part C (script fidelity, 2026-11-22): Script mode PARSES the user's script and never rewrites it.
  * The Lantern film lost its script twice: the screenwriter stage folded 5 scenes into 1 (its requirement said
  * "1 scene" for a 20 s film), then the planner merged 4 places into one location, added a filler shot and replaced
  * the user's paragraphs (views, sizes, poses, light) with its own short prompts.

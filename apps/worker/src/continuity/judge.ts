@@ -155,7 +155,7 @@ export const GAZE_VOTE_MODELS = new Set(["gemini-3.5-flash-lite"]);
 export const GAZE_VOTES = 3;
 
 /**
- * Shayan (2026-11-22): a 2-of-3 majority of flash-lite on gaze. Only when that judge answered a gaze check;
+ * The owner (2026-11-22): a 2-of-3 majority of flash-lite on gaze. Only when that judge answered a gaze check;
  * more reads (pinned to the same model) until one answer has 2 votes. Other checks keep the first read.
  */
 export async function withGazeVote(llm: LlmClient, input: JudgeInput, first: ShotVerdict, judge: typeof judgeShot = judgeShot): Promise<ShotVerdict> {

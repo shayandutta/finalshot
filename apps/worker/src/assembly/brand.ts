@@ -1,5 +1,5 @@
 /**
- * E5 brand finishing (docs/ENTERPRISE_PLAN.md §4), after the edit, for ads with a brand kit (plan.brand):
+ * E5 brand finishing, after the edit, for ads with a brand kit (plan.brand):
  *  1. packshot card: the REAL product photo (real pixels: perfect label, shape and colour) on a background taken from
  *     the photo, with the call to action, appended as the ad's last 2.5 s (replaces the farsight end card);
  *  2. logo: the brand's logo in the top-left safe zone for the whole film;

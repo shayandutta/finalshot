@@ -86,7 +86,7 @@ export async function processAssembly(deps: Deps, bull: BullJob<{ jobId: string 
   // gap #13: the FILM size (a 2.39:1 film's clips are rendered 16:9; the editor centre-crops them to scope)
   const size = filmSizeFor(project?.aspect, live?.modelId);
   const finishOn = finishEnabled(process.env, filmParams.finish);
-  // editor pass (docs/EDITOR_PASS.md): off by default (EDITOR_PASS=1 or params.editorPass); off -> the plain stitch
+  // editor pass: off by default (EDITOR_PASS=1 or params.editorPass); off -> the plain stitch
   let edit: { film: Buffer; edl: Edl } | { skipped: string } | null = null;
   const sound = audioEnabled(process.env, filmParams.audio) ? { plan: await soundPlanFor(deps, job.projectId), record: { applied: false } as SoundRecord, music: undefined as MusicResult | undefined } : null;
   if (editorPassEnabled(process.env, filmParams.editorPass)) {
@@ -374,7 +374,7 @@ export async function editShots(deps: Pick<Deps, "prisma" | "storage">, projectI
  */
 export function editFields(spec: ShotSpecInput | undefined, action?: string): Pick<EditShot, "cutSec" | "speed" | "silence" | "transitionOut" | "wipe" | "camera" | "contact" | "beat" | "intensity"> {
   const intensity = spec?.intensity ?? (action ? intensityOf(action) : undefined);
-  const contact = contactOf(spec, action); // only a planned contact or named hit words: never speed alone (Shayan 2026-11-25)
+  const contact = contactOf(spec, action); // only a planned contact or named hit words: never speed alone
   if (!spec) return { ...(intensity ? { intensity } : {}), ...(contact ? { contact } : {}) };
   // Part 8: the shot's camera moves; the editor makes the POST ones (crash zoom, dolly zoom, handheld, whip pan, hyperlapse)
   const camera = [spec.move, spec.move2].filter((m): m is NonNullable<typeof m> => !!m && m !== "static");
@@ -463,7 +463,7 @@ export function ambienceKeys(plan: SoundPlan | null): (shotId: string) => Ambien
   };
 }
 
-/** One spend ledger line (CLAUDE.md): out/spend/ledger.jsonl at the repo root. */
+/** One spend ledger line: out/spend/ledger.jsonl at the repo root. */
 async function appendSpend(e: { app: string; item: string; guardUsd?: number | null; jobUsd?: number | null; source: string }): Promise<void> {
   const file = ledgerPath();
   await mkdir(dirname(file), { recursive: true });

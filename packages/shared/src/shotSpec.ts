@@ -13,7 +13,7 @@ import type { Shot, ShotList } from "./shotList";
 import { workflowLook } from "./workflows/index";
 
 /**
- * Part B: Shot Spec v2 (Shayan 2026-11-22). Every shot carries explicit, typed fields, and the keyframe and Wan
+ * Part B: Shot Spec v2. Every shot carries explicit, typed fields, and the keyframe and Wan
  * prompts are COMPILED from them by code (compilePrompt.ts). Every field is optional on a plan: resolveSpec fills
  * the missing ones from what older plans already have (camera, angle, facing, cameraMove, direction, firstFrame),
  * so old plans load and compile the same way. In Script mode the script's own words win (resolveSpec reads them).
@@ -34,13 +34,13 @@ export const CAMERA_HEIGHTS = ["ground", "knee", "waist", "eye", "high", "overhe
  */
 export const CAMERA_PRESETS = ["static", "push_in", "pull_out", "pan_left", "pan_right", "tilt_up", "tilt_down", "tracking", "orbit", "handheld", "crane_up", "drone",
   "crane_down", "fpv", "crash_zoom_in", "crash_zoom_out", "dolly_zoom", "whip_pan", "hyperlapse", "head_tracking", "bullet_time",
-  // batch 2 (Shayan 2026-11-23): action-movie tracking through a lively place: follow from behind, beside, or leading in front
+  // batch 2: action-movie tracking through a lively place: follow from behind, beside, or leading in front
   "track_behind", "track_beside", "track_front"] as const;
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
 export const PLAN_STYLES = ["default", "calm_wide", "social", "ad", "transition", "action"] as const; // E3: "ad" (adMode.ts); WORKFLOWS_PLAN: "transition"; action motion item 7: "action" (action.ts checkAction)
 export type PlanStyle = (typeof PLAN_STYLES)[number];
 /**
- * Batch 2 (A2, Shayan 2026-11-23): what the place's background people do in this shot: none (as planned), passes (they
+ * Batch 2 (A2, 2026-11-23): what the place's background people do in this shot: none (as planned), passes (they
  * walk past, some close to the lens: foreground parallax), reacts (they react to the main person moving through them:
  * heads turn, someone steps aside, a cyclist swerves, a car brakes). Set only when the plan says so.
  */
@@ -58,7 +58,7 @@ export type Horizon = (typeof HORIZONS)[number];
  * shot emerges from the same object; whip_pan = a fast pan + motion blur out of this shot into the next (editor
  * only); object_wipe = a page/curtain/shape sweeps across the frame (editor template); morph = a generated 1-2 s
  * bridge from this shot's last frame to the next shot's first frame (Wan first-last-frame; NOT deployed yet).
- * Portal film (Shayan 2026-11-23): world_swap = the anchor object (a door) and the character stay exactly where they
+ * Portal film: world_swap = the anchor object (a door) and the character stay exactly where they
  * are in the frame while only the world around them changes (place, light, life, surreal): the next shot copies this
  * shot's framing and pose, and its keyframe is an EDIT of this shot's keyframe (anchor-locked). turn_reveal = this shot
  * ends with the character turning around; the next shot starts on the turn completed, in the changed world (the same
@@ -88,7 +88,7 @@ export const FLASH_SEC = 0.5;
  *   Part 3 transition), hyperlapse (the Part 2 speed change). The clip itself is generated with `base`'s wording.
  * - WAN_CAM: the generation moves the camera: Wan2.2-Fun-Camera-Control when it is deployed (`wanCam` = the VideoX-Fun
  *   pose code, modal/wan_camera.py CAMERA_CODES), until then the camera words in the Wan prompt (WAN_MOVE).
- * - PREMIUM: hero shot only, a premium video route (FPV, orbit, bullet time; Veo) that is OFF until Shayan approves a
+ * - PREMIUM: hero shot only, a premium video route (FPV, orbit, bullet time; Veo) that is OFF until the owner approves a
  *   price; until then the Wan words (premiumRoute).
  * big = a "big" move: at most one per 10 s of film, on the emotional peak (checkCameraMoves).
  */
@@ -228,7 +228,7 @@ export function generationCamera(spec: Pick<ResolvedSpec, "move" | "move2">, env
 
 /**
  * PREMIUM camera route (stub): FPV / orbit / bullet time on the HERO shot only, through a premium video model (Veo),
- * only with PREMIUM_CAMERA=1 AND Shayan's approval of the price for this film. Off otherwise: the shot is generated on
+ * only with PREMIUM_CAMERA=1 AND the owner's approval of the price for this film. Off otherwise: the shot is generated on
  * Wan with the move's words. Pure; nothing calls a premium provider yet.
  */
 export function premiumRoute(spec: Pick<ResolvedSpec, "move" | "move2" | "hero">, opts: { env: Record<string, string | undefined>; approved?: boolean }): { route: "premium"; preset: CameraPreset } | { route: "wan"; reason?: string } {
@@ -269,7 +269,7 @@ export const ShotSpecSchema = z.object({
   leadingLines: z.string().max(160).optional(), // what leads the eye to the subject ("the wet road", "a row of lamps")
   small: z.boolean().optional(), // the subject is small in the frame: at most 20% of the frame's height
   setDressing: z.string().max(300).optional(), // interiors: practicals switched on, furniture, small props
-  // Shayan 2026-11-23: the subject's pose at the first instant ("lantern raised overhead"); two consecutive shots in one
+  // the subject's pose at the first instant ("lantern raised overhead"); two consecutive shots in one
   // place may not repeat it (default: derived from actionStart)
   pose: z.string().max(120).optional(),
   // the wardrobe lock's small states per character (hood up, glasses off, sleeves rolled, coat open); they carry over
@@ -282,7 +282,7 @@ export const ShotSpecSchema = z.object({
   silence: z.boolean().optional(),
   // C7: how fast the action moves (calm / brisk / fast); default from the action words (intensityOf)
   intensity: z.enum(INTENSITIES).optional(),
-  // action motion (docs/ACTION_MOTION_PLAN.md): the shot's fight / stunt beat and its planned contact (what touches what,
+  // action motion: the shot's fight / stunt beat and its planned contact (what touches what,
   // roughly when); the editor measures the real contact moment and cuts, ramps, effects and hit sound key off it
   beat: z.enum(ACTION_BEATS).optional(),
   contact: ContactPlanSchema.optional(),
@@ -620,7 +620,7 @@ export function lineExpression(list: PlanLike, shot: Shot): string | undefined {
  * the planner), else a default from the older fields. Deterministic: same plan, same spec.
  */
 /**
- * A character's wardrobe STATE in one shot (Shayan 2026-11-23): what this shot's spec says, else the last earlier shot
+ * A character's wardrobe STATE in one shot: what this shot's spec says, else the last earlier shot
  * that said it (states carry over), else the character sheet's (appearance.wardrobeState), else the outfit's own
  * words, else the first shot with this person (when only they are in it). "" when nothing is said. Pure.
  */
@@ -831,7 +831,7 @@ export function checkComposition(list: PlanLike): string[] {
     if (isAnchorLocked(pa.spec?.transitionOut)) continue;
     const samePlace = !!pb.locationId && pa.locationId === pb.locationId;
     const a = resolveSpec(list, pa), b = resolveSpec(list, pb);
-    // Shayan 2026-11-23: variety covers the subject's POSE too (a raised lantern twice in a row, same place)
+    // variety covers the subject's POSE too (a raised lantern twice in a row, same place)
     if (samePlace && (pa.characterIds.length || pa.subjectIds.length) && !(b.sources.pose === "user")) {
       const ka = poseKey(a.actionStart, pa.spec?.pose), kb = poseKey(b.actionStart, pb.spec?.pose);
       if (ka && ka === kb) errors.push(`shots ${a.shotId} and ${b.shotId} follow each other in the same place with the same pose (${kb}); vary ${b.shotId}'s pose: change its "spec.actionStart" (another body position or gesture) or set "spec.pose"`);
@@ -946,7 +946,7 @@ export function checkCalmWide(list: PlanLike): string[] {
 }
 
 /**
- * The edit lock (Shayan 2026-11-23: what he edits on a card wins and stays fixed). Pure. A card edit sets the field and
+ * The edit lock (what he edits on a card wins and stays fixed). Pure. A card edit sets the field and
  * records it in spec.userFields; clearing a field ("auto") releases it.
  */
 export function withUserEdit<K extends keyof ShotSpecInput>(spec: ShotSpecInput | undefined, field: K, value: ShotSpecInput[K] | "" | undefined): ShotSpecInput | undefined {

@@ -3,7 +3,7 @@ import { checkSurrealReply, judgedBy, SURREAL_FRAME_FRACTIONS, SURREAL_PLANNED_A
 import { END_MARGIN_SEC, extractFrames, probeVideo } from "../media/frames";
 
 /**
- * Gap #17 (docs/GAPS_1126_PLAN.md): did the planned mid-shot impossible event (`surrealAppears`) happen in the clip?
+ * Gap #17: did the planned mid-shot impossible event (`surrealAppears`) happen in the clip?
  * Frames before and after the planned moment (SURREAL_PLANNED_AT) go through the same free judge chain as the clip check
  * (`deps.llm`, purpose "continuity": model fallback, cache, budget hooks; invalid replies recorded raw by the client's
  * onInvalid hook) with a blind prompt (surreal-v1). Only shots with such an event; a living still has none.

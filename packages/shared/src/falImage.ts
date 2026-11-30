@@ -1,7 +1,7 @@
 import { round4 } from "./pricing";
 
 /**
- * Cheap setup (Shayan 2026-11-29, docs/CHEAP_SETUP_1129.md): portraits, place plates and keyframes on a fal image model
+ * Cheap setup: portraits, place plates and keyframes on a fal image model
  * when the film's clips are on fal (H3 or "best value" mix), instead of Gemini 3 Pro Image on Vertex (~$0.13 / image,
  * measured from out/spend/ledger.jsonl). Ids, inputs and prices from fal's public llms.txt model pages, read 2026-11-29.
  * Quality on our films: NOT MEASURED (contact-sheet bake-off pending).

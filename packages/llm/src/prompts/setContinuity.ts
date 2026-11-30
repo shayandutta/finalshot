@@ -1,5 +1,5 @@
 /**
- * Gap #8 (docs/GAPS_1126_PLAN.md): the set-continuity judge. It gets the earlier keyframe(s) of one set and the new
+ * Gap #8: the set-continuity judge. It gets the earlier keyframe(s) of one set and the new
  * keyframe, and a list of things to look at (props by name and place, signs by place, the set dressing, the light,
  * a person's clothes). It is BLIND: it is never told the sign words or what the plan expects; it describes, reads and
  * compares. Code decides (packages/shared/src/setContinuity.ts setContinuityProblems). Wired into the keyframe gate

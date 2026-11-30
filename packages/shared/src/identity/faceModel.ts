@@ -1,5 +1,5 @@
 /**
- * Trained face model (Shayan 2026-11-26): the rules around the LoRA face-refine pass, pure. The provider calls live in
+ * Trained face model: the rules around the LoRA face-refine pass, pure. The provider calls live in
  * packages/providers/src/fal/face.ts, the worker flow in apps/worker/src/generation/faceModel.ts.
  *
  * Flow per person keyframe (FACE_MODEL=1 and the person's actor has a ready face model):
@@ -9,7 +9,7 @@
  * Product copy: "your face, checked in every frame", never "100%".
  */
 
-/** TUNING (NOT MEASURED): the judge's similarity a frame needs to pass. Calibrate on Shayan's own photos. */
+/** TUNING (NOT MEASURED): the judge's similarity a frame needs to pass. Calibrate on the owner's own photos. */
 export const FACE_MATCH_THRESHOLD = 0.75;
 /** TUNING (NOT MEASURED): a Gemini keyframe this sure is kept as it is (saves a refine). */
 export const FACE_SKIP_REFINE = 0.92;

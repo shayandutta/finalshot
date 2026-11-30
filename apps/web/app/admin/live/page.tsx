@@ -8,7 +8,7 @@ import { adminApi } from "@/lib/adminApi";
 
 interface Run { runId: string; title: string; showcase: boolean; startedAt: string; lastAt: string; events: number; done: boolean }
 
-/** Live pipeline control (SPEC_ADDENDUM_2 §3.4/§4): start a showcase run, see its status, manage recorded replays. */
+/** Live pipeline control: start a showcase run, see its status, manage recorded replays. */
 export default function LiveAdmin() {
   const [projects, setProjects] = useState<{ id: string; title: string; showcase: boolean }[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);

@@ -40,7 +40,7 @@
    "location": { "file": "place-1.jpg", "description": "Thar Desert Dunes: Tall, rolling ridges of fine sand stretching to the horizon under a vast open sky." },
    "otherShots": ["desert-sunset/kf-sh1.jpg", "desert-sunset/kf-sh2.jpg"],
    "expect": "fail",
-   "why": "MUST FAIL (Shayan's review, item 4): the animal's head behind the rider turns into another kind of animal's head mid-clip; at the end the rider also looks into the lens."
+   "why": "MUST FAIL (the owner's review, item 4): the animal's head behind the rider turns into another kind of animal's head mid-clip; at the end the rider also looks into the lens."
   },
   {
    "id": "desert-sunset/sh8",
@@ -53,7 +53,7 @@
    "location": { "file": "place-1.jpg", "description": "Thar Desert Dunes: Tall, rolling ridges of fine sand stretching to the horizon under a vast open sky." },
    "otherShots": ["desert-sunset/kf-sh1.jpg", "desert-sunset/kf-sh2.jpg"],
    "expect": "fail",
-   "why": "MUST FAIL (Shayan's review, item 4): the rider on the animal splits into two people walking side by side, one with the animal's legs."
+   "why": "MUST FAIL (the owner's review, item 4): the rider on the animal splits into two people walking side by side, one with the animal's legs."
   }
  ]
 }

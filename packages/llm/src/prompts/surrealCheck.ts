@@ -1,5 +1,5 @@
 /**
- * Gap #17 (docs/GAPS_1126_PLAN.md): did the planned impossible event happen in the clip? The judge gets frames of ONE
+ * Gap #17: did the planned impossible event happen in the clip? The judge gets frames of ONE
  * clip in time order and the event(s) to look for, and says per frame whether the described thing has happened in that
  * frame. It is BLIND to timing: it is never told when the event should happen, or that it should; it describes each
  * frame first, then answers from its descriptions. Code decides (packages/shared/src/surrealClip.ts surrealVerdict).

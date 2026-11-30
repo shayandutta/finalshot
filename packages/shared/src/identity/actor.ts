@@ -59,11 +59,11 @@ export const ActorPhotoBody = ActorPhotoSchema.extend({ angle: z.enum(ACTOR_ANGL
 /**
  * A face-similarity score of one frame against the actor's reference set (an embedding model or a vendor API, behind
  * IdentityScoreProvider). LICENCE: InsightFace / ArcFace pretrained weights are NON-commercial; only a commercial-OK
- * model or vendor may be wired (Shayan's yes after reading the licence text, §8 decision 7).
+ * model or vendor may be wired (the owner's yes after reading the licence text, §8 decision 7).
  */
 export interface IdentityScore { faceFound: boolean; similarity: number; faceBox?: { x: number; y: number; w: number; h: number } }
 
-/** NOT MEASURED: a placeholder until Phase 7 tunes it on Shayan's own photos (cosine similarity, 0..1). */
+/** NOT MEASURED: a placeholder until Phase 7 tunes it on the owner's own photos (cosine similarity, 0..1). */
 export const IDENTITY_THRESHOLD = 0.6;
 /** Redraws before the face-refine pass (§4g-2). */
 export const IDENTITY_MAX_REDRAWS = 2;

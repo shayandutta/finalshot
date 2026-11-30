@@ -113,7 +113,7 @@ export async function checkClip(deps: Deps, args: { projectId: string; videoNode
     const sim = await keyframeSimilarity(args.video, await storage.get(refs.keyframe.outputKey)).catch(() => null);
     if (sim) verdict = { ...applyKeyframeCheck(verdict, sim), ...(verdict.clip ? { clip: verdict.clip } : {}) };
   }
-  // near-still check (Shayan 2026-11-23): free (ffmpeg + CPU), not part of the judge cache; fail only when the shot plans motion
+  // near-still check: free (ffmpeg + CPU), not part of the judge cache; fail only when the shot plans motion
   const node = await prisma.node.findUnique({ where: { id: args.videoNodeId }, select: { params: true, planKey: true } });
   const motion = await clipMotion(args.video).then((m) => nearStillRule(m, (node?.params ?? {}) as MotionPlanParams)).catch(() => null);
   // item 1: the motion judge (free; never blocks a clip: an error is null)

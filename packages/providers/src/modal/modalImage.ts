@@ -17,7 +17,7 @@ export const MODAL_L40S_USD_PER_SEC = 0.000542 + 32 * 0.00000222 + 4 * 0.0000131
 /** Engine B (klein base 4B, 50 steps, CFG 4) at ~2 MP: 115.7-116.4 s per image on an L40S (contact sheet row B, 2026-11-23). */
 export const MODAL_KLEIN_BASE_GEN_SEC = 116;
 
-/** Keyframe engine (Shayan 2026-11-23: row B wins): "kleinbase4b" (default) or "klein4b" (fast, the old engine). */
+/** Keyframe engine (row B wins): "kleinbase4b" (default) or "klein4b" (fast, the old engine). */
 export function keyframeEngine(env: Record<string, string | undefined> = process.env): "kleinbase4b" | "klein4b" {
   return (env.KEYFRAME_ENGINE ?? "").trim() === "klein4b" ? "klein4b" : "kleinbase4b";
 }

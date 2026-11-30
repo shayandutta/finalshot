@@ -1,7 +1,7 @@
 import { CONCEPT_COUNT, CONCEPT_DEVICES, deviceText, type Concept } from "@frameloop/shared";
 
 /**
- * Part 1 Creative Director (Shayan, 2026-11-23): the stage BEFORE the screenwriter. The idea becomes 3 distinct
+ * Part 1 Creative Director: the stage BEFORE the screenwriter. The idea becomes 3 distinct
  * concepts (logline, world rule, device, motif + anchor, transition language, sound, payoff); a second call scores
  * them for surprise, clarity, emotional turn and feasibility on our engine. Original concepts only: never a
  * reference film's. Changing the text? Bump CONCEPTS_PROMPT_VERSION.

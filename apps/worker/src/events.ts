@@ -9,7 +9,7 @@ export function recordEventsWith(prisma: PrismaClient) {
 }
 
 /**
- * Progress event on Redis pub/sub (SPEC §5.8). When the project has an active
+ * Progress event on Redis pub/sub. When the project has an active
  * run, it is also stored as a PipelineEvent; showcase runs ping the public stream.
  * Recording is best effort: it never fails the job that published.
  */

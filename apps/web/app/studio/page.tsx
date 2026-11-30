@@ -19,7 +19,7 @@ function status(s: ProjectSummary["summary"]): { text: string; tone: string } | 
   return { text: `${s.shots} shots`, tone: "text-text-muted border-[var(--border)]" };
 }
 
-/** Studio home (VISUAL_PASS §5). */
+/** Studio home. */
 export default function Studio() {
   const router = useRouter();
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);

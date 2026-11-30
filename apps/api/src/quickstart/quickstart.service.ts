@@ -10,7 +10,7 @@ import { PipelineService } from "../pipeline/pipeline.service";
 import { PrismaService } from "../prisma.service";
 
 /**
- * Quickstart (SPEC §6.2): script -> shot list (not saved) -> user edits ->
+ * Quickstart: script -> shot list (not saved) -> user edits ->
  * approve -> graph. The graph is built with the same createNodeIn/connectIn
  * the manual canvas uses, so the same rules apply. Nothing is generated.
  */
@@ -145,7 +145,7 @@ export const REAL_CLIP = "real:clip";
 /** GAPS_1126 #1: the only video model that takes the user's reference video / audio (Seedance i2v and Kling 3 take none). */
 export const takesRefMedia = (modelId: string | null | undefined) => modelId === `fal:${SEEDANCE_REFERENCE_MODEL}`;
 /**
- * The node's refMedia: on Seedance reference-to-video, the shot's media; on "best value" (fal:mix, Shayan 2026-11-26,
+ * The node's refMedia: on Seedance reference-to-video, the shot's media; on "best value" (fal:mix, 2026-11-26,
  * Leftovers L1) only a premium shot (hero / real hit / impossible element) that has a motion reference VIDEO: the mix then
  * routes it to reference-to-video (mixReferenceShot). Every other node: none (params and hash unchanged).
  */

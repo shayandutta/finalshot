@@ -1,5 +1,5 @@
 /**
- * fal bake-off: ONE keyframe + ONE action prompt on several fal video models, side by side, so Shayan picks the model by
+ * fal bake-off: ONE keyframe + ONE action prompt on several fal video models, side by side, so the owner picks the model by
  * eye before a film spends money (2026-11-26). Paid: without --yes it only prints the estimate and exits ($0).
  * With --yes: pnpm preflight first, then each model once (no retries), every clip costed + written to the spend ledger,
  * the FAL_MAX_USD cap checked before each submit. Output: out/bakeoff/<time>/ (clips, report.json, index.html).

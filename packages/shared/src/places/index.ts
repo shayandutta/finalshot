@@ -1,5 +1,5 @@
 /**
- * The place-pack registry (docs/WORKFLOWS_PLAN.md §4d). Hand-written gold packs live here; Phase 6c adds generated packs
+ * The place-pack registry. Hand-written gold packs live here; Phase 6c adds generated packs
  * (placeResearch) for any other place, and a hand-written pack always wins. All pure.
  */
 import { TOKYO } from "./tokyo";

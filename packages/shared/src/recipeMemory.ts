@@ -1,5 +1,5 @@
 /**
- * Memory M2 (docs/ENTERPRISE_PLAN.md §7): retrieve the most similar GOOD shots (and the complaints on similar BAD ones)
+ * Memory M2: retrieve the most similar GOOD shots (and the complaints on similar BAD ones)
  * for a new shot, and turn them into a few prompt lines. What transfers is craft (lens, light, camera feel) and the
  * approver's taste, never another film's subject or place. Pure; vectors come from packages/llm embed.ts.
  */

@@ -1,5 +1,5 @@
 /**
- * GAPS_1126 #9 / #5 (Shayan 2026-11-26: TTS = ElevenLabs): the AI voice for script-only films (input mode M5, or inputs
+ * GAPS_1126 #9 / #5 (TTS = ElevenLabs): the AI voice for script-only films (input mode M5, or inputs
  * naming a stock / cloned voice) and the speech-to-text pricing. Pure: which lines are spoken in which shot by whom, the
  * voice per character, the availability rule (ELEVENLABS_API_KEY) and the prices (docs/research/ELEVENLABS.md, read
  * 2026-11-26: TTS $0.08 per 1K characters on v2 / v3 / v4, $0.04 on flash / turbo; Scribe $0.20 per hour of audio).

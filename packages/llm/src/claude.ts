@@ -4,7 +4,7 @@ import { BudgetExceededError, QuotaExceededError, UnsupportedInputError, type Ll
 import { assertLiveCallAllowed } from "./gemini";
 
 /**
- * Claude for the planning steps (Shayan approved a paid key for Claude only, 2026-11-22).
+ * Claude for the planning steps (the owner approved a paid key for Claude only, 2026-11-22).
  * - structured outputs: the same JSON Schema the Gemini path sends (shape, types, enums, required), plus
  *   additionalProperties: false on every object; Zod still validates every reply. If the API rejects the
  *   schema as too complex, the call is repeated without it (plain JSON) and counted in `schemaFallbacks`.
@@ -184,7 +184,7 @@ export function isGeminiUnavailable(err: unknown): boolean {
 }
 
 /**
- * Quota fallback (Shayan, 2026-11-22): try the primary (Gemini) with quickFail; when it is out of quota or
+ * Quota fallback: try the primary (Gemini) with quickFail; when it is out of quota or
  * overloaded, the same request goes to the fallback (Claude). The answering model is in the response (and
  * so in LlmCall.model): which model planned or judged each film stays visible.
  */

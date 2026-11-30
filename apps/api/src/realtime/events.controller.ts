@@ -12,7 +12,7 @@ export class EventsController {
   ) {}
 
   /**
-   * GET /projects/:id/events: Server-Sent Events (SPEC §5.8).
+   * GET /projects/:id/events: Server-Sent Events.
    * The browser's EventSource cannot send headers, so it passes ?token=.
    * A "ping" every 15s keeps idle connections from being closed.
    */

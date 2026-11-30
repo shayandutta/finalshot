@@ -1,6 +1,6 @@
 import type { ProgressEvent } from "./events";
 
-/** Pipeline stages stored per event (SPEC_ADDENDUM_2 §4.1). */
+/** Pipeline stages stored per event. */
 export const PIPELINE_STAGES = [
   "script", "shotlist", "character_sheet", "location_ref", "keyframe", "video_queued", "video_running", "video_done",
   "continuity", "fix", "assembly", "done", "failed", "waiting_quota",

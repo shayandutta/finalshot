@@ -1,5 +1,5 @@
 /**
- * Phase 2 (docs/WORKFLOWS_PLAN.md §3): how a shot video is rendered = the preset's `render` defaults, with the old env
+ * Phase 2: how a shot video is rendered = the preset's `render` defaults, with the old env
  * switches kept as GLOBAL overrides / kill-switches. Order: env kill-switch > env override > preset > code default.
  * The API's estimate and the worker's route both call this, so the price always matches the route. Pure.
  *

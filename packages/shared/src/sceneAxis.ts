@@ -4,7 +4,7 @@ import type { ShotList } from "./shotList";
 import { resolveSpec } from "./shotSpec";
 
 /**
- * Gap #15 (docs/GAPS_1126_PLAN.md): the image check of the 180-degree line. checkSceneAxis (shotSpec.ts) keeps the PLAN
+ * Gap #15: the image check of the 180-degree line. checkSceneAxis (shotSpec.ts) keeps the PLAN
  * on one side of the line (each person one screen side per blocked scene, eye lines meeting across the cut); this file
  * says what the keyframe of a blocked shot should show (sceneAxisExpectations), the blind judge's reply shape
  * (SceneAxisReplySchema: per person, where in the frame and which way they face), and what code makes of the reply

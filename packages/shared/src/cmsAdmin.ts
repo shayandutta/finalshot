@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { REF_VIDEO_MAX_SEC } from "./referenceVideo";
 
-/** Upload rules (SPEC_ADDENDUM_2 §3.3). Anything else is rejected. */
+/** Upload rules. Anything else is rejected. */
 export const UPLOAD_RULES = {
   image: { maxBytes: 15 * 1024 * 1024, types: { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif" } },
   video: { maxBytes: 300 * 1024 * 1024, types: { "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm" } },

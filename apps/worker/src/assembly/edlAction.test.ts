@@ -1,5 +1,5 @@
 /**
- * Action motion item 2 (docs/ACTION_MOTION_PLAN.md): contact-aware cuts and model-agnostic clip lengths. Pure EDL
+ * Action motion item 2: contact-aware cuts and model-agnostic clip lengths. Pure EDL
  * tests on synthetic measures ($0, no ffmpeg).
  */
 import { describe, expect, it } from "vitest";
@@ -23,7 +23,7 @@ describe("action shots", () => {
   it("a shot is action only with a planned contact or named hit words (never speed alone)", () => {
     expect(isActionShot({})).toBe(false);
     expect(isActionShot({ intensity: "brisk" })).toBe(false);
-    expect(isActionShot({ intensity: "fast" })).toBe(false); // Shayan 2026-11-25: speed alone is never a hit
+    expect(isActionShot({ intensity: "fast" })).toBe(false); // speed alone is never a hit
     expect(isActionShot({ contact: { what: "the fist meets the pad" } })).toBe(true);
   });
   it("the assembly reads contact / beat / intensity from the plan (intensity from the action words for older plans)", async () => {

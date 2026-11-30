@@ -1,5 +1,5 @@
 """
-4a Wan motion fix (Shayan, filmmaking upgrade 2026-11-23, cap $2): the same 3 keyframes under 4 variants, to pick the
+4a Wan motion fix (the owner, filmmaking upgrade 2026-11-23, cap $2): the same 3 keyframes under 4 variants, to pick the
 setting that stops Wan's "slow-motion" look.
 
   a  today:      Lightning high 1.0 + low 1.0, 4 steps, CFG 1

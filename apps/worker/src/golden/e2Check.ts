@@ -1,5 +1,5 @@
 /**
- * E2 check on real frames (Shayan 2026-11-24 "go"): the product gate reads the M1b social-ad frames (fictional
+ * E2 check on real frames (2026-11-24 "go"): the product gate reads the M1b social-ad frames (fictional
  * NORTHFIELD can) against the product photo. Code decides. Spend lands in the ledger via the LLM factory.
  *   OUT=<m1b dir> pnpm --filter @frameloop/worker exec tsx src/golden/e2Check.ts
  */

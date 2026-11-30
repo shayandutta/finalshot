@@ -62,7 +62,7 @@ export class GraphService {
     });
   }
 
-  /** Add an edge after checking project, types (SPEC §5.1) and cycles (SPEC §5.2). */
+  /** Add an edge after checking project, types and cycles. */
   async addEdge(userId: string, input: CreateEdgeInput) {
     const from = await this.findOwnedNode(userId, input.fromNodeId);
     const to = await this.findOwnedNode(userId, input.toNodeId);
@@ -150,7 +150,7 @@ export async function createNodeIn(tx: Tx, projectId: string, type: NodeType, ra
   });
 }
 
-/** Insert an edge after the type rules (SPEC §5.1) and the cycle check (SPEC §5.2). Caller holds the project lock. */
+/** Insert an edge after the type rules and the cycle check. Caller holds the project lock. */
 export async function connectIn(tx: Tx, projectId: string, from: { id: string; type: string }, to: { id: string; type: string }) {
   const edges = await tx.edge.findMany({ where: { projectId }, include: { from: { select: { type: true } } } });
 

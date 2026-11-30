@@ -19,7 +19,7 @@ const performanceOptions = () => (options ??= api.performanceOptions().catch((e)
  * Saved through PUT / DELETE /quickstart/sessions/:id/shots/:shotId/performance (the server checks ownership, consent
  * and length), then mirrored into the card's draft so a later "Save" keeps it. Shows the extra cost. Hidden when the
  * server reports it off (PERFORMANCE_TRANSFER not 1, or no FAL_KEY), unless the shot already carries a clip. Minimal,
- * in the "Add your voice" row style; Shayan reviews the UI.
+ * in the "Add your voice" row style; the owner reviews the UI.
  */
 export function PerformanceRow({ sessionId, shot, list, onListChange }: { sessionId: string; shot: Shot; list: ShotList; onListChange: (next: ShotList) => void }) {
   const [opts, setOpts] = useState<PerformanceOptions | null>(null);

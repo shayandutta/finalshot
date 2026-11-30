@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { engineSize, keyframeEngine } from "./modalImage";
 
-describe("keyframe engine B (Shayan 2026-11-23: row B is the default)", () => {
+describe("keyframe engine B (row B is the default)", () => {
   it("defaults to klein base; KEYFRAME_ENGINE=klein4b switches back", () => {
     expect(keyframeEngine({})).toBe("kleinbase4b");
     expect(keyframeEngine({ KEYFRAME_ENGINE: "klein4b" })).toBe("klein4b");
