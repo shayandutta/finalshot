@@ -1,6 +1,6 @@
 # Deterministic eval gate (free tier, no paid model calls): typecheck + the pure unit/eval tests of the prompt
 # compiler, shot specs, continuity rules, memory retrieval and the LLM clients (fixture mode). Runs on every push and PR.
-# Paid / judge evals stay manual (CLAUDE.md: no live Gemini judge suites unless Shayan asks).
+# Paid / judge evals (live model calls) stay manual.
 name: evals
 on:
   push:

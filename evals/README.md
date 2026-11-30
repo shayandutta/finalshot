@@ -1,4 +1,4 @@
-# Evals (SPEC §11)
+# Evals
 
 | Command | What it measures |
 |---|---|

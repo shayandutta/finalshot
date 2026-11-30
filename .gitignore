@@ -22,18 +22,17 @@ evals/results/
 evals/continuity/
 evals/compare/
 .next-accept/
-out/*
-!out/spend/
+out/
 .venv-modal/
 __pycache__/
 
-# third-party code for internal study only (never shipped; ROADMAP / docs/VIMAX_PORT.md)
+# third-party code for local study only (never shipped)
 vendor-study/
 
 # private gallery videos and their analysis (competitor galleries: never committed); the idea texts are ours and committed
 evals/golden/gallery/*
 !evals/golden/gallery/ideas.json
 
-# Part 5 CC0 ambience beds (added by hand, docs/SOUND.md); large audio never committed
+# CC0 ambience beds (added by hand); large audio never committed
 assets/ambience/
 assets/sfx/
